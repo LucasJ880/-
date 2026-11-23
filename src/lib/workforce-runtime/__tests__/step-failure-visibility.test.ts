@@ -10,6 +10,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import * as constants from "../constants";
+import * as degradeMod from "../synthesis-degrade";
 import * as stopReason from "../read-model/stop-reason";
 import { buildWorkforceJobViewModel } from "../read-model/projection";
 import type { WorkforceRunSnapshot, WorkforceStepSnapshot } from "../read-model/types";
@@ -31,6 +32,7 @@ function section(name: string, fn: () => void) {
 // 通过命名空间取，改动前缺的导出是 undefined（不在 import 阶段就整体崩掉）
 const C = constants as unknown as Record<string, unknown> & typeof constants;
 const SR = stopReason as unknown as Record<string, unknown> & typeof stopReason;
+const D = degradeMod as unknown as Record<string, unknown>;
 type Fn = (...args: never[]) => unknown;
 const fn = <T extends Fn>(mod: Record<string, unknown>, name: string): T => {
   const f = mod[name];
@@ -95,9 +97,9 @@ section("归类规则（写入时）", () => {
   ok(C.STEP_ERROR_STALE_RUNNING_RECOVERED === "stale_running_recovered", "中断回收的错误码常量");
 });
 
-section("降级判定（D3）", () => {
-  const should = fn<(i: { workDomain: unknown; planSource: unknown; isNativeSynthesis: boolean; errorCode: string | null }) => boolean>(C, "shouldDegradeFailedSynthesisStep");
-  const base = { workDomain: "tender", planSource: "SERVER_AUTHORED", isNativeSynthesis: true };
+section("降级判定（D3；多维审查后移到 workforce-runtime/synthesis-degrade.ts）", () => {
+  const should = fn<(i: { workDomain: unknown; planSource: unknown; isNativeSynthesis: boolean; errorCode: string | null; canonicalV2Upstream: boolean }) => boolean>(D, "shouldDegradeFailedSynthesisStep");
+  const base = { workDomain: "tender", planSource: "SERVER_AUTHORED", isNativeSynthesis: true, canonicalV2Upstream: true };
   for (const code of ["synthesis_failed", "model_quota_exhausted", "org_ai_budget_exhausted", "step_attempts_exhausted", "stale_running_exhausted"]) {
     ok(should({ ...base, errorCode: code }), `执行失败码 ${code} → 降级`);
   }
@@ -109,9 +111,47 @@ section("降级判定（D3）", () => {
   ok(!should({ ...base, workDomain: undefined, errorCode: "synthesis_failed" }), "没有业务域 → 不降级");
   ok(!should({ ...base, planSource: "LLM_PLANNER", errorCode: "synthesis_failed" }), "模型规划的招投标 Job → 不降级");
   ok(!should({ ...base, isNativeSynthesis: false, errorCode: "synthesis_failed" }), "不是原生综合汇总 → 不降级");
-  ok(C.SERVER_AUTHORED_PLAN_SOURCE === PLAN_SOURCE.SERVER_AUTHORED, "constants 里的字面量 \"SERVER_AUTHORED\" 与 PLAN_SOURCE.SERVER_AUTHORED 相同");
-  const codes = C.SYNTHESIS_EXECUTION_FAILURE_CODES as readonly string[] | undefined;
+  ok(!should({ ...base, canonicalV2Upstream: false, errorCode: "model_quota_exhausted" }), "V1 兼容模式（上游没有 canonical V2 标记）→ 不降级");
+  const isTsa = fn<(d: unknown, p: unknown) => boolean>(D, "isTenderServerAuthoredPlan");
+  ok(isTsa("tender", PLAN_SOURCE.SERVER_AUTHORED) && !isTsa("tender", PLAN_SOURCE.LLM_PLANNER) && !isTsa("sales", PLAN_SOURCE.SERVER_AUTHORED), "招投标 + 服务端计划的判定用 PLAN_SOURCE.SERVER_AUTHORED");
+  const codes = D.SYNTHESIS_EXECUTION_FAILURE_CODES as readonly string[] | undefined;
   ok(Array.isArray(codes) && codes.length === 5, "执行失败码集合导出供 FIX-20b 复用", codes);
+  for (const name of ["shouldDegradeFailedSynthesisStep", "isTenderServerAuthoredPlan", "SYNTHESIS_EXECUTION_FAILURE_CODES", "SERVER_AUTHORED_PLAN_SOURCE"]) {
+    ok(!(name in C), `constants.ts 不再有业务域判断 ${name}（文件仍是零依赖常量）`);
+  }
+});
+
+section("降级清单（planSynthesisDegrade：四个条件 + 上游 canonical V2 + 交接数据收得齐）", () => {
+  const plan = fn<(i: { runId: string; runMetadata: Record<string, unknown>; steps: unknown[]; hasCanonicalV2Evidence: (ev: Record<string, unknown>) => boolean; completedAt: Date }) => Array<{ stepId: string; stepKey: string; reasonCode: string | null; outputJson: Record<string, unknown> }>>(D, "planSynthesisDegrade");
+  const meta = { workDomain: "tender", planSource: "SERVER_AUTHORED" };
+  const WORK_KEYS = ["t1", "t2", "t3", "t4", "t5", "t6", "t7"];
+  const handoffOut = (stepKey: string, extra: Record<string, unknown> = {}) => {
+    const h = buildWorkforceHandoffV1({ runId: "job1", stepKey, workerKey: "tender_worker", taskKind: "work", stepStatus: "completed", taskObjective: "投标分析任务", businessOutput: { summary: `${stepKey} 完成`, ...extra }, completedAt: T0 });
+    if (!h.ok) throw new Error(h.error);
+    return { summary: `${stepKey} 完成`, ...extra, workforceHandoff: h.payload };
+  };
+  const mk = (o: { t3Canonical?: boolean; t8?: Record<string, unknown>; t3?: Record<string, unknown>; corruptT5?: boolean } = {}) => [
+    ...WORK_KEYS.map((k) => {
+      let out = handoffOut(k, k === "t3" && o.t3Canonical !== false ? { marker: "CANON" } : {});
+      if (k === "t5" && o.corruptT5) out = { ...out, workforceHandoff: { ...(out.workforceHandoff as object), contractVersion: "x" } } as typeof out;
+      return { id: `s_${k}`, stepKey: k, title: k, status: "completed", errorCode: null, preferredTool: "tool", inputJson: spec("work"), outputJson: out, dependsOnJson: [], ...(k === "t3" ? o.t3 : {}) };
+    }),
+    { id: "s_t8", stepKey: "t8", title: "Workforce 执行汇总", status: "failed", errorCode: "model_quota_exhausted", preferredTool: null, inputJson: spec("synthesis"), outputJson: null, dependsOnJson: ["t2", "t3", "t4", "t5", "t6", "t7"], ...o.t8 },
+    { id: "s_t9", stepKey: "t9", title: "终态化", status: "pending", errorCode: null, preferredTool: "tender_finalize_analysis", inputJson: spec("work"), outputJson: null, dependsOnJson: ["t1", "t3", "t8"] },
+  ];
+  const canon = (ev: Record<string, unknown>) => Object.values(ev).some((v) => (v as { marker?: string } | null)?.marker === "CANON");
+  const go = (steps: unknown[], m: Record<string, unknown> = meta) => plan({ runId: "job1", runMetadata: m, steps, hasCanonicalV2Evidence: canon, completedAt: T0 });
+  const ok1 = go(mk());
+  const h8 = (ok1[0]?.outputJson.workforceHandoff ?? {}) as { summary?: string; source?: { stepKey?: string } };
+  ok(ok1.length === 1 && ok1[0].stepId === "s_t8" && ok1[0].reasonCode === "model_quota_exhausted" && ok1[0].outputJson.synthesisNotGenerated === true && h8.summary === "综合汇总未生成" && h8.source?.stepKey === "t8", "第 8 步余额不足、上游齐全且有 canonical V2 → 一条降级（产出带标记、原因码与交接数据）", ok1);
+  ok(ok1[0] !== undefined && !("degraded" in ok1[0].outputJson), "降级产出不带 degraded");
+  ok(go(mk({ t3Canonical: false })).length === 0, "上游没有 canonical V2 标记（V1 兼容模式）→ 不降级，第 8 步保持失败");
+  ok(go(mk({ corruptT5: true })).length === 0, "上游第 5 步交接数据损坏 → 收不齐，不降级");
+  ok(go(mk({ t3: { status: "failed", errorCode: "model_quota_exhausted", outputJson: null }, t8: { status: "pending", errorCode: null } })).length === 0, "第 3 步余额不足失败（不是综合汇总）→ 不降级");
+  ok(go(mk({ t8: { errorCode: "HANDOFF_VERSION_UNSUPPORTED" } })).length === 0, "第 8 步契约类失败 → 不降级");
+  ok(go(mk({ t8: { status: "skipped" } })).length === 0, "第 8 步不是失败（已跳过）→ 不再降级");
+  ok(go(mk(), { workDomain: "sales", planSource: "SERVER_AUTHORED" }).length === 0, "销售域 → 不降级");
+  ok(go(mk({ t8: { preferredTool: "some_tool" } })).length === 0, "带 preferredTool 的综合任务不是原生综合汇总 → 不降级");
 });
 
 section("交接数据的话（跳过的综合汇总）", () => {
@@ -214,13 +254,25 @@ section("源码断言", () => {
   ok(!/^\s*import\s/m.test(consts) && !/\brequire\(/.test(consts), "constants.ts 没有任何 import（仍是零依赖）");
   const MODEL_ENTRIES = /createCompletion|executeWorkforceSynthesisTask|executeRuntimeV2Tool|@\/lib\/ai\//;
   const exec = read("src/lib/agent-runtime-v2/executor.ts");
-  const degradeAt = exec.indexOf("async function degradeFailedNativeSynthesisSteps(");
-  const degradeEnd = exec.indexOf("\n}\n", degradeAt);
-  const degradeBody = degradeAt >= 0 ? exec.slice(degradeAt, degradeEnd) : "";
-  ok(degradeBody.length > 0 && !MODEL_ENTRIES.test(degradeBody), "执行器的降级函数不引用任何模型调用入口");
-  ok(/shouldDegradeFailedSynthesisStep\(/.test(degradeBody) && /status: "failed"/.test(degradeBody) && /updateMany\(/.test(degradeBody), "降级是条件更新（只在仍为失败时改），判定从 constants 取");
-  const round = exec.slice(exec.indexOf("async function executeRoundGuarded("), exec.indexOf("await refreshReadySteps(orgId, runId, fence);"));
-  ok(/getOrgMembership\(userId, orgId\)[\s\S]*await degradeFailedNativeSynthesisSteps\(/.test(round), "每轮开头：成员资格检查之后、依赖推进之前做降级");
+  // 多维审查（安全）：冻结区执行器里不出现业务域判断；从 workforce-runtime/constants 只取改动前那 1 个名字
+  const constImport = exec.match(/import\s*\{([^}]*)\}\s*from\s*"@\/lib\/workforce-runtime\/constants";/);
+  ok(!!constImport && constImport[1].split(",").map((x) => x.trim()).filter(Boolean).join(",") === "WORKFORCE_JOB_RUN_TYPE", "执行器从 workforce-runtime/constants 只取 WORKFORCE_JOB_RUN_TYPE（回到改动前的 1 个）", constImport?.[1]);
+  ok(!/degradeFailedNativeSynthesisSteps|shouldDegradeFailedSynthesisStep|isTenderServerAuthoredPlan|classifyStepFailureErrorCode|"tender"/.test(strip(exec)), "执行器里没有降级、招投标判断与归类规则");
+  const proc0 = read("src/lib/workforce-runtime/processor.ts");
+  const degradeAt = proc0.indexOf("export async function degradeFailedSynthesisSteps(");
+  const degradeEnd = proc0.indexOf("\n}\n", degradeAt);
+  const degradeBody = degradeAt >= 0 ? proc0.slice(degradeAt, degradeEnd) : "";
+  ok(degradeBody.length > 0 && !MODEL_ENTRIES.test(degradeBody), "处理器的降级函数不引用任何模型调用入口");
+  ok(/planSynthesisDegrade\(/.test(degradeBody) && /where: \{ id: u\.stepId, status: "failed" \}/.test(degradeBody) && /updateMany\(/.test(degradeBody) && /written\.count !== 1/.test(degradeBody), "降级是条件更新（只在仍为失败时改、命中一行才写事件），清单由 synthesis-degrade 算");
+  ok(/fenceGuardedWrite\(input\.fence,/.test(degradeBody), "降级写入经 Run 租约 fence");
+  const loop = proc0.slice(proc0.indexOf("for (let round = 0; round < maxRounds; round++) {"), proc0.indexOf("const result = await processAgentRuntimeV2Run({"));
+  ok(/if \(isWorkforceProcessingEnabled\(\)\) \{\s*await degradeFailedSynthesisSteps\(\{/.test(loop), "每轮驱动执行器之前做降级（总开关关闭时不做）");
+  const deg = read("src/lib/workforce-runtime/synthesis-degrade.ts");
+  ok(!MODEL_ENTRIES.test(strip(deg)) && !/@\/lib\/db|agentRunStep/.test(strip(deg)), "synthesis-degrade.ts 是纯函数：不连库、不调模型");
+  // 执行器只通过注入的回调归类（不带回调时照旧笼统码），process.ts 只透传
+  const procV2 = read("src/lib/agent-runtime-v2/process.ts");
+  ok(/classifyStepFailure: input\.classifyStepFailure/.test(procV2), "process.ts 把归类回调透传给执行器");
+  ok(/classifyStepFailure: classifyStepFailureErrorCode/.test(proc0), "处理器把 constants 里的归类规则作为回调传入");
   for (const f of ["src/lib/workforce-runtime/read-model/stop-reason.ts", "src/lib/workforce-runtime/read-model/projection.ts", "src/lib/workforce-runtime/handoff.ts"]) {
     ok(!MODEL_ENTRIES.test(strip(read(f))), `${path.basename(f)}（说明拼装）不引用模型调用入口`);
   }
@@ -240,7 +292,7 @@ section("源码断言", () => {
   // 失败分支：还会重试与最终失败都写归类后的码，事件同码
   const failAt = exec.indexOf("if (!result.ok) {", yAt);
   const failBlock = exec.slice(failAt, exec.indexOf("return { kind: \"continued\" };", failAt));
-  ok(/classifyStepFailureErrorCode\(\{[\s\S]*isSynthesis: isNativeSynthesis/.test(failBlock), "失败分支按规则归类错误码");
+  ok(/input\.classifyStepFailure\?\.\(\{[\s\S]*isSynthesis: isNativeSynthesis[\s\S]*\?\? \(isNativeSynthesis \? "synthesis_failed" : "tool_failed"\)/.test(failBlock), "失败分支用注入的回调归类错误码，没有回调时照旧笼统码");
   ok(/\{ status: "ready", errorCode: failureErrorCode, errorMessage: result\.error \}/.test(failBlock), "还会重试：回到待开始，也写错误码");
   ok(/status: "failed",[\s\S]{0,200}errorCode: failureErrorCode/.test(failBlock) && /errorCode: failureErrorCode,\s*\},\s*\}\);/.test(failBlock), "最终失败与 tool.failed 事件用同一个码");
   const proc = read("src/lib/workforce-runtime/processor.ts");

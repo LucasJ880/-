@@ -15,7 +15,7 @@
  */
 
 import { readWorkforceTaskSpec } from "../task-contract";
-import { isTenderServerAuthoredPlan } from "../constants";
+import { isTenderServerAuthoredPlan } from "../synthesis-degrade";
 import {
   projectStepRetry,
   projectStopReason,

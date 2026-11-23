@@ -29,6 +29,8 @@ function ok(cond: boolean, name: string, detail?: unknown) {
 }
 
 const QUOTA_ERROR = "429 You exceeded your current quota, please check your plan and billing details. For more information on this error, read the docs: https://platform.openai.com/docs/guides/error-codes/api-errors.";
+// 2026-11-22 生产 Vercel 日志里 OpenAI 429 的原话（多伦多时间 16:40:31 起）
+const NO_CREDITS_ERROR = "429 no credits remaining";
 const QUOTA_ZH = "AI 账户余额不足，请联系平台管理员充值";
 const LEAK_MARKERS = ["quota", "You exceeded", "SYNTHESIS_MODEL_FAILED", "model_quota_exhausted"];
 
@@ -46,7 +48,7 @@ async function main() {
   const { db } = await import("@/lib/db");
   const { seedWorkforceFixture } = await import("@/lib/workforce-runtime/__tests__/helpers");
   const { createWorkforceJob } = await import("@/lib/workforce-runtime/job");
-  const { processWorkforceJobSlice } = await import("@/lib/workforce-runtime/processor");
+  const { processWorkforceJobSlice, degradeFailedSynthesisSteps } = await import("@/lib/workforce-runtime/processor");
   const { buildWorkforceHandoffV1 } = await import("@/lib/workforce-runtime/handoff");
   const { readWorkforceTaskSpec } = await import("@/lib/workforce-runtime/task-contract");
   const { getWorkforceJobView } = await import("@/lib/workforce-runtime/read-model/service");
@@ -69,7 +71,7 @@ async function main() {
 
   type StepPatch = { status: string; errorCode?: string | null; errorMessage?: string | null; attemptCount?: number; outputJson?: unknown };
   /** 预置一个确定性计划 Job：默认 t1–t7 已完成（交接数据齐全）、t8/t9 待开始 */
-  async function seedJob(patch: Record<string, StepPatch> = {}, corrupt?: (stepKey: string, out: Record<string, unknown>) => Record<string, unknown>) {
+  async function seedJob(patch: Record<string, StepPatch> = {}, corrupt?: (stepKey: string, out: Record<string, unknown>) => Record<string, unknown>, opts: { canonical?: boolean } = {}) {
     seq += 1;
     const projectName = `FIX-20 Fixture ${fx.tag}-${seq}`;
     const project = await db.project.create({ data: { name: projectName, orgId: ORG, ownerId: LEAD, workDomain: "tender", intakeStatus: "dispatched" }, select: { id: true } });
@@ -102,7 +104,7 @@ async function main() {
       let outputJson: unknown = p.outputJson;
       if (p.status === "completed" && outputJson === undefined) {
         const business: Record<string, unknown> = { ...manifest, summary: `${s.title}（fixture）已完成` };
-        if (s.stepKey === "t3_analyze_package_v2") Object.assign(business, { [TENDER_CANONICAL_V2_MARKER]: true, semanticEngine: TENDER_SEMANTIC_ENGINE_V2, canonicalPersisted: true });
+        if (s.stepKey === "t3_analyze_package_v2" && opts.canonical !== false) Object.assign(business, { [TENDER_CANONICAL_V2_MARKER]: true, semanticEngine: TENDER_SEMANTIC_ENGINE_V2, canonicalPersisted: true });
         const spec = readWorkforceTaskSpec(s.inputJson);
         if (spec.kind !== "valid") throw new Error(`fixture step ${s.stepKey} spec ${spec.kind}`);
         const h = buildWorkforceHandoffV1({ runId: jobId, stepKey: s.stepKey, workerKey: spec.spec.worker.workerKey, taskKind: spec.spec.taskKind, stepStatus: "completed", taskObjective: spec.spec.objective, businessOutput: business, completedAt: at });
@@ -152,8 +154,11 @@ async function main() {
   const leaks = (o: unknown) => LEAK_MARKERS.filter((m) => JSON.stringify(o).includes(m));
 
   try {
+    // 第一次用 SDK 的「exceeded your current quota」，之后用生产日志原话「no credits remaining」
+    let synthesisCalls = 0;
     setWorkforceSynthesisModelForTests(async () => {
-      throw new Error(QUOTA_ERROR);
+      synthesisCalls += 1;
+      throw new Error(synthesisCalls === 1 ? QUOTA_ERROR : NO_CREDITS_ERROR);
     });
 
     // —— 1. 余额不足：第 8 步两次失败 → 跳过 → 第 9 步终态化 ——
@@ -182,7 +187,7 @@ async function main() {
     const finalA = await driveToTerminal(a.jobId);
     const t8a = await stepOf(a.jobId, "t8_synthesis");
     const t9a = await stepOf(a.jobId, "t9_finalize_analysis");
-    ok(t8a.status === "skipped" && t8a.errorCode === "model_quota_exhausted" && (t8a.errorMessage ?? "").includes("exceeded your current quota"), "第 8 步改为已跳过，原错误码与错误原文保留", { status: t8a.status, errorCode: t8a.errorCode });
+    ok(t8a.status === "skipped" && t8a.errorCode === "model_quota_exhausted" && (t8a.errorMessage ?? "").includes("no credits remaining"), "第 8 步改为已跳过，原错误码与错误原文（第二次的生产原话「no credits remaining」）保留", { status: t8a.status, errorCode: t8a.errorCode, errorMessage: t8a.errorMessage });
     const out8 = (t8a.outputJson ?? {}) as Record<string, unknown>;
     const h8 = (out8.workforceHandoff ?? {}) as { summary?: string; warnings?: string[] };
     ok(out8.synthesisNotGenerated === true && out8.reasonCode === "model_quota_exhausted" && out8.degraded === undefined, "第 8 步产出带「未生成」标记与原因码，不带降级证据标记", out8);
@@ -229,16 +234,27 @@ async function main() {
     ok((bDone.job as { synthesisNotGenerated?: { reasonZh: string } } | null)?.synthesisNotGenerated?.reasonZh === "长时间没有进展", "卡片接口：原因「长时间没有进展」", bDone.job);
 
     // —— 3. 第 3 步失败照旧停下 ——
-    console.log("\n[3 第 3 步失败]");
+    console.log("\n[3 第 3 步余额不足失败（降级只对综合汇总）]");
     const pendingRest = Object.fromEntries(["t4_evidence_compliance", "t5_risk_analysis", "t6_clarification_draft", "t7_build_deliverables"].map((k) => [k, { status: "pending" }]));
-    const c = await seedJob({ t3_analyze_package_v2: { status: "failed", attemptCount: 2, errorCode: "tool_failed", errorMessage: "TOOL_FAILED: canonical V2 包级分析失败" }, ...pendingRest });
+    const c = await seedJob({ t3_analyze_package_v2: { status: "failed", attemptCount: 2, errorCode: "model_quota_exhausted", errorMessage: `TOOL_FAILED: ${NO_CREDITS_ERROR}` }, ...pendingRest });
     const finalC = await driveToTerminal(c.jobId);
     const cSteps = await db.agentRunStep.findMany({ where: { runId: c.jobId }, select: { stepKey: true, status: true, attemptCount: true } });
     const downstream = cSteps.filter((s) => /^t[4-9]_/.test(s.stepKey));
     ok(downstream.length === 6 && downstream.every((s) => s.status === "pending" && s.attemptCount === 0), "第 4–9 步不开工", downstream);
     const cAnalysis = await analysisOf(c.analysisRunId);
     ok(finalC === "needs_human" && cAnalysis.status === "AGENT_FAILED", "Job 为需要人工处理，分析记录为「AI 分析未完成」", { finalC, status: cAnalysis.status });
-    ok(cAnalysis.errorCode === "tool_failed" && cAnalysis.errorMessageSanitized === "卡在第 3 步〈Canonical V2 包级分析〉：工具执行失败", "分析记录的错误码取第 3 步自己的，原因写那一步", cAnalysis);
+    ok(cAnalysis.errorCode === "model_quota_exhausted" && cAnalysis.errorMessageSanitized === `卡在第 3 步〈Canonical V2 包级分析〉：${QUOTA_ZH}`, "分析记录的错误码与原因取第 3 步自己的（余额不足）", cAnalysis);
+    ok((await stepOf(c.jobId, "t3_analyze_package_v2")).status === "failed" && (await eventsOf(c.jobId, "step.completed", "t3_analyze_package_v2")).length === 0, "第 3 步保持失败（不被当成综合汇总降级为已跳过）");
+
+    // —— 3b. V1 兼容模式（第 3 步没有 canonical V2 标记）：第 8 步失败不降级 ——
+    console.log("\n[3b V1 兼容模式不降级]");
+    const v1job = await seedJob({}, undefined, { canonical: false });
+    const finalV1 = await driveToTerminal(v1job.jobId);
+    const t8v1 = await stepOf(v1job.jobId, "t8_synthesis");
+    ok(t8v1.status === "failed" && t8v1.attemptCount === 2 && t8v1.errorCode === "model_quota_exhausted", "上游没有 canonical V2 证据：第 8 步两次余额不足后保持失败", { status: t8v1.status, errorCode: t8v1.errorCode });
+    ok(finalV1 === "needs_human" && (await stepOf(v1job.jobId, "t9_finalize_analysis")).status === "pending" && (await eventsOf(v1job.jobId, "step.completed", "t8_synthesis")).length === 0, "Job 需要人工处理，第 9 步不开工，没有跳过事件", finalV1);
+    const v1Analysis = await analysisOf(v1job.analysisRunId);
+    ok(v1Analysis.status === "AGENT_FAILED" && v1Analysis.errorCode === "model_quota_exhausted" && v1Analysis.errorMessageSanitized === `卡在第 8 步〈Workforce 执行汇总〉：${QUOTA_ZH}`, "原因照实写第 8 步自己的（余额不足）", v1Analysis);
 
     // —— 4. 契约损坏不降级 ——
     console.log("\n[4 契约损坏]");
@@ -257,6 +273,15 @@ async function main() {
     const t8d2 = await stepOf(d2.jobId, "t8_synthesis");
     ok(t8d2.status === "failed" && t8d2.errorCode === "synthesis_failed" && finalD2 === "needs_human", "跳过所需的上游交接数据收不齐：第 8 步保持失败，Job 需要人工处理", { status: t8d2.status, finalD2 });
     ok((await analysisOf(d2.analysisRunId)).errorMessageSanitized === "卡在第 8 步〈Workforce 执行汇总〉：综合汇总生成失败", "原因写第 8 步自己的「综合汇总生成失败」，不写「前置步骤没有完成」");
+
+    // —— 4c. 降级函数重复调用：条件更新只命中一次、只有一条跳过事件 ——
+    console.log("\n[4c 降级只做一次]");
+    const twice = await seedJob({ t8_synthesis: { status: "failed", attemptCount: 2, errorCode: "synthesis_failed", errorMessage: "SYNTHESIS_INVALID_OUTPUT: x" } });
+    const twiceMeta = ((await db.agentRun.findUniqueOrThrow({ where: { id: twice.jobId }, select: { metadata: true } })).metadata ?? {}) as Record<string, unknown>;
+    const firstPass = await degradeFailedSynthesisSteps({ orgId: ORG, runId: twice.jobId, runMetadata: twiceMeta });
+    const secondPass = await degradeFailedSynthesisSteps({ orgId: ORG, runId: twice.jobId, runMetadata: twiceMeta });
+    ok(firstPass === 1 && secondPass === 0 && (await stepOf(twice.jobId, "t8_synthesis")).status === "skipped", "第一次降级 1 步，第二次 0 步", { firstPass, secondPass });
+    ok((await eventsOf(twice.jobId, "step.completed", "t8_synthesis")).length === 1, "只有一条「综合汇总未生成，已跳过」事件");
 
     // —— 5. 第 9 步：依赖里什么都没有 / 旧兼容模式 ——
     console.log("\n[5 第 9 步输入]");

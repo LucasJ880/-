@@ -26,7 +26,9 @@ import {
   renewRunLease,
   fencedRunUpdate,
   createRunFence,
+  fenceGuardedWrite,
   LostLeaseError,
+  type RunFence,
   type RunLeaseHandle,
 } from "@/lib/agent-runtime/lease";
 import { startLeaseHeartbeat } from "./lease-heartbeat";
@@ -40,7 +42,9 @@ import {
   WORKFORCE_ACTIVE_STATUSES,
   AGENT_RUNS_INVOCATION_BUDGET_MS,
   STEP_ERROR_STALE_RUNNING_RECOVERED,
+  classifyStepFailureErrorCode,
 } from "./constants";
+import { isTenderServerAuthoredPlan, planSynthesisDegrade } from "./synthesis-degrade";
 import type { RuntimeExecutionBudget } from "@/lib/agent-runtime-v2/adapters";
 import { isWorkforceProcessingEnabled } from "./flags";
 import { onWorkforceJobStopped } from "./domain-hooks";
@@ -151,6 +155,63 @@ async function requeueWorkforceJobAfterError(input: {
     retryScheduled: requeued,
     lostLease: !requeued,
   };
+}
+
+/**
+ * FIX-20 D1–D3 —— 综合汇总没做出来不扣住招标分析结果（处理器一侧的写入）。
+ *
+ * 只对招投标域 + 服务端确定性计划的 Job：清单由 synthesis-degrade.ts 的纯函数算
+ * （原生综合汇总、执行失败码、声明上游有 canonical V2 证据、上游交接数据收得齐），
+ * 这里在 Run 租约 fence 下做条件更新（仍为 failed 才改；原错误码与错误原文保留），
+ * 命中一行才写一条用户可见的 step.completed——同一步至多降级一次、至多一条事件。
+ * 不调用任何模型、不改最多尝试次数。返回本次降级的步骤数（测试用）。
+ * @internal 处理器每轮驱动执行器之前调用；导出只为隔离库测试。
+ */
+export async function degradeFailedSynthesisSteps(input: {
+  orgId: string;
+  runId: string;
+  runMetadata: Record<string, unknown>;
+  fence?: RunFence;
+}): Promise<number> {
+  const { orgId, runId, runMetadata } = input;
+  // 先看两个服务端保留键：非招投标确定性计划的 Job 一次查询都不多做
+  if (!isTenderServerAuthoredPlan(runMetadata.workDomain, runMetadata.planSource)) return 0;
+  const steps = await db.agentRunStep.findMany({ where: { orgId, runId } });
+  if (!steps.some((s) => s.status === "failed")) return 0;
+  // canonical V2 证据与第 9 步同一个判定（域模块动态加载，与 scope.ts 同一做法：静态反向导入会成环）
+  const { findCanonicalV2Evidence } = await import("@/lib/tender-workforce/tools");
+  const skippedAt = new Date();
+  const updates = planSynthesisDegrade({
+    runId,
+    runMetadata,
+    steps,
+    hasCanonicalV2Evidence: (evidence) => findCanonicalV2Evidence(evidence) !== null,
+    completedAt: skippedAt,
+  });
+  let degraded = 0;
+  for (const u of updates) {
+    const written = await fenceGuardedWrite(input.fence, (c) =>
+      c.agentRunStep.updateMany({
+        where: { id: u.stepId, status: "failed" },
+        data: {
+          status: "skipped",
+          completedAt: skippedAt,
+          outputJson: JSON.parse(JSON.stringify(u.outputJson)),
+        },
+      }),
+    );
+    if (written.count !== 1) continue;
+    degraded += 1;
+    await appendAgentRunEvent({
+      orgId,
+      runId,
+      eventType: "step.completed",
+      title: `${u.title}（综合汇总未生成，已跳过）`,
+      payload: { stepKey: u.stepKey, skipped: true, synthesisNotGenerated: true },
+      visibleToUser: true,
+    });
+  }
+  return degraded;
 }
 
 /**
@@ -512,6 +573,13 @@ export async function processWorkforceJobSlice(
         visibleToUser: false,
       });
 
+      // FIX-20 D2：每轮驱动执行器之前，把招投标确定性计划里执行失败的原生综合汇总降级为
+      // 「已跳过」——这一轮执行器的依赖推进就会把第 9 步提成待开始并执行它。
+      // 总开关关闭时不做（与执行器「关闭即不推进 DAG / 不生成 Handoff」同一纪律）。
+      if (isWorkforceProcessingEnabled()) {
+        await degradeFailedSynthesisSteps({ orgId, runId, runMetadata: meta, fence });
+      }
+
       // BLOCKER 1：fence 随 V2 执行路径下传——executor tool 长 await 后、
       // verifier model call 后、所有 run/step/verification 写入均被防栅栏
       const result = await processAgentRuntimeV2Run({
@@ -523,6 +591,8 @@ export async function processWorkforceJobSlice(
         maxRounds: 1,
         fence,
         executionBudget: opts?.executionBudget,
+        // FIX-20 D5：步骤失败时按确定性规则写错误码（余额不足 / 本组织费用上限 / 笼统码）
+        classifyStepFailure: classifyStepFailureErrorCode,
       });
 
       // fence 丢失（V2 内部检测）：本 worker 未写入任何状态，立即放弃

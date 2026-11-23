@@ -44,11 +44,12 @@ export const AGENT_RUNS_INVOCATION_BUDGET_MS = 240_000;
 export const WORKFORCE_CONTINUATION_MAX_DEPTH = 25;
 
 /* ────────────────────────────────────────────────────────────────────
- * FIX-20 — 步骤失败在写入时归类成错误码；招投标确定性计划里的综合汇总失败可降级
+ * FIX-20 — 步骤失败在写入时归类成错误码（零依赖、只做确定性的字符串判断，不调模型）
  *
- * 放在这里（而不是新文件）是因为执行器已经引用本文件：多取几个名字不新增
- * agent-runtime-v2 → workforce-runtime 的引用边，运行时架构基线不变（design D6）。
- * 本段同样零依赖；只做确定性的字符串判断，不调模型。读取侧只查错误码，不读错误原文。
+ * 只放码表与识别规则，不放业务域判断：招投标综合汇总的降级判定在 ./synthesis-degrade.ts，
+ * 由处理器在每轮驱动执行器之前做（多维审查 2026-11-23：冻结区执行器不承载业务策略）。
+ * 执行器不直接引用这里的归类函数：处理器经 processAgentRuntimeV2Run 把它作为回调传入
+ * （执行器从本文件仍只取 WORKFORCE_JOB_RUN_TYPE 一个名字）。读取侧只查错误码，不读错误原文。
  * ──────────────────────────────────────────────────────────────────── */
 
 /** AI 账户余额不足（模型供应商拒绝：OpenAI 的 insufficient_quota） */
@@ -102,47 +103,4 @@ export function classifyStepFailureErrorCode(input: {
   if (isModelQuotaExhaustedText(input.errorText)) return STEP_ERROR_MODEL_QUOTA_EXHAUSTED;
   if (isOrgAiBudgetExhaustedText(input.errorText)) return STEP_ERROR_ORG_AI_BUDGET_EXHAUSTED;
   return input.isSynthesis ? STEP_ERROR_SYNTHESIS_FAILED : STEP_ERROR_TOOL_FAILED;
-}
-
-/**
- * 计划来源「服务端确定性计划」的字面量。与 server-plan.ts 的 PLAN_SOURCE.SERVER_AUTHORED
- * 相同（测试断言两者相等）；这里写字面量是为了本文件保持零依赖。
- */
-export const SERVER_AUTHORED_PLAN_SOURCE = "SERVER_AUTHORED";
-
-/** 业务域 + 计划来源：招投标、服务端确定性计划（两个都是只有服务端能写的保留键） */
-export function isTenderServerAuthoredPlan(workDomain: unknown, planSource: unknown): boolean {
-  return workDomain === "tender" && planSource === SERVER_AUTHORED_PLAN_SOURCE;
-}
-
-/**
- * 综合汇总「执行失败」的错误码集合：只有这些可以降级为已跳过（design D3）。
- * 契约类（workforce_task_invalid / workforce_worker_invalid / HANDOFF_* /
- * handoff_build_failed / workforce_step_exception）不在其中，照旧停下。
- * FIX-20b「从失败的这一步继续」也从这里取。
- */
-export const SYNTHESIS_EXECUTION_FAILURE_CODES: readonly string[] = [
-  STEP_ERROR_SYNTHESIS_FAILED,
-  STEP_ERROR_MODEL_QUOTA_EXHAUSTED,
-  STEP_ERROR_ORG_AI_BUDGET_EXHAUSTED,
-  "step_attempts_exhausted",
-  "stale_running_exhausted",
-];
-
-/**
- * 失败的综合汇总步骤该不该降级为「已跳过」（四个条件同时满足）：
- * 招投标域、服务端确定性计划、原生综合汇总（taskKind=synthesis 且无 preferredTool）、执行失败码。
- */
-export function shouldDegradeFailedSynthesisStep(input: {
-  workDomain: unknown;
-  planSource: unknown;
-  isNativeSynthesis: boolean;
-  errorCode: string | null | undefined;
-}): boolean {
-  return (
-    isTenderServerAuthoredPlan(input.workDomain, input.planSource) &&
-    input.isNativeSynthesis &&
-    typeof input.errorCode === "string" &&
-    SYNTHESIS_EXECUTION_FAILURE_CODES.includes(input.errorCode)
-  );
 }
