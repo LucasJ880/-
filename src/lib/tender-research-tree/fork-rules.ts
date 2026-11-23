@@ -26,6 +26,7 @@ export const RESEARCH_STEP_IDS = Object.freeze({
   similar: "research_similar",
   wave2Full: "research_wave2_full",
   wave2Relaxed: "research_wave2_relaxed",
+  verify: "research_verify",
   trunk: "research_trunk",
 });
 
@@ -34,12 +35,14 @@ export type ResearchBranchStepId =
   | typeof RESEARCH_STEP_IDS.priorAwards
   | typeof RESEARCH_STEP_IDS.similar
   | typeof RESEARCH_STEP_IDS.wave2Full
-  | typeof RESEARCH_STEP_IDS.wave2Relaxed;
+  | typeof RESEARCH_STEP_IDS.wave2Relaxed
+  | typeof RESEARCH_STEP_IDS.verify;
 
 export type BranchDef = {
   stepId: ResearchBranchStepId;
   kind: BranchKind;
-  wave: 1 | 2;
+  /** 1、2 是分支的两波；3 是核对（TREE-4） */
+  wave: 1 | 2 | 3;
   /** 在树里的深度（主干为 0） */
   depth: number;
   labelZh: string;
@@ -62,10 +65,23 @@ export const ENUM_FACT_TYPES: readonly string[] = Object.freeze(["currency", "sc
 
 /** 授标支（交记录的支） */
 export function isAwardKind(kind: BranchKind): boolean {
-  return kind !== "clauses";
+  return kind !== "clauses" && kind !== "verify";
 }
 
-export const BRANCH_DEFS: Readonly<Record<ResearchBranchStepId, BranchDef>> = Object.freeze({
+/** 核对一步（TREE-4）：不是分支，不在 BRANCH_STEP_IDS 里；同一个调研工具按步骤键分派到核对员 */
+export const VERIFY_DEF: BranchDef = Object.freeze({
+  stepId: RESEARCH_STEP_IDS.verify,
+  kind: "verify",
+  wave: 3,
+  depth: 3,
+  labelZh: "核对",
+  goalZh: "核对各支交回的授标记录：重读网址逐字找值、看来源与公司名、看口径与矛盾。",
+  factTypes: [],
+  scale: "full",
+  notWired: false,
+}) as BranchDef;
+
+export const BRANCH_DEFS: Readonly<Record<Exclude<ResearchBranchStepId, typeof RESEARCH_STEP_IDS.verify>, BranchDef>> = Object.freeze({
   [RESEARCH_STEP_IDS.clauses]: {
     stepId: RESEARCH_STEP_IDS.clauses,
     kind: "clauses",
@@ -127,7 +143,7 @@ export const BRANCH_DEFS: Readonly<Record<ResearchBranchStepId, BranchDef>> = Ob
   },
 });
 
-export const BRANCH_STEP_IDS: readonly ResearchBranchStepId[] = Object.freeze([
+export const BRANCH_STEP_IDS: ReadonlyArray<Exclude<ResearchBranchStepId, typeof RESEARCH_STEP_IDS.verify>> = Object.freeze([
   RESEARCH_STEP_IDS.clauses,
   RESEARCH_STEP_IDS.priorAwards,
   RESEARCH_STEP_IDS.similar,
@@ -136,6 +152,7 @@ export const BRANCH_STEP_IDS: readonly ResearchBranchStepId[] = Object.freeze([
 ]);
 
 export function branchDefOf(stepKey: string): BranchDef | null {
+  if (stepKey === RESEARCH_STEP_IDS.verify) return VERIFY_DEF;
   return (BRANCH_DEFS as Record<string, BranchDef>)[stepKey] ?? null;
 }
 
@@ -183,6 +200,10 @@ export const STATUS_ZH: Readonly<Record<BranchStatus, string>> = Object.freeze({
  * 授标支的 N 是记录数；条款支「写明了 N 项」/「都未写明」
  */
 export function statusLineZh(status: BranchStatus, foundCount: number, kind?: BranchKind): string {
+  if (kind === "verify") {
+    if (status === "found") return `已核实 ${foundCount} 条`;
+    if (status === "none") return "没有已核实的";
+  }
   if (kind === "clauses") {
     if (status === "found") return `写明了 ${foundCount} 项`;
     if (status === "none") return TEXT_ZH.clausesNoneStated;
@@ -283,6 +304,7 @@ export function recordsOf(h: ResearchHandoffV1 | null | undefined): ResearchAwar
 export function foundCountOf(h: ResearchHandoffV1 | null | undefined): number {
   if (!h) return 0;
   if (h.kind === "clauses") return statedCount(h.clauses ?? null);
+  if (h.kind === "verify") return h.verify?.verifiedCount ?? 0;
   return recordsOf(h).length;
 }
 

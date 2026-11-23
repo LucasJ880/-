@@ -98,6 +98,8 @@ async function main() {
   const searches: string[] = [];
   const modelCalls: Array<{ tag: string }> = [];
   const openDataQueries: string[] = [];
+  /** TREE-4 核对员的模型请求（假的：每一项都答「支持」） */
+  const verifyCalls: Array<{ finderModels: string[]; prompt: string }> = [];
   let failTag: string | null = null;
   __setResearchTreeDepsForTest({
     // TREE-3：往期同标先查联邦合同公开数据（假的：没有结果；测试里一律不发真实请求）
@@ -124,6 +126,14 @@ async function main() {
       else decision = { next: { action: "finish" } };
       return { content: JSON.stringify(decision), model: "fake-model", elapsedMs: 1 };
     },
+    verifierInvokerFor: ({ finderModels }) => ({
+      choice: { model: "fake-verifier", switched: true, noteZh: null },
+      invoker: async (req) => {
+        verifyCalls.push({ finderModels: [...finderModels], prompt: req.userPrompt });
+        const ids = [...req.userPrompt.matchAll(/^\[(V\d+)\]/gm)].map((m) => m[1]);
+        return { content: JSON.stringify({ items: ids.map((id) => ({ id, verdict: "supports" })) }), model: "fake-verifier", elapsedMs: 1 };
+      },
+    }),
     openReadSession: (input) =>
       createResearchReadSessionWithDeps(input, {
         loadJob: loadResearchJobRow,
@@ -188,7 +198,7 @@ async function main() {
     const finalStatus = await runToEnd(jobId);
     ok(finalStatus === "completed", "调研 Job 完成", finalStatus);
     const steps = await stepOutputs(jobId);
-    ok(Object.values(steps).length === 6 && Object.values(steps).every((s) => s.status === "completed"), "六步都完成", Object.values(steps).map((s) => `${s.stepKey}:${s.status}`));
+    ok(Object.values(steps).length === 7 && Object.values(steps).every((s) => s.status === "completed"), "七步都完成", Object.values(steps).map((s) => `${s.stepKey}:${s.status}`));
     const ho = (k: string) => handoff(steps[k]?.outputJson);
     ok(ho("research_clauses")?.status === "unavailable", "① 条款交「未接通」");
     ok(ho("research_prior_awards")?.status === "found" && ho("research_prior_awards")!.found.length === 2, "② 往期同标查到 2 条", ho("research_prior_awards"));
@@ -203,16 +213,27 @@ async function main() {
     const sumCalls = ["research_prior_awards", "research_similar", "research_wave2_relaxed"].reduce((n, k) => n + (ho(k)?.usage.modelCalls ?? 0), 0);
     ok(modelCalls.length === sumCalls && modelCalls.length === 9, "模型请求只来自分支循环（3 支 × 3 轮），运行时自己没有调模型", { calls: modelCalls.length, sumCalls });
     ok(searches.length === 3, "搜索 3 次", searches);
+    const hv = ho("research_verify");
+    ok(
+      hv?.kind === "verify" && (hv.verify?.total ?? 0) >= 3 && hv.verify?.verifier?.model === "fake-verifier" && hv.verify?.verifier?.switched === true,
+      "核对一步交了 research-verify/v1：核对了各支的记录，用的是另一个模型",
+      hv?.verify,
+    );
+    ok(verifyCalls.length === 1 && verifyCalls[0]!.finderModels.includes("fake-model"), "核对员只请求了一次模型，知道查找用的是哪个模型", verifyCalls.map((c) => c.finderModels));
+    ok(!/Total value|awarded contract to/.test(verifyCalls[0]?.prompt.split("<untrusted>")[0] ?? "x"), "核对员的提示里，网页原文只在不可信块里");
     const room = await db.bidIntelligenceRoom.findUniqueOrThrow({ where: { projectId: p1 }, select: { summaryJson: true } });
     const sj = room.summaryJson as Record<string, unknown>;
     const tree = sj.researchTree as { jobId: string; branches: Array<{ key: string; status: string; foundCount: number }>; pendingReverse: string[]; usage: { modelCalls: number } };
     ok(tree?.jobId === jobId && tree.branches.length === 5, "树干写进情报室 summaryJson.researchTree", tree);
-    ok(JSON.stringify(tree.pendingReverse) === JSON.stringify(["Acme Bins Ltd"]) && tree.usage.modelCalls === 9, "待反查与全树用量");
+    ok(JSON.stringify(tree.pendingReverse) === JSON.stringify(["Acme Bins Ltd"]) && tree.usage.modelCalls === 10, "待反查与全树用量（9 次分支 + 1 次核对）", tree.usage);
+    const tv = (tree as unknown as { verify?: { total: number; verifiedCount: number; modelSwitched: boolean | null } }).verify;
+    ok(tv?.total === hv?.verify?.total && tv?.modelSwitched === true, "树干摘要里有核对一步（已核实 / 总条数、是否换了模型）", tv);
     ok((sj.otherFeature as { keep?: boolean })?.keep === true, "情报室里别的功能的键原样保留");
     ok(!/https?:|230,000|\$|Total value|awarded contract/.test(JSON.stringify(tree)), "摘要里没有网址、金额与摘录", JSON.stringify(tree).slice(0, 300));
     const branchRows = await db.auditLog.count({ where: { orgId: ORG, action: "research.branch_step", targetId: jobId } });
     const readRows = await db.auditLog.count({ where: { orgId: ORG, action: "research.web_read", targetId: jobId } });
-    ok(branchRows > 0 && readRows === 3, "游标审计与读页审计都写在这条调研 Job 下", { branchRows, readRows });
+    const verifyReads = hv?.usage.reads ?? 0;
+    ok(branchRows > 0 && verifyReads > 0 && readRows === 3 + verifyReads, "游标审计与读页审计都写在这条调研 Job 下（分支读 3 页，核对员另外重读）", { branchRows, readRows, verifyReads });
     const after = await snapshot();
     const changed = changedTables(before, after);
     const allowed = new Set([...RUNTIME_TABLES, "AuditLog", "BidIntelligenceRoom"]);

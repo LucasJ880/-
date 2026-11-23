@@ -8,7 +8,7 @@
 import { db } from "@/lib/db";
 import type { Prisma } from "@prisma/client";
 import { writeAuditLog } from "@/lib/audit/logger";
-import { createPinnedTenderInvoker } from "@/lib/ai/model-policy";
+import { createPinnedTenderInvoker, createTenderCompletion, resolveTenderModelPolicy } from "@/lib/ai/model-policy";
 import type { LlmInvoker } from "@/lib/tender-understanding/llm";
 import { tavilySearchDetailed, type TavilyDetailedResult } from "@/lib/tender-intel/tavily-client";
 import { searchAwardHistory } from "@/lib/tender-intel/canadabuys";
@@ -29,6 +29,7 @@ import { RESEARCH_TREE_LIMITS, RESEARCH_TREE_TIMING } from "./limits";
 import type { OpenDataRow } from "./awards";
 import type { ClausePage } from "./clauses";
 import type { ResearchTreeSummaryV1 } from "./types";
+import { chooseVerifierModel, type VerifierModelChoice } from "./verify";
 
 export const BRANCH_STEP_AUDIT_ACTION = "research.branch_step" as const;
 export const RESEARCH_AUDIT_TARGET_TYPE = "research_job" as const;
@@ -64,6 +65,14 @@ export type ResearchExternalDeps = {
   openData: ResearchOpenDataFn;
   /** 每一片建一个模型调用器（钉住模型，主备由模型策略决定）；promptVersion 缺省为分支循环的 */
   invokerFor: (input: { orgId: string; userId: string; promptVersion?: string }) => LlmInvoker;
+  /**
+   * 核对员的模型调用器（TREE-4 规则 ⑦）：按模型策略取主备，选查找各支没用过的那个，钉住它；失败不换到别的模型
+   * （免得换回查找用过的那个）。choice 写明用的哪个、换没换成。
+   */
+  verifierInvokerFor: (input: { orgId: string; userId: string; finderModels: ReadonlyArray<string>; promptVersion: string }) => {
+    invoker: LlmInvoker;
+    choice: VerifierModelChoice;
+  };
   openReadSession: (input: { orgId: string; jobId: string }) => Promise<ResearchReadSession>;
   readPage: (url: string, ctx: ResearchReadContext) => Promise<PageReadResult>;
 };
@@ -97,6 +106,38 @@ const productionExternal: ResearchExternalDeps = {
   },
   invokerFor: ({ orgId, userId, promptVersion }) =>
     createPinnedTenderInvoker({ orgId, userId, promptVersion: promptVersion ?? RESEARCH_BRANCH_PROMPT_VERSION, defaultStage: "triage" }),
+  verifierInvokerFor: ({ orgId, userId, finderModels, promptVersion }) => {
+    const policy = resolveTenderModelPolicy({ orgId, userId, tenderStage: "triage" });
+    const choice = chooseVerifierModel({ primary: policy.model, fallback: policy.fallbackModel }, finderModels);
+    // 备用模型设成选定的那个：createTenderCompletion 失败时见到「备用 = 请求的模型」就不再换
+    const pinnedPolicy = { ...policy, fallbackModel: choice.model };
+    const invoker: LlmInvoker = async (req) => {
+      const res = await createTenderCompletion({
+        systemPrompt: req.systemPrompt,
+        userPrompt: req.userPrompt,
+        mode: "structured",
+        maxTokens: req.maxTokens,
+        timeoutMs: req.timeoutMs,
+        tenderStage: req.tenderStage ?? "triage",
+        promptVersion,
+        pinnedPolicy,
+        pinnedModel: choice.model,
+        orgId,
+        userId,
+        ...(req.deadlineAt != null ? { deadlineAt: req.deadlineAt } : {}),
+        ...(req.retry ? { structuredRetry: true } : {}),
+      });
+      return {
+        content: res.content,
+        model: res.model,
+        elapsedMs: res.elapsedMs,
+        finishReason: res.finishReason,
+        fallbackUsed: res.fallbackUsed,
+        requestedModel: res.requestedModel,
+      };
+    };
+    return { invoker, choice };
+  },
   openReadSession: (input) => createResearchReadSession(input),
   readPage: (url, ctx) => readPublicPage(url, ctx),
 };
@@ -112,7 +153,7 @@ export function __setResearchTreeDepsForTest(deps: Partial<ResearchExternalDeps>
 }
 
 /** 测试里会发出外部请求的几项：注入时缺了哪一项就直接报错，不悄悄走生产实现（免得测试真的去连外网） */
-const NETWORK_DEPS = ["search", "openData", "invokerFor", "openReadSession", "readPage"] as const;
+const NETWORK_DEPS = ["search", "openData", "invokerFor", "verifierInvokerFor", "openReadSession", "readPage"] as const;
 
 export function externalDeps(): ResearchExternalDeps {
   if (testExternal && process.env.NODE_ENV === "test") {

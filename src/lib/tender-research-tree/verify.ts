@@ -371,3 +371,22 @@ export function finalVerdicts(items: ReadonlyArray<VerifyItem>, checks: Readonly
     return { recordId: item.recordId, status, statusZh: VERIFY_STATUS_ZH[status], reasonsZh: reasons, contradicts: contra.get(item.recordId) ?? [] };
   });
 }
+
+/* ───────────────────────────── ⑦ 换模型 ───────────────────────────── */
+
+export type VerifierModelChoice = { model: string; switched: boolean; noteZh: string | null };
+
+/**
+ * 核对用哪个模型（规则 ⑦，D9）：在模型策略的主模型、备用模型里按这个先后取第一个查找各支没用过的——只用了主模型 →
+ * 备用模型；只用了备用 → 主模型。两者都用过、主备相同或没有备用、查找没有记下用的模型 → 主模型，写明「未能换模型」。
+ */
+export function chooseVerifierModel(policy: { primary: string; fallback: string | null }, finderModels: ReadonlyArray<string>): VerifierModelChoice {
+  const used = new Set(finderModels.filter(Boolean));
+  const primary = policy.primary;
+  const fallback = policy.fallback && policy.fallback !== primary ? policy.fallback : null;
+  if (!fallback) return { model: primary, switched: false, noteZh: "未能换模型：模型策略里主模型与备用模型相同（或没有备用），核对与查找用的是同一个模型" };
+  if (used.size === 0) return { model: primary, switched: false, noteZh: "未能换模型：查找各支没有记下用过的模型，核对用主模型" };
+  const pick = [primary, fallback].find((m) => !used.has(m));
+  if (pick) return { model: pick, switched: true, noteZh: null };
+  return { model: primary, switched: false, noteZh: "未能换模型：查找各支主模型与备用模型都用过，核对用主模型" };
+}

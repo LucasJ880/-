@@ -21,6 +21,9 @@ export type CursorKind =
   | "read_result"
   | "blocked_query"
   | "open_data_result"
+  | "verify_read_sent"
+  | "verify_query_sent"
+  | "verify_result"
   | "finish";
 
 export type PendingAction = { action: "search"; query: string } | { action: "read"; url: string };
@@ -75,6 +78,23 @@ export type BranchCursorState = {
   openDataSuccesses: number;
   /** 条款员：请求成功、已记下的结论（交单前中断时续跑原样交回） */
   clausesFindings: ClauseFindingsV1 | null;
+  /** 这一支实际用过的模型（TREE-4 核对员据此换另一个模型） */
+  models: string[];
+  /** 核对员（TREE-4）：每条记录的重读 / 重查结果、已重读的网址、已重查的合同编号、模型的答案与用的模型 */
+  verifyChecks: Map<string, VerifyCheckRow>;
+  verifyUrlsSent: Set<string>;
+  verifyRefsSent: Set<string>;
+  verifyVerdicts: Record<string, string> | null;
+  verifyModel: { model: string | null; switched: boolean } | null;
+};
+
+/** 核对员游标里的一条记录的结果（与 verify.ts 的 RereadCheck 同形） */
+export type VerifyCheckRow = {
+  recordId: string;
+  outcome: "ok" | "rejected" | "unverifiable";
+  missing: Array<"winner" | "amount" | "quantity">;
+  reasonZh: string | null;
+  windows: Array<{ field: "winner" | "amount" | "quantity"; value: string; text: string }>;
 };
 
 function str(v: unknown): string | null {
@@ -169,7 +189,24 @@ export function emptyCursorState(): BranchCursorState {
     openDataFailures: 0,
     openDataSuccesses: 0,
     clausesFindings: null,
+    models: [],
+    verifyChecks: new Map(),
+    verifyUrlsSent: new Set(),
+    verifyRefsSent: new Set(),
+    verifyVerdicts: null,
+    verifyModel: null,
   };
+}
+
+function asVerifyChecks(v: unknown): VerifyCheckRow[] {
+  if (!Array.isArray(v)) return [];
+  return v.filter(
+    (x): x is VerifyCheckRow =>
+      !!x &&
+      typeof x === "object" &&
+      typeof (x as Record<string, unknown>).recordId === "string" &&
+      ["ok", "rejected", "unverifiable"].includes(String((x as Record<string, unknown>).outcome)),
+  );
 }
 
 function asClauseFindings(v: unknown): ClauseFindingsV1 | null {
@@ -232,6 +269,13 @@ export function restoreCursorState(allRows: readonly CursorRow[], branchKey: str
         st.openDataLines = [];
         const cf = asClauseFindings(d.findings);
         if (cf) st.clausesFindings = cf;
+        const used = str(d.model);
+        if (used && !st.models.includes(used)) st.models.push(used);
+        if (d.verdicts && typeof d.verdicts === "object" && !Array.isArray(d.verdicts)) st.verifyVerdicts = d.verdicts as Record<string, string>;
+        if (d.verifier && typeof d.verifier === "object") {
+          const vf = d.verifier as Record<string, unknown>;
+          st.verifyModel = { model: str(vf.model), switched: vf.switched === true };
+        }
         const facts = asFacts(d.facts);
         st.facts.push(...facts);
         st.rejectedFacts += typeof d.rejected === "number" ? d.rejected : 0;
@@ -328,6 +372,21 @@ export function restoreCursorState(allRows: readonly CursorRow[], branchKey: str
         st.history.push(`读 ${short(url, 200)} → ${short(str(d.messageZh) ?? str(d.outcome) ?? "", 120)}`);
         break;
       }
+      case "verify_read_sent": {
+        const u = str(d.url);
+        if (u) st.verifyUrlsSent.add(u);
+        st.reads += 1;
+        break;
+      }
+      case "verify_query_sent": {
+        const ref = str(d.ref);
+        if (ref) st.verifyRefsSent.add(ref);
+        st.searches += 1;
+        break;
+      }
+      case "verify_result":
+        for (const c of asVerifyChecks(d.checks)) st.verifyChecks.set(c.recordId, c);
+        break;
       case "finish":
         st.finished = asHandoff(d.handoff);
         break;
