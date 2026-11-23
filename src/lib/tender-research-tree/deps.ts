@@ -36,6 +36,8 @@ import type { OpenDataRow } from "./awards";
 import type { ClausePage } from "./clauses";
 import type { ResearchTreeSummaryV1 } from "./types";
 import { chooseVerifierModel, type VerifierModelChoice } from "./verify";
+import { MAX_INHERIT_DEPTH, baseJobIdOf } from "./rerun";
+import { researchJobWhere } from "./job-query";
 
 export const BRANCH_STEP_AUDIT_ACTION = "research.branch_step" as const;
 export const RESEARCH_AUDIT_TARGET_TYPE = "research_job" as const;
@@ -256,7 +258,31 @@ export type ResearchStore = {
   loadTenderPages: (projectId: string) => Promise<TenderPagesRow>;
   /** 授标支：数量与合同期（只读；没有可用分析或读不出 → null） */
   loadRequirementFacts: (projectId: string) => Promise<RequirementFactsRow>;
+  /**
+   * 重查树（TREE-5）：沿用的那一棵（及它沿用的，最多 5 层）已完成的步骤结果，按步骤键；只认本组织、本项目的调研 Job。
+   * 没给这个函数的（单元测试的内存实现）当作没有沿用。
+   */
+  loadInheritedOutputs?: (orgId: string, projectId: string, baseJobId: string) => Promise<Record<string, unknown>>;
 };
+
+/** 沿用的结果：从 baseJobId 往上读，近的优先；只读完成的步骤 */
+export async function loadInheritedOutputsFromDb(orgId: string, projectId: string, baseJobId: string): Promise<Record<string, unknown>> {
+  const out: Record<string, unknown> = {};
+  const seen = new Set<string>();
+  let id: string | null = baseJobId;
+  for (let depth = 0; id && depth < MAX_INHERIT_DEPTH && !seen.has(id); depth++) {
+    seen.add(id);
+    const job: { id: string; metadata: unknown } | null = await db.agentRun.findFirst({
+      where: { id, ...researchJobWhere(orgId, projectId) },
+      select: { id: true, metadata: true },
+    });
+    if (!job) break;
+    const steps = await db.agentRunStep.findMany({ where: { orgId, runId: job.id, status: "completed" }, select: { stepKey: true, outputJson: true } });
+    for (const st of steps) if (!(st.stepKey in out) && st.outputJson != null) out[st.stepKey] = st.outputJson;
+    id = baseJobIdOf(job.metadata);
+  }
+  return out;
+}
 
 /** 关键事实槽 → 归一化前的原文（factId 形状再读那条事实；只认这一次分析运行里的） */
 async function criticalFactText(runId: string, summaryJson: unknown, type: string): Promise<{ raw: string | null; claim: string } | null> {
@@ -280,6 +306,7 @@ function parseAfterData(raw: unknown): Record<string, unknown> | null {
 }
 
 export const productionStore: ResearchStore = {
+  loadInheritedOutputs: (orgId, projectId, baseJobId) => loadInheritedOutputsFromDb(orgId, projectId, baseJobId),
   loadJob: (runId) => db.agentRun.findUnique({ where: { id: runId }, select: { id: true, orgId: true, status: true, metadata: true } }),
   loadProject: (projectId) =>
     db.project.findUnique({

@@ -60,6 +60,7 @@ import { sanitizeUntrusted } from "./prompt";
 import { createHash } from "node:crypto";
 import { runClausesBranch } from "./clauses-run";
 import { runVerifyStep } from "./verify-run";
+import { withInheritedEvidence } from "./rerun";
 import { branchDone as done, branchYield as yieldSlice, modelOfLogs } from "./results";
 import { allowReadableUrl, checkFact, internalNumberTokens, outboundBlockReason, OUTBOUND_BLOCK_ZH, urlBlockReason } from "./guards";
 import { RESEARCH_TREE_LIMITS, RESEARCH_TREE_TIMING, effectiveBranchLimits, effectiveTreeLimits, type BranchLimits } from "./limits";
@@ -199,6 +200,13 @@ export async function runResearchBranch(ctx: AdapterContext, deps: BranchRunDeps
   }
   const jc = checkResearchJob(job, ctx.orgId);
   if (!jc.ok) return { ok: false, error: jc.error };
+
+  // 重查树（TREE-5）：计划之外的支用沿用的那一棵已完成的结果（第二波的分叉、核对员的记录都看合起来的）
+  try {
+    ctx = await withInheritedEvidence(ctx, { orgId: ctx.orgId, projectId: jc.projectId, metadata: job?.metadata, load: store.loadInheritedOutputs });
+  } catch {
+    return done(staticHandoff(def, "unavailable", internalErrorZh(def)));
+  }
 
   if (def.notWired) return done(staticHandoff(def, "unavailable", TEXT_ZH.notWired));
 

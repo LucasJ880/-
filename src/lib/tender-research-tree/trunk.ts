@@ -11,6 +11,7 @@ import type { AdapterContext, AdapterResult } from "@/lib/agent-runtime-v2/adapt
 import { LostLeaseError } from "@/lib/agent-runtime/lease";
 import { isResearchTreeEnabledForOrgWithEnv } from "./flags";
 import { checkResearchJob, defaultBranchRunDeps, type BranchRunDeps } from "./branch-run";
+import { withInheritedEvidence } from "./rerun";
 import {
   BRANCH_DEFS,
   BRANCH_STEP_IDS,
@@ -177,6 +178,13 @@ export async function runResearchTrunk(ctx: AdapterContext, deps: BranchRunDeps)
   }
   const jc = checkResearchJob(job, ctx.orgId);
   if (!jc.ok) return { ok: false, error: jc.error };
+
+  // 重查树（TREE-5）：把沿用的那几支一起汇总
+  try {
+    ctx = await withInheritedEvidence(ctx, { orgId: ctx.orgId, projectId: jc.projectId, metadata: job?.metadata, load: store.loadInheritedOutputs });
+  } catch {
+    return { ok: true, data: { researchTrunk: { status: "error", roomWritten: false, messageZh: "树干没汇总：读上一次调研的结果出错，可以重新查" } } };
+  }
 
   const meta = job && job.metadata && typeof job.metadata === "object" ? (job.metadata as Record<string, unknown>) : {};
   const summary = summarizeTree({
