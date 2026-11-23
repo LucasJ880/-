@@ -11,17 +11,21 @@
 - **THEN** 核对员的提示里没有这些文字（`src/lib/web-reader/__tests__/tree4-research-verify.test.ts`）
 
 #### Scenario: 重查树的核对
-- **WHEN** 重查往期同标一支
-- **THEN** 核对员核对的记录里既有新查到的往期同标，也有沿用的同类项目（`research-trunk-view-db.isolated.test.ts`）
+- **WHEN** 重查同类项目一支
+- **THEN** 核对员核对的记录里既有新查到的同类项目，也有沿用的往期同标，沿用的记录也核对了、不是「未核对」（`research-trunk-view-db.isolated.test.ts`）
 
 ### Requirement: 人可以剔除与恢复记录
 
-`POST /api/projects/<id>/research-tree` 的 `exclude_record` / `restore_record` SHALL 第一步校验项目写权限；开关关或组织不在名单 SHALL 返回 404；Job 不是本项目的调研 Job 或记录号不在这棵树（含它沿用的）里 SHALL 返回 404「没有这条记录」。每次改变 SHALL 写一行审计（`research.record_excluded` / `research.record_restored`，记录号与 ≤200 字的原因，记在操作人名下、挂在调研 Job 下、不带项目号）；同状态 SHALL NOT 写新行。剔除 SHALL 即刻生效、按记录号跨重查树与它沿用的树生效：读取时按这几棵树的审计行重算状态、状态行与区间，SHALL NOT 改步骤结果或情报室。
+`POST /api/projects/<id>/research-tree` 的 `exclude_record` / `restore_record` SHALL 第一步校验项目写权限；开关关或组织不在名单 SHALL 返回 404；Job 不是本项目的调研 Job 或记录号不在这棵树（含它沿用的）里 SHALL 返回 404「没有这条记录」。每次改变 SHALL 写一行审计（`research.record_excluded` / `research.record_restored`，记录号与 ≤200 字的原因，记在操作人名下、挂在调研 Job 下、不带项目号）；同状态 SHALL NOT 写新行。剔除 SHALL 即刻生效、按记录号在本项目所有调研树里生效（重查树、之后的新树、自动起的树）：读取时按这些审计行重算状态、状态行与区间，第二波 SHALL NOT 把被剔除的记录算成查到了；SHALL NOT 改步骤结果或情报室。
 
 #### Scenario: 人工剔除后区间重算
 - **WHEN** 四条已核实的记录算出区间后，人剔除其中一条
 - **THEN** 读取接口里这条是「人工剔除」，区间按剩下三条重算，审计里有一行剔除记录（`src/lib/tender-research-tree/__tests__/research-verify-db.isolated.test.ts`）
 
 #### Scenario: 剔除跨重查树生效
-- **WHEN** 在上一棵树里剔除了一条同类项目的记录，之后重查往期同标
-- **THEN** 新树的读取里那条仍是「人工剔除」（`research-trunk-view-db.isolated.test.ts`）
+- **WHEN** 在最早那一棵上剔除了一条往期同标的记录，之后连续重查 6 次，再整棵「开始调研」
+- **THEN** 每一棵新树的读取里那条仍是「人工剔除」（`research-trunk-view-db.isolated.test.ts`）
+
+#### Scenario: 剔除的记录不压住第二波
+- **WHEN** 往期同标唯一的记录被剔除后重查第二波甲
+- **THEN** 第二波甲不再「无需追查」，真的去查（同上测试）

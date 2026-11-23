@@ -13,7 +13,7 @@ TASKFLOW：TREE-5（Phase F（续）— 情报调研树）。任务书 `docs/QIN
 - 新增建议的纯函数（不调模型）：顶上一句话由规则拼，写「N 条里 M 条已核实」；已核实且口径一致的不少于 3 笔不同的授标时给区间与中位数（用 TREE-4 的区间），不足 3 笔只列事实、不出区间。
 - 新增「重新查」：每支一个按钮，建一棵**重查树**（另一条调研 Job，计划只有这一支、受它影响的第二波分支、核对与树干），没重查的支沿用上一棵树的结果；读取接口与卡片把两棵树合起来显示。
 - 新增「开始调研」与「停止」：没有树时显示「开始调研」；在查的树可以停止（取消这条调研 Job，不影响一键分析）。
-- 新增自动起一次：批准分析（招标要求已确认）成功后，若开关对该组织开着、项目是招投标项目，自动起一棵调研树（发起方式 `requirements_confirmed`，每次分析只起一次）；出错不影响批准。
+- 新增自动起一次：每个项目第一次批准分析（招标要求已确认）成功后，若开关对该组织开着、项目是招投标项目，自动起一棵调研树（发起方式 `requirements_confirmed`；之后只由人点）；出错不影响批准。
 - 改读取接口：加每支的视图（状态、理由、未查到原因、被挡的站、用量、这一支的记录）、树干结论（一句话、区间、未追线索的中文名、待反查的名字）、全树用量、Job 的发起与结束时间、这棵树是不是重查树及它沿用了哪一棵。
 - 改调研工具：重查树的分支、核对与树干按 Job 元数据里的「沿用的树」读上一棵树已完成的步骤结果（同组织、同项目），剔除按记录号跨这几棵树生效。
 
@@ -40,7 +40,7 @@ TASKFLOW：TREE-5（Phase F（续）— 情报调研树）。任务书 `docs/QIN
 
 ## Impact
 
-- 新增：`src/lib/tender-research-tree/{trunk-view,rerun}.ts`（一句话与卡片状态的纯函数、重查树的计划与合并）、`src/components/tender-intel/research-tree-card.tsx`（卡片）、测试 `src/lib/tender-research-tree/__tests__/research-trunk-view-pure.test.ts`、`src/components/tender-intel/__tests__/research-tree-card.test.tsx`、`src/lib/tender-research-tree/__tests__/research-trunk-view-db.isolated.test.ts`，都注册进 `scripts/test-all.sh`（单元测试另进 `scripts/test-ci-unit.sh`）。
-- 修改：`src/lib/tender-research-tree/{graph,start,branch-run,verify-run,trunk,view,deps}.ts`、`src/app/api/projects/[id]/research-tree/route.ts`、`src/app/api/projects/[id]/tender-analysis/runs/[runId]/approve/route.ts`（批准成功后自动起一次）、`src/components/project-detail/tabs/intel-tab.tsx`（挂卡片）；守卫测试 `research-tree-pure.test.ts` 里「只有发起接口与发起服务引用 `startResearchTree`」改为也认自动起一次的那个文件。
+- 新增：`src/lib/tender-research-tree/{trunk-view,rerun,auto-start,job-query}.ts`（一句话与卡片状态的纯函数、重查树的沿用表与合并、批准后自动起一次、调研 Job 的查询条件）、`src/components/tender-intel/research-tree-card.tsx`（卡片）、测试 `src/lib/tender-research-tree/__tests__/research-trunk-view-pure.test.ts`、`src/components/tender-intel/__tests__/research-tree-card.test.tsx`、`src/lib/tender-research-tree/__tests__/research-trunk-view-db.isolated.test.ts`，都注册进 `scripts/test-all.sh`（单元测试另进 `scripts/test-ci-unit.sh`）。
+- 修改：`src/lib/tender-research-tree/{graph,start,branch-run,verify-run,trunk,view,deps,exclusions,fork-rules}.ts`、`src/components/tender-analysis/research-clauses-card.tsx`（放在情报页签时草稿的去处写「招标要求」页签）、`src/app/api/projects/[id]/research-tree/route.ts`、`src/app/api/projects/[id]/tender-analysis/runs/[runId]/approve/route.ts`（批准成功后自动起一次）、`src/components/project-detail/tabs/intel-tab.tsx`（挂卡片）；守卫测试 `research-tree-pure.test.ts` 里「只有发起接口与发起服务引用 `startResearchTree`」改为也认自动起一次的那个文件，并加「自动起一次只被批准接口引用」；`research-tree-start-db.isolated.test.ts` 里「不认识的 action」从 `cancel`（现在是真的动作）换成 `explode`。
 - 文档：`docs/QINGYAN_TREE-5_REPORT.md`、TASKFLOW TREE-5 → `[~]`、`docs/QINGYAN_TREE_HANDOFF.md`。
 - 归档顺序：本 change 的 MODIFIED 针对 `tender/research-tree`、`tender/research-branches`、`tender/research-verify`，等 TREE-3、TREE-4 归档后再归档。
