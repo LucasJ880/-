@@ -19,7 +19,7 @@ import {
   statusLineZh,
   unchasedLeadsOf,
 } from "./fork-rules";
-import { BRANCH_ROW_KEYS, branchRowOf, headlineOf as treeHeadlineOf, leadLabelZh, usageTotal, type BranchRowView } from "./trunk-view";
+import { BRANCH_ROW_KEYS, branchRowOf, headlineOf as treeHeadlineOf, leadLabelZh, rangePhraseZh, usageTotal, type BranchRowView } from "./trunk-view";
 import { MAX_INHERIT_DEPTH, baseJobIdOf, rerunBranchOf } from "./rerun";
 import { loadInheritedOutputsFromDb } from "./deps";
 import { RESEARCH_TREE_LIMITS } from "./limits";
@@ -93,6 +93,8 @@ export type ResearchVerifyView =
 export type ResearchTrunkSummaryView = {
   headlineZh: string;
   ranges: PriceRange[];
+  /** 每个区间的中文说法（与 ranges 一一对应；卡片只显示） */
+  rangesZh: string[];
   verifiedCount: number;
   total: number;
   pendingReverse: string[];
@@ -462,6 +464,7 @@ export async function loadResearchTreeView(orgId: string, projectId: string): Pr
       ranges: done ? done.ranges : [],
     }),
     ranges: done ? done.ranges : [],
+    rangesZh: (done ? done.ranges : []).map(rangePhraseZh),
     verifiedCount: done ? done.verifiedCount : 0,
     total: done ? done.total : verify.records.length,
     pendingReverse: pendingReverseOf(handoffFromOutput(branchOutputs[RESEARCH_STEP_IDS.priorAwards])),
