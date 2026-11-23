@@ -87,7 +87,7 @@ async function main() {
   const { createResearchReadSessionWithDeps } = await import("@/lib/web-reader/read-page");
   const { loadResearchJobRow, loadOrgSettingsJson, loadTreeHistory, writeWebReadAudit } = await import("@/lib/web-reader/db-deps");
   const { readPublicPage } = await import("@/lib/web-reader");
-  const { makeWorld, html } = await import("@/lib/web-reader/__tests__/fake-world");
+  const { makeWorld, html, status } = await import("@/lib/web-reader/__tests__/fake-world");
   const { __setResearchTreeDepsForTest } = await import("../deps");
   const { maybeAutoStartResearchTree } = await import("../auto-start");
   const { BRANCH_ROW_KEYS } = await import("../trunk-view");
@@ -259,6 +259,19 @@ async function main() {
     const offRerun = await call("POST", WRITER, p1, { action: "rerun_branch", jobId: job1, branchKey: "research_similar" });
     ok(offGet.status === 404 && offCancel.status === 404 && offRerun.status === 404 && (await researchJobs(p1)).length === 1, "开关关：读取、停止、重新查都 404，不建 Job", [offGet.status, offCancel.status, offRerun.status]);
     ok((await call("POST", OUTSIDER, p1, { action: "cancel", jobId: job1 })).status === 403, "开关关 + 不是成员：照样先得到守卫的结果");
+    for (const [label, setOff] of [
+      ["设成 0", () => (process.env.TENDER_RESEARCH_TREE_ENABLED = "0")],
+      ["开了但组织不在名单", () => ((process.env.TENDER_RESEARCH_TREE_ENABLED = "1"), (process.env.TENDER_RESEARCH_TREE_ORG_ALLOWLIST = "some-other-org"))],
+    ] as const) {
+      setOff();
+      const codes = [
+        (await call("GET", WRITER, p1)).status,
+        (await call("POST", WRITER, p1, { action: "cancel", jobId: job1 })).status,
+        (await call("POST", WRITER, p1, { action: "rerun_branch", jobId: job1, branchKey: "research_similar" })).status,
+      ];
+      ok(codes.every((c) => c === 404) && (await researchJobs(p1)).length === 1, `开关关（${label}）：读取、停止、重新查都 404，不建 Job`, codes);
+      on();
+    }
     on();
 
     /* ── 重查一支 ── */
@@ -282,6 +295,9 @@ async function main() {
     ok(inh.research_clauses && inh.research_prior_awards && inh.research_wave2_full && !inh.research_similar && !inh.research_wave2_relaxed && !inh.research_verify, "没重查的支标沿用，重查的不标", inh);
     const priorIds = v1.branches.find((b) => b.key === "research_prior_awards")!.recordIds;
     ok(priorIds.length > 0 && priorIds.every((id) => v2.verify!.records.some((r) => r.recordId === id)) && v2.verify!.total === v1.verify!.total, "核对合起来：沿用的往期同标记录也在核对视图里，条数与上一棵相同", { priorIds, t1: v1.verify!.total, t2: v2.verify!.total });
+    ok(priorIds.every((id) => v2.verify!.records.find((r) => r.recordId === id)?.status !== "not_checked"), "沿用的记录在重查树里也核对了（不是「未核对」）", v2.verify!.records.map((r) => [r.recordId, r.status]));
+    const meta2b = (await db.agentRun.findUniqueOrThrow({ where: { id: job2 }, select: { metadata: true } })).metadata as Record<string, unknown>;
+    ok(typeof meta2b.researchInheritFrom === "string" && String(meta2b.researchInheritFrom).includes(`research_prior_awards=${job1}`), "沿用表写在元数据里（每一步沿用哪一棵）", meta2b.researchInheritFrom);
     const rt2 = await roomTree(p1);
     ok(rt2?.jobId === job2 && rt2.branches.length === 5 && rt2.branches.every((b) => b.status !== "pending"), "树干写全：情报室里是重查树的结论，五支都有", rt2);
 
@@ -318,8 +334,83 @@ async function main() {
     ok(stop.status === 200 && stop.body.cancelled === true && (await statusOf(job3)) === "cancelled", "停止在查的调研：这条调研 Job 取消", stop);
     ok((await statusOf(analysisId)) === analysisBefore && (await statusOf(job2)) === "completed" && (await statusOf(job1)) === "completed", "一键分析与之前的两棵树都不变");
     const v4 = await view(p1);
-    ok(v4.job?.id === job3 && v4.job.open === false && v4.branches.find((b) => b.key === "research_wave2_relaxed")?.statusZh === "停下了" && v4.branches.find((b) => b.key === "research_prior_awards")?.inherited === true, "停下后读取：重查的那一支写「停下了」，沿用的支照旧", v4.branches.map((b) => [b.key, b.statusZh, b.inherited]));
+    const relaxed4 = v4.branches.find((b) => b.key === "research_wave2_relaxed");
+    const relaxed2 = v2.branches.find((b) => b.key === "research_wave2_relaxed");
+    ok(
+      v4.job?.id === job3 && v4.job.open === false && relaxed4?.inherited === true && relaxed4.statusZh === relaxed2?.statusZh && v4.branches.find((b) => b.key === "research_prior_awards")?.inherited === true,
+      "停下后读取：重查的那一支没做完，退回显示上一次的结果（标沿用），不变成空的",
+      v4.branches.map((b) => [b.key, b.statusZh, b.inherited]),
+    );
+    ok(v4.verify?.state === "done" && v4.verify.records.length === v2.verify!.records.length, "停下后读取：核对也退回上一次的，证据表不丢记录", { v4: v4.verify?.state, n4: v4.verify?.records.length, n2: v2.verify?.records.length });
     if (analysisId) await db.agentRun.update({ where: { id: analysisId }, data: { status: "cancelled" } });
+
+    /* ── 连续重查 6 次、剔除跟着项目走、只能在最新的一棵上重新查 ── */
+    console.log("\n[连续重查 6 次：没重查过的支仍沿用最早那一棵；剔除在整个项目里生效]");
+    const p6 = await mkProject();
+    const k0 = String((await call("POST", WRITER, p6, { action: "start" })).body.jobId);
+    await runToEnd(k0);
+    const k0View = await view(p6);
+    const k0Prior = k0View.branches.find((b) => b.key === "research_prior_awards")!;
+    const exId = k0Prior.recordIds[0]!;
+    ok((await call("POST", WRITER, p6, { action: "exclude_record", jobId: k0, recordId: exId, reason: "不对" })).status === 200, "在最早那一棵上剔除往期同标的那条");
+    let latest = k0;
+    for (let i = 0; i < 6; i++) {
+      const r = await call("POST", WRITER, p6, { action: "rerun_branch", jobId: latest, branchKey: "research_similar" });
+      latest = String(r.body.jobId);
+      await runToEnd(latest);
+    }
+    const v6 = await view(p6);
+    const prior6 = v6.branches.find((b) => b.key === "research_prior_awards")!;
+    ok(v6.job?.id === latest && prior6.inherited && prior6.statusZh === k0Prior.statusZh && v6.branches.find((b) => b.key === "research_clauses")!.inherited, "第 6 次重查后：条款、往期同标仍沿用最早那一棵的结果（不变成「停下了」）", v6.branches.map((b) => [b.key, b.statusZh, b.inherited]));
+    ok(v6.verify!.records.find((r) => r.recordId === exId)?.excluded === true, "第 6 次重查后：最早那一棵上剔除的那条仍是剔除的");
+    const stale = await call("POST", WRITER, p6, { action: "rerun_branch", jobId: k0, branchKey: "research_similar" });
+    ok(stale.status === 409 && (await researchJobs(p6)).length === 7, "拿旧的一棵来重新查（已经有更新的一棵）：409，不建 Job", stale);
+    const fresh = String((await call("POST", WRITER, p6, { action: "start" })).body.jobId);
+    await runToEnd(fresh);
+    const vFresh = await view(p6);
+    ok(vFresh.job?.id === fresh && vFresh.job.rerun === null && vFresh.verify!.records.find((r) => r.recordId === exId)?.excluded === true, "之后再「开始调研」整棵新树：查回同一条，仍是剔除的", vFresh.verify!.records.find((r) => r.recordId === exId));
+
+    console.log("\n[重查往期同标：第二波重新决定；沿用的支不再请求]");
+    const p9 = await mkProject();
+    const q0 = String((await call("POST", WRITER, p9, { action: "start" })).body.jobId);
+    await runToEnd(q0);
+    const m9 = modelTags.length;
+    const o9 = openDataQueries.length;
+    const q1 = String((await call("POST", WRITER, p9, { action: "rerun_branch", jobId: q0, branchKey: "research_prior_awards" })).body.jobId);
+    await runToEnd(q1);
+    const tags9 = new Set(modelTags.slice(m9));
+    ok(tags9.has("prior") && !tags9.has("similar") && openDataQueries.length > o9, "重查往期同标：往期同标重新查（含联邦数据），同类项目沿用、不再请求", [...tags9]);
+    const v9 = await view(p9);
+    const inh9 = Object.fromEntries(v9.branches.map((b) => [b.key, b.inherited]));
+    ok(!inh9.research_prior_awards && !inh9.research_wave2_full && !inh9.research_wave2_relaxed && inh9.research_similar && inh9.research_clauses, "新查的：往期同标、第二波甲乙、核对；沿用的：条款、同类项目", inh9);
+    ok(v9.branches.find((b) => b.key === "research_wave2_full")?.statusZh === "无需追查", "第二波甲按新的往期同标重新决定（查到了 → 无需追查）");
+
+    console.log("\n[被剔除的沿用记录不再压住第二波]");
+    const p8 = await mkProject();
+    const w0 = String((await call("POST", WRITER, p8, { action: "start" })).body.jobId);
+    await runToEnd(w0);
+    const w0View = await view(p8);
+    for (const id of w0View.branches.find((b) => b.key === "research_prior_awards")!.recordIds) await call("POST", WRITER, p8, { action: "exclude_record", jobId: w0, recordId: id });
+    const mw = modelTags.length;
+    const w1 = String((await call("POST", WRITER, p8, { action: "rerun_branch", jobId: w0, branchKey: "research_wave2_full" })).body.jobId);
+    await runToEnd(w1);
+    const full8 = (await view(p8)).branches.find((b) => b.key === "research_wave2_full")!;
+    ok(full8.statusZh !== "无需追查" && modelTags.slice(mw).includes("full"), "往期同标唯一的记录被剔除后重查第二波甲：不再「无需追查」，真的去查了", { full8: full8.statusZh, tags: modelTags.slice(mw) });
+
+    console.log("\n[上一次被挡的站：重查时不再请求]");
+    const p7 = await mkProject();
+    world.handlers.set(S1, () => status(403));
+    const b0 = String((await call("POST", WRITER, p7, { action: "start" })).body.jobId);
+    await runToEnd(b0);
+    const b0View = await view(p7);
+    const sim7 = b0View.branches.find((b) => b.key === "research_similar")!;
+    ok(sim7.blockedZh.some((x) => x.startsWith("procurement.example-region.ca")), "同类项目那一页 403：被挡，写明被挡的站", sim7);
+    const host = "procurement.example-region.ca";
+    const before7 = world.log.filter((l) => l.url.includes(host)).length;
+    const b1 = String((await call("POST", WRITER, p7, { action: "rerun_branch", jobId: b0, branchKey: "research_similar" })).body.jobId);
+    await runToEnd(b1);
+    ok(world.log.filter((l) => l.url.includes(host)).length === before7, "重查同类项目：上一次被挡的站（含 robots.txt）一个请求都没有再发", world.log.filter((l) => l.url.includes(host)).slice(-3));
+    world.handlers.set(S1, () => html(PAGES[S1]!.html));
 
     /* ── 批准分析后自动起一次 ── */
     console.log("\n[批准分析后自动起一次]");
@@ -360,6 +451,23 @@ async function main() {
     await db.agentRun.update({ where: { id: jobsA1[0]!.id }, data: { status: "completed" } });
     const replay = await maybeAutoStartResearchTree({ orgId: ORG, projectId: a1.projectId, runId: a1.runId, userId: WRITER.id, role: "admin" });
     ok(replay.started === true && replay.jobId === jobsA1[0]!.id && replay.reused === true && (await researchJobs(a1.projectId)).length === 1, "同一次分析再触发（树已查完）：按请求号认回那一棵，不另起", replay);
+    const aNot = await mkApprovable();
+    const notApproved = await maybeAutoStartResearchTree({ orgId: ORG, projectId: aNot.projectId, runId: aNot.runId, userId: WRITER.id, role: "admin" });
+    ok(notApproved.started === false && notApproved.reason === "not_approved" && (await researchJobs(aNot.projectId)).length === 0, "这次分析还没批准（或不是这个人批准的）：不起", notApproved);
+    const aHas = await mkApprovable();
+    await call("POST", WRITER, aHas.projectId, { action: "start" });
+    const rHas = await approve(aHas);
+    ok(rHas.status === 200 && (await researchJobs(aHas.projectId)).length === 1, "项目已经有一棵调研树（人点的）：批准后不再自动起（每个项目只自动起一次）", (await researchJobs(aHas.projectId)).length);
+    for (const [label, setOff] of [
+      ["设成 0", () => (process.env.TENDER_RESEARCH_TREE_ENABLED = "0")],
+      ["开了但组织不在名单", () => ((process.env.TENDER_RESEARCH_TREE_ENABLED = "1"), (process.env.TENDER_RESEARCH_TREE_ORG_ALLOWLIST = "some-other-org"))],
+    ] as const) {
+      setOff();
+      const aOff2 = await mkApprovable();
+      const r = await approve(aOff2);
+      ok(r.status === 200 && Object.keys(r.json).sort().join() === keysOff && (await researchJobs(aOff2.projectId)).length === 0, `开关关（${label}）：批准照常，不起调研树`, r.status);
+      on();
+    }
     const pSales = await mkProject("sales");
     const sales = await maybeAutoStartResearchTree({ orgId: ORG, projectId: pSales, runId: "x", userId: WRITER.id, role: "admin" });
     ok(sales.started === false && sales.reason === "not_tender" && (await researchJobs(pSales)).length === 0, "不是招投标项目：不起", sales);

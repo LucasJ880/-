@@ -34,6 +34,8 @@ export type BranchRowView = {
 const STEP_STOPPED: ReadonlySet<string> = new Set(["failed", "skipped", "cancelled", "blocked"]);
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
+/** 交接单里的数组：形状不对（不是数组、里面有 null）也不让读取接口出错 */
+const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
 /** 这一行的中文名：五支用分支定义的名字，核对一行写「核对」 */
 export function rowLabelZh(key: string): string {
@@ -69,16 +71,24 @@ export function branchRowOf(input: {
   const h: ResearchHandoffV1 | null = input.step && input.step.status === "completed" ? handoffFromOutput(input.step.outputJson) : null;
   if (h) {
     const status = h.status;
-    const count = h.kind === "verify" ? num(h.verify?.verifiedCount) : h.kind === "clauses" ? countStated(h) : recordsOf(h).length;
+    const count = h.kind === "verify" ? num(h.verify?.verifiedCount) : h.kind === "clauses" ? countStated(h) : arr(recordsOf(h)).length;
     return {
       ...base,
       status,
       statusZh: statusLineZh(status, count, h.kind),
       reasonZh: typeof h.reasonZh === "string" ? h.reasonZh.slice(0, 300) : null,
-      messagesZh: h.notFound.filter((n) => typeof n.messageZh === "string").map((n) => n.messageZh.slice(0, 200)),
-      blockedZh: (h.blockedSites ?? []).filter((b) => b && b.site).map((b) => `${b.site}被挡：${String(b.messageZh ?? "").slice(0, 160)}`),
+      // 原因句与理由句相同的不再列一遍
+      messagesZh: arr(h.notFound)
+        .filter((n): n is { messageZh: string } => Boolean(n) && typeof (n as { messageZh?: unknown }).messageZh === "string")
+        .map((n) => n.messageZh.slice(0, 200))
+        .filter((m) => m !== h.reasonZh),
+      blockedZh: arr(h.blockedSites)
+        .filter((b): b is { site: string; messageZh?: string } => Boolean(b) && typeof (b as { site?: unknown }).site === "string" && Boolean((b as { site: string }).site))
+        .map((b) => `${b.site}被挡：${String(b.messageZh ?? "").slice(0, 160)}`),
       usage: { searches: num(h.usage?.searches), reads: num(h.usage?.reads), modelCalls: num(h.usage?.modelCalls) },
-      recordIds: recordsOf(h).map((r) => r.recordId),
+      recordIds: arr(recordsOf(h))
+        .filter((r): r is { recordId: string } => Boolean(r) && typeof (r as { recordId?: unknown }).recordId === "string")
+        .map((r) => r.recordId),
       rerunnable: !isVerify && status !== "not_needed" && status !== "flag_off",
     };
   }
@@ -106,15 +116,15 @@ export const BRANCH_ROW_KEYS: readonly string[] = Object.freeze([...BRANCH_STEP_
 
 const CURRENCY_ZH: Record<"CAD" | "USD", string> = { CAD: "加元", USD: "美元" };
 
-/** 区间的说法：「含运费的加元单价 21.00–25.00，中位 23.00（3 笔不同的授标）」 */
+/** 区间的说法：「单价（加元，含运费）21.00–25.00，中位 23.00（3 笔不同的授标）」 */
 export function rangePhraseZh(r: PriceRange): string {
   const basis = r.basis.length ? r.basis.map((b) => SCOPE_BASIS_ZH[b] ?? b).join("、") : "口径不明";
-  return `${basis}的${CURRENCY_ZH[r.currency]}单价 ${r.min}–${r.max}，中位 ${r.median}（${r.count} 笔不同的授标）`;
+  return `单价（${CURRENCY_ZH[r.currency]}，${basis}）${r.min}–${r.max}，中位 ${r.median}（${r.count} 笔不同的授标）`;
 }
 
 export type HeadlineInput = {
-  /** 没有调研树为 null */
-  job: { open: boolean } | null;
+  /** 没有调研树为 null；stopped = 停下了（取消、失败、需要人工处理），没有查完 */
+  job: { open: boolean; stopped?: boolean } | null;
   rows: ReadonlyArray<BranchRowView>;
   /** 核对视图里的条数（各支的每条记录都列出）与已核实条数；旧单为 legacy */
   records: { total: number; verified: number; legacy: boolean } | null;
@@ -122,15 +132,25 @@ export type HeadlineInput = {
 };
 
 const NO_RECORD_REASONS: ReadonlyArray<[BranchRowStatus, string]> = [
-  ["blocked", "被挡"],
-  ["limit", "到上限"],
-  ["unavailable", "未接通"],
-  ["stopped", "停下了"],
-  ["none", "没查到"],
+  ["blocked", "有网站被挡"],
+  ["limit", "查询次数用完"],
+  ["unavailable", "有的支没接通"],
+  ["stopped", "有的支中途停下了"],
 ];
 
-/** 顶上的一句话（design D3 的表）；数字都由代码写 */
+/** 顶上的一句话（design D3 的表）；数字都由代码写。停下了的树在前面加「调研停下了，没有查完」 */
 export function headlineOf(input: HeadlineInput): string {
+  if (!input.job) return "还没有调研";
+  if (!input.job.open && input.job.stopped) {
+    const rest = headlineCore(input);
+    return rest === STOPPED_ALL || (input.records?.total ?? 0) === 0 ? `${STOPPED_ALL}` : `调研停下了，没有查完；${rest}`;
+  }
+  return headlineCore(input);
+}
+
+const STOPPED_ALL = "调研停下了，没有查完；可以重新查";
+
+function headlineCore(input: HeadlineInput): string {
   if (!input.job) return "还没有调研";
   const branchRows = input.rows.filter((r) => r.key !== RESEARCH_STEP_IDS.verify);
   if (input.job.open) {
@@ -140,17 +160,17 @@ export function headlineOf(input: HeadlineInput): string {
   const rec = input.records;
   const total = rec?.total ?? 0;
   if (total === 0) {
-    if (branchRows.length > 0 && branchRows.every((r) => r.status === "stopped")) return "调研停下了，没有查完；可以重新查";
+    if (branchRows.length > 0 && branchRows.every((r) => r.status === "stopped")) return STOPPED_ALL;
     const award = branchRows.filter((r) => r.key !== RESEARCH_STEP_IDS.clauses);
     const reasons = NO_RECORD_REASONS.filter(([s]) => award.some((r) => r.status === s)).map(([, zh]) => zh);
     return reasons.length ? `没有查到授标记录：${reasons.join("、")}` : "没有查到授标记录";
   }
   if (rec!.legacy) return `${total} 条记录都未核对，不给区间`;
   const head = `${total} 条里 ${rec!.verified} 条已核实`;
-  if (input.ranges.length === 0) return `${head}；已核实且口径一致的不足 3 笔，只列事实，不给区间`;
+  if (input.ranges.length === 0) return `${head}；已核实且口径、币种一致的不足 3 笔，只列事实，不给区间`;
   const best = input.ranges.slice().sort((a, b) => b.count - a.count)[0]!;
   const more = input.ranges.length - 1;
-  return `${head}；${rangePhraseZh(best)}${more > 0 ? `；另有 ${more} 组口径或币种不同的区间，见证据表` : ""}`;
+  return `${head}；${rangePhraseZh(best)}${more > 0 ? `；另有 ${more} 组口径或币种不同的区间，列在下面` : ""}；仅供报价参考，报价由人定`;
 }
 
 /* ───────────────────────────── 未追线索 ───────────────────────────── */

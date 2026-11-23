@@ -11,9 +11,12 @@ import { db } from "@/lib/db";
 import { createWorkforceJob } from "@/lib/workforce-runtime/job";
 import { WORKFORCE_ACTIVE_STATUSES } from "@/lib/workforce-runtime/constants";
 import { researchJobWhere } from "./job-query";
-import { HUMAN_RESEARCH_TRIGGERS } from "@/lib/web-reader";
+import { HUMAN_RESEARCH_TRIGGERS } from "@/lib/web-reader/types";
 import type { Prisma } from "@prisma/client";
 import { isResearchTreeEnabledForOrg } from "./flags";
+import { MAX_INHERITED_BLOCKED_SITES, encodeBlockedSites, encodeStepMap, inheritFromOf, inheritedBlockedSitesOf, planInheritance } from "./rerun";
+import { loadInheritedOutputsFromDb } from "./deps";
+import { handoffFromOutput } from "./fork-rules";
 import {
   RESEARCH_PLAN_TOOLS,
   RESEARCH_RERUN_GOAL,
@@ -27,7 +30,7 @@ export type ResearchTrigger = (typeof HUMAN_RESEARCH_TRIGGERS)[number];
 
 export type StartResearchTreeResult =
   | { ok: true; jobId: string; reused: boolean; status: string }
-  | { ok: false; code: "FEATURE_DISABLED" | "INVALID_TRIGGER" | "WORKFORCE_DISABLED" | "BUSY" | "CREATE_FAILED" | "BASE_NOT_FOUND"; error: string };
+  | { ok: false; code: "FEATURE_DISABLED" | "INVALID_TRIGGER" | "WORKFORCE_DISABLED" | "BUSY" | "CREATE_FAILED" | "BASE_NOT_FOUND" | "STALE_BASE"; error: string };
 
 /**
  * 「在查」的调研 Job：排队中或运行中（运行时的活跃状态）。停在「需要人工处理」的不算——它不会自己再跑，
@@ -44,6 +47,38 @@ export async function findOpenResearchJob(orgId: string, projectId: string): Pro
     orderBy: { createdAt: "desc" },
     select: { id: true, status: true },
   });
+}
+
+/**
+ * 重查树的计划与沿用表（D4）：按上一棵已完成的步骤与它自己的沿用表定；上一次被挡过的站一并带上（重查树里不再读）。
+ */
+async function rerunPlanOf(
+  orgId: string,
+  projectId: string,
+  base: { id: string; metadata: unknown },
+  branchKey: RerunBranchKey,
+): Promise<{ steps: Set<string>; metadata: Record<string, unknown> }> {
+  const steps = await db.agentRunStep.findMany({ where: { orgId, runId: base.id }, select: { stepKey: true, status: true, outputJson: true } });
+  const baseInheritFrom = inheritFromOf(base.metadata);
+  const plan = planInheritance({
+    branchKey,
+    baseJobId: base.id,
+    basePlanKeys: new Set(steps.map((s) => s.stepKey)),
+    baseCompleted: new Set(steps.filter((s) => s.status === "completed").map((s) => s.stepKey)),
+    baseInheritFrom,
+  });
+  const blocked = new Set<string>(inheritedBlockedSitesOf(base.metadata));
+  const outputs: unknown[] = steps.filter((s) => s.status === "completed").map((s) => s.outputJson);
+  outputs.push(...Object.values(await loadInheritedOutputsFromDb(orgId, projectId, baseInheritFrom)));
+  for (const o of outputs) for (const b of handoffFromOutput(o)?.blockedSites ?? []) if (b && typeof b.site === "string" && b.site) blocked.add(b.site);
+  return {
+    steps: plan.steps,
+    metadata: {
+      researchInheritFrom: encodeStepMap(plan.inheritFrom),
+      researchPreviousFrom: encodeStepMap(plan.previousFrom),
+      researchInheritedBlockedSites: encodeBlockedSites([...blocked].slice(0, MAX_INHERITED_BLOCKED_SITES)),
+    },
+  };
 }
 
 /** 别的请求正在发起同一项目时，等它建好（每 300 毫秒看一次，最多 2 秒） */
@@ -75,10 +110,18 @@ export async function startResearchTree(input: {
   const requestId = (input.requestId ?? "").trim().slice(0, 200) || null;
   const rerun = input.rerun ?? null;
   const trigger: ResearchTrigger = rerun ? "human_rerun" : input.trigger;
+  let rerunPlan: { steps: Set<string>; metadata: Record<string, unknown> } | null = null;
   if (rerun) {
     // 沿用的那一棵必须是本组织、本项目的调研 Job（不收别的项目、别的组织的 jobId）
-    const base = await db.agentRun.findFirst({ where: { id: rerun.baseJobId, ...researchJobWhere(input.orgId, input.projectId) }, select: { id: true } });
+    const where = researchJobWhere(input.orgId, input.projectId);
+    const base = await db.agentRun.findFirst({ where: { id: rerun.baseJobId, ...where }, select: { id: true, metadata: true } });
     if (!base) return { ok: false, code: "BASE_NOT_FOUND", error: "没有这棵调研树" };
+    // 只能在最新的一棵上重新查（旧页签、两人同时点时，不绕过更新的那一棵与挂在它名下的剔除）；有在查的树时下面照样复用
+    const latest = await db.agentRun.findFirst({ where, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { id: true, status: true } });
+    if (latest && latest.id !== base.id && !OPEN_RESEARCH_STATUSES.includes(latest.status)) {
+      return { ok: false, code: "STALE_BASE", error: "调研树已经更新，请刷新页面后再点「重新查」" };
+    }
+    rerunPlan = await rerunPlanOf(input.orgId, input.projectId, base, rerun.branchKey);
   }
 
   // requestId 重放（双击 / 重试）：直接返回已建的那条
@@ -112,7 +155,7 @@ export async function startResearchTree(input: {
         channel: "workforce",
         projectId: null,
         source: "tender_research_tree",
-        plan: rerun ? buildResearchRerunPlan(rerun.branchKey) : buildResearchTreePlan(),
+        plan: rerun ? buildResearchRerunPlan(rerun.branchKey, rerunPlan?.steps) : buildResearchTreePlan(),
         planTools: [...RESEARCH_PLAN_TOOLS],
         workDomain: "tender",
         extraMetadata: {
@@ -122,7 +165,7 @@ export async function startResearchTree(input: {
           researchProjectId: input.projectId,
           researchStartedAt: new Date().toISOString(),
           ...(requestId ? { requestId } : {}),
-          ...(rerun ? { researchBaseJobId: rerun.baseJobId, researchRerunBranch: rerun.branchKey } : {}),
+          ...(rerun ? { researchBaseJobId: rerun.baseJobId, researchRerunBranch: rerun.branchKey, ...(rerunPlan?.metadata ?? {}) } : {}),
         },
       });
       if (!created.ok) {

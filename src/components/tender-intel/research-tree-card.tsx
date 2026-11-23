@@ -2,9 +2,11 @@
 
 /**
  * TREE-5 情报页签「调研树」卡片：每支一行（点开看理由、未查到原因、被挡的站与这一支的记录）、顶上的一句话与建议区间、
- * 证据表、用量；能改项目的人有「开始调研」「重新查」「停止」「这条不对」「恢复」。
+ * 证据表（核对结果放在第二列，原文摘录可以点开看）、往期中标方、用量；能改项目的人有「开始调研 / 全部重新查」「重新查」
+ * 「停止」「这条不对」「恢复」。
  * 卡片只显示读取接口给的东西，不算任何数（一句话、区间、短状态都由服务端纯函数算，见 trunk-view.ts）。
- * 开关关着时读取接口 404 → 什么都不渲染（情报页签与没有本功能时一样）；第一次读到之前也不渲染（不闪一下）。
+ * 开关关着时读取接口 404 → 什么都不渲染（情报页签与没有本功能时一样）；第一次读到之前、第一次就读不出来，也不渲染
+ * （守卫在开关之前，开关关时 500 / 401 / 403 也到不了开关那一步）。读到过之后再读不出来，保留上一次的内容并写一句。
  * 在查时每 15 秒重读一次，最多 40 次（10 分钟）。外来文字一律按纯文本渲染；出处只有 http / https 才是链接。
  */
 
@@ -18,31 +20,36 @@ import type { AwardComparability, ScopeBasisTag } from "@/lib/tender-research-tr
 
 export const RESEARCH_TREE_TEXT = {
   title: "调研树",
-  subtitle: "公开网页与联邦合同公开数据里的往期同标、同类授标与标书条款；数字都由系统从原文算出，未核实的不进区间",
+  subtitle: "金额、数量摘自公开网页与联邦合同公开数据，单价由系统换算；核实过的才进区间，报价由人定",
   readError: "调研结果暂时读不出来，请稍后再试",
   none: "还没有调研",
   start: "开始调研",
+  restartAll: "全部重新查",
   rerun: "重新查",
+  rerunBusyHint: "查完才能重新查",
   stop: "停止",
   exclude: "这条不对",
   restore: "恢复",
-  running: "正在查…",
-  waitedOut: "还在查，稍后刷新看看",
+  queued: "排队中…",
+  waitedOut: "还在查，稍后再看",
+  lookAgain: "再看一次",
   startedAt: "发起于",
   lastRun: "上次查询：",
   inherited: "沿用上一次",
-  rerunTree: "这是重新查的一棵，没重查的支沿用上一次的结果",
   noRecordsInBranch: "这一支没有交回授标记录",
   evidenceTitle: "证据表",
   noEvidence: "还没有授标记录",
-  pendingReverse: "待反查的名字（第三批再反查）：",
+  priorWinners: "查到的往期中标方（暂不自动追查）：",
   unchased: "还没追的线索：",
+  excerpts: "看原文摘录",
   confirmStop: "停止这次调研？已经查到的会保留，一键分析不受影响。",
-  promptExclude: "这条记录哪里不对？（可以不填，点确定就剔除；剔除后不进区间，随时可以恢复）",
+  confirmRestartAll: "整棵重新查一遍，会重新用搜索与读页次数。只想重查一支，请展开那一支点「重新查」。确定整棵重新查吗？",
   confirmRestore: "恢复这条记录？恢复后按原来的核对结果算。",
+  excluded: "已剔除，区间已重算",
+  restored: "已恢复，区间已重算",
   actionFailed: "操作没有成功，请稍后重试",
   readOnlyNote: "只有能改项目的人可以开始、重新查、停止或剔除",
-  columns: ["来源", "采购方", "中标方", "年份", "数量", "合同额", "换算单价", "口径", "可比度", "核对", "出处"],
+  columns: ["查找方向", "核对结果", "采购方", "中标方", "年份", "数量", "合同额", "换算单价", "口径", "可比度", "原文"],
 } as const;
 
 /** 在查时重读的间隔与次数（15 秒一次，最多 40 次 ≈ 10 分钟） */
@@ -69,10 +76,14 @@ export function treeCardStateOf(status: number, view: ResearchTreeView | null): 
   return { kind: "ok", view };
 }
 
-/** 重读时出错：保留上一次读到的，另写一句读不出来 */
+/**
+ * 出错时怎么显示：读到过内容之后再读不出来 → 保留上一次的内容，另写一句；还没读到过（第一次就出错）→ 不渲染
+ * （开关关着时守卫出错、会话失效、断网，都不能让情报页签多出一张卡）。
+ */
 export function keepTreeOnError(prev: TreeCardState, next: TreeCardState): { state: TreeCardState; staleError: boolean } {
-  if (next.kind === "error" && prev.kind === "ok") return { state: prev, staleError: true };
-  return { state: next, staleError: false };
+  if (next.kind !== "error") return { state: next, staleError: false };
+  if (prev.kind === "ok") return { state: prev, staleError: true };
+  return { state: { kind: "hidden" }, staleError: false };
 }
 
 /** 还要不要再读一次：读到了、树还在查、没读满 40 次 */
@@ -96,11 +107,25 @@ export function safeHref(url: string | null | undefined): string | null {
   }
 }
 
-/** 可比度：「3 / 4」与悬停的四项 */
+/** 链接上显示的网站（主机名，去掉 www.） */
+export function siteLabelOf(url: string | null | undefined): string | null {
+  const href = safeHref(url);
+  if (!href) return null;
+  return new URL(href).hostname.replace(/^www\./, "");
+}
+
+/** 可比度：「3 / 4」与四项（格子里直接写，手机上没法悬停） */
 export function comparabilityZh(c: AwardComparability | null): { short: string; detail: string } {
   if (!c) return { short: "—", detail: "" };
   const score = typeof c.score === "number" ? c.score : COMPARABILITY_ZH.filter(([k]) => c[k] === "yes").length;
   return { short: `${score} / 4`, detail: COMPARABILITY_ZH.map(([k, zh]) => `${zh}：${TRI_ZH[c[k]] ?? "不明"}`).join("；") };
+}
+
+/** 数加千分位：「230000.00」→「230,000.00」（不是这种写法的原样返回） */
+export function groupDigits(v: string): string {
+  const m = /^(-?)(\d+)(\.\d+)?$/.exec(v);
+  if (!m) return v;
+  return `${m[1]}${m[2]!.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${m[3] ?? ""}`;
 }
 
 /** 证据表的顺序：已核实在前，其余按离能用的远近（口径不明、单一来源 … 未核对、被拒、人工剔除在最后） */
@@ -118,13 +143,20 @@ export function sortedRecords(records: ReadonlyArray<ResearchRecordView>): Resea
 
 function money(v: string | null, currency: "CAD" | "USD" | null): string {
   if (!v) return "—";
-  return `${v} ${currency ? CURRENCY_ZH[currency] : "（币种不明）"}`;
+  return `${groupDigits(v)} ${currency ? CURRENCY_ZH[currency] : "（币种不明）"}`;
 }
 
-/** 卡底的用量句 */
-export function usageLineZh(u: { searches: number; reads: number; modelCalls: number } | null | undefined): string | null {
+/** 卡底的用量句（重查树：沿用的支按它当时的用量算进去） */
+export function usageLineZh(u: { searches: number; reads: number; modelCalls: number } | null | undefined, rerun = false): string | null {
   if (!u) return null;
-  return `这次调研用了 ${u.searches} 次搜索、${u.reads} 次读页（含核对重读）、${u.modelCalls} 次 AI 请求`;
+  const body = `${u.searches} 次搜索、${u.reads} 次读页（含核对重读）、${u.modelCalls} 次 AI 请求`;
+  return rerun ? `这棵树合计用了 ${body}（含沿用的支当时的用量）` : `这次调研用了 ${body}`;
+}
+
+/** 「这条不对」的输入框：写明是哪一条 */
+export function excludePromptOf(r: Pick<ResearchRecordView, "winner" | "year" | "amount" | "currency">): string {
+  const what = [r.winner ?? "中标方未写明", r.year ? `${r.year} 年` : null, r.amount ? money(r.amount, r.currency) : null].filter(Boolean).join("，");
+  return `把这条标成「不对」：${what}。\n哪里不对？（可以不填，点确定就剔除；剔除后不进区间，随时可以恢复）`;
 }
 
 export type TreeActions = {
@@ -133,24 +165,29 @@ export type TreeActions = {
   onStop?: () => void;
   onExclude?: (recordId: string) => void;
   onRestore?: (recordId: string) => void;
+  onLookAgain?: () => void;
 };
 
 const BTN =
   "rounded-md border border-border/80 bg-background px-2 py-0.5 text-[11px] text-foreground hover:bg-muted/40 disabled:cursor-not-allowed disabled:opacity-50";
 
+const isUsable = (r: ResearchRecordView) => r.status === "verified" && !r.excluded;
+const statusTextOf = (r: ResearchRecordView) => (r.excluded ? "人工剔除" : r.statusZh);
+
 function RecordLine({ r }: { r: ResearchRecordView }) {
   const href = safeHref(r.url);
   return (
     <li className="text-[11px] text-muted">
+      <span className={isUsable(r) ? "text-emerald-700" : ""}>{statusTextOf(r)}</span>
+      {" · "}
       <span className="text-foreground">{r.winner ?? "中标方未写明"}</span>
       {r.amount ? ` · ${money(r.amount, r.currency)}` : ""}
       {r.unitPrice ? ` · 单价 ${money(r.unitPrice, r.currency)}` : ""}
-      {` · ${r.excluded ? "人工剔除" : r.statusZh}`}
       {href ? (
         <>
           {" · "}
           <a href={href} target="_blank" rel="noopener noreferrer" className="underline">
-            出处
+            {siteLabelOf(r.url)}
           </a>
         </>
       ) : null}
@@ -174,7 +211,9 @@ function BranchRow({
   actions: TreeActions;
 }) {
   const isClauses = row.key === "research_clauses";
+  const isVerify = row.key === "research_verify";
   const showRerun = canManage && row.rerunnable;
+  const open = view.job?.open === true;
   return (
     <li className="rounded-md border border-border/60 bg-background/60" data-testid={`research-branch-${row.key}`}>
       <details>
@@ -186,30 +225,35 @@ function BranchRow({
           </span>
         </summary>
         <div className="space-y-1 border-t border-border/50 px-2 py-1.5">
-          {row.reasonZh ? <p className="text-[11px] text-muted">{row.reasonZh}</p> : null}
-          {row.messagesZh.map((m, i) => (
-            <p key={`m${i}`} className="text-[11px] text-muted">
-              {m}
-            </p>
-          ))}
+          {/* 条款一支：理由与原因都由条款面板显示（不重复两遍） */}
+          {isClauses && view.clauses ? (
+            <ResearchClausesPanel clauses={view.clauses} elsewhere />
+          ) : (
+            <>
+              {row.reasonZh ? <p className="text-[11px] text-muted">{row.reasonZh}</p> : null}
+              {row.messagesZh.map((m, i) => (
+                <p key={`m${i}`} className="text-[11px] text-muted">
+                  {m}
+                </p>
+              ))}
+            </>
+          )}
           {row.blockedZh.map((b, i) => (
             <p key={`b${i}`} className="text-[11px] text-amber-700">
               {b}
             </p>
           ))}
-          {isClauses && view.clauses ? (
-            <ResearchClausesPanel clauses={view.clauses} />
-          ) : row.key === "research_verify" ? null : records.length > 0 ? (
+          {isClauses || isVerify ? null : records.length > 0 ? (
             <ul className="space-y-0.5">
               {records.map((r) => (
                 <RecordLine key={r.recordId} r={r} />
               ))}
             </ul>
-          ) : row.status !== "pending" ? (
+          ) : row.status !== "pending" && row.status !== "not_needed" && row.status !== "flag_off" ? (
             <p className="text-[11px] text-muted">{RESEARCH_TREE_TEXT.noRecordsInBranch}</p>
           ) : null}
           {showRerun ? (
-            <button type="button" className={BTN} disabled={busy || view.job?.open === true} onClick={() => actions.onRerun?.(row.key)}>
+            <button type="button" className={BTN} disabled={busy || open} title={open ? RESEARCH_TREE_TEXT.rerunBusyHint : undefined} onClick={() => actions.onRerun?.(row.key)}>
               {RESEARCH_TREE_TEXT.rerun}
             </button>
           ) : null}
@@ -222,7 +266,7 @@ function BranchRow({
 function EvidenceTable({ records, canManage, busy, actions }: { records: ResearchRecordView[]; canManage: boolean; busy: boolean; actions: TreeActions }) {
   if (records.length === 0) return <p className="text-xs text-muted">{RESEARCH_TREE_TEXT.noEvidence}</p>;
   return (
-    <div className="overflow-x-auto">
+    <div className="max-w-full overflow-x-auto">
       <table className="min-w-full text-left text-[11px]">
         <thead className="text-muted">
           <tr>
@@ -231,7 +275,6 @@ function EvidenceTable({ records, canManage, busy, actions }: { records: Researc
                 {c}
               </th>
             ))}
-            {canManage ? <th className="px-1.5 py-1" /> : null}
           </tr>
         </thead>
         <tbody>
@@ -239,21 +282,14 @@ function EvidenceTable({ records, canManage, busy, actions }: { records: Researc
             const href = safeHref(r.url);
             const comp = comparabilityZh(r.comparability);
             const basis = r.basis.length ? r.basis.map((b) => BASIS_ZH[b] ?? "不明").join("、") : "不明";
+            const usable = isUsable(r);
+            const rejected = r.excluded || r.status === "rejected";
+            const numCls = `whitespace-nowrap px-1.5 py-1 ${usable ? "" : "text-muted"} ${rejected ? "line-through" : ""}`;
             return (
               <tr key={r.recordId} className="border-t border-border/50 align-top" data-testid="research-evidence-row">
                 <td className="whitespace-nowrap px-1.5 py-1">{r.branchLabelZh}</td>
-                <td className="px-1.5 py-1">{r.buyer ?? "—"}</td>
-                <td className="px-1.5 py-1">{r.winner ?? "—"}</td>
-                <td className="px-1.5 py-1">{r.year ?? "—"}</td>
-                <td className="px-1.5 py-1">{r.quantity ?? "—"}</td>
-                <td className="whitespace-nowrap px-1.5 py-1">{money(r.amount, r.currency)}</td>
-                <td className="whitespace-nowrap px-1.5 py-1">{money(r.unitPrice, r.currency)}</td>
-                <td className="px-1.5 py-1">{basis}</td>
-                <td className="px-1.5 py-1" title={comp.detail}>
-                  {comp.short}
-                </td>
-                <td className="px-1.5 py-1">
-                  <span className={r.status === "verified" && !r.excluded ? "text-emerald-700" : "text-muted"}>{r.excluded ? "人工剔除" : r.statusZh}</span>
+                <td className="min-w-[9rem] px-1.5 py-1">
+                  <span className={usable ? "text-emerald-700" : "text-muted"}>{statusTextOf(r)}</span>
                   {r.reasonsZh.length > 0 ? <span className="block text-muted">{r.reasonsZh.join("；")}</span> : null}
                   {r.exclusion ? (
                     <span className="block text-muted">
@@ -262,31 +298,52 @@ function EvidenceTable({ records, canManage, busy, actions }: { records: Researc
                         .join(" · ")}
                     </span>
                   ) : null}
+                  {canManage ? (
+                    r.excluded ? (
+                      <button type="button" className={`${BTN} mt-1`} disabled={busy} onClick={() => actions.onRestore?.(r.recordId)}>
+                        {RESEARCH_TREE_TEXT.restore}
+                      </button>
+                    ) : (
+                      <button type="button" className={`${BTN} mt-1`} disabled={busy} onClick={() => actions.onExclude?.(r.recordId)}>
+                        {RESEARCH_TREE_TEXT.exclude}
+                      </button>
+                    )
+                  ) : null}
                 </td>
-                <td className="px-1.5 py-1">
+                <td className="px-1.5 py-1">{r.buyer ?? "—"}</td>
+                <td className="px-1.5 py-1">{r.winner ?? "—"}</td>
+                <td className="px-1.5 py-1">{r.year ?? "—"}</td>
+                <td className={numCls}>{r.quantity ? groupDigits(r.quantity) : "—"}</td>
+                <td className={numCls}>{money(r.amount, r.currency)}</td>
+                <td className={numCls}>{money(r.unitPrice, r.currency)}</td>
+                <td className="px-1.5 py-1">{basis}</td>
+                <td className="min-w-[8rem] px-1.5 py-1">
+                  {comp.short}
+                  {comp.detail ? <span className="block text-muted">{comp.detail}</span> : null}
+                </td>
+                <td className="min-w-[10rem] px-1.5 py-1">
                   {href ? (
                     <a href={href} target="_blank" rel="noopener noreferrer" className="underline">
-                      {r.source === "open_data" ? "联邦合同公开数据" : "网页"}
+                      {siteLabelOf(r.url)}
                     </a>
                   ) : r.referenceNumber ? (
                     `合同编号 ${r.referenceNumber}`
                   ) : (
                     "—"
                   )}
+                  {r.excerpts.length > 0 ? (
+                    <details className="mt-0.5">
+                      <summary className="cursor-pointer text-muted">{RESEARCH_TREE_TEXT.excerpts}</summary>
+                      <ul className="mt-0.5 space-y-0.5">
+                        {r.excerpts.map((e, i) => (
+                          <li key={i} className="text-muted" data-testid="research-excerpt">
+                            {e.labelZh}：「{e.text}」
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  ) : null}
                 </td>
-                {canManage ? (
-                  <td className="px-1.5 py-1">
-                    {r.excluded ? (
-                      <button type="button" className={BTN} disabled={busy} onClick={() => actions.onRestore?.(r.recordId)}>
-                        {RESEARCH_TREE_TEXT.restore}
-                      </button>
-                    ) : (
-                      <button type="button" className={BTN} disabled={busy} onClick={() => actions.onExclude?.(r.recordId)}>
-                        {RESEARCH_TREE_TEXT.exclude}
-                      </button>
-                    )}
-                  </td>
-                ) : null}
               </tr>
             );
           })}
@@ -309,7 +366,7 @@ export function ResearchTreePanel({
   canManage: boolean;
   busy?: boolean;
   waited?: boolean;
-  /** 读不出来 / 操作出错的那一句 */
+  /** 读不出来 / 操作结果的那一句 */
   notice?: string | null;
   actions?: TreeActions;
 }) {
@@ -333,14 +390,15 @@ export function ResearchTreePanel({
   const started = startedAtZh(job.createdAt);
   const finished = startedAtZh(job.finishedAt);
   const s = view.summary;
-  const usage = usageLineZh(s?.usage);
+  const usage = usageLineZh(s?.usage, Boolean(job.rerun));
+  const rerunLabel = job.rerun ? view.branches.find((b) => b.key === job.rerun!.branchKey)?.labelZh ?? null : null;
+  const verifyStopped = view.verify?.state === "stopped" ? view.verify.messageZh : null;
   return (
     <div className="mt-2 space-y-3">
       <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
-        {job.open ? <span className="text-accent">{RESEARCH_TREE_TEXT.running}</span> : null}
+        {job.open && job.status === "queued" ? <span className="text-accent">{RESEARCH_TREE_TEXT.queued}</span> : null}
         {job.open && started ? <span>{`${RESEARCH_TREE_TEXT.startedAt} ${started}`}</span> : null}
         {!job.open && finished ? <span>{`${RESEARCH_TREE_TEXT.lastRun}${finished}`}</span> : null}
-        {job.rerun ? <span>{RESEARCH_TREE_TEXT.rerunTree}</span> : null}
         {canManage && job.open ? (
           <button type="button" className={BTN} disabled={busy} onClick={() => actions.onStop?.()}>
             {RESEARCH_TREE_TEXT.stop}
@@ -348,14 +406,24 @@ export function ResearchTreePanel({
         ) : null}
         {canManage && !job.open ? (
           <button type="button" className={BTN} disabled={busy} onClick={() => actions.onStart?.()}>
-            {RESEARCH_TREE_TEXT.start}
+            {RESEARCH_TREE_TEXT.restartAll}
           </button>
         ) : null}
       </div>
-      {waited ? <p className="text-xs text-muted">{RESEARCH_TREE_TEXT.waitedOut}</p> : null}
+      {rerunLabel ? (
+        <p className="text-[11px] text-muted">{`这次只重新查了「${rerunLabel}」和受它影响的后面几步；标「${RESEARCH_TREE_TEXT.inherited}」的支用的是上一次的结果`}</p>
+      ) : null}
+      {waited ? (
+        <p className="flex items-center gap-2 text-xs text-muted">
+          {RESEARCH_TREE_TEXT.waitedOut}
+          <button type="button" className={BTN} onClick={() => actions.onLookAgain?.()}>
+            {RESEARCH_TREE_TEXT.lookAgain}
+          </button>
+        </p>
+      ) : null}
       {noticeLine}
-      <div className="grid gap-3 md:grid-cols-[minmax(0,14rem)_minmax(0,1fr)]">
-        <ul className="space-y-1">
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,14rem)_minmax(0,1fr)]">
+        <ul className="min-w-0 space-y-1">
           {view.branches.map((row) => (
             <BranchRow
               key={row.key}
@@ -368,8 +436,12 @@ export function ResearchTreePanel({
             />
           ))}
         </ul>
-        <div className="space-y-2">
-          {s ? <p className="text-sm font-medium text-foreground" data-testid="research-headline">{s.headlineZh}</p> : null}
+        <div className="min-w-0 space-y-2">
+          {s ? (
+            <p className="text-sm font-medium text-foreground" data-testid="research-headline">
+              {s.headlineZh}
+            </p>
+          ) : null}
           {s && s.rangesZh.length > 1 ? (
             <ul className="space-y-0.5">
               {s.rangesZh.map((r, i) => (
@@ -379,12 +451,6 @@ export function ResearchTreePanel({
               ))}
             </ul>
           ) : null}
-          {s && s.pendingReverse.length > 0 ? (
-            <p className="text-[11px] text-muted">
-              {RESEARCH_TREE_TEXT.pendingReverse}
-              {s.pendingReverse.join("、")}
-            </p>
-          ) : null}
           {s && s.unchasedLeads.length > 0 ? (
             <p className="text-[11px] text-muted">
               {RESEARCH_TREE_TEXT.unchased}
@@ -392,7 +458,21 @@ export function ResearchTreePanel({
             </p>
           ) : null}
           <h4 className="pt-1 text-xs font-medium text-foreground">{RESEARCH_TREE_TEXT.evidenceTitle}</h4>
+          {verifyStopped ? <p className="text-[11px] text-muted">{verifyStopped}</p> : null}
           <EvidenceTable records={records} canManage={canManage} busy={busy} actions={actions} />
+          {/* 往期中标方：网页来的名字，一个一个放进引号里，不拼成一句话、不放在结论那一行（免得冒充系统结论） */}
+          {s && s.pendingReverse.length > 0 ? (
+            <div className="text-[11px] text-muted">
+              <span>{RESEARCH_TREE_TEXT.priorWinners}</span>
+              <span className="mt-0.5 flex flex-wrap gap-1">
+                {s.pendingReverse.map((n, i) => (
+                  <span key={i} className="rounded border border-border/60 px-1" data-testid="research-prior-winner">
+                    「{n}」
+                  </span>
+                ))}
+              </span>
+            </div>
+          ) : null}
         </div>
       </div>
       {usage ? <p className="text-[11px] text-muted">{usage}</p> : null}
@@ -416,7 +496,7 @@ export function ResearchTreeCard({ projectId, canManage }: { projectId: string; 
   const [reads, setReads] = useState(0);
   const [reload, setReload] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   // 同一次意图（开始 / 重新查某一支）内请求号不变：双击只算一次；Job 到终态后换新的
   const requestIds = useRef<Map<string, string>>(new Map());
   const lastJob = useRef<{ id: string; open: boolean } | null>(null);
@@ -461,17 +541,19 @@ export function ResearchTreeCard({ projectId, canManage }: { projectId: string; 
   }, [state]);
 
   const post = useCallback(
-    async (body: Record<string, unknown>) => {
+    async (body: Record<string, unknown>, okNotice: string | null = null) => {
       setBusy(true);
-      setActionError(null);
+      setNotice(null);
       try {
         const res = await apiFetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
         if (!res.ok) {
           const j = (await res.json().catch(() => null)) as { error?: unknown } | null;
-          setActionError(typeof j?.error === "string" && j.error ? j.error : RESEARCH_TREE_TEXT.actionFailed);
+          setNotice(typeof j?.error === "string" && j.error ? j.error : RESEARCH_TREE_TEXT.actionFailed);
+        } else {
+          setNotice(okNotice);
         }
       } catch {
-        setActionError(RESEARCH_TREE_TEXT.actionFailed);
+        setNotice(RESEARCH_TREE_TEXT.actionFailed);
       } finally {
         setBusy(false);
         setReads(0);
@@ -492,46 +574,53 @@ export function ResearchTreeCard({ projectId, canManage }: { projectId: string; 
 
   const view = state.kind === "ok" ? state.view : null;
   const jobId = view?.job?.id ?? null;
+  const recordOf = (id: string) => view?.verify?.records.find((r) => r.recordId === id) ?? null;
   const actions: TreeActions = {
-    onStart: () => void post({ action: "start", requestId: intentId("start") }),
+    onStart: () => {
+      // 已经有一棵查完的树：整棵重来要先确认（会再用一遍搜索与读页次数）
+      if (view?.job && !window.confirm(RESEARCH_TREE_TEXT.confirmRestartAll)) return;
+      void post({ action: "start", requestId: intentId("start") });
+    },
     onRerun: (branchKey) => jobId && void post({ action: "rerun_branch", jobId, branchKey, requestId: intentId(`rerun:${jobId}:${branchKey}`) }),
     onStop: () => {
       if (!jobId || !window.confirm(RESEARCH_TREE_TEXT.confirmStop)) return;
       void post({ action: "cancel", jobId });
     },
     onExclude: (recordId) => {
-      if (!jobId) return;
-      const reason = window.prompt(RESEARCH_TREE_TEXT.promptExclude, "");
+      const r = recordOf(recordId);
+      if (!jobId || !r) return;
+      const reason = window.prompt(excludePromptOf(r), "");
       if (reason === null) return;
-      void post({ action: "exclude_record", jobId, recordId, ...(reason.trim() ? { reason: reason.trim().slice(0, 300) } : {}) });
+      void post({ action: "exclude_record", jobId, recordId, ...(reason.trim() ? { reason: reason.trim().slice(0, 300) } : {}) }, RESEARCH_TREE_TEXT.excluded);
     },
     onRestore: (recordId) => {
       if (!jobId || !window.confirm(RESEARCH_TREE_TEXT.confirmRestore)) return;
-      void post({ action: "restore_record", jobId, recordId });
+      void post({ action: "restore_record", jobId, recordId }, RESEARCH_TREE_TEXT.restored);
+    },
+    onLookAgain: () => {
+      setReads(0);
+      setReload((n) => n + 1);
     },
   };
 
-  // 开关关（404）：什么都不渲染；第一次还没读到时也不渲染（免得开关关着时卡片闪一下再消失）
-  if (state.kind === "hidden" || state.kind === "loading") return null;
+  // 开关关（404）、第一次读到之前、第一次就读不出来：什么都不渲染
+  if (state.kind !== "ok") return null;
 
   return (
-    <section className="rounded-xl border border-border/70 bg-background/40 p-4" data-testid="research-tree-card">
+    <section className="min-w-0 rounded-xl border border-border/70 bg-background/40 p-4" data-testid="research-tree-card">
       <h3 className="flex items-center gap-1.5 text-sm font-medium text-foreground">
         <GitBranch size={14} className="text-accent" />
         {RESEARCH_TREE_TEXT.title}
       </h3>
       <p className="mt-0.5 text-[11px] text-muted">{RESEARCH_TREE_TEXT.subtitle}</p>
-      {state.kind === "error" ? <p className="mt-2 text-xs text-amber-700">{RESEARCH_TREE_TEXT.readError}</p> : null}
-      {view ? (
-        <ResearchTreePanel
-          view={view}
-          canManage={canManage}
-          busy={busy}
-          waited={waitedOut(state, reads)}
-          notice={actionError ?? (staleError ? RESEARCH_TREE_TEXT.readError : null)}
-          actions={actions}
-        />
-      ) : null}
+      <ResearchTreePanel
+        view={state.view}
+        canManage={canManage}
+        busy={busy}
+        waited={waitedOut(state, reads)}
+        notice={notice ?? (staleError ? RESEARCH_TREE_TEXT.readError : null)}
+        actions={actions}
+      />
     </section>
   );
 }

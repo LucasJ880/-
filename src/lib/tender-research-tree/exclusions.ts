@@ -7,6 +7,7 @@ import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { writeAuditLog } from "@/lib/audit/logger";
 import { RESEARCH_AUDIT_TARGET_TYPE } from "./deps";
+import { researchJobWhere } from "./job-query";
 
 export const RECORD_EXCLUDED_ACTION = "research.record_excluded" as const;
 export const RECORD_RESTORED_ACTION = "research.record_restored" as const;
@@ -90,8 +91,22 @@ function toRows(raw: ReadonlyArray<RawRow>): ExclusionRow[] {
 const ROW_SELECT = { action: true, afterData: true, createdAt: true, userId: true } as const;
 const ROW_ORDER = [{ createdAt: "desc" as const }, { id: "desc" as const }];
 
+/** 本项目所有调研树（整棵的、重查的、自动起的）的编号 */
+async function projectResearchJobIds(client: Pick<Prisma.TransactionClient, "agentRun">, orgId: string, projectId: string): Promise<string[]> {
+  const jobs = await client.agentRun.findMany({ where: researchJobWhere(orgId, projectId), select: { id: true } });
+  return jobs.map((j) => j.id);
+}
+
 /**
- * 这棵树的剔除 / 恢复审计行（按写入先后；最多最新的 2000 行）。重查树（TREE-5）传这一棵与它沿用的几棵，按记录号跨树生效。
+ * 本项目的剔除 / 恢复审计行（TREE-5 D11）：记录号是确定性的（网址 + 组 / 合同编号的哈希），所以剔除按记录号在本项目的
+ * 所有调研树里生效——重查树、之后再「开始调研」的新树、批准后自动起的树里查回同一条，都还是剔除的。
+ */
+export async function loadProjectExclusionRows(orgId: string, projectId: string): Promise<ExclusionRow[]> {
+  return loadExclusionRows(orgId, await projectResearchJobIds(db, orgId, projectId));
+}
+
+/**
+ * 这几棵树的剔除 / 恢复审计行（按写入先后；最多最新的 2000 行）。
  */
 export async function loadExclusionRows(orgId: string, jobIds: string | ReadonlyArray<string>): Promise<ExclusionRow[]> {
   const ids = typeof jobIds === "string" ? [jobIds] : [...jobIds];
@@ -106,7 +121,7 @@ export async function loadExclusionRows(orgId: string, jobIds: string | Readonly
 
 /**
  * 剔除或恢复一条记录：与当前状态相同 → 不写，返回 changed: false；否则写一行审计（记在操作人名下）。
- * 同一棵树的剔除在一个事务里加咨询锁串行，免得两个人同时点出两行互相覆盖。
+ * 同一项目的剔除在一个事务里加咨询锁串行，免得两个人同时点出两行互相覆盖。
  */
 export async function setRecordExcluded(input: {
   orgId: string;
@@ -115,16 +130,17 @@ export async function setRecordExcluded(input: {
   recordId: string;
   exclude: boolean;
   reason?: unknown;
-  /** 重查树：这一棵沿用的那几棵（当前状态按这几棵合起来算；新行写在 jobId 名下） */
-  inheritedJobIds?: ReadonlyArray<string>;
+  /** 当前状态按本项目所有调研树合起来算；新行写在 jobId（点按钮时看到的那一棵）名下 */
+  projectId: string;
 }): Promise<{ changed: boolean; excluded: boolean }> {
   return db.$transaction(async (tx: Prisma.TransactionClient) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`research-exclusion:${input.jobId}`}))`;
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`research-exclusion:${input.orgId}:${input.projectId}`}))`;
+    const ids = await projectResearchJobIds(tx, input.orgId, input.projectId);
     const rows = await tx.auditLog.findMany({
       where: {
         orgId: input.orgId,
         targetType: RESEARCH_AUDIT_TARGET_TYPE,
-        targetId: { in: [input.jobId, ...(input.inheritedJobIds ?? [])] },
+        targetId: { in: [input.jobId, ...ids] },
         action: { in: [RECORD_EXCLUDED_ACTION, RECORD_RESTORED_ACTION] },
       },
       select: ROW_SELECT,

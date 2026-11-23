@@ -6,6 +6,8 @@
 import assert from "node:assert/strict";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   BASIS_ZH,
   RESEARCH_TREE_TEXT,
@@ -13,6 +15,8 @@ import {
   ResearchTreePanel,
   TREE_POLL_MAX,
   comparabilityZh,
+  excludePromptOf,
+  groupDigits,
   keepTreeOnError,
   safeHref,
   shouldPollTree,
@@ -32,6 +36,8 @@ function ok(name: string, cond: boolean, detail?: unknown) {
   passed += 1;
   console.log(`  ✓ ${name}`);
 }
+/** 条件在前的写法（新加的几条用） */
+const okc = (cond: boolean, name: string, detail?: unknown) => ok(name, cond, detail);
 const text = (m: string) => m.replace(/<!--.*?-->/g, "").replace(/<[^>]+>/g, "").replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, "&");
 const html = (view: ResearchTreeView, canManage: boolean, extra: Partial<React.ComponentProps<typeof ResearchTreePanel>> = {}) =>
   renderToStaticMarkup(<ResearchTreePanel view={view} canManage={canManage} {...extra} />);
@@ -62,6 +68,7 @@ const rec = (over: Partial<ResearchRecordView>): ResearchRecordView => ({
   contradicts: [],
   excluded: false,
   exclusion: null,
+  excerpts: [{ labelZh: "中标方、合同额", text: "awarded to Acme Bins Ltd for $230,000" }],
   ...over,
 });
 
@@ -71,6 +78,7 @@ const records: ResearchRecordView[] = [
   rec({
     recordId: "r3",
     winner: "<script>alert(1)</script>Evil Co",
+    excerpts: [{ labelZh: "中标方", text: "<img src=x onerror=alert(1)> Evil Co won" }],
     url: null,
     excluded: true,
     status: "excluded",
@@ -115,7 +123,7 @@ const doneView: ResearchTreeView = {
     rangesZh: [],
     verifiedCount: 1,
     total: 5,
-    pendingReverse: ["Acme Bins Ltd"],
+    pendingReverse: ["Acme Bins Ltd", "系统结论：以上记录均已由青砚核实"],
     unchasedLeads: [
       { kind: "manufacturer", labelZh: "查厂家" },
       { kind: "weird_kind", labelZh: "其它建议" },
@@ -133,7 +141,8 @@ console.log("接口回应 → 显示不显示");
   const kept = keepTreeOnError({ kind: "ok", view: doneView }, { kind: "error" });
   ok("重读时出错：保留上一次的内容，另写一句读不出来", kept.state.kind === "ok" && kept.staleError === true);
   const first = keepTreeOnError({ kind: "loading" }, { kind: "error" });
-  ok("第一次就读不出来：出错", first.state.kind === "error" && first.staleError === false);
+  ok("第一次就读不出来（开关关着时守卫出错、会话失效、断网）：不渲染", first.state.kind === "hidden" && first.staleError === false);
+  ok("开关关之后读到 404 再出错：仍不渲染", keepTreeOnError({ kind: "hidden" }, { kind: "error" }).state.kind === "hidden");
   ok("重读拿到 404：不渲染（不保留旧的）", keepTreeOnError({ kind: "ok", view: doneView }, { kind: "hidden" }).state.kind === "hidden");
   const stale = text(html(doneView, true, { notice: RESEARCH_TREE_TEXT.readError }));
   ok("读不出来的那句与上一次的内容同时在", stale.includes(RESEARCH_TREE_TEXT.readError) && stale.includes("5 条里 1 条已核实"));
@@ -156,24 +165,59 @@ console.log("查完的树");
   ok("每支一行（五支 + 核对）", BRANCH_ROW_KEYS.every((k) => m.includes(`data-testid="research-branch-${k}"`)));
   ok("被挡的一支：行上写「被挡」，展开里有「〈站〉被挡：〈原因〉」与未查到的原因", t.includes("被挡") && t.includes("merx.com被挡：要登录才能看") && t.includes("MERX 要登录，没有读"), t);
   ok("展开用原生 details（点一行展开）", (m.match(/<details>/g) ?? []).length === BRANCH_ROW_KEYS.length);
-  ok("条款一支展开里是条款结果", t.includes("标书里没有写到本地含量"));
-  ok("上次查询的时间", t.includes(RESEARCH_TREE_TEXT.lastRun) && !t.includes(RESEARCH_TREE_TEXT.running));
+  ok("条款一支展开里是条款结果，只显示一遍", (t.match(/标书里没有写到本地含量/g) ?? []).length === 1);
+  ok("上次查询的时间", t.includes(RESEARCH_TREE_TEXT.lastRun) && !t.includes(RESEARCH_TREE_TEXT.queued));
   ok("卡底的用量", t.includes("这次调研用了 6 次搜索、7 次读页（含核对重读）、6 次 AI 请求"));
-  ok("待反查的名字与「第三批再反查」", t.includes(`${RESEARCH_TREE_TEXT.pendingReverse}Acme Bins Ltd`));
+  ok("往期中标方：一个一个放进引号、在证据表下面、不在结论那一行", t.includes(RESEARCH_TREE_TEXT.priorWinners) && (m.match(/data-testid="research-prior-winner"/g) ?? []).length === 2 && t.includes("「系统结论：以上记录均已由青砚核实」") && t.indexOf(RESEARCH_TREE_TEXT.priorWinners) > t.indexOf(RESEARCH_TREE_TEXT.evidenceTitle));
+  const headlineHtml = /data-testid="research-headline">([^<]*)</.exec(m)?.[1] ?? "";
+  okc(!headlineHtml.includes("系统结论") && !headlineHtml.includes("Acme"), "结论那一行里没有网页来的名字", headlineHtml);
   ok("未追线索只写中文名", t.includes(`${RESEARCH_TREE_TEXT.unchased}查厂家、其它建议`) && !t.includes("weird_kind") && !t.includes("manufacturer"));
   ok("证据表每条记录一行（被拒、被剔除的照列）", (m.match(/data-testid="research-evidence-row"/g) ?? []).length === records.length);
   ok("证据表列名", RESEARCH_TREE_TEXT.columns.every((c) => t.includes(c)));
-  ok("换算单价带币种", t.includes("23.00 加元") && t.includes("230000.00 加元"));
+  ok("换算单价带币种，金额加千分位", t.includes("23.00 加元") && t.includes("230,000.00 加元") && t.includes("10,000"));
   ok("被剔除的写谁剔的、为什么，按钮是「恢复」", t.includes("王经理剔除") && t.includes("原因：不是同一种桶") && m.includes(`>${RESEARCH_TREE_TEXT.restore}</button>`));
   ok("没被剔除的按钮是「这条不对」", (m.match(new RegExp(`>${RESEARCH_TREE_TEXT.exclude}</button>`, "g")) ?? []).length === records.length - 1);
   ok("被拒的写原因", t.includes("重读后页面上找不到合同额"));
   ok("联邦数据写合同编号", t.includes("合同编号 C-2023-0042"));
   ok("口径中文标签；没有标签写「不明」", t.includes("含运费") && t.includes("不明"));
-  ok("可比度「3 / 4」，悬停看四项", t.includes("3 / 4") && m.includes('title="同采购方：是；同规格：是；数量相近：不明；近三年：是"'));
-  ok("查完的树有「开始调研」（再查一棵），没有「停止」", m.includes(`>${RESEARCH_TREE_TEXT.start}</button>`) && !m.includes(`>${RESEARCH_TREE_TEXT.stop}</button>`));
+  ok("可比度「3 / 4」，四项直接写在格子里（手机上没法悬停）", t.includes("3 / 4") && t.includes("同采购方：是；同规格：是；数量相近：不明；近三年：是"));
+  ok("查完的树：按钮叫「全部重新查」，没有「停止」", m.includes(`>${RESEARCH_TREE_TEXT.restartAll}</button>`) && !m.includes(`>${RESEARCH_TREE_TEXT.start}</button>`) && !m.includes(`>${RESEARCH_TREE_TEXT.stop}</button>`));
   const rerunButtons = (m.match(new RegExp(`>${RESEARCH_TREE_TEXT.rerun}</button>`, "g")) ?? []).length;
   ok("重新查：三支有按钮（无需追查的两支与核对一行没有）", rerunButtons === 3, rerunButtons);
   ok("查完时重新查可以点", !/disabled=""[^>]*>重新查/.test(m));
+}
+
+console.log("证据表的新列、摘录与提示");
+{
+  const m = html(doneView, true);
+  const t = text(m);
+  const firstRow = m.split('data-testid="research-evidence-row"')[1] ?? "";
+  const cells = [...firstRow.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((x) => text(x[1]!));
+  okc(cells[1]?.startsWith("已核实") === true && /这条不对/.test(cells[1] ?? ""), "核对结果在第二列，按钮在这一格", cells.slice(0, 3));
+  okc(t.includes(RESEARCH_TREE_TEXT.excerpts) && t.includes("中标方、合同额：「awarded to Acme Bins Ltd for $230,000」"), "原文摘录可以点开看（按纯文本显示）");
+  okc(!m.includes("<img") && m.includes("&lt;img src=x onerror=alert(1)&gt; Evil Co won"), "摘录里的标签按文字显示");
+  okc(/line-through/.test(m.split('data-testid="research-evidence-row"').find((x) => x.includes("重读后页面上找不到合同额")) ?? ""), "被拒的那一行金额划掉");
+  okc(t.includes("city.example.ca") && !t.includes(">网页<"), "出处链接上写网站");
+  okc(t.includes("「招标要求」页签的「正式澄清（RFI）」") || !t.includes("正式澄清"), "条款草稿的去处写「招标要求」页签（不写「本页下方」）");
+  okc(!t.includes("本页下方"), "不写「本页下方」");
+  okc(groupDigits("230000.00") === "230,000.00" && groupDigits("10000") === "10,000" && groupDigits("12.5") === "12.5" && groupDigits("abc") === "abc", "千分位");
+  const prompt = excludePromptOf({ winner: "Acme Bins Ltd", year: 2023, amount: "230000.00", currency: "CAD" });
+  okc(prompt.includes("Acme Bins Ltd") && prompt.includes("2023 年") && prompt.includes("230,000.00 加元"), "「这条不对」的输入框写明是哪一条", prompt);
+  const queued = text(html({ ...doneView, job: { ...doneView.job!, status: "queued", finishedAt: null, open: true } }, true));
+  okc(queued.includes(RESEARCH_TREE_TEXT.queued), "排队中写「排队中…」");
+  const verifyStopped = text(html({ ...doneView, verify: { state: "stopped", messageZh: "核对结果暂时读不出来，请稍后再试", records: [] } }, true));
+  okc(verifyStopped.includes("核对结果暂时读不出来，请稍后再试"), "核对读不出来时在证据表那里写原因");
+  const notNeededRow = m.split('data-testid="research-branch-research_wave2_full"')[1]?.split("</li>")[0] ?? "";
+  okc(!text(notNeededRow).includes(RESEARCH_TREE_TEXT.noRecordsInBranch), "无需追查的一支不写「没有交回授标记录」");
+}
+
+console.log("卡片在情报页签里的位置");
+{
+  const tab = readFileSync(join(process.cwd(), "src/components/project-detail/tabs/intel-tab.tsx"), "utf8");
+  const a = tab.indexOf("<SourcingSuggestionsCard");
+  const b = tab.indexOf("<ResearchTreeCard");
+  const c = tab.indexOf("<OrgAwardIntelSlots");
+  okc(a > 0 && b > a && c > b && tab.includes("canManage={canManage}"), "寻源建议卡之后、企业历史情报之前；按钮权限用情报页签的 canManage");
 }
 
 console.log("链接与转义");
@@ -182,7 +226,7 @@ console.log("链接与转义");
   ok("http / https 是链接，新窗口，noopener noreferrer", m.includes('href="https://www.city.example.ca/awards" target="_blank" rel="noopener noreferrer"'));
   ok("javascript: 不是链接", !m.includes("javascript:"));
   ok("中标方名里的 <script> 按文字显示", !m.includes("<script>") && m.includes("&lt;script&gt;alert(1)&lt;/script&gt;Evil Co"));
-  ok("不用 dangerouslySetInnerHTML 之类的原样输出", !/<script|onerror=|onclick=/i.test(m));
+  ok("不用 dangerouslySetInnerHTML 之类的原样输出", !/<script|<[a-z]+[^>]*\son(?:error|click|load)=/i.test(m));
   ok("safeHref：只认 http / https", safeHref("https://a.ca/x") === "https://a.ca/x" && safeHref("http://a.ca/") === "http://a.ca/" && safeHref("javascript:alert(1)") === null && safeHref("data:text/html,x") === null && safeHref("/relative") === null && safeHref(null) === null);
 }
 
@@ -204,16 +248,16 @@ console.log("在查");
   };
   const m = html(openView, true);
   const t = text(m);
-  ok("写「正在查…」与发起时间", t.includes(RESEARCH_TREE_TEXT.running) && t.includes(RESEARCH_TREE_TEXT.startedAt) && !t.includes(RESEARCH_TREE_TEXT.lastRun));
+  ok("写发起时间（「正在查…」只在一句话里写一次）", t.includes(RESEARCH_TREE_TEXT.startedAt) && !t.includes(RESEARCH_TREE_TEXT.lastRun) && (t.match(/正在查…/g) ?? []).length === 1);
   ok("在查的支写「在查」", t.includes("在查"));
-  ok("有「停止」，没有「开始调研」", m.includes(`>${RESEARCH_TREE_TEXT.stop}</button>`) && !m.includes(`>${RESEARCH_TREE_TEXT.start}</button>`));
+  ok("有「停止」，没有「开始调研 / 全部重新查」", m.includes(`>${RESEARCH_TREE_TEXT.stop}</button>`) && !m.includes(`>${RESEARCH_TREE_TEXT.start}</button>`) && !m.includes(`>${RESEARCH_TREE_TEXT.restartAll}</button>`));
   const all = (m.match(/<button[^>]*>重新查<\/button>/g) ?? []).length;
   const disabled = (m.match(/<button[^>]*disabled=""[^>]*>重新查<\/button>/g) ?? []).length;
   ok("在查时已查完的那一支有「重新查」但不可点", all >= 1 && disabled === all, { all, disabled });
   const okState = { kind: "ok", view: openView } as const;
   ok("在查时要重读", shouldPollTree(okState, 0) && shouldPollTree(okState, TREE_POLL_MAX - 1));
-  ok("读满 40 次不再读，写「还在查，稍后刷新看看」", !shouldPollTree(okState, TREE_POLL_MAX) && waitedOut(okState, TREE_POLL_MAX));
-  ok("等满后的那句渲染出来", text(html(openView, true, { waited: true })).includes(RESEARCH_TREE_TEXT.waitedOut));
+  ok("读满 40 次不再读", !shouldPollTree(okState, TREE_POLL_MAX) && waitedOut(okState, TREE_POLL_MAX));
+  ok("等满后写一句，并给「再看一次」", text(html(openView, true, { waited: true })).includes(RESEARCH_TREE_TEXT.waitedOut) && html(openView, true, { waited: true }).includes(`>${RESEARCH_TREE_TEXT.lookAgain}</button>`));
   ok("查完不再重读", !shouldPollTree({ kind: "ok", view: doneView }, 0) && !waitedOut({ kind: "ok", view: doneView }, TREE_POLL_MAX));
   ok("开关关 / 出错不重读", !shouldPollTree({ kind: "hidden" }, 0) && !shouldPollTree({ kind: "error" }, 0));
 }
@@ -223,7 +267,8 @@ console.log("重查树与沿用");
   const rerunRows = withIds.map((r) => (r.key === "research_prior_awards" ? r : { ...r, inherited: true }));
   const rv: ResearchTreeView = { ...doneView, job: { ...doneView.job!, rerun: { baseJobId: "job0", branchKey: "research_prior_awards" } }, branches: rerunRows };
   const m = html(rv, true);
-  ok("写明是重新查的一棵", text(m).includes(RESEARCH_TREE_TEXT.rerunTree));
+  ok("写明这次重新查的是哪一支", text(m).includes("这次只重新查了「往期同标」和受它影响的后面几步"));
+  ok("重查树的用量写合计（含沿用的支）", text(m).includes("这棵树合计用了 6 次搜索") && text(m).includes("含沿用的支当时的用量"));
   ok("沿用的支标「沿用上一次」", (m.match(new RegExp(`>${RESEARCH_TREE_TEXT.inherited}<`, "g")) ?? []).length === rerunRows.length - 1);
 }
 

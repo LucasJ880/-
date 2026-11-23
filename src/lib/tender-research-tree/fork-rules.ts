@@ -180,7 +180,7 @@ export const TEXT_ZH = Object.freeze({
   openDataBudget: "搜索次数用完，联邦合同公开数据没有查完",
   searchUnavailable: "未接通：搜索服务没有开通",
   searchFailed: "未接通：搜索服务出错，这一支没查成",
-  modelUnavailable: "未接通：模型暂时不可用",
+  modelUnavailable: "未接通：AI 暂时不可用",
   internalError: "出错停下了：这一支没查完，可以重新查",
   verifyInternalError: "出错停下了：核对没做完",
   projectMissing: "没查：项目已删除或不再是招投标项目",

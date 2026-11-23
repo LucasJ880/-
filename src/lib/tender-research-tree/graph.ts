@@ -163,9 +163,31 @@ export function isRerunBranchKey(v: unknown): v is RerunBranchKey {
   return typeof v === "string" && Object.prototype.hasOwnProperty.call(RERUN_STEPS, v);
 }
 
+/** 整棵树计划里这一步声明的上游（重查树沿用结果时只并这些，与运行时「只看声明的上游」一致） */
+export function fullTreeUpstreamOf(stepKey: string): readonly string[] {
+  return allTasks().find((t) => t.id === stepKey)?.dependsOn ?? [];
+}
+
+/** 整棵树的全部步骤键（含核对与树干） */
+export const ALL_RESEARCH_STEP_KEYS: readonly string[] = Object.freeze(allTasks().map((t) => t.id));
+
+/**
+ * 重查树计划里的步骤：重查的那一支要跑的（RERUN_STEPS），加上「沿用不到」的步骤（上一棵停在中途、没完成的）及受它们
+ * 影响的步骤。这样新树里每一步要么本树跑，要么有确定的、已完成的来源，不会把更早一棵的旧结果和新结果混在一起。
+ */
+export function rerunStepKeys(branchKey: RerunBranchKey, missing: Iterable<string>): Set<string> {
+  const keep = new Set<string>(RERUN_STEPS[branchKey]);
+  for (const k of missing) {
+    if (isRerunBranchKey(k)) for (const x of RERUN_STEPS[k]) keep.add(x);
+    else if (k === RESEARCH_STEP_IDS.verify) keep.add(k);
+  }
+  keep.add(RESEARCH_STEP_IDS.trunk);
+  return keep;
+}
+
 /** 重查树的计划：整棵树的步骤里取 RERUN_STEPS 那几步，依赖只留计划里的 */
-export function buildResearchRerunPlan(branchKey: RerunBranchKey): ServerAuthoredPlanV1 {
-  const keep = new Set(RERUN_STEPS[branchKey]);
+export function buildResearchRerunPlan(branchKey: RerunBranchKey, steps?: ReadonlySet<string>): ServerAuthoredPlanV1 {
+  const keep = new Set(steps ?? RERUN_STEPS[branchKey]);
   const tasks = allTasks()
     .filter((t) => keep.has(t.id))
     .map((t) => ({ ...t, dependsOn: (t.dependsOn ?? []).filter((d) => keep.has(d)) }));

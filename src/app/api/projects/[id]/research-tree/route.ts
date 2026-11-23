@@ -4,7 +4,7 @@ import { isResearchTreeEnabledForOrg } from "@/lib/tender-research-tree/flags";
 import { OPEN_RESEARCH_STATUSES, researchJobWhere, startResearchTree } from "@/lib/tender-research-tree/start";
 import { isRerunBranchKey, type RerunBranchKey } from "@/lib/tender-research-tree/graph";
 import { cancelAgentRun } from "@/lib/agent-runtime/run";
-import { loadChainJobIds, loadResearchTreeView, loadTreeRecordIds } from "@/lib/tender-research-tree/view";
+import { loadResearchTreeView, loadTreeRecordIds, treeJobIdsOf } from "@/lib/tender-research-tree/view";
 import { setRecordExcluded } from "@/lib/tender-research-tree/exclusions";
 import { db } from "@/lib/db";
 
@@ -21,7 +21,12 @@ import { db } from "@/lib/db";
  *   body: { action: "exclude_record", jobId, recordId, reason? } / { action: "restore_record", jobId, recordId }
  *   → { changed, excluded }；Job 不是本项目的调研 Job、记录号不在这棵树里 → 404「没有这条记录」
  *
- * TREE-3 情报调研树 — 读取（只读）
+ * TREE-5 重新查一支与停止（同样第一步校验写权限、开关关 404）：
+ *   body: { action: "rerun_branch", jobId, branchKey, requestId? } → { jobId, reused, status }：建一棵重查树（只跑这一支与
+ *     受它影响的步骤，其余沿用）；jobId 不是本项目的调研树 → 404「没有这棵调研树」；不是最新的一棵 → 409；有在查的树 → 复用它
+ *   body: { action: "cancel", jobId } → { cancelled, jobId }：只停本项目在查的调研 Job（不是 → 404「没有这棵在查的调研」）
+ *
+ * TREE-3 情报调研树 — 读取（只读）；TREE-5 加每支一行（branches）、树干结论（summary）、Job 的结束时间与重查树信息
  *
  * GET /api/projects/[id]/research-tree
  *   → { job: { id, status, createdAt } | null,
@@ -72,20 +77,19 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       return NextResponse.json({ error: "请求里缺少这棵调研树或这条记录的编号，或编号不对" }, { status: 400 });
     }
     try {
-      const job = await db.agentRun.findFirst({ where: { id: jobId, ...researchJobWhere(orgId, access.project.id) }, select: { id: true } });
+      const job = await db.agentRun.findFirst({ where: { id: jobId, ...researchJobWhere(orgId, access.project.id) }, select: { id: true, metadata: true } });
       if (!job) return NextResponse.json(NO_RECORD, { status: 404 });
-      // 重查树：记录号也认它沿用的几棵里的；当前状态按这几棵合起来算（TREE-5 D11）
-      const chain = await loadChainJobIds(orgId, access.project.id, job.id);
-      const ids = await loadTreeRecordIds(orgId, job.id, chain);
+      // 重查树：记录号也认它沿用的那几棵里的；当前状态按本项目所有调研树合起来算（TREE-5 D11）
+      const ids = await loadTreeRecordIds(orgId, job.id, treeJobIdsOf(job.id, job.metadata));
       if (!ids.has(recordId)) return NextResponse.json(NO_RECORD, { status: 404 });
       const r = await setRecordExcluded({
         orgId,
         userId: access.user.id,
+        projectId: access.project.id,
         jobId: job.id,
         recordId,
         exclude: body.action === "exclude_record",
         reason: body.reason,
-        inheritedJobIds: chain.filter((x) => x !== job.id),
       });
       return NextResponse.json({ changed: r.changed, excluded: r.excluded });
     } catch {
@@ -133,11 +137,12 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (!started.ok) {
       if (started.code === "FEATURE_DISABLED") return NextResponse.json(NOT_FOUND, { status: 404 });
       if (started.code === "BASE_NOT_FOUND") return NextResponse.json(NO_TREE, { status: 404 });
+      if (started.code === "STALE_BASE") return NextResponse.json({ error: started.error, code: started.code }, { status: 409 });
       if (started.code === "BUSY") return NextResponse.json({ error: "正在开始调研，请稍后再看", code: started.code }, { status: 409 });
       if (started.code === "WORKFORCE_DISABLED") {
         return NextResponse.json({ error: "后台任务服务未开启，暂时不能开始调研，请联系管理员", code: started.code }, { status: 503 });
       }
-      return NextResponse.json({ error: "开始调研失败，请稍后重试", code: started.code }, { status: 500 });
+      return NextResponse.json({ error: rerun ? "重新查没有成功，请稍后重试" : "开始调研失败，请稍后重试", code: started.code }, { status: 500 });
     }
     return NextResponse.json({ jobId: started.jobId, reused: started.reused, status: started.status });
   } catch (err) {
@@ -145,7 +150,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (message.includes("配额")) {
       return NextResponse.json({ error: "AI 任务额度不够（今日次数或同时运行数到上限），请稍后再试或联系管理员" }, { status: 429 });
     }
-    return NextResponse.json({ error: "开始调研失败，请稍后重试" }, { status: 500 });
+    return NextResponse.json({ error: rerun ? "重新查没有成功，请稍后重试" : "开始调研失败，请稍后重试" }, { status: 500 });
   }
 }
 
