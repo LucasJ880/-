@@ -639,17 +639,19 @@ function main(): void {
     const detailSrc = readFileSync(join(__dirname, "..", "[id]", "page.tsx"), "utf8");
     const progress = detailSrc.slice(detailSrc.indexOf("function ProgressSection("), detailSrc.indexOf("function CurrentTasksSection("));
     ok(
-      /\{job\.progress\.blockedTasks\} 项受阻[\s\S]{0,200}job\.stopReason \? `：\$\{job\.stopReason\.sentenceZh\}` : null/.test(progress),
-      "进度一节：「N 项受阻」旁写出停止原因整句（不只显示「N 项受阻」）",
+      /\{job\.progress\.blockedTasks\} 项受阻[\s\S]{0,200}job\.stopReason \? ` · \$\{job\.stopReason\.sentenceZh\}` : null/.test(progress),
+      "进度一节：「N 项受阻 · 卡在第 N 步〈…〉：…」（不只显示「N 项受阻」，一行不出现两个冒号）",
     );
-    ok(/retrySentences\(job\.tasks\)/.test(progress) && /workforce-progress-retrying/.test(progress), "进度一节：写出正在重试的步骤的重试句");
+    ok(/isActiveJobStatus\(job\.status\) \? retrySentences\(job\.tasks\) : \[\]/.test(progress) && /workforce-progress-retrying/.test(progress), "进度一节：只在作业进行中写重试句");
     const allTasks = detailSrc.slice(detailSrc.indexOf("function AllTasksSection("), detailSrc.indexOf("const TIMELINE_TONE_DOT"));
-    ok(/task\.retry \?[\s\S]{0,300}retrySentenceZh\(\{ stepIndex: index \+ 1, stepTitle: task\.title, \.\.\.task\.retry \}\)/.test(allTasks), "全部任务：重试中的那一行下面写重试句");
+    ok(/showRetry && task\.retry \?[\s\S]{0,300}retrySentenceZh\(\{ stepIndex: index \+ 1, stepTitle: task\.title, \.\.\.task\.retry \}\)/.test(allTasks), "全部任务：作业进行中时，重试中的那一行下面写重试句");
+    ok(/<AllTasksSection tasks=\{job\.tasks\} showRetry=\{isActiveJobStatus\(job\.status\)\} \/>/.test(detailSrc), "全部任务：已停下的作业不传重试显示");
     const finalResult = detailSrc.slice(detailSrc.indexOf("function FinalResultSection("), detailSrc.indexOf("function BusinessRefsSection("));
     ok(
-      /job\.synthesisNotGenerated \?[\s\S]{0,300}synthesisNotGeneratedSentenceZh\(job\.synthesisNotGenerated\.reasonZh\)\}。招标分析结果请到项目里审阅。/.test(finalResult),
-      "最终结果：写「AI 数字员工的综合汇总未生成：〈原因〉。招标分析结果请到项目里审阅。」",
+      /job\.synthesisNotGenerated \?[\s\S]{0,300}\{synthesisNotGeneratedSentenceZh\(job\.synthesisNotGenerated\)\}招标分析结果请到项目里审阅。/.test(finalResult),
+      "最终结果：写「AI 数字员工的综合汇总未生成：〈原因〉。〈下一步〉招标分析结果请到项目里审阅。」",
     );
+    ok(/job\.synthesisNotGenerated \? null : \(\s*<p className="text-sm text-muted">\{finalResultPlaceholder\(job\.status\)\}/.test(finalResult), "最终结果：有「综合汇总未生成」时不再只显示「尚未生成最终结果」占位");
     ok(!/解读/.test(finalResult) && !/errorCode|errorMessage/.test(detailSrc), "作业页不用「解读」二字、不碰错误码 / 错误原文");
 
     // 视图 → 页面用的句子（与页面同一个函数）
@@ -660,7 +662,14 @@ function main(): void {
       events: [],
       pendingActions: [],
     });
-    ok(v.status === "WORKING" && v.tasks[1].retry?.attempt === 1 && v.tasks[1].retry.maxRetries === 1, "两轮之间等待重试：任务视图带第 1 次重试、最多 1 次", v.tasks[1]);
+    ok(v.status === "WORKING" && v.tasks[1].retry?.attempt === 1 && v.tasks[1].retry.maxRetries === 1 && v.tasks[1].retry.running === false, "两轮之间等待重试：任务视图带第 1 次重试、最多 1 次（等待中）", v.tasks[1]);
+    const cancelled = buildWorkforceJobViewModel({
+      run: makeRun({ status: "cancelled", planJson: makePlan(["s1", "s8"]) }),
+      steps: [makeStep("s1", "completed"), retryingStep],
+      events: [],
+      pendingActions: [],
+    });
+    ok(cancelled.tasks[1].retry === undefined, "已取消的作业：任务视图不带重试信息", cancelled.tasks[1]);
     ok(!JSON.stringify(v).includes("model_quota_exhausted"), "视图不带错误码原文");
   }
 

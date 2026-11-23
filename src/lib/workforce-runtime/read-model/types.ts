@@ -89,7 +89,7 @@ export type WorkforceTaskView = {
    * FIX-20：这一步正在重试时的重试信息（待开始且已失败过 / 执行中且是第二次以上的尝试，
    * 并且有错误码）。只由状态、尝试次数、最多尝试次数与错误码算出；不含错误码原文。
    */
-  retry?: { attempt: number; maxRetries: number; reasonZh: string };
+  retry?: { attempt: number; maxRetries: number; reasonZh: string; running: boolean };
 };
 
 /** 用户 timeline 类别（设计 §23 冻结映射的输出词汇） */
@@ -169,7 +169,7 @@ export type WorkforceJobViewModel = {
    * FIX-20：招投标服务端确定性计划里综合汇总步骤为「已跳过」时（执行失败被降级），
    * 写明「AI 数字员工的综合汇总未生成」用的数据：步骤序号、步骤名、原因白话（按错误码查表）。
    */
-  synthesisNotGenerated?: { stepIndex: number; stepTitle: string; reasonZh: string };
+  synthesisNotGenerated?: { stepIndex: number; stepTitle: string; reasonZh: string; nextStepZh?: string };
   /** 用户层 timeline（visibleToUser ∩ 事件白名单，sequence ASC） */
   timeline: WorkforceTimelineItem[];
   businessRefs?: WorkforceBusinessRef[];

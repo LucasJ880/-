@@ -41,11 +41,11 @@ type AgentStatusPayload = {
     createdAt: string;
     completedAt?: string;
     /** FIX-20：有步骤在重试时（整句由服务端拼好） */
-    retrying?: { stepIndex: number; stepTitle: string; attempt: number; maxRetries: number; reasonZh: string; sentenceZh: string };
+    retrying?: { stepIndex: number; stepTitle: string; attempt: number; maxRetries: number; reasonZh: string; running: boolean; sentenceZh: string };
     /** FIX-20：进行中而有失败步骤时的停止原因整句 */
     blockedReason?: string;
     /** FIX-20：综合汇总未生成（整句由服务端拼好） */
-    synthesisNotGenerated?: { stepIndex: number; stepTitle: string; reasonZh: string; sentenceZh: string };
+    synthesisNotGenerated?: { stepIndex: number; stepTitle: string; reasonZh: string; nextStepZh?: string; sentenceZh: string };
   } | null;
   latestAnalysisRun: {
     id: string;

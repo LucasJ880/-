@@ -59,8 +59,11 @@ console.log("stop-reason");
   ok(stopReasonFromCodes({ stepFailed: true, stepErrorCode: "model_quota_exhausted", jobErrorCode: "blocked_graph", jobStatus: "needs_human" }) === "AI 账户余额不足，请联系平台管理员充值", "新码 model_quota_exhausted");
   ok(stopReasonFromCodes({ stepFailed: true, stepErrorCode: "org_ai_budget_exhausted", jobErrorCode: null, jobStatus: "failed" }) === "本组织本月 AI 费用已达上限，请组织管理员调高月度上限", "新码 org_ai_budget_exhausted");
   ok(stopReasonFromCodes({ stepFailed: false, stepErrorCode: "stale_running_recovered", jobErrorCode: "INITIATOR_MISSING", jobStatus: "needs_human" }) === "需要人工处理", "不是失败步骤：不读它留下的 stale_running_recovered");
-  ok(stopReasonFromCodes({ stepFailed: true, stepErrorCode: "stale_running_recovered", jobErrorCode: null, jobStatus: "failed" }) === "上一次执行时间过长被中断", "新码 stale_running_recovered 有白话");
-  ok(stopReasonFromCodes({ stepFailed: true, stepErrorCode: null, jobErrorCode: "model_failed", jobStatus: "failed" }) === "执行出错", "失败步骤没有码 → 执行出错（不回落 Job 的码）");
+  ok(stopReasonFromCodes({ stepFailed: true, stepErrorCode: "stale_running_recovered", jobErrorCode: null, jobStatus: "failed" }) === "执行时间过长被中断", "新码 stale_running_recovered 有白话（执行时间过长被中断）");
+  // 多维审查（正确性 2）：失败步骤的码认不出时退回 Job 的码，Job 的码是 blocked_graph 时不用
+  ok(stopReasonFromCodes({ stepFailed: true, stepErrorCode: null, jobErrorCode: "model_failed", jobStatus: "failed" }) === "重试次数用尽", "失败步骤没有码 → 退回 Job 的码");
+  ok(stopReasonFromCodes({ stepFailed: true, stepErrorCode: "approval_reconcile", jobErrorCode: "blocked_graph", jobStatus: "needs_human" }) === "执行出错", "失败步骤的码认不出、Job 的码是 blocked_graph → 执行出错，不写「前置步骤没有完成」");
+  ok(stopReasonFromCodes({ stepFailed: true, stepErrorCode: "module_disabled", jobErrorCode: "module_disabled", jobStatus: "needs_human" }) === "权限或功能设置有变化，需要管理员处理", "权限 / 模块类的码有白话");
   const leftover = projectStopReason([step(1, "校验输入", "completed"), step(2, "Canonical V2 状态终态化", "completed", "model_quota_exhausted")], { status: "needs_human", errorCode: "verification_failed" });
   ok(leftover?.stepIndex === 2 && leftover.reasonZh === "结果没有通过校验", "每步都完成、最后一步留着旧码 → 只按 Job 的码（结果没有通过校验）", leftover);
   ok(stopReasonSentenceZh(null) === STOP_REASON_UNRECORDED_ZH, "没有原因 → 系统未记录原因");

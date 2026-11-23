@@ -164,6 +164,9 @@ async function main() {
     // —— 7. 项目卡片接口带原因 ——
     const status3 = await getTenderWorkforceAnalysisStatus({ orgId: ORG, projectId: p3 });
     ok(status3.latestAnalysisRun?.status === "AGENT_FAILED" && status3.latestAnalysisRun.failureReason === expected, "项目卡片接口：最近分析带原因", status3.latestAnalysisRun);
+    // FIX-20「三处说同一句」笼统码那一支：卡片与通知用已知标记识别出的原因，作业页用笼统码的白话，序号与步骤名相同
+    const view3 = await getWorkforceJobView({ orgId: ORG, jobId: j3 });
+    ok(view3.ok && view3.view.stopReason?.sentenceZh === "卡在第 3 步〈Canonical V2 包级分析〉：工具执行失败" && view3.view.stopReason.stepIndex === 3 && expected.startsWith(`卡在第 ${view3.view.stopReason.stepIndex} 步〈${view3.view.stopReason.stepTitle}〉：`), "笼统码 tool_failed：作业页写「工具执行失败」，卡片与通知写「模型调用全部失败…」，步骤序号与步骤名相同", view3.ok ? view3.view.stopReason : null);
     const p7 = await mkProject();
     const j7 = await mkJob(p7);
     const r7 = await mkRun(p7, j7);

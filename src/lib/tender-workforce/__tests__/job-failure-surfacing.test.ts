@@ -80,6 +80,13 @@ console.log("job-failure-surfacing");
   ok(leftover === "卡在第 9 步〈Canonical V2 状态终态化〉：结果没有通过校验", "已完成步骤上的旧错误码与旧原文不算数 → 结果没有通过校验", leftover);
   const contract = tenderJobStopMessageZh({ steps: [...six, s("Workforce 执行汇总", "failed", "HANDOFF_VERSION_UNSUPPORTED", "t5_risk_analysis: 不支持的 handoff contractVersion: x")], jobStatus: "needs_human", jobErrorCode: "HANDOFF_VERSION_UNSUPPORTED", jobErrorMessage: null });
   ok(contract === "卡在第 8 步〈Workforce 执行汇总〉：执行出错", "契约损坏（码不在表里）→ 执行出错（不再是「需要人工处理」）", contract);
+  // 多维审查（正确性 2）：失败步骤的码与文本都认不出 → 退回 Job 的码（不是 blocked_graph 时）
+  const fallbackJob = tenderJobStopMessageZh({ steps: [...base, s("Canonical V2 包级分析", "failed", "approval_reconcile", "boom")], jobStatus: "failed", jobErrorCode: "model_failed", jobErrorMessage: null });
+  ok(fallbackJob.endsWith("：重试次数用尽"), "失败步骤的码不认识 → 退回 Job 的码", fallbackJob);
+  const noBlocked = tenderJobStopMessageZh({ steps: [...base, s("Canonical V2 包级分析", "failed", null, "boom")], jobStatus: "needs_human", jobErrorCode: "blocked_graph", jobErrorMessage: null });
+  ok(noBlocked.endsWith("：执行出错") && !noBlocked.includes("前置步骤没有完成"), "失败步骤没有码、Job 的码是 blocked_graph → 执行出错（不写「前置步骤没有完成」）", noBlocked);
+  const perm = tenderJobStopMessageZh({ steps: [...base, s("Canonical V2 包级分析", "failed", "permission_denied", "缺少权限 bids.analysis")], jobStatus: "needs_human", jobErrorCode: "permission_denied", jobErrorMessage: null });
+  ok(perm.endsWith("：权限或功能设置有变化，需要管理员处理"), "权限类的码 → 权限或功能设置有变化，需要管理员处理", perm);
   const recovered = tenderJobStopReason({ steps: [...base, s("Canonical V2 包级分析", "ready", "stale_running_recovered", null)], jobStatus: "needs_human", jobErrorCode: "INITIATOR_MISSING", jobErrorMessage: null });
   ok(recovered?.stepIndex === 3 && recovered.reasonZh === "需要人工处理", "停在待开始的步骤（留着回收码）→ 只按 Job 的码，不写「上一次执行时间过长被中断」", recovered);
   const mod = readFileSync(path.join(process.cwd(), "src/lib/tender-workforce/job-failure-surfacing.ts"), "utf8");
@@ -130,14 +137,19 @@ console.log("job-failure-surfacing");
 // ── FIX-20：卡片接口的三项说明（纯函数） ──
 {
   const QUOTA_ZH = "AI 账户余额不足，请联系平台管理员充值";
-  const task = (title: string, retry?: { attempt: number; maxRetries: number; reasonZh: string }) => ({ stepKey: title, title, status: retry ? "ready" : "completed", ...(retry ? { retry } : {}) });
+  const QUOTA_NEXT = "充值后不必为此重新分析，下次分析会照常生成综合汇总。";
+  const task = (title: string, retry?: { attempt: number; maxRetries: number; reasonZh: string; running: boolean }) => ({ stepKey: title, title, status: retry ? (retry.running ? "running" : "ready") : "completed", ...(retry ? { retry } : {}) });
   const tasks = ["校验输入", "解析投标文件", "Canonical V2 包级分析", "证据与合规覆盖", "风险分析", "澄清问题草稿", "Grounded 交付物物化"].map((t) => task(t));
-  const retrying = projectAgentCardNotes({ tasks: [...tasks, task("Workforce 执行汇总", { attempt: 1, maxRetries: 1, reasonZh: QUOTA_ZH }), task("Canonical V2 状态终态化")] });
-  ok(retrying.retrying?.stepIndex === 8 && retrying.retrying.sentenceZh === `第 8 步〈Workforce 执行汇总〉正在第 1 次重试（最多重试 1 次）。上一次没成功：${QUOTA_ZH}`, "重试：卡片在「AI 分析中」那一行写出第 8 步的重试句", retrying);
+  const retrying = projectAgentCardNotes({ tasks: [...tasks, task("Workforce 执行汇总", { attempt: 1, maxRetries: 1, reasonZh: QUOTA_ZH, running: false }), task("Canonical V2 状态终态化")] });
+  ok(retrying.retrying?.stepIndex === 8 && retrying.retrying.sentenceZh === `第 8 步〈Workforce 执行汇总〉等待第 1 次重试（最多重试 1 次）。上一次没成功：${QUOTA_ZH}`, "重试：卡片在「AI 分析中」那一行写出第 8 步的重试句（待开始写「等待」）", retrying);
+  const two = projectAgentCardNotes({ tasks: [task("校验输入"), task("解析投标文件"), task("Canonical V2 包级分析", { attempt: 1, maxRetries: 1, reasonZh: "工具执行失败", running: true }), task("证据与合规覆盖", { attempt: 1, maxRetries: 1, reasonZh: QUOTA_ZH, running: false })] });
+  ok(two.retrying?.stepIndex === 3 && two.retrying.sentenceZh === "第 3 步〈Canonical V2 包级分析〉正在第 1 次重试（最多重试 1 次）。上一次没成功：工具执行失败", "两步同时在重试：卡片取计划顺序第一个（执行中写「正在」）", two.retrying);
   const blocked = projectAgentCardNotes({ tasks, stopReason: { stepIndex: 3, stepTitle: "Canonical V2 包级分析", reasonZh: QUOTA_ZH, sentenceZh: `卡在第 3 步〈Canonical V2 包级分析〉：${QUOTA_ZH}` } });
   ok(blocked.blockedReason === `卡在第 3 步〈Canonical V2 包级分析〉：${QUOTA_ZH}` && blocked.retrying === undefined, "受阻：卡片接口带停止原因整句", blocked);
-  const sng = projectAgentCardNotes({ tasks, synthesisNotGenerated: { stepIndex: 8, stepTitle: "Workforce 执行汇总", reasonZh: QUOTA_ZH } });
-  ok(sng.synthesisNotGenerated?.sentenceZh === `本次 AI 数字员工的综合汇总未生成：${QUOTA_ZH}。招标分析结果见下方。`, "综合汇总未生成：卡片说明整句（只接「招标分析结果见下方。」）", sng);
+  const sng = projectAgentCardNotes({ tasks, synthesisNotGenerated: { stepIndex: 8, stepTitle: "Workforce 执行汇总", reasonZh: QUOTA_ZH, nextStepZh: QUOTA_NEXT } });
+  ok(sng.synthesisNotGenerated?.sentenceZh === `本次 AI 数字员工的综合汇总未生成：${QUOTA_ZH}。${QUOTA_NEXT}招标分析结果见下方。`, "综合汇总未生成：卡片说明整句（原因 + 下一步，只接「招标分析结果见下方。」）", sng);
+  const sngGeneric = projectAgentCardNotes({ tasks, synthesisNotGenerated: { stepIndex: 8, stepTitle: "Workforce 执行汇总", reasonZh: "AI 没有返回可用的结果" } });
+  ok(sngGeneric.synthesisNotGenerated?.sentenceZh === "本次 AI 数字员工的综合汇总未生成：AI 没有返回可用的结果。招标分析结果见下方。", "没有下一步时只写原因", sngGeneric);
   ok(!/解读|可照常审阅|不影响/.test(sng.synthesisNotGenerated?.sentenceZh ?? ""), "说明不用「解读」，不对分析结果是否完整下判断");
   ok(Object.keys(projectAgentCardNotes({ tasks })).length === 0, "都没有时三项都不出现");
 }

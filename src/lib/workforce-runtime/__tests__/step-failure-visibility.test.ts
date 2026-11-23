@@ -169,6 +169,11 @@ section("交接数据的话（跳过的综合汇总）", () => {
     taskObjective: "x", businessOutput: { synthesisNotGenerated: true, reasonCode: "weird" }, completedAt: T0, upstreamHandoffs: [],
   });
   ok(unknown.ok && (unknown.payload.warnings ?? []).includes("综合汇总未生成：执行出错"), "原因码认不出 → 执行出错");
+  const generic = buildWorkforceHandoffV1({
+    runId: "job1", stepKey: "t8_synthesis", workerKey: "synthesis_worker", taskKind: "synthesis", stepStatus: "skipped",
+    taskObjective: "x", businessOutput: { synthesisNotGenerated: true, reasonCode: "synthesis_failed" }, completedAt: T0, upstreamHandoffs: [],
+  });
+  ok(generic.ok && (generic.payload.warnings ?? []).includes("综合汇总未生成：AI 没有返回可用的结果") && !JSON.stringify(generic.payload).includes("综合汇总生成失败"), "笼统码 synthesis_failed → 「AI 没有返回可用的结果」（不写「综合汇总未生成：综合汇总生成失败」）");
   const approvalSkip = buildWorkforceHandoffV1({
     runId: "job1", stepKey: "s9", workerKey: "synthesis_worker", taskKind: "synthesis", stepStatus: "skipped",
     taskObjective: "汇总", businessOutput: { skipped: true }, completedAt: T0, upstreamHandoffs: [],
@@ -176,28 +181,34 @@ section("交接数据的话（跳过的综合汇总）", () => {
   ok(approvalSkip.ok && approvalSkip.payload.summary === "任务未执行（skipped）：汇总" && (approvalSkip.payload.warnings ?? []).includes("该任务未产生业务写入（审批拒绝或无可写对象）"), "别的跳过（审批被拒）保持原话");
 });
 
-section("重试投影（D8）", () => {
+section("重试投影（D8；多维审查后：等待 / 正在，已停下的作业不显示）", () => {
+  type Retry = { attempt: number; maxRetries: number; reasonZh: string; running: boolean };
+  const retryOf = (v: ReturnType<typeof view>, i: number) => (v.tasks[i] as { retry?: Retry }).retry;
   const waiting = view({ status: "queued" }, nineSteps({ 8: { status: "ready", attemptCount: 1, errorCode: "model_quota_exhausted" }, 9: { status: "pending", attemptCount: 0 } }));
-  const t8 = waiting.tasks[7] as { retry?: { attempt: number; maxRetries: number; reasonZh: string } };
-  ok(t8.retry?.attempt === 1 && t8.retry.maxRetries === 1 && t8.retry.reasonZh === QUOTA_ZH, "待开始、尝试 1 次、有错误码 → 第 1 次重试、最多 1 次、原因白话", t8.retry);
-  const sentence = fn<(i: { stepIndex: number; stepTitle: string; attempt: number; maxRetries: number; reasonZh: string }) => string>(SR, "retrySentenceZh");
-  ok(sentence({ stepIndex: 8, stepTitle: "Workforce 执行汇总", ...t8.retry! }) === `第 8 步〈Workforce 执行汇总〉正在第 1 次重试（最多重试 1 次）。上一次没成功：${QUOTA_ZH}`, "重试句的写法");
+  const t8 = retryOf(waiting, 7);
+  ok(t8?.attempt === 1 && t8.maxRetries === 1 && t8.reasonZh === QUOTA_ZH && t8.running === false, "待开始、尝试 1 次、有错误码 → 等待第 1 次重试、最多 1 次、原因白话", t8);
+  const sentence = fn<(i: { stepIndex: number; stepTitle: string } & Retry) => string>(SR, "retrySentenceZh");
+  ok(sentence({ stepIndex: 8, stepTitle: "Workforce 执行汇总", ...t8! }) === `第 8 步〈Workforce 执行汇总〉等待第 1 次重试（最多重试 1 次）。上一次没成功：${QUOTA_ZH}`, "待开始写「等待第 N 次重试」");
   const running = view({}, nineSteps({ 3: { status: "running", attemptCount: 2, errorCode: "tool_failed" } }));
-  const t3 = running.tasks[2] as { retry?: { attempt: number } };
-  ok(t3.retry?.attempt === 1, "执行中、尝试 2 次、有错误码 → 第 1 次重试（尝试次数减 1）", t3.retry);
-  const firstRun = view({}, nineSteps({ 3: { status: "running", attemptCount: 1, errorCode: null } }));
-  ok((firstRun.tasks[2] as { retry?: unknown }).retry === undefined, "第一次执行（尝试 1 次、没有错误码）→ 没有重试信息");
-  const yieldedFirst = view({ status: "queued" }, nineSteps({ 3: { status: "ready", attemptCount: 0, errorCode: null } }));
-  ok((yieldedFirst.tasks[2] as { retry?: unknown }).retry === undefined, "第一次执行中途让出（尝试次数退回 0、错误码清掉）→ 没有重试信息");
-  const yieldedRetry = view({ status: "queued" }, nineSteps({ 3: { status: "ready", attemptCount: 1, errorCode: "tool_failed" } }));
-  const y3 = yieldedRetry.tasks[2] as { retry?: { attempt: number; reasonZh: string } };
-  ok(y3.retry?.attempt === 1 && y3.retry.reasonZh === "工具执行失败", "重试中途让出（尝试次数退回 1、错误码保留）→ 仍是第 1 次重试", y3.retry);
-  const never = view({ status: "queued" }, nineSteps({ 9: { status: "pending", attemptCount: 0, errorCode: null } }));
-  ok((never.tasks[8] as { retry?: unknown }).retry === undefined, "没失败过（待开始、尝试 0 次）→ 没有重试信息");
-  const recovered = view({ status: "queued" }, nineSteps({ 8: { status: "ready", attemptCount: 1, errorCode: "stale_running_recovered" } }));
-  ok((recovered.tasks[7] as { retry?: { reasonZh: string } }).retry?.reasonZh === "上一次执行时间过长被中断", "中断回收后 → 原因「上一次执行时间过长被中断」");
-  const doneWithCode = view({ status: "completed" }, nineSteps({ 9: { status: "completed", attemptCount: 2, errorCode: "model_quota_exhausted" } }));
-  ok((doneWithCode.tasks[8] as { retry?: unknown }).retry === undefined, "已完成的步骤上留着旧错误码 → 没有重试信息");
+  const t3 = retryOf(running, 2);
+  ok(t3?.attempt === 1 && t3.running === true, "执行中、尝试 2 次、有错误码 → 正在第 1 次重试（尝试次数减 1）", t3);
+  ok(sentence({ stepIndex: 3, stepTitle: "Canonical V2 包级分析", ...t3! }) === "第 3 步〈Canonical V2 包级分析〉正在第 1 次重试（最多重试 1 次）。上一次没成功：工具执行失败", "执行中写「正在第 N 次重试」");
+  ok(retryOf(view({}, nineSteps({ 3: { status: "running", attemptCount: 1, errorCode: null } })), 2) === undefined, "第一次执行（尝试 1 次、没有错误码）→ 没有重试信息");
+  ok(retryOf(view({}, nineSteps({ 3: { status: "running", attemptCount: 1, errorCode: "tool_failed" } })), 2) === undefined, "执行中、尝试 1 次（第一次执行）即使留着错误码 → 没有重试信息");
+  ok(retryOf(view({ status: "queued" }, nineSteps({ 3: { status: "ready", attemptCount: 0, errorCode: null } })), 2) === undefined, "第一次执行中途让出（尝试次数退回 0、错误码清掉）→ 没有重试信息");
+  ok(retryOf(view({ status: "queued" }, nineSteps({ 3: { status: "ready", attemptCount: 0, errorCode: "tool_failed" } })), 2) === undefined, "待开始、尝试 0 次即使有错误码 → 没有重试信息");
+  ok(retryOf(view({ status: "queued" }, nineSteps({ 8: { status: "ready", attemptCount: 1, errorCode: null } })), 7) === undefined, "待开始、尝试 1 次、错误码为空（上线时还在跑的旧 Job）→ 没有重试信息");
+  const yieldedRetry = retryOf(view({ status: "queued" }, nineSteps({ 3: { status: "ready", attemptCount: 1, errorCode: "tool_failed" } })), 2);
+  ok(yieldedRetry?.attempt === 1 && yieldedRetry.reasonZh === "工具执行失败", "重试中途让出（尝试次数退回 1、错误码保留）→ 仍是第 1 次重试", yieldedRetry);
+  const pendingRetry = retryOf(view({ status: "queued" }, nineSteps({ 8: { status: "pending", attemptCount: 1, errorCode: "synthesis_failed" } })), 7);
+  ok(pendingRetry?.attempt === 1 && pendingRetry.running === false, "内部状态 pending（界面同为待开始）、尝试 1 次、有错误码 → 等待第 1 次重试", pendingRetry);
+  ok(retryOf(view({ status: "queued" }, nineSteps({ 9: { status: "pending", attemptCount: 0, errorCode: null } })), 8) === undefined, "没失败过（待开始、尝试 0 次）→ 没有重试信息");
+  ok(retryOf(view({ status: "queued" }, nineSteps({ 8: { status: "ready", attemptCount: 1, errorCode: "stale_running_recovered" } })), 7)?.reasonZh === "执行时间过长被中断", "中断回收后 → 原因「执行时间过长被中断」");
+  ok(retryOf(view({ status: "completed" }, nineSteps({ 9: { status: "completed", attemptCount: 2, errorCode: "model_quota_exhausted" } })), 8) === undefined, "已完成的步骤上留着旧错误码 → 没有重试信息");
+  for (const status of ["cancelled", "failed", "needs_human", "awaiting_approval"]) {
+    const stopped = view({ status }, nineSteps({ 8: { status: "ready", attemptCount: 1, errorCode: "model_quota_exhausted" }, 9: { status: "pending", attemptCount: 0 } }));
+    ok(retryOf(stopped, 7) === undefined && stopped.currentTasks.every((t) => (t as { retry?: unknown }).retry === undefined), `Job ${status}（已停下 / 等人）→ 不显示重试`);
+  }
   ok(!JSON.stringify(waiting).includes("model_quota_exhausted") && !JSON.stringify(waiting).includes("quota"), "视图里没有错误码原文");
 });
 
@@ -206,8 +217,15 @@ section("停止原因新规则（D9）", () => {
   ok(fromCodes({ stepFailed: true, stepErrorCode: "synthesis_failed", jobErrorCode: "blocked_graph", jobStatus: "needs_human" }) === "综合汇总生成失败", "失败步骤 synthesis_failed → 综合汇总生成失败（不回落 Job 的 blocked_graph）");
   ok(fromCodes({ stepFailed: true, stepErrorCode: "model_quota_exhausted", jobErrorCode: "blocked_graph", jobStatus: "needs_human" }) === QUOTA_ZH, "失败步骤 model_quota_exhausted → 余额不足");
   ok(fromCodes({ stepFailed: true, stepErrorCode: "org_ai_budget_exhausted", jobErrorCode: null, jobStatus: "failed" }) === "本组织本月 AI 费用已达上限，请组织管理员调高月度上限", "失败步骤 org_ai_budget_exhausted → 本组织本月 AI 费用已达上限");
-  ok(fromCodes({ stepFailed: true, stepErrorCode: null, jobErrorCode: "model_failed", jobStatus: "failed" }) === "执行出错", "失败步骤没有错误码 → 执行出错（不回落 Job 的码）");
-  ok(fromCodes({ stepFailed: true, stepErrorCode: "workforce_task_invalid", jobErrorCode: "workforce_task_invalid", jobStatus: "needs_human" }) === "执行出错", "契约损坏 → 执行出错（不再是「需要人工处理」）");
+  // 多维审查（正确性 2）：失败步骤的码认不出时退回 Job 的码，但 Job 的码是 blocked_graph 时不用
+  ok(fromCodes({ stepFailed: true, stepErrorCode: null, jobErrorCode: "model_failed", jobStatus: "failed" }) === "重试次数用尽", "失败步骤没有错误码 → 退回 Job 的码（重试次数用尽）");
+  ok(fromCodes({ stepFailed: true, stepErrorCode: "approval_reconcile", jobErrorCode: "external_timeout", jobStatus: "failed" }) === "长时间没有进展", "失败步骤的码不在表里 → 退回 Job 的码");
+  ok(fromCodes({ stepFailed: true, stepErrorCode: "approval_reconcile", jobErrorCode: "blocked_graph", jobStatus: "needs_human" }) === "执行出错", "失败步骤的码不在表里、Job 的码是 blocked_graph → 执行出错（不写「前置步骤没有完成」）");
+  ok(fromCodes({ stepFailed: true, stepErrorCode: null, jobErrorCode: "blocked_graph", jobStatus: "needs_human" }) !== "前置步骤没有完成", "失败的那一步永远不写「前置步骤没有完成」");
+  ok(fromCodes({ stepFailed: true, stepErrorCode: "workforce_task_invalid", jobErrorCode: "workforce_task_invalid", jobStatus: "needs_human" }) === "执行出错", "契约损坏（两边的码都不在表里）→ 执行出错（不再是「需要人工处理」）");
+  for (const code of ["module_disabled", "org_role_denied", "permission_denied", "org_forbidden"]) {
+    ok(fromCodes({ stepFailed: true, stepErrorCode: code, jobErrorCode: code, jobStatus: "needs_human" }) === "权限或功能设置有变化，需要管理员处理", `权限 / 模块类 ${code} → 权限或功能设置有变化，需要管理员处理`);
+  }
   ok(fromCodes({ stepFailed: false, stepErrorCode: "model_quota_exhausted", jobErrorCode: "verification_failed", jobStatus: "needs_human" }) === "结果没有通过校验", "不是失败步骤 → 只用 Job 的码，不读步骤上留下的码");
   ok(fromCodes({ stepFailed: false, stepErrorCode: "stale_running_recovered", jobErrorCode: "USER_INACTIVE", jobStatus: "needs_human" }) === "需要人工处理", "待开始步骤留着回收码、Job 码不在表里 → 需要人工处理（不是「上一次执行时间过长被中断」）");
   const allDone = view({ status: "needs_human", errorCode: "verification_failed" }, nineSteps({ 9: { status: "completed", attemptCount: 2, errorCode: "model_quota_exhausted" } }));
@@ -231,11 +249,17 @@ section("停止原因的计算时机（D10）", () => {
 section("synthesisNotGenerated 投影（D11）", () => {
   const skipped = nineSteps({ 8: { status: "skipped", attemptCount: 2, errorCode: "model_quota_exhausted" } });
   const v = view({ status: "completed" }, skipped);
-  const s = v.synthesisNotGenerated as { stepIndex: number; stepTitle: string; reasonZh: string } | undefined;
-  ok(s?.stepIndex === 8 && s.stepTitle === "Workforce 执行汇总" && s.reasonZh === QUOTA_ZH, "招投标服务端计划、综合汇总已跳过 → 带说明", s);
-  const sentence = fn<(reasonZh: string) => string>(SR, "synthesisNotGeneratedSentenceZh");
-  ok(sentence(QUOTA_ZH) === `AI 数字员工的综合汇总未生成：${QUOTA_ZH}`, "说明句的写法");
-  ok(!sentence(QUOTA_ZH).includes("解读"), "说明句不用「解读」二字");
+  const s = v.synthesisNotGenerated as { stepIndex: number; stepTitle: string; reasonZh: string; nextStepZh?: string } | undefined;
+  const QUOTA_NEXT = "充值后不必为此重新分析，下次分析会照常生成综合汇总。";
+  ok(s?.stepIndex === 8 && s.stepTitle === "Workforce 执行汇总" && s.reasonZh === QUOTA_ZH && s.nextStepZh === QUOTA_NEXT, "招投标服务端计划、综合汇总已跳过 → 带说明与下一步", s);
+  const sentence = fn<(i: { reasonZh: string; nextStepZh?: string }) => string>(SR, "synthesisNotGeneratedSentenceZh");
+  ok(sentence({ reasonZh: QUOTA_ZH, nextStepZh: QUOTA_NEXT }) === `AI 数字员工的综合汇总未生成：${QUOTA_ZH}。${QUOTA_NEXT}`, "说明句的写法（含下一步）");
+  ok(sentence({ reasonZh: "执行出错" }) === "AI 数字员工的综合汇总未生成：执行出错。", "没有下一步时只写原因");
+  ok(!sentence({ reasonZh: QUOTA_ZH, nextStepZh: QUOTA_NEXT }).includes("解读"), "说明句不用「解读」二字");
+  const budget = view({ status: "completed" }, nineSteps({ 8: { status: "skipped", errorCode: "org_ai_budget_exhausted" } })).synthesisNotGenerated as { reasonZh?: string; nextStepZh?: string } | undefined;
+  ok(budget?.reasonZh === "本组织本月 AI 费用已达上限，请组织管理员调高月度上限" && budget.nextStepZh === "调高上限后不必为此重新分析，下次分析会照常生成综合汇总。", "本组织费用上限 → 原因与「调高上限后……」下一步", budget);
+  const genericSkip = view({ status: "completed" }, nineSteps({ 8: { status: "skipped", errorCode: "synthesis_failed" } })).synthesisNotGenerated as { reasonZh?: string; nextStepZh?: string } | undefined;
+  ok(genericSkip?.reasonZh === "AI 没有返回可用的结果" && genericSkip.nextStepZh === undefined, "笼统码 synthesis_failed → 「AI 没有返回可用的结果」、没有下一步", genericSkip);
   const noCode = view({ status: "completed" }, nineSteps({ 8: { status: "skipped", errorCode: null } }));
   ok((noCode.synthesisNotGenerated as { reasonZh?: string } | undefined)?.reasonZh === "执行出错", "跳过的综合汇总没有错误码 → 原因「执行出错」");
   const sales = view({ status: "completed", metadata: { workDomain: "sales", planSource: "LLM_PLANNER" } }, skipped);

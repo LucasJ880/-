@@ -276,7 +276,7 @@ function JobDetail({
         <div className="min-w-0 space-y-5">
           <ProgressSection job={job} />
           {job.currentTasks.length > 0 ? <CurrentTasksSection job={job} /> : null}
-          <AllTasksSection tasks={job.tasks} />
+          <AllTasksSection tasks={job.tasks} showRetry={isActiveJobStatus(job.status)} />
           <FinalResultSection job={job} />
         </div>
 
@@ -358,7 +358,7 @@ function StoppedCard({ job }: { job: WorkforceJobViewModel }) {
   );
 }
 
-/** FIX-20：正在重试的步骤（计划顺序）各一句「第 k 步〈…〉正在第 N 次重试（最多重试 M 次）。上一次没成功：…」 */
+/** FIX-20：在重试的步骤（计划顺序）各一句「第 k 步〈…〉等待 / 正在第 N 次重试（最多重试 M 次）。上一次没成功：…」 */
 function retrySentences(tasks: WorkforceTaskView[]): string[] {
   return tasks.flatMap((task, index) =>
     task.retry
@@ -369,7 +369,8 @@ function retrySentences(tasks: WorkforceTaskView[]): string[] {
 
 function ProgressSection({ job }: { job: WorkforceJobViewModel }) {
   const planned = hasPlannedTasks(job.progress);
-  const retries = retrySentences(job.tasks);
+  // 只在作业进行中写重试句（已停下的作业不会再自己重试）
+  const retries = isActiveJobStatus(job.status) ? retrySentences(job.tasks) : [];
   return (
     <SectionCard title="进度" icon={CheckCircle2}>
       {planned ? (
@@ -391,7 +392,7 @@ function ProgressSection({ job }: { job: WorkforceJobViewModel }) {
               <span className="text-danger">
                 {job.progress.blockedTasks} 项受阻
                 {/* FIX-20：失败 / 需要人工处理 / 进行中而有失败步骤时，在「N 项受阻」旁写明卡在哪一步、为什么 */}
-                {job.stopReason ? `：${job.stopReason.sentenceZh}` : null}
+                {job.stopReason ? ` · ${job.stopReason.sentenceZh}` : null}
               </span>
             ) : null}
           </div>
@@ -443,7 +444,7 @@ function CurrentTasksSection({ job }: { job: WorkforceJobViewModel }) {
   );
 }
 
-function AllTasksSection({ tasks }: { tasks: WorkforceTaskView[] }) {
+function AllTasksSection({ tasks, showRetry }: { tasks: WorkforceTaskView[]; showRetry: boolean }) {
   return (
     <SectionCard title="全部任务" icon={ListChecks}>
       {tasks.length === 0 ? (
@@ -467,8 +468,8 @@ function AllTasksSection({ tasks }: { tasks: WorkforceTaskView[] }) {
                   <WorkerChip workerKey={task.workerKey} />
                   <StatusBadge status={task.status} label={meta.label} tone={meta.tone} />
                 </div>
-                {/* FIX-20：这一步正在重试时，下面一行小字写重试句 */}
-                {task.retry ? (
+                {/* FIX-20：作业进行中、这一步在重试时，下面一行小字写重试句 */}
+                {showRetry && task.retry ? (
                   <p className="mt-0.5 break-words pl-[1.875rem] text-[11px] text-warning">
                     {retrySentenceZh({ stepIndex: index + 1, stepTitle: task.title, ...task.retry })}
                   </p>
@@ -532,7 +533,7 @@ function FinalResultSection({ job }: { job: WorkforceJobViewModel }) {
       {/* FIX-20：招投标确定性计划里综合汇总没做出来时写明，不再只显示占位文字 */}
       {job.synthesisNotGenerated ? (
         <p className="break-words text-sm leading-relaxed text-foreground/90" data-testid="workforce-synthesis-not-generated">
-          {synthesisNotGeneratedSentenceZh(job.synthesisNotGenerated.reasonZh)}。招标分析结果请到项目里审阅。
+          {synthesisNotGeneratedSentenceZh(job.synthesisNotGenerated)}招标分析结果请到项目里审阅。
         </p>
       ) : null}
       {job.finalSummary ? (

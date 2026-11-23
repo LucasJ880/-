@@ -44,7 +44,18 @@ export const STOP_REASON_BY_ERROR_CODE: Readonly<Record<string, string>> = {
   synthesis_failed: "综合汇总生成失败",
   model_quota_exhausted: "AI 账户余额不足，请联系平台管理员充值",
   org_ai_budget_exhausted: "本组织本月 AI 费用已达上限，请组织管理员调高月度上限",
-  stale_running_recovered: "上一次执行时间过长被中断",
+  stale_running_recovered: "执行时间过长被中断",
+  // FIX-20 多维审查：执行期重鉴权（canInvokeTool）与成员资格失败的码——失败的那一步说清是权限 / 功能设置的事
+  module_disabled: "权限或功能设置有变化，需要管理员处理",
+  org_role_denied: "权限或功能设置有变化，需要管理员处理",
+  permission_denied: "权限或功能设置有变化，需要管理员处理",
+  permission_required: "权限或功能设置有变化，需要管理员处理",
+  tool_disabled: "权限或功能设置有变化，需要管理员处理",
+  workspace_denied: "权限或功能设置有变化，需要管理员处理",
+  workspace_role_denied: "权限或功能设置有变化，需要管理员处理",
+  viewer_write_denied: "权限或功能设置有变化，需要管理员处理",
+  no_membership: "权限或功能设置有变化，需要管理员处理",
+  org_forbidden: "权限或功能设置有变化，需要管理员处理",
 };
 
 /** 单个错误码的白话；认不出（或没有）一律「执行出错」，绝不显示原码 */
@@ -84,16 +95,24 @@ export const STOP_REASON_SPECIFIC_ERROR_CODES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * 按错误码查表（FIX-20 D9）：
- * - 所取的是失败步骤：只用它自己的错误码，查不到写「执行出错」（不回落 Job 的码）；
+ * 按错误码查表（FIX-20 D9，多维审查后修订）：
+ * - 所取的是失败步骤：先用它自己的错误码；认不出（或没有）时退回 Job 的错误码——但 Job 的码是
+ *   `blocked_graph`（「前置步骤没有完成」，说的是下游被挡住）时不用，失败的那一步绝不写成它；
+ *   都认不出写「执行出错」；
  * - 不是失败步骤（停在第一个没完成的、或每步都完成）：只用 Job 的错误码，不读该步骤上
  *   留下的码（重试 / 回收后的待开始、已完成步骤上也会留着码）；Job 的码也查不到时，
  *   需要人工处理写「需要人工处理」，否则写「执行出错」。
  */
 export function stopReasonFromCodes(input: { stepFailed: boolean; stepErrorCode: string | null; jobErrorCode: string | null; jobStatus: string }): string {
-  if (input.stepFailed) return stopReasonForErrorCode(input.stepErrorCode);
   const code = input.jobErrorCode;
-  if (code && STOP_REASON_BY_ERROR_CODE[code]) return STOP_REASON_BY_ERROR_CODE[code];
+  const jobReason = code ? STOP_REASON_BY_ERROR_CODE[code] : undefined;
+  if (input.stepFailed) {
+    const own = input.stepErrorCode ? STOP_REASON_BY_ERROR_CODE[input.stepErrorCode] : undefined;
+    if (own) return own;
+    if (jobReason && code !== "blocked_graph") return jobReason;
+    return STOP_REASON_UNKNOWN_ZH;
+  }
+  if (jobReason) return jobReason;
   return input.jobStatus === "needs_human" ? "需要人工处理" : STOP_REASON_UNKNOWN_ZH;
 }
 
@@ -120,6 +139,8 @@ export type StepRetryInfo = {
   maxRetries: number;
   /** 上一次失败原因的白话（按错误码查表） */
   reasonZh: string;
+  /** true = 执行中（「正在第 N 次重试」）；false = 待开始（「等待第 N 次重试」） */
+  running: boolean;
 };
 
 /**
@@ -145,20 +166,39 @@ export function projectStepRetry(step: {
     return null;
   }
   const maxRetries = Math.max(0, (step.maxAttempts ?? 0) - 1);
-  return { attempt, maxRetries, reasonZh: stopReasonForErrorCode(step.errorCode) };
+  return { attempt, maxRetries, reasonZh: stopReasonForErrorCode(step.errorCode), running: step.status === "running" };
 }
 
-/** 「第 k 步〈步骤名〉正在第 N 次重试（最多重试 M 次）。上一次没成功：〈原因〉」 */
+/**
+ * 「第 k 步〈步骤名〉等待第 N 次重试（最多重试 M 次）。上一次没成功：〈原因〉」（待开始）；
+ * 执行中写「正在第 N 次重试」。
+ */
 export function retrySentenceZh(input: StepRetryInfo & { stepIndex: number; stepTitle: string }): string {
-  return `第 ${input.stepIndex} 步〈${input.stepTitle}〉正在第 ${input.attempt} 次重试（最多重试 ${input.maxRetries} 次）。上一次没成功：${input.reasonZh}`;
+  return `第 ${input.stepIndex} 步〈${input.stepTitle}〉${input.running ? "正在" : "等待"}第 ${input.attempt} 次重试（最多重试 ${input.maxRetries} 次）。上一次没成功：${input.reasonZh}`;
 }
 
 /** FIX-20：招投标确定性计划里综合汇总已跳过时的说明（不用「解读」二字，见 FIX-16 的分界） */
 export const SYNTHESIS_NOT_GENERATED_ZH = "AI 数字员工的综合汇总未生成";
 
-/** 「AI 数字员工的综合汇总未生成：〈原因〉」 */
-export function synthesisNotGeneratedSentenceZh(reasonZh: string): string {
-  return `${SYNTHESIS_NOT_GENERATED_ZH}：${reasonZh}`;
+/**
+ * 「综合汇总未生成」的原因白话：与停止原因同一张表，但笼统码 synthesis_failed 不写成
+ * 「综合汇总未生成：综合汇总生成失败」这种同义反复，改说「AI 没有返回可用的结果」。
+ */
+export function synthesisNotGeneratedReasonZh(code: string | null | undefined): string {
+  if (code === "synthesis_failed") return "AI 没有返回可用的结果";
+  return stopReasonForErrorCode(code);
+}
+
+/** 余额不足 / 费用上限导致综合汇总未生成时的下一步（其余没有） */
+export function synthesisNotGeneratedNextStepZh(code: string | null | undefined): string | undefined {
+  if (code === "model_quota_exhausted") return "充值后不必为此重新分析，下次分析会照常生成综合汇总。";
+  if (code === "org_ai_budget_exhausted") return "调高上限后不必为此重新分析，下次分析会照常生成综合汇总。";
+  return undefined;
+}
+
+/** 「AI 数字员工的综合汇总未生成：〈原因〉。〈下一步〉」（作业页、卡片、完成通知同一句） */
+export function synthesisNotGeneratedSentenceZh(input: { reasonZh: string; nextStepZh?: string }): string {
+  return `${SYNTHESIS_NOT_GENERATED_ZH}：${input.reasonZh}。${input.nextStepZh ?? ""}`;
 }
 
 /** 「卡在第 N 步〈步骤名〉：〈原因〉」；没有 → 「系统未记录原因」；截到 300 字 */

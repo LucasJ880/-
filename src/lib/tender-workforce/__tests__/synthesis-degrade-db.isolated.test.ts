@@ -32,6 +32,7 @@ const QUOTA_ERROR = "429 You exceeded your current quota, please check your plan
 // 2026-11-22 生产 Vercel 日志里 OpenAI 429 的原话（多伦多时间 16:40:31 起）
 const NO_CREDITS_ERROR = "429 no credits remaining";
 const QUOTA_ZH = "AI 账户余额不足，请联系平台管理员充值";
+const QUOTA_NEXT = "充值后不必为此重新分析，下次分析会照常生成综合汇总。";
 const LEAK_MARKERS = ["quota", "You exceeded", "SYNTHESIS_MODEL_FAILED", "model_quota_exhausted"];
 
 async function main() {
@@ -169,9 +170,9 @@ async function main() {
     const t8a1 = await stepOf(a.jobId, "t8_synthesis");
     ok(t8a1.status === "ready" && t8a1.attemptCount === 1 && t8a1.errorCode === "model_quota_exhausted", "第一次失败、还剩一次：回到待开始，尝试 1 次，错误码 model_quota_exhausted", { status: t8a1.status, attemptCount: t8a1.attemptCount, errorCode: t8a1.errorCode });
     const retryRead = await readBoth(a.jobId, a.projectId);
-    const t8view = retryRead.view.tasks.find((t) => t.stepKey === "t8_synthesis") as { retry?: { attempt: number; maxRetries: number; reasonZh: string } } | undefined;
-    ok(t8view?.retry?.attempt === 1 && t8view.retry.maxRetries === 1 && t8view.retry.reasonZh === QUOTA_ZH, "作业视图：第 8 步第 1 次重试、最多 1 次、原因余额不足", t8view?.retry);
-    const expectRetry = `第 8 步〈Workforce 执行汇总〉正在第 1 次重试（最多重试 1 次）。上一次没成功：${QUOTA_ZH}`;
+    const t8view = retryRead.view.tasks.find((t) => t.stepKey === "t8_synthesis") as { retry?: { attempt: number; maxRetries: number; reasonZh: string; running: boolean } } | undefined;
+    ok(t8view?.retry?.attempt === 1 && t8view.retry.maxRetries === 1 && t8view.retry.reasonZh === QUOTA_ZH && t8view.retry.running === false, "作业视图：第 8 步等待第 1 次重试、最多 1 次、原因余额不足", t8view?.retry);
+    const expectRetry = `第 8 步〈Workforce 执行汇总〉等待第 1 次重试（最多重试 1 次）。上一次没成功：${QUOTA_ZH}`;
     const cardRetry = (retryRead.card.job as { retrying?: { stepIndex: number; stepTitle: string; attempt: number; maxRetries: number; reasonZh: string; sentenceZh: string } } | null)?.retrying;
     ok(retryRead.card.job?.status === "WORKING" && cardRetry?.stepIndex === 8 && cardRetry.stepTitle === "Workforce 执行汇总" && cardRetry.attempt === 1 && cardRetry.maxRetries === 1 && cardRetry.reasonZh === QUOTA_ZH && cardRetry.sentenceZh === expectRetry, "卡片接口：带第 8 步的重试信息与整句", cardRetry);
     ok(leaks(retryRead).length === 0, "作业接口与卡片接口里搜不到 quota / You exceeded / 错误码原文", leaks(retryRead));
@@ -204,10 +205,10 @@ async function main() {
     ok(finalA === "completed", "Job 已完成", { status: finalA, errorCode: (await jobOf(a.jobId)).errorCode, t9: t9a.status });
     ok((await failureNotes(a.analysisRunId)) === 0, "没有「招标分析未能完成」的失败通知");
     const doneRead = await readBoth(a.jobId, a.projectId);
-    const sng = (doneRead.view as { synthesisNotGenerated?: { stepIndex: number; stepTitle: string; reasonZh: string } }).synthesisNotGenerated;
-    ok(sng?.stepIndex === 8 && sng.stepTitle === "Workforce 执行汇总" && sng.reasonZh === QUOTA_ZH, "作业视图：带「综合汇总未生成」及原因", sng);
+    const sng = (doneRead.view as { synthesisNotGenerated?: { stepIndex: number; stepTitle: string; reasonZh: string; nextStepZh?: string } }).synthesisNotGenerated;
+    ok(sng?.stepIndex === 8 && sng.stepTitle === "Workforce 执行汇总" && sng.reasonZh === QUOTA_ZH && sng.nextStepZh === QUOTA_NEXT, "作业视图：带「综合汇总未生成」、原因与下一步", sng);
     const cardSng = (doneRead.card.job as { synthesisNotGenerated?: { sentenceZh: string } } | null)?.synthesisNotGenerated;
-    ok(doneRead.card.latestAnalysisRun?.status === "REVIEW_REQUIRED" && cardSng?.sentenceZh === `本次 AI 数字员工的综合汇总未生成：${QUOTA_ZH}。招标分析结果见下方。`, "卡片接口：带说明整句（只接「招标分析结果见下方。」）", cardSng);
+    ok(doneRead.card.latestAnalysisRun?.status === "REVIEW_REQUIRED" && cardSng?.sentenceZh === `本次 AI 数字员工的综合汇总未生成：${QUOTA_ZH}。${QUOTA_NEXT}招标分析结果见下方。`, "卡片接口：带说明整句（原因 + 下一步，只接「招标分析结果见下方。」）", cardSng);
     ok(!JSON.stringify(doneRead).includes("可照常审阅") && !JSON.stringify(doneRead).includes("不影响"), "不写「可照常审阅」「不影响」");
     ok(leaks(doneRead).length === 0, "完成后作业接口与卡片接口里也搜不到原始报错 / 错误码原文", leaks(doneRead));
     ok(doneRead.view.stopReason === undefined && (doneRead.card.job as { blockedReason?: string } | null)?.blockedReason === undefined, "已完成的 Job 不带停止原因");
@@ -223,7 +224,7 @@ async function main() {
     ok(readyEvents.length === 1 && readyEvents[0].visibleToUser === false && (readyEvents[0].payload as { attempt?: number }).attempt === 1, "有一条用户不可见的 step.ready 事件，注明从中断里回收", readyEvents.map((e) => ({ v: e.visibleToUser, p: e.payload })));
     const bView = await getWorkforceJobView({ orgId: ORG, jobId: b.jobId });
     const b8 = bView.ok ? (bView.view.tasks.find((t) => t.stepKey === "t8_synthesis") as { retry?: { attempt: number; reasonZh: string } } | undefined) : undefined;
-    ok(b8?.retry?.attempt === 1 && b8.retry.reasonZh === "上一次执行时间过长被中断", "作业视图：回收后显示第 1 次重试、原因「上一次执行时间过长被中断」", b8?.retry);
+    ok(b8?.retry?.attempt === 1 && b8.retry.reasonZh === "执行时间过长被中断", "作业视图：回收后显示等待第 1 次重试、原因「执行时间过长被中断」", b8?.retry);
     await db.agentRunStep.updateMany({ where: { runId: b.jobId, stepKey: "t8_synthesis" }, data: { status: "running", attemptCount: 2, startedAt: new Date() } });
     await db.agentRun.update({ where: { id: b.jobId }, data: { status: "running", leaseExpiresAt: new Date(Date.now() - 60_000), nextAttemptAt: null } });
     const finalB = await driveToTerminal(b.jobId);

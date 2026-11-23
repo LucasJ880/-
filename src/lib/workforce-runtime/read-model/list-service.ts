@@ -150,6 +150,8 @@ export type WorkforceListReader = {
         stepKey: true;
         title: true;
         status: true;
+        // FIX-20：「需要你处理」说明用停止原因兜底，与详情接口同一句
+        errorCode: true;
         inputJson: true;
         startedAt: true;
         completedAt: true;
@@ -352,6 +354,8 @@ export async function listWorkforceJobViews(
         stepKey: true,
         title: true,
         status: true,
+        // FIX-20：「需要你处理」说明用停止原因兜底，与详情接口同一句（errorMessage 刻意不选）
+        errorCode: true,
         inputJson: true,
         startedAt: true,
         completedAt: true,

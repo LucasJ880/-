@@ -22,7 +22,7 @@ import {
   type WorkforceTaskSpecV1,
 } from "./task-contract";
 import type { WorkforceTaskKind } from "./workers";
-import { stopReasonForErrorCode } from "./read-model/stop-reason";
+import { synthesisNotGeneratedReasonZh } from "./read-model/stop-reason";
 
 export const WORKFORCE_HANDOFF_CONTRACT_VERSION = "workforce-handoff/v1";
 
@@ -484,7 +484,7 @@ export function buildWorkforceHandoffV1(
   const notGeneratedReason = synthesisNotGeneratedReasonCode(input);
   if (notGeneratedReason !== undefined) {
     // 原因按错误码查停止原因白话表（不复述错误原文）
-    warnings.push(`综合汇总未生成：${stopReasonForErrorCode(notGeneratedReason)}`);
+    warnings.push(`综合汇总未生成：${synthesisNotGeneratedReasonZh(notGeneratedReason)}`);
   } else if (input.stepStatus === "skipped") {
     warnings.push("该任务未产生业务写入（审批拒绝或无可写对象）");
   }

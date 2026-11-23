@@ -19,8 +19,9 @@ import { isTenderServerAuthoredPlan } from "../synthesis-degrade";
 import {
   projectStepRetry,
   projectStopReason,
-  stopReasonForErrorCode,
   stopReasonSentenceZh,
+  synthesisNotGeneratedNextStepZh,
+  synthesisNotGeneratedReasonZh,
   STOP_REASON_UNRECORDED_ZH,
 } from "./stop-reason";
 import type {
@@ -599,10 +600,12 @@ export function projectSynthesisNotGenerated(
   });
   if (at < 0) return undefined;
   const step = orderedSteps[at];
+  const nextStepZh = synthesisNotGeneratedNextStepZh(step.errorCode ?? null);
   return {
     stepIndex: at + 1,
     stepTitle: step.title,
-    reasonZh: stopReasonForErrorCode(step.errorCode ?? null),
+    reasonZh: synthesisNotGeneratedReasonZh(step.errorCode ?? null),
+    ...(nextStepZh ? { nextStepZh } : {}),
   };
 }
 
@@ -640,6 +643,12 @@ export function buildWorkforceJobViewModel(input: {
     createdAt: iso(run.createdAt),
     lastActivityAt: iso(run.updatedAt),
   };
+
+  // FIX-20 多维审查：「等待 / 正在第 N 次重试」只对进行中（含排队）的作业显示；
+  // 已取消、失败、需要人工处理、等待审批的作业不会再自己重试
+  if (view.status !== "WORKING" && view.status !== "QUEUED") {
+    for (const t of [...view.tasks, ...view.currentTasks]) delete t.retry;
+  }
 
   const title = projectTitle(run);
   if (title) view.title = title;

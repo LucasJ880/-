@@ -297,6 +297,8 @@ export type TenderAnalysisAgentStatus = {
       attempt: number;
       maxRetries: number;
       reasonZh: string;
+      /** true = 执行中（「正在」）；false = 待开始（「等待」） */
+      running: boolean;
       sentenceZh: string;
     };
     /** FIX-20：作业视图带停止原因时的整句（「卡在第 N 步〈…〉：…」）；卡片在「AI 分析中」时写出 */
@@ -309,6 +311,7 @@ export type TenderAnalysisAgentStatus = {
       stepIndex: number;
       stepTitle: string;
       reasonZh: string;
+      nextStepZh?: string;
       sentenceZh: string;
     };
   } | null;
@@ -340,7 +343,7 @@ export function projectAgentCardNotes(
   if (v.synthesisNotGenerated) {
     out.synthesisNotGenerated = {
       ...v.synthesisNotGenerated,
-      sentenceZh: `本次 ${synthesisNotGeneratedSentenceZh(v.synthesisNotGenerated.reasonZh)}。招标分析结果见下方。`,
+      sentenceZh: `本次 ${synthesisNotGeneratedSentenceZh(v.synthesisNotGenerated)}招标分析结果见下方。`,
     };
   }
   return out;
