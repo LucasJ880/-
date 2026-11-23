@@ -220,7 +220,8 @@ async function main() {
       hv?.verify,
     );
     ok(verifyCalls.length === 1 && verifyCalls[0]!.finderModels.includes("fake-model"), "核对员只请求了一次模型，知道查找用的是哪个模型", verifyCalls.map((c) => c.finderModels));
-    ok(!/Total value|awarded contract to/.test(verifyCalls[0]?.prompt.split("<untrusted>")[0] ?? "x"), "核对员的提示里，网页原文只在不可信块里");
+    const vp = verifyCalls[0]?.prompt ?? "";
+    ok(/<untrusted [0-9a-f]+>/.test(vp) && !/Total value|awarded contract to/.test(vp.replace(/<untrusted [0-9a-f]+>[\s\S]*?<\/untrusted [0-9a-f]+>/g, "")), "核对员的提示里，网页原文只在不可信块里", vp.slice(0, 300));
     const room = await db.bidIntelligenceRoom.findUniqueOrThrow({ where: { projectId: p1 }, select: { summaryJson: true } });
     const sj = room.summaryJson as Record<string, unknown>;
     const tree = sj.researchTree as { jobId: string; branches: Array<{ key: string; status: string; foundCount: number }>; pendingReverse: string[]; usage: { modelCalls: number } };
@@ -342,10 +343,11 @@ async function main() {
     const q0 = searches.length;
     const n0 = world.log.length;
     const o0 = openDataQueries.length;
+    const v0 = verifyCalls.length;
     const st6 = await runToEnd(job6);
     const steps6 = await stepOutputs(job6);
     ok(st6 === "completed" && Object.keys(steps6).filter((k) => k !== "research_trunk").every((k) => handoff(steps6[k]?.outputJson)?.status === "flag_off"), "每一支都交「开关已关」", st6);
-    ok(modelCalls.length === m0 && searches.length === q0 && world.log.length === n0 && openDataQueries.length === o0, "零模型请求、零搜索、零联邦数据查询、零读页");
+    ok(modelCalls.length === m0 && verifyCalls.length === v0 && searches.length === q0 && world.log.length === n0 && openDataQueries.length === o0, "零模型请求、零搜索、零联邦数据查询、零读页");
     ok((await db.auditLog.count({ where: { orgId: ORG, action: { in: ["research.branch_step", "research.web_read"] }, targetId: job6 } })) === 0, "零审计");
     const offChanged = changedTables(offBefore, await snapshot());
     ok(offChanged.every((t) => RUNTIME_TABLES.includes(t)), "开关关：整库只有运行时自己的表有变化", offChanged);

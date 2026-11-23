@@ -168,6 +168,11 @@ export function comparabilityContextOf(p: ResearchProjectRow, req: RequirementFa
   };
 }
 
+/** 出错停下时给人看的一句：核对一步不是「一支」 */
+function internalErrorZh(def: BranchDef): string {
+  return def.kind === "verify" ? TEXT_ZH.verifyInternalError : TEXT_ZH.internalError;
+}
+
 /* ───────────────────────────── 入口 ───────────────────────────── */
 
 export async function handleResearchBranch(ctx: AdapterContext): Promise<AdapterResult> {
@@ -190,7 +195,7 @@ export async function runResearchBranch(ctx: AdapterContext, deps: BranchRunDeps
     job = await store.loadJob(ctx.runId);
   } catch {
     // 读库出错：这一支以「出错停下了」收尾，不连累别的支与树干（还没有发出任何请求）
-    return done(staticHandoff(def, "unavailable", TEXT_ZH.internalError));
+    return done(staticHandoff(def, "unavailable", internalErrorZh(def)));
   }
   const jc = checkResearchJob(job, ctx.orgId);
   if (!jc.ok) return { ok: false, error: jc.error };
@@ -214,7 +219,7 @@ export async function runResearchBranch(ctx: AdapterContext, deps: BranchRunDeps
   }
 
   const fence = ctx.runFence;
-  if (!fence) return done(staticHandoff(def, "unavailable", TEXT_ZH.internalError));
+  if (!fence) return done(staticHandoff(def, "unavailable", internalErrorZh(def)));
   let project: ResearchProjectRow | null;
   let settings: unknown;
   let rows: Awaited<ReturnType<ResearchStore["loadCursorRows"]>>;
@@ -223,7 +228,7 @@ export async function runResearchBranch(ctx: AdapterContext, deps: BranchRunDeps
     settings = await store.loadOrgSettings(ctx.orgId);
     rows = await store.loadCursorRows(ctx.orgId, ctx.runId, CURSOR_TAKE);
   } catch {
-    return done(staticHandoff(def, "unavailable", TEXT_ZH.internalError));
+    return done(staticHandoff(def, "unavailable", internalErrorZh(def)));
   }
   if (!project || project.orgId !== ctx.orgId || project.workDomain !== "tender") {
     return done(staticHandoff(def, "unavailable", TEXT_ZH.projectMissing));
@@ -243,13 +248,14 @@ export async function runResearchBranch(ctx: AdapterContext, deps: BranchRunDeps
         limits: effectiveBranchLimits("full", settings),
         state,
         internalNumbers: internalNumberTokens([project.estimatedValue, project.ourBidPrice, project.winningBidPrice]),
+        historyOverflow: rows.length > RESEARCH_TREE_LIMITS.CURSOR_MAX_ROWS,
         record: rec,
         sliceDeadline:
           typeof budgetDeadline === "number" && Number.isFinite(budgetDeadline) ? budgetDeadline : ext.now() + RESEARCH_TREE_TIMING.DEFAULT_SLICE_MS,
       });
     } catch (err) {
       if (err instanceof LostLeaseError) throw err;
-      const h = staticHandoff(def, "unavailable", err instanceof StopBranch ? err.unavailableZh : TEXT_ZH.internalError);
+      const h = staticHandoff(def, "unavailable", TEXT_ZH.verifyInternalError);
       return done({ ...h, usage: { ...h.usage, modelCalls: state.modelCalls, reads: state.reads, searches: state.searches } });
     }
   }

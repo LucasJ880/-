@@ -105,13 +105,13 @@ async function main() {
     fetchedAt: "2026-11-23T00:00:00.000Z",
     referenceNumber: null,
     fields: { winner: { value: r.winner, excerpt: r.winner }, amount: { value: r.amount, excerpt: r.amount }, quantity: { value: r.quantity, excerpt: r.quantity }, buyer: { value: "City of Example", excerpt: "City of Example" } },
-    basisEvidence: [{ tag: "delivery_included", excerpt: "delivery included" }],
+    basisEvidence: [{ tag: "freight", excerpt: "delivery included" }],
     amount: r.amount,
     quantity: r.quantity,
     year: 2021 + i,
     currency: "CAD",
     currencyBasis: "stated",
-    basis: ["delivery_included"],
+    basis: ["freight"],
     unitPrice: r.unitPrice,
     comparability: { sameBuyer: "yes", sameSpec: "yes", quantityInRange: "yes", recent: "yes", score: 4 },
   });
@@ -131,7 +131,7 @@ async function main() {
       amount: r.amount,
       quantity: r.quantity,
       year: 2021 + i,
-      basis: ["delivery_included"],
+      basis: ["freight"],
       unitPrice: r.unitPrice,
       currency: "CAD",
     }));
@@ -200,6 +200,10 @@ async function main() {
     ok(offEx.status === 404 && offEx.body.error === "未找到" && offRows === 0, "开关关：剔除 404，没有审计行", { offEx, offRows });
     const offOutsider = await call("POST", OUTSIDER, p.id, ex);
     ok(offOutsider.status === asOutsider.status, "开关关 + 不是项目成员：照样得到守卫的结果", offOutsider.status);
+    process.env.TENDER_RESEARCH_TREE_ENABLED = "1";
+    process.env.TENDER_RESEARCH_TREE_ORG_ALLOWLIST = "some-other-org";
+    const notListed = await call("POST", WRITER, p.id, ex);
+    ok(notListed.status === 404, "开关开、但组织不在名单里：剔除 404", notListed);
     on();
     const noRec = await call("POST", WRITER, p.id, { action: "exclude_record", jobId });
     ok(noRec.status === 400, "缺记录号：400", noRec);
@@ -225,13 +229,16 @@ async function main() {
     const rows = await db.auditLog.findMany({ where: { orgId: ORG, action: RECORD_EXCLUDED_ACTION, targetId: jobId }, select: { userId: true, projectId: true, targetType: true, afterData: true } });
     const rawAd = rows[0]?.afterData;
     const ad = (typeof rawAd === "string" ? JSON.parse(rawAd) : rawAd) as { recordId?: string; reason?: string } | undefined;
-    ok(rows.length === 1 && rows[0]!.userId === WRITER.id && rows[0]!.projectId === p.id && rows[0]!.targetType === "research_job", "审计只有一行，记在点按钮的人名下", rows);
+    ok(rows.length === 1 && rows[0]!.userId === WRITER.id && rows[0]!.projectId === null && rows[0]!.targetType === "research_job", "审计只有一行，记在点按钮的人名下、挂在调研 Job 下（不进项目动态）", rows);
     ok(ad?.recordId === "rv-d" && ad.reason === "这条是别的采购方的 ，不对", "审计里有记录号与清洗过的原因（去掉零宽与控制字符，全角标点不动）", ad);
     const stepAfter = await db.agentRunStep.findUniqueOrThrow({ where: { runId_stepKey: { runId: jobId, stepKey: RESEARCH_STEP_IDS.verify } }, select: { outputJson: true } });
     const roomAfter = await db.bidIntelligenceRoom.findUniqueOrThrow({ where: { projectId: p.id }, select: { summaryJson: true } });
     ok(JSON.stringify(stepAfter) === JSON.stringify(stepBefore) && JSON.stringify(roomAfter) === JSON.stringify(roomBefore), "不改步骤结果与情报室");
     const exView = (await call("GET", READER, p.id)).body.verify as typeof v;
     ok(exView.records.find((r) => r.recordId === "rv-d")?.status === "excluded" && exView.records.find((r) => r.recordId === "rv-d")?.excluded === true, "被剔除的那条是「人工剔除」", exView.records);
+    const exRec = (exView.records as unknown as Array<{ recordId: string; exclusion: { byZh: string | null; reasonZh: string | null } | null }>).find((r) => r.recordId === "rv-d");
+    ok(exRec?.exclusion?.reasonZh === "这条是别的采购方的 ，不对" && exRec.exclusion.byZh === (WRITER.name?.trim() || null), "读取里写明谁剔的、为什么", exRec?.exclusion);
+    ok((exView as unknown as { statusZh: string }).statusZh === "已核实 3 条", "状态行按剔除后重算", (exView as unknown as { statusZh: string }).statusZh);
     ok(exView.ranges.length === 1 && exView.ranges[0]!.count === 3 && exView.ranges[0]!.min === "21.00" && exView.ranges[0]!.max === "25.00" && exView.ranges[0]!.median === "23.00" && exView.verifiedCount === 3, "区间按剩下三条重算：21.00–25.00、中位数 23.00", exView.ranges);
 
     /* ── 恢复 ── */

@@ -32,7 +32,7 @@ export const OFFICIAL_HOST_SUFFIXES: readonly string[] = Object.freeze([
   "gov.nu.ca",
 ]);
 
-/** 美国联邦政府的顶级域：.gov、.mil */
+/** 美国政府的顶级域：.gov（联邦、州与地方）、.mil */
 const OFFICIAL_TLDS: readonly string[] = Object.freeze(["gov", "mil"]);
 
 /** 主机名（小写、去掉末尾的点与开头的 www.）；网址读不出 → "" */

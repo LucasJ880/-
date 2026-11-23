@@ -77,13 +77,13 @@ function normNum(text: string | null | undefined): string {
   return String(text ?? "").normalize("NFKC").replace(/\p{Cf}/gu, "");
 }
 
-export function numberTokens(text: string): Array<{ dec: Dec; end: number; ambiguous?: boolean }> {
+export function numberTokens(text: string): Array<{ dec: Dec; start: number; end: number; ambiguous?: boolean }> {
   const s = normNum(text);
   // 依次：法文千分位小数 230 000,50；英文千分位 230,000.50；空格千分位 10 000（最后一组后面紧跟字母或连字符时不算千分位，
   // 免得「500 240L」被吞成 500240）；法文小数 1,25 / 12,5（逗号后只有 1–2 位，不会是英文千分位）；不带分隔的 230000 / 1.25
   const re =
     /(?<![\d.,])(?:(\d{1,3}(?:[   .]\d{3})+),(\d{1,2})(?![\d])|(\d{1,3}(?:,\d{3})+)(?:\.(\d+))?|(\d{1,3}(?:[   ]\d{3})+)(?![\p{L}\d-])(?:\.(\d+))?|(\d+),(\d{1,2})(?![\d,])|(\d+)(?:\.(\d+))?)(?![\d])/gu;
-  const out: Array<{ dec: Dec; end: number; ambiguous?: boolean }> = [];
+  const out: Array<{ dec: Dec; start: number; end: number; ambiguous?: boolean }> = [];
   for (const m of s.matchAll(re)) {
     let dec: Dec | null = null;
     if (m[1] !== undefined) dec = decOf(m[1].replace(/[   .]/g, ""), m[2] ?? "");
@@ -92,12 +92,13 @@ export function numberTokens(text: string): Array<{ dec: Dec; end: number; ambig
     else if (m[7] !== undefined) dec = decOf(m[7], m[8] ?? "");
     else if (m[9] !== undefined) dec = decOf(m[9], m[10] ?? "");
     if (!dec) continue;
-    const end = (m.index ?? 0) + m[0].length;
+    const start = m.index ?? 0;
+    const end = start + m[0].length;
     // 认不清的写法（TREE-3 挑错）：后面还剩没读完的数字分组（「1.000.000」只读到 1.000）；只有一个点、点后正好三位
     // （「10.000」可能是一万也可能是十）
     const leftover = /^[.,]\d/.test(s.slice(end));
     const dotThousands = m[9] !== undefined && m[10] !== undefined && m[10].length === 3 && m[9].length <= 3;
-    out.push({ dec, end, ...(leftover || dotThousands ? { ambiguous: true } : {}) });
+    out.push({ dec, start, end, ...(leftover || dotThousands ? { ambiguous: true } : {}) });
   }
   return out;
 }
@@ -119,6 +120,37 @@ function multiplierAfter(text: string, tok: { dec: Dec; end: number }): Multipli
   if (m[5]) return { factor: ten ** BigInt(9), abbreviated: true };
   if (m[6]) return { factor: ten ** BigInt(4), abbreviated: false };
   return { factor: ten ** BigInt(8), abbreviated: false };
+}
+
+/**
+ * 页上的每一个完整的数（TREE-4 核对员逐字找值用）：按 numberTokens 的写法认，后面跟倍数词的按倍数算（「230 million」
+ * 只算 230 000 000，不算 230）；数量里「m」「mm」「b」这类缩写不当倍数；认不清的写法跳过。start / end 是归一后（NFKC、去格式字符）的下标。
+ */
+export function pageNumberTokens(text: string, kind: "amount" | "quantity"): Array<{ dec: Dec; start: number; end: number }> {
+  const s = normNum(text);
+  // 认不清的写法（「10.000」「1.000.000」）不算页上的数：宁可对不上记「未核实」，不拿读错的数去对
+  return numberTokens(s).filter((tok) => !tok.ambiguous).map((tok) => {
+    const mul = multiplierAfter(s, tok);
+    const use = mul && !(kind === "quantity" && mul.abbreviated && mul.factor !== BigInt(1000));
+    return { dec: use ? decMul(tok.dec, mul!.factor) : tok.dec, start: tok.start, end: tok.end };
+  });
+}
+
+/** 两个十进制是否相等（按较大的小数位比） */
+export function decEq(a: Dec, b: Dec): boolean {
+  const ten = BigInt(10);
+  const s = Math.max(a.scale, b.scale);
+  return a.int * ten ** BigInt(s - a.scale) === b.int * ten ** BigInt(s - b.scale);
+}
+
+/** 十进制 → 分（四舍五入到分） */
+export function decCents(d: Dec): bigint {
+  return BigInt(decToFixed(d, 2).replace(".", ""));
+}
+
+/** 数归一后的写法（页面原文的下标与 pageNumberTokens 一致） */
+export function normalizedForNumbers(text: string | null | undefined): string {
+  return normNum(text);
 }
 
 /** 减项写法：负号或括号（「-$230,000」「(230,000)」）——合同额与数量不收这种值 */

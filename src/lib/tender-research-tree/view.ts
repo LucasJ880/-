@@ -8,11 +8,12 @@
  */
 
 import { db } from "@/lib/db";
-import { BRANCH_DEFS, BRANCH_STEP_IDS, RESEARCH_STEP_IDS, TEXT_ZH, handoffFromOutput, recordsOf } from "./fork-rules";
+import { BRANCH_DEFS, BRANCH_STEP_IDS, RESEARCH_STEP_IDS, TEXT_ZH, handoffFromOutput, recordsOf, statusLineZh } from "./fork-rules";
+import { RESEARCH_TREE_LIMITS } from "./limits";
 import { OPEN_RESEARCH_STATUSES, researchJobWhere } from "./start";
-import { effectiveExclusions, loadExclusionRows } from "./exclusions";
+import { exclusionInfoOf, loadExclusionRows, type ExclusionInfo } from "./exclusions";
 import { priceRangesOf, type PriceRange } from "./range";
-import { VERIFY_STATUS_ZH, finalVerdicts, type RereadCheck, type VerifyItem, type VerifyStatus } from "./verify";
+import { VERIFY_STATUS_ZH, awardKeysOf, finalVerdicts, verifySummaryZh, type RereadCheck, type VerifyItem, type VerifyStatus } from "./verify";
 import type { AwardComparability, BranchStatus, ClauseFindingsV1, ResearchAwardRecordV1, ResearchHandoffV1, ScopeBasisTag } from "./types";
 
 export type ResearchClausesView =
@@ -53,11 +54,14 @@ export type ResearchRecordView = {
   /** 与这条矛盾的记录号 */
   contradicts: string[];
   excluded: boolean;
+  /** 被剔除时：谁、什么时候、为什么（没被剔除为 null） */
+  exclusion: { byZh: string | null; at: string; reasonZh: string | null } | null;
 };
 
+/** 核对视图（三种状态都列出各支的记录：没核对完的记「未核对」） */
 export type ResearchVerifyView =
-  | { state: "pending" }
-  | { state: "stopped"; messageZh: string }
+  | { state: "pending"; records: ResearchRecordView[] }
+  | { state: "stopped"; messageZh: string; records: ResearchRecordView[] }
   | {
       state: "done";
       status: BranchStatus;
@@ -108,8 +112,17 @@ export function clausesViewFor(jobStatus: string, step: { status: string; output
 
 /* ───────────────────────────── 核对（TREE-4） ───────────────────────────── */
 
-const VERIFY_STOPPED_ZH = "核对停下了，没有结果；可以重新查";
-const VERIFY_UNREADABLE_ZH = "核对结果读不出来；可以重新查";
+const VERIFY_STOPPED_ZH = "核对停下了，没有结果";
+const VERIFY_UNREADABLE_ZH = "核对结果读不出来";
+const NOT_CHECKED_ZH = Object.freeze({
+  legacy: "这棵树是旧版，没有核对一步",
+  notDone: "核对还没做完",
+  overLimit: `超出每棵树核对 ${RESEARCH_TREE_LIMITS.VERIFY_MAX_RECORDS} 条的上限，没有核对`,
+});
+
+export type ExclusionLookup = { info: ReadonlyMap<string, ExclusionInfo>; userNames?: ReadonlyMap<string, string> };
+
+const NO_EXCLUSIONS: ExclusionLookup = { info: new Map() };
 
 function httpUrlOrNull(u: string): string | null {
   try {
@@ -131,13 +144,20 @@ export function branchRecordsOf(branchOutputs: Readonly<Record<string, unknown>>
   return out;
 }
 
+function exclusionOf(id: string, ex: ExclusionLookup): ResearchRecordView["exclusion"] {
+  const e = ex.info.get(id);
+  if (!e) return null;
+  return { byZh: e.userId ? ex.userNames?.get(e.userId) ?? null : null, at: e.at, reasonZh: e.reasonZh };
+}
+
 function recordView(
   item: VerifyItem,
   rec: ResearchAwardRecordV1 | null,
   verdict: { status: VerifyStatus; statusZh: string; reasonsZh: string[]; contradicts: string[] },
-  excluded: boolean,
+  ex: ExclusionLookup,
 ): ResearchRecordView {
   const label = (BRANCH_DEFS as Record<string, { labelZh: string }>)[item.branchKey]?.labelZh ?? item.branchKey;
+  const exclusion = exclusionOf(item.recordId, ex);
   return {
     recordId: item.recordId,
     branchKey: item.branchKey,
@@ -158,17 +178,12 @@ function recordView(
     statusZh: verdict.statusZh,
     reasonsZh: verdict.reasonsZh,
     contradicts: verdict.contradicts,
-    excluded,
+    excluded: exclusion !== null,
+    exclusion,
   };
 }
 
-function rangesOf(records: ReadonlyArray<ResearchRecordView>): PriceRange[] {
-  return priceRangesOf(
-    records.map((r) => ({ recordId: r.recordId, verified: r.status === "verified", excluded: r.excluded, unitPrice: r.unitPrice, currency: r.currency, basis: r.basis })),
-  );
-}
-
-/** 记录 → 核对项（旧单没有核对一步时用来列「未核对」的记录） */
+/** 记录 → 核对项（没进核对的记录用来列「未核对」） */
 function itemOfRecord(r: ResearchAwardRecordV1, branchKey: string): VerifyItem {
   const v: VerifyItem["values"] = {};
   if (r.fields.winner?.value) v.winner = r.fields.winner.value;
@@ -191,56 +206,92 @@ function itemOfRecord(r: ResearchAwardRecordV1, branchKey: string): VerifyItem {
   };
 }
 
-/** 核对一步完成的结果 + 剔除 → 视图：按剔除重算每条的状态（被剔除的不再给别的记录作印证）与建议区间 */
-export function verifyViewOf(outputJson: unknown, branchOutputs: Readonly<Record<string, unknown>>, excluded: ReadonlySet<string>): ResearchVerifyView {
+/** 没核对到的记录：被剔除的记「人工剔除」，其余记「未核对」并写明为什么 */
+function notCheckedView(record: ResearchAwardRecordV1, branchKey: string, reasonZh: string, ex: ExclusionLookup): ResearchRecordView {
+  const excluded = ex.info.has(record.recordId);
+  const status: VerifyStatus = excluded ? "excluded" : "not_checked";
+  return recordView(
+    itemOfRecord(record, branchKey),
+    record,
+    { status, statusZh: VERIFY_STATUS_ZH[status], reasonsZh: excluded ? ["人工标成「不对」，已剔除", reasonZh] : [reasonZh], contradicts: [] },
+    ex,
+  );
+}
+
+/** 各支的记录都列成「未核对」（核对没做完、停下了、旧单） */
+function allNotChecked(branchOutputs: Readonly<Record<string, unknown>>, reasonZh: string, ex: ExclusionLookup): ResearchRecordView[] {
+  return [...branchRecordsOf(branchOutputs).values()].map(({ record, branchKey }) => notCheckedView(record, branchKey, reasonZh, ex));
+}
+
+/** 建议区间：只用已核实、没被剔除的；同一笔授标的几个来源只算一笔（awardKeysOf） */
+function rangesOf(records: ReadonlyArray<ResearchRecordView>, items: ReadonlyArray<VerifyItem>): PriceRange[] {
+  const verified = new Set(records.filter((r) => r.status === "verified" && !r.excluded).map((r) => r.recordId));
+  const keys = awardKeysOf(items, verified);
+  return priceRangesOf(
+    records.map((r) => ({
+      recordId: r.recordId,
+      verified: r.status === "verified",
+      excluded: r.excluded,
+      unitPrice: r.unitPrice,
+      currency: r.currency,
+      basis: r.basis,
+      awardKey: keys.get(r.recordId),
+    })),
+  );
+}
+
+/** 状态行：按重算后的结果（剔除即刻生效） */
+function headlineOf(verifiedCount: number, total: number): { status: BranchStatus; statusZh: string } {
+  if (total === 0) return { status: "none", statusZh: "没有要核对的" };
+  return verifiedCount > 0 ? { status: "found", statusZh: statusLineZh("found", verifiedCount, "verify") } : { status: "none", statusZh: statusLineZh("none", 0, "verify") };
+}
+
+/**
+ * 核对一步完成的结果 + 剔除 → 视图：按剔除重算每条的状态（被剔除的不再给别的记录作印证）、状态行、理由句与建议区间；
+ * 没进核对的记录（超出 30 条上限）照列、记「未核对」；核对一步没交回核对结果（出错停下）→ 各支的记录都列成「未核对」。
+ */
+export function verifyViewOf(outputJson: unknown, branchOutputs: Readonly<Record<string, unknown>>, ex: ExclusionLookup = NO_EXCLUSIONS): ResearchVerifyView {
   const h: ResearchHandoffV1 | null = handoffFromOutput(outputJson);
-  if (!h || h.kind !== "verify") return { state: "stopped", messageZh: VERIFY_UNREADABLE_ZH };
+  if (!h || h.kind !== "verify") return { state: "stopped", messageZh: VERIFY_UNREADABLE_ZH, records: allNotChecked(branchOutputs, VERIFY_UNREADABLE_ZH, ex) };
   const v = h.verify;
   const recs = branchRecordsOf(branchOutputs);
   if (!v || !Array.isArray(v.items) || !Array.isArray(v.checks)) {
-    return {
-      state: "done",
-      status: h.status,
-      statusZh: h.statusZh,
-      reasonZh: typeof h.reasonZh === "string" ? h.reasonZh : null,
-      legacy: false,
-      verifier: null,
-      verifiedCount: 0,
-      total: 0,
-      records: [],
-      ranges: [],
-    };
+    const why = h.notFound.find((n) => typeof n.messageZh === "string")?.messageZh ?? VERIFY_STOPPED_ZH;
+    const records = allNotChecked(branchOutputs, `核对没有做成：${why}`, ex);
+    return { state: "done", status: h.status, statusZh: h.statusZh, reasonZh: why, legacy: false, verifier: null, verifiedCount: 0, total: records.length, records, ranges: [] };
   }
   const items = v.items as VerifyItem[];
   const checks: RereadCheck[] = v.checks.map((c) => ({ recordId: c.recordId, outcome: c.outcome, missing: [...c.missing], reasonZh: c.reasonZh, windows: [] }));
-  const verdicts = new Map(finalVerdicts(items, checks, excluded).map((x) => [x.recordId, x]));
-  const records = items.map((it) => recordView(it, recs.get(it.recordId)?.record ?? null, verdicts.get(it.recordId)!, excluded.has(it.recordId)));
+  const excludedIds = new Set(ex.info.keys());
+  const final = finalVerdicts(items, checks, excludedIds);
+  const verdicts = new Map(final.map((x) => [x.recordId, x]));
+  const records = items.map((it) => recordView(it, recs.get(it.recordId)?.record ?? null, verdicts.get(it.recordId)!, ex));
+  const inItems = new Set(items.map((it) => it.recordId));
+  for (const [id, { record, branchKey }] of recs) if (!inItems.has(id)) records.push(notCheckedView(record, branchKey, NOT_CHECKED_ZH.overLimit, ex));
+  const verifiedCount = records.filter((r) => r.status === "verified").length;
+  const head = headlineOf(verifiedCount, items.length);
   return {
     state: "done",
-    status: h.status,
-    statusZh: h.statusZh,
-    reasonZh: typeof h.reasonZh === "string" ? h.reasonZh : null,
+    status: head.status,
+    statusZh: head.statusZh,
+    reasonZh: verifySummaryZh(final, items.length),
     legacy: false,
     verifier: v.verifier ?? null,
-    verifiedCount: records.filter((r) => r.status === "verified").length,
+    verifiedCount,
     total: records.length,
     records,
-    ranges: rangesOf(records),
+    ranges: rangesOf(records, items),
   };
 }
 
 /** 没有核对一步的旧单（6 步）：各支的记录都是「未核对」，不出区间；剔除照样显示 */
-export function legacyVerifyViewOf(branchOutputs: Readonly<Record<string, unknown>>, excluded: ReadonlySet<string>): ResearchVerifyView {
-  const records = [...branchRecordsOf(branchOutputs).values()].map(({ record, branchKey }) => {
-    const ex = excluded.has(record.recordId);
-    const status: VerifyStatus = ex ? "excluded" : "not_checked";
-    return recordView(itemOfRecord(record, branchKey), record, { status, statusZh: VERIFY_STATUS_ZH[status], reasonsZh: ex ? ["人工标成「不对」，已剔除"] : ["这棵树是旧版，没有核对一步"], contradicts: [] }, ex);
-  });
+export function legacyVerifyViewOf(branchOutputs: Readonly<Record<string, unknown>>, ex: ExclusionLookup = NO_EXCLUSIONS): ResearchVerifyView {
+  const records = allNotChecked(branchOutputs, NOT_CHECKED_ZH.legacy, ex);
   return {
     state: "done",
     status: "none",
-    statusZh: "没有核对",
-    reasonZh: "这棵树是旧版，没有核对一步，记录都是「未核对」",
+    statusZh: VERIFY_STATUS_ZH.not_checked,
+    reasonZh: `${NOT_CHECKED_ZH.legacy}，记录都是「未核对」`,
     legacy: true,
     verifier: null,
     verifiedCount: 0,
@@ -251,22 +302,22 @@ export function legacyVerifyViewOf(branchOutputs: Readonly<Record<string, unknow
 }
 
 /**
- * Job 与核对一步的状态 → 核对视图：步骤完成 → 读结果；计划里有分支、没有核对一步（6 步旧单）且 Job 停了 → 旧单视图；
- * Job 还在跑（含还没排出计划）、步骤也没停 → 在查；其余 → 停下了。步骤行在排计划时一次建齐，所以「有分支行、没有
- * 核对行」就是旧单。
+ * Job 与核对一步的状态 → 核对视图：步骤完成 → 读结果；计划里有分支、没有核对一步（6 步旧单）→ 旧单视图（在跑也是，它
+ * 不会核对）；Job 还在跑（含还没排出计划）、步骤也没停 → 在查；其余 → 停下了。在查与停下了也列出各支已交的记录（未核对）。
+ * 步骤行在排计划时一次建齐，所以「有分支行、没有核对行」就是旧单。
  */
 export function verifyViewFor(
   jobStatus: string,
   step: { status: string; outputJson: unknown } | null,
   branchOutputs: Readonly<Record<string, unknown>>,
-  excluded: ReadonlySet<string>,
+  ex: ExclusionLookup,
   plan: "none" | "legacy" | "current",
 ): ResearchVerifyView {
-  if (step && step.status === "completed") return verifyViewOf(step.outputJson, branchOutputs, excluded);
+  if (step && step.status === "completed") return verifyViewOf(step.outputJson, branchOutputs, ex);
+  if (plan === "legacy") return legacyVerifyViewOf(branchOutputs, ex);
   const jobOpen = (OPEN_RESEARCH_STATUSES as readonly string[]).includes(jobStatus);
-  if (plan === "legacy") return jobOpen ? { state: "pending" } : legacyVerifyViewOf(branchOutputs, excluded);
-  if (jobOpen && !(step && STOPPED_STEP_STATUSES.has(step.status))) return { state: "pending" };
-  return { state: "stopped", messageZh: VERIFY_STOPPED_ZH };
+  if (jobOpen && !(step && STOPPED_STEP_STATUSES.has(step.status))) return { state: "pending", records: allNotChecked(branchOutputs, NOT_CHECKED_ZH.notDone, ex) };
+  return { state: "stopped", messageZh: VERIFY_STOPPED_ZH, records: allNotChecked(branchOutputs, VERIFY_STOPPED_ZH, ex) };
 }
 
 /** 这棵树交接单里的记录号（剔除 / 恢复只认这些） */
@@ -284,6 +335,13 @@ export async function loadTreeRecordIds(orgId: string, jobId: string): Promise<S
   return ids;
 }
 
+/** 剔除人的显示名（只给名字；没填名字的不显示，不拿邮箱充数） */
+async function loadUserNames(ids: ReadonlyArray<string>): Promise<Map<string, string>> {
+  if (ids.length === 0) return new Map();
+  const users = await db.user.findMany({ where: { id: { in: [...new Set(ids)] } }, select: { id: true, name: true } });
+  return new Map(users.filter((u) => u.name && u.name.trim()).map((u) => [u.id, u.name!.trim()]));
+}
+
 export async function loadResearchTreeView(orgId: string, projectId: string): Promise<ResearchTreeView> {
   const job = await db.agentRun.findFirst({
     where: researchJobWhere(orgId, projectId),
@@ -296,13 +354,22 @@ export async function loadResearchTreeView(orgId: string, projectId: string): Pr
     select: { stepKey: true, status: true, outputJson: true },
   });
   const byKey = new Map(steps.map((s) => [s.stepKey, s]));
-  const branchOutputs: Record<string, unknown> = {};
-  for (const s of steps) if (s.status === "completed" && s.stepKey !== RESEARCH_STEP_IDS.verify) branchOutputs[s.stepKey] = s.outputJson;
-  const excluded = effectiveExclusions(await loadExclusionRows(orgId, job.id));
-  const verifyStep = byKey.get(RESEARCH_STEP_IDS.verify) ?? null;
+  const clauses = clausesViewFor(job.status, byKey.get(RESEARCH_STEP_IDS.clauses) ?? null);
+  // 核对视图单独兜底：它出错不连累条款卡片
+  let verify: ResearchVerifyView;
+  try {
+    const branchOutputs: Record<string, unknown> = {};
+    for (const s of steps) if (s.status === "completed" && s.stepKey !== RESEARCH_STEP_IDS.verify) branchOutputs[s.stepKey] = s.outputJson;
+    const info = exclusionInfoOf(await loadExclusionRows(orgId, job.id));
+    const userNames = await loadUserNames([...info.values()].map((e) => e.userId).filter((x): x is string => Boolean(x)));
+    const verifyStep = byKey.get(RESEARCH_STEP_IDS.verify) ?? null;
+    verify = verifyViewFor(job.status, verifyStep, branchOutputs, { info, userNames }, verifyStep ? "current" : steps.length > 0 ? "legacy" : "none");
+  } catch {
+    verify = { state: "stopped", messageZh: "核对结果暂时读不出来，请稍后再试", records: [] };
+  }
   return {
     job: { id: job.id, status: job.status, createdAt: job.createdAt.toISOString() },
-    clauses: clausesViewFor(job.status, byKey.get(RESEARCH_STEP_IDS.clauses) ?? null),
-    verify: verifyViewFor(job.status, verifyStep, branchOutputs, excluded, verifyStep ? "current" : steps.length > 0 ? "legacy" : "none"),
+    clauses,
+    verify,
   };
 }

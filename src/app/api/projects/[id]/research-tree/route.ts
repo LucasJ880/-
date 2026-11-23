@@ -46,7 +46,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     return NextResponse.json(NOT_FOUND, { status: 404 });
   }
 
-  // 请求体可以省略；省略 action 等于 start；给了就只认 "start"
+  // 请求体可以省略；省略 action 等于 start；给了就只认 "start" / "exclude_record" / "restore_record"
   const raw = await request.text().catch(() => "");
   let body: Record<string, unknown> = {};
   if (raw.trim()) {
@@ -65,7 +65,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const jobId = typeof body.jobId === "string" ? body.jobId.trim() : "";
     const recordId = typeof body.recordId === "string" ? body.recordId.trim() : "";
     if (!jobId || !recordId || jobId.length > 100 || recordId.length > 100) {
-      return NextResponse.json({ error: "缺少调研号或记录号" }, { status: 400 });
+      return NextResponse.json({ error: "请求里缺少这棵调研树或这条记录的编号，或编号不对" }, { status: 400 });
     }
     try {
       const job = await db.agentRun.findFirst({ where: { id: jobId, ...researchJobWhere(orgId, access.project.id) }, select: { id: true } });
@@ -75,7 +75,6 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       const r = await setRecordExcluded({
         orgId,
         userId: access.user.id,
-        projectId: access.project.id,
         jobId: job.id,
         recordId,
         exclude: body.action === "exclude_record",
@@ -83,7 +82,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       });
       return NextResponse.json({ changed: r.changed, excluded: r.excluded });
     } catch {
-      return NextResponse.json({ error: "操作失败，请稍后重试" }, { status: 500 });
+      return NextResponse.json({ error: body.action === "exclude_record" ? "剔除没有成功，请稍后重试" : "恢复没有成功，请稍后重试" }, { status: 500 });
     }
   }
   if (access.project.workDomain !== "tender") {

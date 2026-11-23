@@ -12,7 +12,10 @@ export const RECORD_EXCLUDED_ACTION = "research.record_excluded" as const;
 export const RECORD_RESTORED_ACTION = "research.record_restored" as const;
 export const EXCLUSION_REASON_MAX = 200;
 
-export type ExclusionRow = { action: string; recordId: string; at: number; seq: number };
+export type ExclusionRow = { action: string; recordId: string; at: number; seq: number; userId?: string | null; reason?: string | null };
+
+/** 一条当前被剔除的记录：谁、什么时候、为什么（读取接口给页面看） */
+export type ExclusionInfo = { userId: string | null; at: string; reasonZh: string | null };
 
 /** 审计行 → 当前被剔除的记录号（每条记录按时间最新的那一行；同一时刻按写入顺序） */
 export function effectiveExclusions(rows: ReadonlyArray<ExclusionRow>): Set<string> {
@@ -24,6 +27,21 @@ export function effectiveExclusions(rows: ReadonlyArray<ExclusionRow>): Set<stri
   }
   const out = new Set<string>();
   for (const [id, r] of latest) if (r.action === RECORD_EXCLUDED_ACTION) out.add(id);
+  return out;
+}
+
+/** 当前被剔除的记录 → 剔除人、时间、原因（每条记录最新的那一行） */
+export function exclusionInfoOf(rows: ReadonlyArray<ExclusionRow>): Map<string, ExclusionInfo> {
+  const latest = new Map<string, ExclusionRow>();
+  for (const r of rows) {
+    if (r.action !== RECORD_EXCLUDED_ACTION && r.action !== RECORD_RESTORED_ACTION) continue;
+    const prev = latest.get(r.recordId);
+    if (!prev || r.at > prev.at || (r.at === prev.at && r.seq > prev.seq)) latest.set(r.recordId, r);
+  }
+  const out = new Map<string, ExclusionInfo>();
+  for (const [id, r] of latest) {
+    if (r.action === RECORD_EXCLUDED_ACTION) out.set(id, { userId: r.userId ?? null, at: new Date(r.at).toISOString(), reasonZh: r.reason ?? null });
+  }
   return out;
 }
 
@@ -46,17 +64,41 @@ function parse(raw: unknown): Record<string, unknown> {
   return d && typeof d === "object" && !Array.isArray(d) ? (d as Record<string, unknown>) : {};
 }
 
-/** 这棵树的剔除 / 恢复审计行（按写入先后） */
+const MAX_EXCLUSION_ROWS = 2000;
+
+type RawRow = { action: string; afterData: unknown; createdAt: Date; userId: string | null };
+
+/** 取最新的 2000 行（倒序取、再按写入先后排），免得行多了以后最新的剔除不生效 */
+function toRows(raw: ReadonlyArray<RawRow>): ExclusionRow[] {
+  return raw
+    .slice()
+    .reverse()
+    .map((r, i) => {
+      const d = parse(r.afterData);
+      return {
+        action: r.action,
+        recordId: String(d.recordId ?? ""),
+        at: r.createdAt.getTime(),
+        seq: i,
+        userId: r.userId,
+        reason: typeof d.reason === "string" ? d.reason : null,
+      };
+    })
+    .filter((r) => r.recordId);
+}
+
+const ROW_SELECT = { action: true, afterData: true, createdAt: true, userId: true } as const;
+const ROW_ORDER = [{ createdAt: "desc" as const }, { id: "desc" as const }];
+
+/** 这棵树的剔除 / 恢复审计行（按写入先后；最多最新的 2000 行） */
 export async function loadExclusionRows(orgId: string, jobId: string): Promise<ExclusionRow[]> {
   const rows = await db.auditLog.findMany({
     where: { orgId, targetType: RESEARCH_AUDIT_TARGET_TYPE, targetId: jobId, action: { in: [RECORD_EXCLUDED_ACTION, RECORD_RESTORED_ACTION] } },
-    select: { action: true, afterData: true, createdAt: true },
-    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-    take: 2000,
+    select: ROW_SELECT,
+    orderBy: ROW_ORDER,
+    take: MAX_EXCLUSION_ROWS,
   });
-  return rows
-    .map((r, i) => ({ action: r.action, recordId: String(parse(r.afterData).recordId ?? ""), at: r.createdAt.getTime(), seq: i }))
-    .filter((r) => r.recordId);
+  return toRows(rows);
 }
 
 /**
@@ -66,7 +108,6 @@ export async function loadExclusionRows(orgId: string, jobId: string): Promise<E
 export async function setRecordExcluded(input: {
   orgId: string;
   userId: string;
-  projectId: string;
   jobId: string;
   recordId: string;
   exclude: boolean;
@@ -76,18 +117,16 @@ export async function setRecordExcluded(input: {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`research-exclusion:${input.jobId}`}))`;
     const rows = await tx.auditLog.findMany({
       where: { orgId: input.orgId, targetType: RESEARCH_AUDIT_TARGET_TYPE, targetId: input.jobId, action: { in: [RECORD_EXCLUDED_ACTION, RECORD_RESTORED_ACTION] } },
-      select: { action: true, afterData: true, createdAt: true },
-      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-      take: 2000,
+      select: ROW_SELECT,
+      orderBy: ROW_ORDER,
+      take: MAX_EXCLUSION_ROWS,
     });
-    const current = effectiveExclusions(
-      rows.map((r, i) => ({ action: r.action, recordId: String(parse(r.afterData).recordId ?? ""), at: r.createdAt.getTime(), seq: i })),
-    ).has(input.recordId);
+    const current = effectiveExclusions(toRows(rows)).has(input.recordId);
     if (current === input.exclude) return { changed: false, excluded: current };
+    // 不带 projectId：和调研游标、读页审计一样只挂在调研 Job 名下，不进项目的「最近动态」与进度摘要
     await writeAuditLog(tx, {
       userId: input.userId,
       orgId: input.orgId,
-      projectId: input.projectId,
       action: input.exclude ? RECORD_EXCLUDED_ACTION : RECORD_RESTORED_ACTION,
       targetType: RESEARCH_AUDIT_TARGET_TYPE,
       targetId: input.jobId,

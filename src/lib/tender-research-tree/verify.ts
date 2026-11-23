@@ -1,16 +1,16 @@
 /**
  * 核对员（TREE-4）的纯函数：八条规则怎么判、状态与原因句。不读库、不联网、不调模型。
  *
- * ① 核对项只取「待核的值 + 网址」（不带子代理的摘录与推理）；② 重读后逐字找值（`verifyEvidence` / `numbersIn`）；
+ * ① 核对项只取「待核的值 + 网址」（不带子代理的摘录与推理）；② 重读后逐字找值（照 `verifyEvidence` / `numbersIn`，更严：完整的数、名字前后有边界）；
  * ③ 两个不同域名或一个官方来源；④ 公司名三档；⑤ 口径不明；⑥ 矛盾并排、只有已核实进区间；⑦ 换模型（verify-run.ts）；
  * ⑧ 人工剔除（exclusions.ts）。模型的答案只能把结果往下调。设计见 openspec/changes/research-cross-verify/design.md。
  */
 
-import { numbersIn, verifyEvidence } from "@/lib/tender-rfq/inbound-contract";
+import { verifyEvidence } from "@/lib/tender-rfq/inbound-contract";
 import { compareCompanyNames } from "@/lib/tender-competition/company-identity";
-import { decFromString, parseAmountValue, parseQuantityValue, decToFixed, type Dec } from "./awards";
+import { decCents, decEq, decFromString, normalizedForNumbers, pageNumberTokens, parseAmountValue, parseQuantityValue } from "./awards";
 import { recordsOf } from "./fork-rules";
-import { isOfficialUrl, registrableDomainOf } from "./official-sources";
+import { hostOf, isOfficialUrl, registrableDomainOf } from "./official-sources";
 import { RESEARCH_TREE_LIMITS } from "./limits";
 import type { ResearchAwardRecordV1, ResearchHandoffV1, ScopeBasisTag } from "./types";
 
@@ -126,68 +126,61 @@ export type RereadCheck = {
   windows: Array<{ field: CheckField; value: string; text: string }>;
 };
 
-const FIELD_ZH: Record<CheckField, string> = { winner: "中标方", amount: "合同额", quantity: "数量" };
+export const FIELD_ZH: Record<CheckField, string> = { winner: "中标方", amount: "合同额", quantity: "数量" };
 
-function norm(s: string): string {
-  return String(s ?? "").normalize("NFKC").replace(/\p{Cf}/gu, "");
+const WINDOW_BEFORE = 90;
+const WINDOW_MAX = 200;
+
+/** 名字比对的归一：NFKC、去格式字符、小写、空白压成一个空格 */
+function normName(s: string): string {
+  return String(s ?? "").normalize("NFKC").replace(/\p{Cf}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
 }
 
-/** 数（十进制）在文字的数里（numbersIn；差不超过 1e-9） */
-function decInText(d: Dec, text: string): boolean {
-  const n = Number(decToFixed(d, Math.min(d.scale, 6)));
-  return numbersIn(text).some((m) => Math.abs(m - n) < 1e-9);
-}
-
-/** 找到处前后 ≤200 字的原文：先找值的原文，再找数的写法 */
-function windowAround(text: string, needles: string[]): string {
-  const t = norm(text);
-  const lower = t.toLowerCase();
-  for (const n of needles) {
-    const k = norm(n).trim().toLowerCase();
-    if (!k) continue;
-    const at = lower.indexOf(k);
-    if (at >= 0) {
-      const start = Math.max(0, at - 90);
-      return t.slice(start, Math.min(t.length, at + k.length + 90)).replace(/\s+/g, " ").trim().slice(0, 200);
-    }
+/** 原文里 needle 的位置：前后都不能紧挨字母或数字（「Acme」不算在「Acmeco」里）；没有 → -1 */
+function boundedIndexOf(hay: string, needle: string): number {
+  if (!needle) return -1;
+  const edge = /[\p{L}\p{N}]/u;
+  for (let at = hay.indexOf(needle); at >= 0; at = hay.indexOf(needle, at + 1)) {
+    const before = at > 0 ? hay[at - 1]! : "";
+    const after = hay[at + needle.length] ?? "";
+    if (!edge.test(before) && !edge.test(after)) return at;
   }
-  return "";
+  return -1;
 }
 
-/** 数的几种写法（23万 / 230,000 / 230000 / 230000.00），找上下文用 */
-function numberForms(d: Dec): string[] {
-  const s = decToFixed(d, 2);
-  const [ip] = s.split(".");
-  const withCommas = ip!.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  return [withCommas, ip!, s];
+/** 从 at 起截一段 ≤200 字的原文（找到处前 90 字起） */
+function windowAt(text: string, at: number, len: number): string {
+  const start = Math.max(0, at - WINDOW_BEFORE);
+  return text.slice(start, Math.min(text.length, at + len + WINDOW_MAX)).replace(/\s+/g, " ").trim().slice(0, WINDOW_MAX);
 }
 
 /**
- * 网页记录重读后逐字找值（规则 ②，代码判）：合同额与数量——原值逐字在页上，或解析出的数在页上的数里；中标方——
- * 名字逐字在页上（不计空白与大小写）。记录有的任一项找不到 → 被拒，写明哪一项。
+ * 网页记录重读后逐字找值（规则 ②，代码判；照 `verifyEvidence` / `numbersIn` 那一套，但更严）：
+ * - 合同额与数量：解析出的数要等于页上某一个**完整的数**（`pageNumberTokens`：前后不挨数字，后面跟倍数词的按倍数算）——
+ *   「30,000」不算在「230,000」里，「10」不算在「10,000」里，「500」不算在电话号码「613-555-1500」里；
+ * - 中标方：名字逐字在页上（不计空白与大小写），且前后不挨字母或数字。
+ * 记录有的任一项找不到 → 被拒，写明哪一项。
  */
 export function checkRereadText(item: VerifyItem, pageText: string): RereadCheck {
   const missing: CheckField[] = [];
   const windows: RereadCheck["windows"] = [];
-  const text = String(pageText ?? "");
-  const check = (field: CheckField) => {
-    const value = item.values[field];
-    if (!value) return;
-    let ok = verifyEvidence(text, value);
-    if (!ok && field !== "winner") {
-      const d = field === "amount" ? decFromString(item.amount) ?? parseAmountValue(value) : decFromString(item.quantity) ?? parseQuantityValue(value);
-      ok = d !== null && decInText(d, text);
-    }
-    if (!ok) {
-      missing.push(field);
-      return;
-    }
-    const d = field === "amount" ? decFromString(item.amount) : field === "quantity" ? decFromString(item.quantity) : null;
-    windows.push({ field, value, text: windowAround(text, [value, ...(d ? numberForms(d) : [])]) });
-  };
-  check("winner");
-  check("amount");
-  check("quantity");
+  const raw = String(pageText ?? "");
+  const numText = normalizedForNumbers(raw);
+  const nameText = normName(raw);
+  if (item.values.winner) {
+    const v = item.values.winner;
+    const at = verifyEvidence(raw, v) ? boundedIndexOf(nameText, normName(v)) : -1;
+    if (at < 0) missing.push("winner");
+    else windows.push({ field: "winner", value: v, text: windowAt(nameText, at, normName(v).length) });
+  }
+  for (const field of ["amount", "quantity"] as const) {
+    const v = item.values[field];
+    if (!v) continue;
+    const d = field === "amount" ? decFromString(item.amount) ?? parseAmountValue(v) : decFromString(item.quantity) ?? parseQuantityValue(v);
+    const tok = d ? pageNumberTokens(raw, field).find((t) => decEq(t.dec, d)) : undefined;
+    if (!tok) missing.push(field);
+    else windows.push({ field, value: v, text: windowAt(numText, tok.start, tok.end - tok.start) });
+  }
   if (missing.length > 0) {
     return { recordId: item.recordId, outcome: "rejected", missing, reasonZh: `重读后页面上找不到${missing.map((f) => FIELD_ZH[f]).join("、")}`, windows: [] };
   }
@@ -202,22 +195,54 @@ export function unverifiable(item: VerifyItem, reasonZh: string): RereadCheck {
 /** 联邦数据重查的一行（只取比对要用的字段） */
 export type OpenDataCheckRow = { vendorName: string; contractValue: number | null; referenceNumber: string | null; contractDate: string | null };
 
-/** 联邦数据记录按合同编号重查：同编号的行中标方相同、合同额差不超过 1 分 → 通过；没有这一行或对不上 → 被拒 */
+function centsOfNumber(v: number | null): bigint | null {
+  return v === null || !Number.isFinite(v) ? null : BigInt(Math.round(v * 100));
+}
+
+/** 两笔合同额相差不超过 1 分（十进制精确） */
+export function amountsMatch(x: string | null, y: string | null): boolean {
+  const a = decFromString(x);
+  const b = decFromString(y);
+  if (!a || !b) return false;
+  const d = decCents(a) - decCents(b);
+  return d <= BigInt(1) && d >= BigInt(-1);
+}
+
+function quantitiesMatch(x: string | null, y: string | null): boolean {
+  const a = decFromString(x);
+  const b = decFromString(y);
+  return a !== null && b !== null && decEq(a, b);
+}
+
+/**
+ * 联邦数据记录按合同编号重查（规则 ②）：同编号的行里有一行中标方同名、合同额相差不超过 1 分 → 通过；有同编号的行但
+ * 都对不上 → 被拒（写明哪一项）；查回来的行里没有这个编号（检索没命中也可能）→ 未能核对。
+ */
 export function checkOpenDataRows(item: VerifyItem, rows: ReadonlyArray<OpenDataCheckRow>): RereadCheck {
   const ref = (item.referenceNumber ?? "").trim().toLowerCase();
-  const row = rows.find((r) => (r.referenceNumber ?? "").trim().toLowerCase() === ref && ref !== "");
-  if (!row) return { recordId: item.recordId, outcome: "rejected", missing: [], reasonZh: "重查联邦合同公开数据：没有这个合同编号", windows: [] };
-  const missing: CheckField[] = [];
-  if (item.values.winner && compareCompanyNames(row.vendorName, item.values.winner).relation !== "SAME_NAME") missing.push("winner");
+  const same = ref ? rows.filter((r) => (r.referenceNumber ?? "").trim().toLowerCase() === ref) : [];
+  if (same.length === 0) return unverifiable(item, "重查联邦合同公开数据：查回来的行里没有这个合同编号");
   const amt = decFromString(item.amount);
-  if (amt) {
-    const want = Number(decToFixed(amt, 2));
-    if (row.contractValue === null || Math.abs(row.contractValue - want) > 0.005) missing.push("amount");
+  const mismatch = (row: OpenDataCheckRow): CheckField[] => {
+    const m: CheckField[] = [];
+    if (item.values.winner && compareCompanyNames(row.vendorName, item.values.winner).relation !== "SAME_NAME") m.push("winner");
+    if (amt) {
+      const c = centsOfNumber(row.contractValue);
+      const d = c === null ? null : c - decCents(amt);
+      if (d === null || d > BigInt(1) || d < BigInt(-1)) m.push("amount");
+    }
+    return m;
+  };
+  const hit = same.find((r) => mismatch(r).length === 0);
+  if (!hit) {
+    const missing = mismatch(same[0]!);
+    return { recordId: item.recordId, outcome: "rejected", missing, reasonZh: `重查联邦合同公开数据：同编号那一行的${missing.map((f) => FIELD_ZH[f]).join("、")}对不上`, windows: [] };
   }
-  if (missing.length > 0) {
-    return { recordId: item.recordId, outcome: "rejected", missing, reasonZh: `重查联邦合同公开数据：${missing.map((f) => FIELD_ZH[f]).join("、")}对不上`, windows: [] };
-  }
-  const line = [row.vendorName, row.contractValue !== null ? `${row.contractValue.toFixed(2)} CAD` : "", row.contractDate ?? "", row.referenceNumber ?? ""].filter(Boolean).join(" · ").slice(0, 200);
+  const line = [hit.vendorName, hit.contractValue !== null ? `${hit.contractValue.toFixed(2)} CAD` : "", hit.contractDate ?? "", hit.referenceNumber ?? ""]
+    .filter(Boolean)
+    .join(" · ")
+    .replace(/\s+/g, " ")
+    .slice(0, WINDOW_MAX);
   const windows: RereadCheck["windows"] = [];
   for (const f of ["winner", "amount"] as const) if (item.values[f]) windows.push({ field: f, value: item.values[f]!, text: line });
   return { recordId: item.recordId, outcome: "ok", missing: [], reasonZh: null, windows };
@@ -227,41 +252,49 @@ export function checkOpenDataRows(item: VerifyItem, rows: ReadonlyArray<OpenData
 
 export type ModelVerdict = "supports" | "not_supported" | "unclear";
 
+/** 一条记录的模型结论：不支持 / 看不出的是哪几项（支持时为空） */
+export type ModelAnswer = { verdict: ModelVerdict; fields: CheckField[] };
+
 /**
- * 模型对每条重读通过的记录的答案：不支持 → 被拒；看不出 → 未能核对；支持 → 不变。没有答案（模型失败、漏了这一条）→
- * 未能核对。代码判的被拒、未能核对一律不改（模型只能往下调）。
+ * 模型对交给它的记录的答案（`sentToModel` 里的记录号）：不支持 → 被拒；看不出 → 未能核对；支持 → 不变；没有答案（模型
+ * 失败、漏答）→ 未能核对。没交给模型的记录（联邦数据：代码已按结构化字段比对完）不改。代码判的被拒、未能核对一律
+ * 不改（模型只能往下调）。
  */
-export function applyModelVerdicts(checks: ReadonlyArray<RereadCheck>, verdicts: ReadonlyMap<string, ModelVerdict> | null): RereadCheck[] {
+export function applyModelVerdicts(
+  checks: ReadonlyArray<RereadCheck>,
+  verdicts: ReadonlyMap<string, ModelAnswer> | null,
+  sentToModel: ReadonlySet<string>,
+): RereadCheck[] {
   return checks.map((c) => {
-    if (c.outcome !== "ok") return c;
+    if (c.outcome !== "ok" || !sentToModel.has(c.recordId)) return c;
     const v = verdicts?.get(c.recordId);
-    if (v === "supports") return c;
-    if (v === "not_supported") return { ...c, outcome: "rejected", reasonZh: "AI 核对认为读到的文字说的不是这笔授标的这个值", windows: [] };
-    if (v === "unclear") return { ...c, outcome: "unverifiable", reasonZh: "AI 核对看不出读到的文字是不是说的这笔授标", windows: [] };
+    const which = v && v.fields.length ? v.fields.map((f) => FIELD_ZH[f]).join("、") : "这个值";
+    if (v?.verdict === "supports") return c;
+    if (v?.verdict === "not_supported") return { ...c, outcome: "rejected", reasonZh: `AI 核对认为读到的文字说的不是这笔授标的${which}`, windows: [] };
+    if (v?.verdict === "unclear") return { ...c, outcome: "unverifiable", reasonZh: `AI 核对看不出读到的文字是不是说的这笔授标的${which}`, windows: [] };
     return { ...c, outcome: "unverifiable", reasonZh: "没有拿到 AI 对这一条的核对结论", windows: [] };
   });
 }
 
 /* ───────────────────────────── ③④ 印证 ───────────────────────────── */
 
-function sameAmount(x: string | null, y: string | null): boolean {
-  const a = decFromString(x);
-  const b = decFromString(y);
-  return a !== null && b !== null && Math.abs(Number(decToFixed(a, 2)) - Number(decToFixed(b, 2))) <= 0.005;
-}
-function sameQuantity(x: string | null, y: string | null): boolean {
-  const a = decFromString(x);
-  const b = decFromString(y);
-  return a !== null && b !== null && decToFixed(a, 3) === decToFixed(b, 3);
+function refOf(i: VerifyItem): string {
+  return (i.referenceNumber ?? "").trim().toLowerCase();
 }
 
-/** 是不是同一笔授标：采购方三档不是无关（都有时），年份都有时相同，且至少有一项（中标方 / 合同编号 / 金额）对得上 */
-function sameAward(a: VerifyItem, b: VerifyItem): boolean {
+/**
+ * 是不是同一笔授标：两边都有合同编号而不同 → 不是；两边都有中标方而三档是无关 → 不是；采购方都有而无关 → 不是；年份都有
+ * 而不同 → 不是。其余要至少一项对得上：合同编号相同、中标方同名或建议同一实体、或合同额相差不超过 1 分。
+ */
+export function sameAward(a: VerifyItem, b: VerifyItem): boolean {
+  const ra = refOf(a);
+  const rb = refOf(b);
+  if (ra && rb && ra !== rb) return false;
+  const winnerRel = a.values.winner && b.values.winner ? compareCompanyNames(a.values.winner, b.values.winner).relation : null;
+  if (winnerRel === "UNRELATED") return false;
   if (a.values.buyer && b.values.buyer && compareCompanyNames(a.values.buyer, b.values.buyer).relation === "UNRELATED") return false;
   if (a.year !== null && b.year !== null && a.year !== b.year) return false;
-  const refSame = Boolean(a.referenceNumber && b.referenceNumber && a.referenceNumber.trim().toLowerCase() === b.referenceNumber.trim().toLowerCase());
-  const winnerRel = a.values.winner && b.values.winner ? compareCompanyNames(a.values.winner, b.values.winner).relation : null;
-  return refSame || winnerRel === "SAME_NAME" || winnerRel === "SUGGEST_SAME_ENTITY" || sameAmount(a.amount, b.amount);
+  return Boolean(ra && rb && ra === rb) || winnerRel === "SAME_NAME" || winnerRel === "SUGGEST_SAME_ENTITY" || amountsMatch(a.amount, b.amount);
 }
 
 export type Corroboration = {
@@ -275,7 +308,7 @@ export type Corroboration = {
 
 /**
  * 印证（规则 ③④）：官方来源 → 直接算；否则中标方、合同额、数量每一项都要在另一条重读通过、可注册域名不同、且是同一笔
- * 授标的记录里找到相同的值（中标方三档为同名；只在「建议同一实体」档对上 → 公司名待确认）。
+ * 授标（sameAward）的记录里找到相同的值（中标方三档为同名；只在「建议同一实体」档对上 → 公司名待确认）。
  */
 export function corroborationOf(item: VerifyItem, others: ReadonlyArray<VerifyItem>): Corroboration {
   if (item.source === "open_data" || isOfficialUrl(item.url)) return { corroborated: true, uncorroborated: [], namePending: null };
@@ -291,30 +324,39 @@ export function corroborationOf(item: VerifyItem, others: ReadonlyArray<VerifyIt
       else uncorroborated.push("winner");
     }
   }
-  if (item.amount && !peers.some((o) => sameAmount(item.amount, o.amount))) uncorroborated.push("amount");
-  if (item.quantity && !peers.some((o) => sameQuantity(item.quantity, o.quantity))) uncorroborated.push("quantity");
+  if (item.amount && !peers.some((o) => amountsMatch(item.amount, o.amount))) uncorroborated.push("amount");
+  if (item.quantity && !peers.some((o) => quantitiesMatch(item.quantity, o.quantity))) uncorroborated.push("quantity");
   return { corroborated: uncorroborated.length === 0 && !namePending, uncorroborated, namePending };
 }
 
 /* ───────────────────────────── ⑥ 矛盾 ───────────────────────────── */
 
-/** 矛盾（规则 ⑥）：同一笔授标（采购方不是无关、年份相同，且中标方同名或合同编号相同）的两条，合同额或数量不一样 */
-export function contradictionsOf(items: ReadonlyArray<VerifyItem>): Map<string, string[]> {
-  const out = new Map<string, string[]>();
+/** 一处矛盾：对方记录号与对不上的项 */
+export type Contradiction = { with: string; fields: Array<"amount" | "quantity"> };
+
+/**
+ * 矛盾（规则 ⑥）：同一笔授标（合同编号都有时相同、中标方都有时不是无关、采购方不是无关、年份都有且相同，并且合同编号
+ * 相同或中标方同名）的两条，合同额（差超过 1 分）或数量不一样
+ */
+export function contradictionsOf(items: ReadonlyArray<VerifyItem>): Map<string, Contradiction[]> {
+  const out = new Map<string, Contradiction[]>();
   for (let i = 0; i < items.length; i++) {
     for (let j = i + 1; j < items.length; j++) {
       const a = items[i]!;
       const b = items[j]!;
       if (a.year === null || b.year === null || a.year !== b.year) continue;
+      const ra = refOf(a);
+      const rb = refOf(b);
+      if (ra && rb && ra !== rb) continue;
       if (a.values.buyer && b.values.buyer && compareCompanyNames(a.values.buyer, b.values.buyer).relation === "UNRELATED") continue;
-      const refSame = Boolean(a.referenceNumber && b.referenceNumber && a.referenceNumber.trim().toLowerCase() === b.referenceNumber.trim().toLowerCase());
       const winnerSame = Boolean(a.values.winner && b.values.winner && compareCompanyNames(a.values.winner, b.values.winner).relation === "SAME_NAME");
-      if (!refSame && !winnerSame) continue;
-      const amountDiff = a.amount !== null && b.amount !== null && !sameAmount(a.amount, b.amount);
-      const quantityDiff = a.quantity !== null && b.quantity !== null && !sameQuantity(a.quantity, b.quantity);
-      if (!amountDiff && !quantityDiff) continue;
-      out.set(a.recordId, [...(out.get(a.recordId) ?? []), b.recordId]);
-      out.set(b.recordId, [...(out.get(b.recordId) ?? []), a.recordId]);
+      if (!(ra && rb && ra === rb) && !winnerSame) continue;
+      const fields: Array<"amount" | "quantity"> = [];
+      if (a.amount !== null && b.amount !== null && !amountsMatch(a.amount, b.amount)) fields.push("amount");
+      if (a.quantity !== null && b.quantity !== null && !quantitiesMatch(a.quantity, b.quantity)) fields.push("quantity");
+      if (fields.length === 0) continue;
+      out.set(a.recordId, [...(out.get(a.recordId) ?? []), { with: b.recordId, fields }]);
+      out.set(b.recordId, [...(out.get(b.recordId) ?? []), { with: a.recordId, fields }]);
     }
   }
   return out;
@@ -324,12 +366,20 @@ export function contradictionsOf(items: ReadonlyArray<VerifyItem>): Map<string, 
 
 export type RecordVerdict = { recordId: string; status: VerifyStatus; statusZh: string; reasonsZh: string[]; contradicts: string[] };
 
+/** 230000.00 → 230,000.00（给人看的原因句） */
+function money(s: string | null): string {
+  if (!s) return "";
+  const [ip, fp] = s.split(".");
+  return `${ip!.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${fp ? `.${fp}` : ""}`;
+}
+
 /**
  * 每条记录的最终状态（一个）与原因（成立的都列）：人工剔除 > 被拒 > 未能核对 > 矛盾 > 公司名待确认 > 单一来源 >
- * 口径不明 > 已核实。印证与矛盾只在重读通过的记录之间比。
+ * 口径不明 > 已核实。印证与矛盾只在重读通过、没被剔除的记录之间比。
  */
 export function finalVerdicts(items: ReadonlyArray<VerifyItem>, checks: ReadonlyArray<RereadCheck>, excluded: ReadonlySet<string>): RecordVerdict[] {
   const byId = new Map(checks.map((c) => [c.recordId, c]));
+  const itemById = new Map(items.map((i) => [i.recordId, i]));
   // 被人剔除的记录不再给别的记录作印证、也不再算矛盾（「这条不对」）
   const passed = items.filter((i) => byId.get(i.recordId)?.outcome === "ok" && !excluded.has(i.recordId));
   const contra = contradictionsOf(passed);
@@ -348,10 +398,13 @@ export function finalVerdicts(items: ReadonlyArray<VerifyItem>, checks: Readonly
       statuses.push(c.outcome === "rejected" ? "rejected" : "unverifiable");
       if (c.reasonZh) reasons.push(c.reasonZh);
     } else if (!excluded.has(item.recordId)) {
-      const cs = contra.get(item.recordId);
-      if (cs && cs.length) {
-        statuses.push("contradicted");
-        reasons.push(`与另外 ${cs.length} 条同一笔授标的金额或数量对不上，并排列出、不取平均`);
+      for (const k of contra.get(item.recordId) ?? []) {
+        const o = itemById.get(k.with);
+        const parts = k.fields.map((f) =>
+          f === "amount" ? `合同额（这条 ${money(item.amount)}，另一条 ${money(o?.amount ?? null)}）` : `数量（这条 ${item.quantity}，另一条 ${o?.quantity ?? ""}）`,
+        );
+        if (!statuses.includes("contradicted")) statuses.push("contradicted");
+        reasons.push(`与同一笔授标的另一条记录${parts.join("、")}对不上，并排列出、不取平均`);
       }
       const co = corroborationOf(item, passed);
       if (co.namePending) {
@@ -360,7 +413,7 @@ export function finalVerdicts(items: ReadonlyArray<VerifyItem>, checks: Readonly
       }
       if (co.uncorroborated.length) {
         statuses.push("single_source");
-        reasons.push(`${co.uncorroborated.map((f) => FIELD_ZH[f]).join("、")}只有一个非官方来源`);
+        reasons.push(`${co.uncorroborated.map((f) => FIELD_ZH[f]).join("、")}只在一个非官方网站（${hostOf(item.url) || "来源网址"}）上读到`);
       }
       if (item.basis.length === 0) {
         statuses.push("basis_unclear");
@@ -368,8 +421,39 @@ export function finalVerdicts(items: ReadonlyArray<VerifyItem>, checks: Readonly
       }
     }
     const status = statuses.length ? statuses.slice().sort((a, b) => statusRank(a) - statusRank(b))[0]! : "verified";
-    return { recordId: item.recordId, status, statusZh: VERIFY_STATUS_ZH[status], reasonsZh: reasons, contradicts: contra.get(item.recordId) ?? [] };
+    return { recordId: item.recordId, status, statusZh: VERIFY_STATUS_ZH[status], reasonsZh: reasons, contradicts: (contra.get(item.recordId) ?? []).map((k) => k.with) };
   });
+}
+
+/**
+ * 互证的已核实记录归成一笔授标（建议区间按「不同的授标」计数，同一笔授标的两个来源只算一个数据点）：已核实记录之间
+ * 两两 sameAward 的连成一组；返回 记录号 → 组键（组里最小的记录号）
+ */
+export function awardKeysOf(items: ReadonlyArray<VerifyItem>, verifiedIds: ReadonlySet<string>): Map<string, string> {
+  const vs = items.filter((i) => verifiedIds.has(i.recordId));
+  const parent = new Map(vs.map((i) => [i.recordId, i.recordId]));
+  const find = (x: string): string => {
+    let r = x;
+    while (parent.get(r) !== r) r = parent.get(r)!;
+    return r;
+  };
+  for (let i = 0; i < vs.length; i++) {
+    for (let j = i + 1; j < vs.length; j++) {
+      if (!sameAward(vs[i]!, vs[j]!)) continue;
+      const a = find(vs[i]!.recordId);
+      const b = find(vs[j]!.recordId);
+      if (a !== b) parent.set(a < b ? b : a, a < b ? a : b);
+    }
+  }
+  return new Map(vs.map((i) => [i.recordId, find(i.recordId)]));
+}
+
+/** 理由句：核对了几条，各状态几条（只列有的）；读取接口按剔除重算后也用它 */
+export function verifySummaryZh(final: ReadonlyArray<{ statusZh: string }>, total: number): string {
+  if (total === 0) return "没有要核对的记录";
+  const counts = new Map<string, number>();
+  for (const v of final) counts.set(v.statusZh, (counts.get(v.statusZh) ?? 0) + 1);
+  return `核对 ${total} 条：${[...counts].map(([k, n]) => `${k} ${n} 条`).join("、")}`;
 }
 
 /* ───────────────────────────── ⑦ 换模型 ───────────────────────────── */
@@ -384,9 +468,9 @@ export function chooseVerifierModel(policy: { primary: string; fallback: string 
   const used = new Set(finderModels.filter(Boolean));
   const primary = policy.primary;
   const fallback = policy.fallback && policy.fallback !== primary ? policy.fallback : null;
-  if (!fallback) return { model: primary, switched: false, noteZh: "未能换模型：模型策略里主模型与备用模型相同（或没有备用），核对与查找用的是同一个模型" };
-  if (used.size === 0) return { model: primary, switched: false, noteZh: "未能换模型：查找各支没有记下用过的模型，核对用主模型" };
+  if (!fallback) return { model: primary, switched: false, noteZh: "未能换模型：主模型与备用模型是同一个（或没有备用模型），核对与查找用的是同一个模型" };
+  if (used.size === 0) return { model: primary, switched: false, noteZh: "未能换模型：查找时没有记下用的是哪个模型，核对用主模型" };
   const pick = [primary, fallback].find((m) => !used.has(m));
   if (pick) return { model: pick, switched: true, noteZh: null };
-  return { model: primary, switched: false, noteZh: "未能换模型：查找各支主模型与备用模型都用过，核对用主模型" };
+  return { model: primary, switched: false, noteZh: "未能换模型：查找时主模型与备用模型都用过，核对用主模型" };
 }

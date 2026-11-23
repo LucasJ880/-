@@ -32,11 +32,35 @@
 
 ### Requirement: 树干汇总只写摘要
 
-树干 SHALL 确定性地汇总（不调模型），写进情报室 `summaryJson.researchTree`：版本、jobId、状态、起止时间、每支的键、类别、中文名、短状态、理由、查到条数、记录数、已核实条数、未查到原因与用量、条款三问的答案、核对一步的状态与已核实 / 总条数与是否换了模型、待反查、未追的线索（只有类别）、全树用量。它 SHALL NOT 含金额、单价、摘录、页码、正文、网址、被挡站或模型写的自由文字；待反查 SHALL NOT 收带数字、货币、@ 或域名的名字。没有情报室时 SHALL NOT 新建。
+树干 SHALL 确定性地汇总（不调模型），写进情报室 `summaryJson.researchTree`：版本、jobId、状态、起止时间、每支的键、类别、中文名、短状态、理由、查到条数、记录数、已核实条数、未查到原因与用量、条款三问的答案、核对一步的状态与已核实 / 总条数与是否换了模型、待反查、未追的线索（只有类别）、全树用量。它 SHALL NOT 含金额、单价、摘录、页码、正文、网址、被挡站或模型写的自由文字；待反查 SHALL NOT 收带数字、货币、@ 或域名的名字。已核实条数 SHALL 是核对当时的（之后的人工剔除以读取接口为准）。没有情报室时 SHALL NOT 新建。
 
 #### Scenario: 树干写摘要
 - **WHEN** 一棵树跑完
 - **THEN** `summaryJson.researchTree` 有每支状态、记录数、已核实条数与核对结果，没有网址、金额、单价、页码与摘录（`tree2-research-tree-job-db.isolated.test.ts`、`tree4-research-verify.test.ts`）
+
+### Requirement: 跨处理切片续跑不多花额度
+
+一支 SHALL 能跨多个处理切片：快到截止时 SHALL 让出（模型交回的搜索或读页来不及做的，记下待下一片先执行，不再为它请求模型）。每一次模型请求、搜索与读页 SHALL 在发出前先记一条审计，续跑时 SHALL 从审计恢复已用次数、可读网址、已读网址与被挡站；写不进去时 SHALL NOT 发出请求。各分支之间同一网址在一棵树内 SHALL 只请求一次；核对一步 SHALL 另开读页分支键重读记录的网址（每棵树最多 12 次，见 tender/research-verify）。已交单的支再执行 SHALL 原样交回、不发请求。
+
+#### Scenario: 让出后接着做
+- **WHEN** 一支在第一片里让出
+- **THEN** 第二片接着做，全支用量与一片做完相同（`tree2-research-branch.test.ts`）
+
+#### Scenario: 读页途中崩了
+- **WHEN** 读完一页、结果还没记上就出错
+- **THEN** 续跑时这一页算读过一次、不再请求（同上测试；核对员见 `tree4-research-verify.test.ts`）
+
+### Requirement: 调研游标审计
+
+每一支与核对一步的进度 SHALL 记在审计 `research.branch_step`（targetType `research_job`、targetId 为 jobId、记在发起人名下），每行一种：模型请求、模型决定（含实际用的模型；条款员记整份结论，核对员记答案、用的模型与是否换成）、搜索发出、搜索结果、联邦数据结果（最多 10 行）、读页发出、读页结果、核对重读发出、核对重查发出、核对结果（每条记录的结果与每项 ≤200 字的原文段）、被拦、交单。审计 SHALL NOT 含网页正文、搜索摘要、标书正文、被外发闸拦下的词与网址或不在本支可读网址里的网址（代码拼的联邦数据查询网址除外）；摘录与行 SHALL 不超过 200 字。
+
+#### Scenario: 被拦的不记
+- **WHEN** 模型提出的搜索词被外发闸拦下
+- **THEN** 那一轮的审计只记「被拦」，没有搜索词（`tree2-research-branch.test.ts`）
+
+#### Scenario: 核对员不存正文
+- **WHEN** 核对员重读了几页
+- **THEN** 游标里只有结果与 ≤200 字的原文段，没有正文（`tree4-research-verify.test.ts`）
 
 ### Requirement: 开关关时零变化
 

@@ -84,8 +84,12 @@ export type BranchCursorState = {
   verifyChecks: Map<string, VerifyCheckRow>;
   verifyUrlsSent: Set<string>;
   verifyRefsSent: Set<string>;
-  verifyVerdicts: Record<string, string> | null;
-  verifyModel: { model: string | null; switched: boolean } | null;
+  /** 模型的答案（记录号 → { verdict, fields }）；只在请求成功时有 */
+  verifyVerdicts: Record<string, unknown> | null;
+  /** 核对用的模型、是否换成、没换成的原因句（请求成功或失败都记） */
+  verifyModel: { model: string | null; switched: boolean; noteZh: string | null } | null;
+  /** 核对员重读时被挡的站（续跑时传回读页层） */
+  verifyBlockedSites: Map<string, string>;
 };
 
 /** 核对员游标里的一条记录的结果（与 verify.ts 的 RereadCheck 同形） */
@@ -195,6 +199,7 @@ export function emptyCursorState(): BranchCursorState {
     verifyRefsSent: new Set(),
     verifyVerdicts: null,
     verifyModel: null,
+    verifyBlockedSites: new Map(),
   };
 }
 
@@ -257,6 +262,10 @@ export function restoreCursorState(allRows: readonly CursorRow[], branchKey: str
         st.modelCalls += 1;
         break;
       case "decision": {
+        if (d.verifier && typeof d.verifier === "object") {
+          const vf = d.verifier as Record<string, unknown>;
+          st.verifyModel = { model: str(vf.model), switched: vf.switched === true, noteZh: str(vf.noteZh) };
+        }
         if (d.ok !== true) {
           // 撞到这一片的截止不算模型失败（下一片接着做）
           if (d.errorCode !== "CALL_DEADLINE_EXCEEDED") st.consecutiveModelFailures += 1;
@@ -271,11 +280,7 @@ export function restoreCursorState(allRows: readonly CursorRow[], branchKey: str
         if (cf) st.clausesFindings = cf;
         const used = str(d.model);
         if (used && !st.models.includes(used)) st.models.push(used);
-        if (d.verdicts && typeof d.verdicts === "object" && !Array.isArray(d.verdicts)) st.verifyVerdicts = d.verdicts as Record<string, string>;
-        if (d.verifier && typeof d.verifier === "object") {
-          const vf = d.verifier as Record<string, unknown>;
-          st.verifyModel = { model: str(vf.model), switched: vf.switched === true };
-        }
+        if (d.verdicts && typeof d.verdicts === "object" && !Array.isArray(d.verdicts)) st.verifyVerdicts = d.verdicts as Record<string, unknown>;
         const facts = asFacts(d.facts);
         st.facts.push(...facts);
         st.rejectedFacts += typeof d.rejected === "number" ? d.rejected : 0;
@@ -384,9 +389,19 @@ export function restoreCursorState(allRows: readonly CursorRow[], branchKey: str
         st.searches += 1;
         break;
       }
-      case "verify_result":
+      case "verify_result": {
+        // 读页撞到这一片的截止、没发出请求：这一页不算读过（下一片再读）
+        if (d.deadline === true) {
+          const u = str(d.url);
+          if (u) st.verifyUrlsSent.delete(u);
+          if (!(typeof d.attempts === "number" && d.attempts > 0)) st.reads = Math.max(0, st.reads - 1);
+          break;
+        }
         for (const c of asVerifyChecks(d.checks)) st.verifyChecks.set(c.recordId, c);
+        const site = str(d.blockedSite);
+        if (site && !st.verifyBlockedSites.has(site)) st.verifyBlockedSites.set(site, str(d.messageZh) ?? "被挡");
         break;
+      }
       case "finish":
         st.finished = asHandoff(d.handoff);
         break;

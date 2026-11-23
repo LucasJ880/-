@@ -1,6 +1,7 @@
 /**
  * 建议区间（TREE-4 算、TREE-5 显示；纯函数，不调模型）：只用「已核实、没被剔除、有单价、有币种」的记录，
- * 按（币种, 口径标签集合）分组，不少于 3 条的组给最小、最大、中位数与条数。不换汇、不跨口径合并。
+ * 按（币种, 口径标签集合）分组；同一笔授标的几个来源（awardKey 相同）只算一个数据点；不少于 3 笔不同授标的组给最小、
+ * 最大、中位数与笔数。不换汇、不跨口径合并。
  * 设计见 openspec/changes/research-cross-verify/design.md D12。
  */
 
@@ -16,16 +17,20 @@ export type RangeInput = {
   unitPrice: string | null;
   currency: "CAD" | "USD" | null;
   basis: ScopeBasisTag[];
+  /** 同一笔授标的记录共用一个键（verify.ts awardKeysOf）；缺省 = 记录号（各算一笔） */
+  awardKey?: string;
 };
 
 export type PriceRange = {
   currency: "CAD" | "USD";
   /** 口径标签（排好序）；空 = 不明（不明的记录不会是已核实，这里只为完整） */
   basis: ScopeBasisTag[];
+  /** 不同授标的笔数（同一笔授标的几个来源算一笔） */
   count: number;
   min: string;
   max: string;
   median: string;
+  /** 进了这个区间的记录（含同一笔授标的几个来源） */
   recordIds: string[];
 };
 
@@ -47,21 +52,24 @@ function meanOf2(a: Dec, b: Dec): string {
 }
 
 export function priceRangesOf(records: ReadonlyArray<RangeInput>): PriceRange[] {
-  const groups = new Map<string, { currency: "CAD" | "USD"; basis: ScopeBasisTag[]; items: Array<{ id: string; p: Dec }> }>();
-  for (const r of records) {
+  const groups = new Map<string, { currency: "CAD" | "USD"; basis: ScopeBasisTag[]; awards: Map<string, Dec>; ids: string[] }>();
+  const sortedIn = records.slice().sort((a, b) => a.recordId.localeCompare(b.recordId));
+  for (const r of sortedIn) {
     if (!r.verified || r.excluded || !r.currency) continue;
     const p = decFromString(r.unitPrice);
     if (!p) continue;
     const basis = [...new Set(r.basis)].sort();
     const key = `${r.currency}|${basis.join(",")}`;
-    const g = groups.get(key) ?? { currency: r.currency, basis, items: [] };
-    g.items.push({ id: r.recordId, p });
+    const g = groups.get(key) ?? { currency: r.currency, basis, awards: new Map<string, Dec>(), ids: [] };
+    const award = r.awardKey ?? r.recordId;
+    if (!g.awards.has(award)) g.awards.set(award, p);
+    g.ids.push(r.recordId);
     groups.set(key, g);
   }
   const out: PriceRange[] = [];
   for (const g of groups.values()) {
-    if (g.items.length < MIN_RECORDS_FOR_RANGE) continue;
-    const sorted = g.items.slice().sort((a, b) => cmpDec(a.p, b.p));
+    if (g.awards.size < MIN_RECORDS_FOR_RANGE) continue;
+    const sorted = [...g.awards.values()].map((p) => ({ p })).sort((a, b) => cmpDec(a.p, b.p));
     const n = sorted.length;
     const median = n % 2 === 1 ? decToFixed(sorted[(n - 1) / 2]!.p, 2) : meanOf2(sorted[n / 2 - 1]!.p, sorted[n / 2]!.p);
     out.push({
@@ -71,7 +79,7 @@ export function priceRangesOf(records: ReadonlyArray<RangeInput>): PriceRange[] 
       min: decToFixed(sorted[0]!.p, 2),
       max: decToFixed(sorted[n - 1]!.p, 2),
       median,
-      recordIds: sorted.map((x) => x.id),
+      recordIds: g.ids,
     });
   }
   return out.sort((a, b) => b.count - a.count || a.currency.localeCompare(b.currency));
