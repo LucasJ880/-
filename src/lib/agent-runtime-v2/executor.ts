@@ -55,7 +55,7 @@ function jsonValue(value: unknown): Prisma.InputJsonValue {
  * 工具步骤 tool_failed。执行器本身不认任何错误文本、不做业务域判断。
  */
 export type StepFailureClassifier = (input: {
-  errorText: string;
+  errorText: string | null | undefined;
   isSynthesis: boolean;
 }) => string;
 

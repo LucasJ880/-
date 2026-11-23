@@ -141,7 +141,7 @@ export function planSynthesisDegrade(input: {
     // 与执行前同一道任务校验：执行者有效、上游交接数据按声明序收得齐
     const worker = getWorkforceWorker(spec.spec.worker.workerKey);
     if (!worker || !workerSupportsTaskKind(spec.spec.worker.workerKey, spec.spec.taskKind)) continue;
-    const upstream = collectUpstreamHandoffs({ runId, dependsOnJson: step.dependsOnJson, steps });
+    const upstream = collectUpstreamHandoffs({ runId, dependsOnJson: step.dependsOnJson, steps: [...steps] });
     if (!upstream.ok) continue;
     const businessOutput = { synthesisNotGenerated: true as const, reasonCode: step.errorCode };
     const handoff = buildWorkforceHandoffV1({
