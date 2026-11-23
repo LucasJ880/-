@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireProjectReadAccess, requireProjectWriteAccess } from "@/lib/projects/access";
 import { isResearchTreeEnabledForOrg } from "@/lib/tender-research-tree/flags";
-import { researchJobWhere, startResearchTree } from "@/lib/tender-research-tree/start";
-import { loadResearchTreeView, loadTreeRecordIds } from "@/lib/tender-research-tree/view";
+import { OPEN_RESEARCH_STATUSES, researchJobWhere, startResearchTree } from "@/lib/tender-research-tree/start";
+import { isRerunBranchKey, type RerunBranchKey } from "@/lib/tender-research-tree/graph";
+import { cancelAgentRun } from "@/lib/agent-runtime/run";
+import { loadChainJobIds, loadResearchTreeView, loadTreeRecordIds } from "@/lib/tender-research-tree/view";
 import { setRecordExcluded } from "@/lib/tender-research-tree/exclusions";
 import { db } from "@/lib/db";
 
@@ -31,7 +33,9 @@ import { db } from "@/lib/db";
  * 项目读者可见）、核对状态与原因、按剔除重算的建议区间，来源网址只给 http / https 的；不给网页正文与我方成本。
  */
 
-const ACTIONS: ReadonlySet<unknown> = new Set([undefined, "start", "exclude_record", "restore_record"]);
+const ACTIONS: ReadonlySet<unknown> = new Set([undefined, "start", "rerun_branch", "cancel", "exclude_record", "restore_record"]);
+const NO_OPEN_TREE = { error: "没有这棵在查的调研" } as const;
+const NO_TREE = { error: "没有这棵调研树" } as const;
 const NO_RECORD = { error: "没有这条记录" } as const;
 
 const NOT_FOUND = { error: "未找到" } as const;
@@ -46,7 +50,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     return NextResponse.json(NOT_FOUND, { status: 404 });
   }
 
-  // 请求体可以省略；省略 action 等于 start；给了就只认 "start" / "exclude_record" / "restore_record"
+  // 请求体可以省略；省略 action 等于 start；给了就只认 ACTIONS 里的几个
   const raw = await request.text().catch(() => "");
   let body: Record<string, unknown> = {};
   if (raw.trim()) {
@@ -70,7 +74,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     try {
       const job = await db.agentRun.findFirst({ where: { id: jobId, ...researchJobWhere(orgId, access.project.id) }, select: { id: true } });
       if (!job) return NextResponse.json(NO_RECORD, { status: 404 });
-      const ids = await loadTreeRecordIds(orgId, job.id);
+      // 重查树：记录号也认它沿用的几棵里的；当前状态按这几棵合起来算（TREE-5 D11）
+      const chain = await loadChainJobIds(orgId, access.project.id, job.id);
+      const ids = await loadTreeRecordIds(orgId, job.id, chain);
       if (!ids.has(recordId)) return NextResponse.json(NO_RECORD, { status: 404 });
       const r = await setRecordExcluded({
         orgId,
@@ -79,11 +85,36 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         recordId,
         exclude: body.action === "exclude_record",
         reason: body.reason,
+        inheritedJobIds: chain.filter((x) => x !== job.id),
       });
       return NextResponse.json({ changed: r.changed, excluded: r.excluded });
     } catch {
       return NextResponse.json({ error: body.action === "exclude_record" ? "剔除没有成功，请稍后重试" : "恢复没有成功，请稍后重试" }, { status: 500 });
     }
+  }
+  if (body.action === "cancel") {
+    // TREE-5 停止：只停本项目在查的调研 Job（运行时既有的取消函数；不碰一键分析）
+    const jobId = typeof body.jobId === "string" ? body.jobId.trim() : "";
+    if (!jobId || jobId.length > 100) return NextResponse.json({ error: "请求里缺少这棵调研树的编号，或编号不对" }, { status: 400 });
+    try {
+      const job = await db.agentRun.findFirst({
+        where: { id: jobId, ...researchJobWhere(orgId, access.project.id), status: { in: [...OPEN_RESEARCH_STATUSES] } },
+        select: { id: true },
+      });
+      if (!job) return NextResponse.json(NO_OPEN_TREE, { status: 404 });
+      await cancelAgentRun(orgId, job.id);
+      return NextResponse.json({ cancelled: true, jobId: job.id });
+    } catch {
+      return NextResponse.json({ error: "停止没有成功，请稍后重试" }, { status: 500 });
+    }
+  }
+  let rerun: { baseJobId: string; branchKey: RerunBranchKey } | null = null;
+  if (body.action === "rerun_branch") {
+    const jobId = typeof body.jobId === "string" ? body.jobId.trim() : "";
+    if (!jobId || jobId.length > 100 || !isRerunBranchKey(body.branchKey)) {
+      return NextResponse.json({ error: "请求里缺少要重新查的那棵调研树或那一支，或写得不对" }, { status: 400 });
+    }
+    rerun = { baseJobId: jobId, branchKey: body.branchKey };
   }
   if (access.project.workDomain !== "tender") {
     return NextResponse.json({ error: "只有招投标项目能开始调研" }, { status: 409 });
@@ -95,11 +126,13 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       projectId: access.project.id,
       userId: access.user.id,
       role: access.user.role,
-      trigger: "human_start",
+      trigger: rerun ? "human_rerun" : "human_start",
       requestId: typeof body.requestId === "string" ? body.requestId : null,
+      rerun,
     });
     if (!started.ok) {
       if (started.code === "FEATURE_DISABLED") return NextResponse.json(NOT_FOUND, { status: 404 });
+      if (started.code === "BASE_NOT_FOUND") return NextResponse.json(NO_TREE, { status: 404 });
       if (started.code === "BUSY") return NextResponse.json({ error: "正在开始调研，请稍后再看", code: started.code }, { status: 409 });
       if (started.code === "WORKFORCE_DISABLED") {
         return NextResponse.json({ error: "后台任务服务未开启，暂时不能开始调研，请联系管理员", code: started.code }, { status: 503 });

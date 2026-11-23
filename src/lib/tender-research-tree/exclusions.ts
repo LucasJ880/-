@@ -90,10 +90,13 @@ function toRows(raw: ReadonlyArray<RawRow>): ExclusionRow[] {
 const ROW_SELECT = { action: true, afterData: true, createdAt: true, userId: true } as const;
 const ROW_ORDER = [{ createdAt: "desc" as const }, { id: "desc" as const }];
 
-/** 这棵树的剔除 / 恢复审计行（按写入先后；最多最新的 2000 行） */
-export async function loadExclusionRows(orgId: string, jobId: string): Promise<ExclusionRow[]> {
+/**
+ * 这棵树的剔除 / 恢复审计行（按写入先后；最多最新的 2000 行）。重查树（TREE-5）传这一棵与它沿用的几棵，按记录号跨树生效。
+ */
+export async function loadExclusionRows(orgId: string, jobIds: string | ReadonlyArray<string>): Promise<ExclusionRow[]> {
+  const ids = typeof jobIds === "string" ? [jobIds] : [...jobIds];
   const rows = await db.auditLog.findMany({
-    where: { orgId, targetType: RESEARCH_AUDIT_TARGET_TYPE, targetId: jobId, action: { in: [RECORD_EXCLUDED_ACTION, RECORD_RESTORED_ACTION] } },
+    where: { orgId, targetType: RESEARCH_AUDIT_TARGET_TYPE, targetId: { in: ids }, action: { in: [RECORD_EXCLUDED_ACTION, RECORD_RESTORED_ACTION] } },
     select: ROW_SELECT,
     orderBy: ROW_ORDER,
     take: MAX_EXCLUSION_ROWS,
@@ -112,11 +115,18 @@ export async function setRecordExcluded(input: {
   recordId: string;
   exclude: boolean;
   reason?: unknown;
+  /** 重查树：这一棵沿用的那几棵（当前状态按这几棵合起来算；新行写在 jobId 名下） */
+  inheritedJobIds?: ReadonlyArray<string>;
 }): Promise<{ changed: boolean; excluded: boolean }> {
   return db.$transaction(async (tx: Prisma.TransactionClient) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`research-exclusion:${input.jobId}`}))`;
     const rows = await tx.auditLog.findMany({
-      where: { orgId: input.orgId, targetType: RESEARCH_AUDIT_TARGET_TYPE, targetId: input.jobId, action: { in: [RECORD_EXCLUDED_ACTION, RECORD_RESTORED_ACTION] } },
+      where: {
+        orgId: input.orgId,
+        targetType: RESEARCH_AUDIT_TARGET_TYPE,
+        targetId: { in: [input.jobId, ...(input.inheritedJobIds ?? [])] },
+        action: { in: [RECORD_EXCLUDED_ACTION, RECORD_RESTORED_ACTION] },
+      },
       select: ROW_SELECT,
       orderBy: ROW_ORDER,
       take: MAX_EXCLUSION_ROWS,

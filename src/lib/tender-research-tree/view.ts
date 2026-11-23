@@ -8,7 +8,20 @@
  */
 
 import { db } from "@/lib/db";
-import { BRANCH_DEFS, BRANCH_STEP_IDS, RESEARCH_STEP_IDS, TEXT_ZH, handoffFromOutput, recordsOf, statusLineZh } from "./fork-rules";
+import {
+  BRANCH_DEFS,
+  BRANCH_STEP_IDS,
+  RESEARCH_STEP_IDS,
+  TEXT_ZH,
+  handoffFromOutput,
+  pendingReverseOf,
+  recordsOf,
+  statusLineZh,
+  unchasedLeadsOf,
+} from "./fork-rules";
+import { BRANCH_ROW_KEYS, branchRowOf, headlineOf as treeHeadlineOf, leadLabelZh, usageTotal, type BranchRowView } from "./trunk-view";
+import { MAX_INHERIT_DEPTH, baseJobIdOf, rerunBranchOf } from "./rerun";
+import { loadInheritedOutputsFromDb } from "./deps";
 import { RESEARCH_TREE_LIMITS } from "./limits";
 import { OPEN_RESEARCH_STATUSES, researchJobWhere } from "./start";
 import { exclusionInfoOf, loadExclusionRows, type ExclusionInfo } from "./exclusions";
@@ -76,10 +89,34 @@ export type ResearchVerifyView =
       ranges: PriceRange[];
     };
 
+/** TREE-5：树干结论（一句话、区间、待反查、未追线索）与全树用量 */
+export type ResearchTrunkSummaryView = {
+  headlineZh: string;
+  ranges: PriceRange[];
+  verifiedCount: number;
+  total: number;
+  pendingReverse: string[];
+  unchasedLeads: Array<{ kind: string; labelZh: string }>;
+  usage: { searches: number; reads: number; modelCalls: number };
+};
+
 export type ResearchTreeView = {
-  job: { id: string; status: string; createdAt: string } | null;
+  job: {
+    id: string;
+    status: string;
+    createdAt: string;
+    /** 结束时间（还在查为 null） */
+    finishedAt: string | null;
+    /** 在查（排队或运行中） */
+    open: boolean;
+    /** 重查树：沿用的那一棵与重查的那一支；整棵树为 null */
+    rerun: { baseJobId: string; branchKey: string } | null;
+  } | null;
   clauses: ResearchClausesView | null;
   verify: ResearchVerifyView | null;
+  /** TREE-5：五支与核对一行一行（没有树为 []） */
+  branches: BranchRowView[];
+  summary: ResearchTrunkSummaryView | null;
 };
 
 /** 条款一步的业务输出 → 视图（形状不对的：结果读不出来） */
@@ -320,10 +357,23 @@ export function verifyViewFor(
   return { state: "stopped", messageZh: VERIFY_STOPPED_ZH, records: allNotChecked(branchOutputs, VERIFY_STOPPED_ZH, ex) };
 }
 
-/** 这棵树交接单里的记录号（剔除 / 恢复只认这些） */
-export async function loadTreeRecordIds(orgId: string, jobId: string): Promise<Set<string>> {
+/** 这一棵与它沿用的几棵（近的在前，最多 1 + 5 棵；只认本组织本项目的调研 Job） */
+export async function loadChainJobIds(orgId: string, projectId: string, jobId: string): Promise<string[]> {
+  const out: string[] = [];
+  let id: string | null = jobId;
+  for (let depth = 0; id && depth <= MAX_INHERIT_DEPTH && !out.includes(id); depth++) {
+    const job: { id: string; metadata: unknown } | null = await db.agentRun.findFirst({ where: { id, ...researchJobWhere(orgId, projectId) }, select: { id: true, metadata: true } });
+    if (!job) break;
+    out.push(job.id);
+    id = baseJobIdOf(job.metadata);
+  }
+  return out;
+}
+
+/** 这棵树（含它沿用的几棵）交接单里的记录号（剔除 / 恢复只认这些） */
+export async function loadTreeRecordIds(orgId: string, jobId: string, chainJobIds: ReadonlyArray<string> = [jobId]): Promise<Set<string>> {
   const steps = await db.agentRunStep.findMany({
-    where: { orgId, runId: jobId, stepKey: { in: [...BRANCH_STEP_IDS, RESEARCH_STEP_IDS.verify] } },
+    where: { orgId, runId: { in: [...new Set([jobId, ...chainJobIds])] }, stepKey: { in: [...BRANCH_STEP_IDS, RESEARCH_STEP_IDS.verify] } },
     select: { stepKey: true, outputJson: true },
   });
   const ids = new Set<string>();
@@ -346,30 +396,90 @@ export async function loadResearchTreeView(orgId: string, projectId: string): Pr
   const job = await db.agentRun.findFirst({
     where: researchJobWhere(orgId, projectId),
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    select: { id: true, status: true, createdAt: true },
+    select: { id: true, status: true, createdAt: true, completedAt: true, metadata: true },
   });
-  if (!job) return { job: null, clauses: null, verify: null };
+  if (!job) return { job: null, clauses: null, verify: null, branches: [], summary: null };
+  const open = (OPEN_RESEARCH_STATUSES as readonly string[]).includes(job.status);
+  const baseJobId = baseJobIdOf(job.metadata);
+  const rerunBranch = rerunBranchOf(job.metadata);
   const steps = await db.agentRunStep.findMany({
     where: { orgId, runId: job.id, stepKey: { in: [...BRANCH_STEP_IDS, RESEARCH_STEP_IDS.verify] } },
     select: { stepKey: true, status: true, outputJson: true },
   });
-  const byKey = new Map(steps.map((s) => [s.stepKey, s]));
-  const clauses = clausesViewFor(job.status, byKey.get(RESEARCH_STEP_IDS.clauses) ?? null);
+  const own = new Map(steps.map((s) => [s.stepKey, s]));
+  // 重查树：计划之外的支用沿用的那一棵已完成的结果
+  let inherited: Record<string, unknown> = {};
+  let chain: string[] = [job.id];
+  if (baseJobId) {
+    try {
+      inherited = await loadInheritedOutputsFromDb(orgId, projectId, baseJobId);
+      chain = await loadChainJobIds(orgId, projectId, job.id);
+    } catch {
+      inherited = {};
+    }
+  }
+  const stepFor = (key: string): { status: string; outputJson: unknown } | null => {
+    const s = own.get(key);
+    if (s) return s;
+    return key in inherited ? { status: "completed", outputJson: inherited[key] } : null;
+  };
+  const isInherited = (key: string) => !own.has(key) && key in inherited;
+  const planned = steps.length > 0 || Object.keys(inherited).length > 0;
+
+  const clauses = clausesViewFor(job.status, stepFor(RESEARCH_STEP_IDS.clauses));
+  const branchOutputs: Record<string, unknown> = {};
+  for (const key of BRANCH_STEP_IDS) {
+    const s = stepFor(key);
+    if (s && s.status === "completed") branchOutputs[key] = s.outputJson;
+  }
   // 核对视图单独兜底：它出错不连累条款卡片
   let verify: ResearchVerifyView;
   try {
-    const branchOutputs: Record<string, unknown> = {};
-    for (const s of steps) if (s.status === "completed" && s.stepKey !== RESEARCH_STEP_IDS.verify) branchOutputs[s.stepKey] = s.outputJson;
-    const info = exclusionInfoOf(await loadExclusionRows(orgId, job.id));
+    const info = exclusionInfoOf(await loadExclusionRows(orgId, chain));
     const userNames = await loadUserNames([...info.values()].map((e) => e.userId).filter((x): x is string => Boolean(x)));
-    const verifyStep = byKey.get(RESEARCH_STEP_IDS.verify) ?? null;
-    verify = verifyViewFor(job.status, verifyStep, branchOutputs, { info, userNames }, verifyStep ? "current" : steps.length > 0 ? "legacy" : "none");
+    const verifyStep = stepFor(RESEARCH_STEP_IDS.verify);
+    verify = verifyViewFor(job.status, verifyStep, branchOutputs, { info, userNames }, verifyStep ? "current" : planned ? "legacy" : "none");
   } catch {
     verify = { state: "stopped", messageZh: "核对结果暂时读不出来，请稍后再试", records: [] };
   }
+
+  const branches = BRANCH_ROW_KEYS.map((key) =>
+    branchRowOf({
+      key,
+      jobOpen: open,
+      step: stepFor(key),
+      inherited: isInherited(key),
+      absent: key === RESEARCH_STEP_IDS.verify && planned && !stepFor(key),
+    }),
+  );
+  const handoffs = BRANCH_STEP_IDS.map((k) => handoffFromOutput(branchOutputs[k]));
+  const done = verify.state === "done" ? verify : null;
+  const summary: ResearchTrunkSummaryView = {
+    headlineZh: treeHeadlineOf({
+      job: { open },
+      rows: branches,
+      records: done ? { total: done.total, verified: done.verifiedCount, legacy: done.legacy } : verify.records.length ? { total: verify.records.length, verified: 0, legacy: true } : { total: 0, verified: 0, legacy: false },
+      ranges: done ? done.ranges : [],
+    }),
+    ranges: done ? done.ranges : [],
+    verifiedCount: done ? done.verifiedCount : 0,
+    total: done ? done.total : verify.records.length,
+    pendingReverse: pendingReverseOf(handoffFromOutput(branchOutputs[RESEARCH_STEP_IDS.priorAwards])),
+    unchasedLeads: unchasedLeadsOf(handoffs).map((l) => ({ kind: l.kind, labelZh: leadLabelZh(l.kind) })),
+    usage: usageTotal(branches),
+  };
   return {
-    job: { id: job.id, status: job.status, createdAt: job.createdAt.toISOString() },
+    job: {
+      id: job.id,
+      status: job.status,
+      createdAt: job.createdAt.toISOString(),
+      finishedAt: job.completedAt ? job.completedAt.toISOString() : null,
+      open,
+      rerun: baseJobId && rerunBranch ? { baseJobId, branchKey: rerunBranch } : null,
+    },
     clauses,
     verify,
+    branches,
+    summary,
   };
 }
