@@ -36,7 +36,7 @@
 
 #### Scenario: 树干写摘要
 - **WHEN** 一棵树跑完
-- **THEN** `summaryJson.researchTree` 有每支状态、记录数、已核实条数与核对结果，没有网址、金额、单价、页码与摘录（`tree2-research-tree-job-db.isolated.test.ts`、`research-verify-pure.test.ts`）
+- **THEN** `summaryJson.researchTree` 有每支状态、记录数、已核实条数与核对结果，没有网址、金额、单价、页码与摘录（`tree2-research-tree-job-db.isolated.test.ts`、`tree4-research-verify.test.ts`）
 
 ### Requirement: 开关关时零变化
 

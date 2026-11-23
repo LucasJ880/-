@@ -218,6 +218,8 @@ async function main() {
     ok(ho.version === "research-handoff/v1" && ho.status === "found" && ho.found.length === 2, "交单：查到 2 条", ho);
     ok(ho.found.every((f) => f.url === A && f.source === "web" && f.fetchedAt && f.excerpt.length <= 200), "事实带读过的网址、摘录与读取时间");
     ok(ho.usage.searches === 1 && ho.usage.reads === 1 && ho.usage.modelCalls === 3, "用量：搜索 1、读页 1、模型 3", ho.usage);
+    ok(JSON.stringify(ho.usage.models) === JSON.stringify(["fake-model"]), "用量里列出用过的模型（TREE-4 核对员据此换模型）", ho.usage);
+    ok(h.rows.filter((x) => x.kind === "decision" && x.data.ok === true).length === 3 && h.rows.filter((x) => x.kind === "decision" && x.data.ok === true).every((x) => x.data.model === "fake-model"), "每一行模型决定都记下实际用的模型");
     ok(ho.suggestedBranches.length === 1 && ho.notFound.length === 0, "建议的分支照记、没有未查到原因");
     const kinds = h.rows.map((x) => x.kind);
     ok(

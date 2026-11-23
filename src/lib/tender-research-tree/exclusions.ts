@@ -27,10 +27,10 @@ export function effectiveExclusions(rows: ReadonlyArray<ExclusionRow>): Set<stri
   return out;
 }
 
-/** 原因：清掉不可见与控制字符、压空白、截到 200 字；空 → null */
+/** 原因：清掉不可见与控制字符、压空白、截到 200 字（NFC，不折全角标点）；空 → null */
 export function cleanReason(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
-  const t = raw.normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/\p{Cc}/gu, " ").replace(/\s+/g, " ").trim().slice(0, EXCLUSION_REASON_MAX);
+  const t = raw.normalize("NFC").replace(/\p{Cf}/gu, "").replace(/\p{Cc}/gu, " ").replace(/\s+/g, " ").trim().slice(0, EXCLUSION_REASON_MAX);
   return t || null;
 }
 

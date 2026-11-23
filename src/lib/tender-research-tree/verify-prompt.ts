@@ -88,17 +88,20 @@ export function buildVerifyUserPrompt(entries: ReadonlyArray<VerifyPromptEntry>)
 }
 
 /**
- * 模型的答案 → 每条记录一个结论：这条记录的每一项都「支持」才算支持；有一项「不支持」→ 不支持；否则（有「看不出」
- * 或漏答）→ 看不出。答案里不认识的项号不理。
+ * 模型的答案 → 每条记录一个结论：有一项「不支持」→ 不支持；否则有一项漏答 → 这条没有结论（交给 applyModelVerdicts
+ * 记「没有拿到 AI 对这一条的核对结论」）；否则每一项都「支持」才算支持，其余（有「看不出」）→ 看不出。答案里不认识的
+ * 项号不理；同一项号答了两次取第一次。
  */
 export function verdictsByRecord(entries: ReadonlyArray<VerifyPromptEntry>, decision: VerifyDecision): Map<string, ModelVerdict> {
   const answer = new Map<string, ModelVerdict>();
   for (const it of decision.items) if (!answer.has(it.id)) answer.set(it.id, it.verdict);
-  const per = new Map<string, ModelVerdict[]>();
-  for (const e of entries) per.set(e.recordId, [...(per.get(e.recordId) ?? []), answer.get(e.id) ?? "unclear"]);
+  const per = new Map<string, Array<ModelVerdict | null>>();
+  for (const e of entries) per.set(e.recordId, [...(per.get(e.recordId) ?? []), answer.get(e.id) ?? null]);
   const out = new Map<string, ModelVerdict>();
   for (const [id, vs] of per) {
-    out.set(id, vs.includes("not_supported") ? "not_supported" : vs.every((v) => v === "supports") ? "supports" : "unclear");
+    if (vs.includes("not_supported")) out.set(id, "not_supported");
+    else if (vs.includes(null)) continue;
+    else out.set(id, vs.every((v) => v === "supports") ? "supports" : "unclear");
   }
   return out;
 }

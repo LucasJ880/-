@@ -8,7 +8,13 @@
 import { db } from "@/lib/db";
 import type { Prisma } from "@prisma/client";
 import { writeAuditLog } from "@/lib/audit/logger";
-import { createPinnedTenderInvoker, createTenderCompletion, resolveTenderModelPolicy } from "@/lib/ai/model-policy";
+import {
+  createPinnedTenderInvoker,
+  createTenderCompletion,
+  resolveTenderModelPolicy,
+  type Gpt6FlagEnv,
+  type TenderCompletionFn,
+} from "@/lib/ai/model-policy";
 import type { LlmInvoker } from "@/lib/tender-understanding/llm";
 import { tavilySearchDetailed, type TavilyDetailedResult } from "@/lib/tender-intel/tavily-client";
 import { searchAwardHistory } from "@/lib/tender-intel/canadabuys";
@@ -77,6 +83,54 @@ export type ResearchExternalDeps = {
   readPage: (url: string, ctx: ResearchReadContext) => Promise<PageReadResult>;
 };
 
+/**
+ * 核对员的模型调用器（规则 ⑦，D9）：按模型策略取主备，选查找各支没用过的那个（chooseVerifierModel），钉住它；传进去的
+ * 策略副本的备用模型也设成它——请求失败时 createTenderCompletion 见到「备用 = 请求的模型」就不再换（免得换回查找用过
+ * 的那个）。`complete` 只给测试注入（同 createTenderCompletion）。
+ */
+export function createVerifierInvoker(input: {
+  orgId: string;
+  userId: string;
+  finderModels: ReadonlyArray<string>;
+  promptVersion: string;
+  /** @internal 仅测试注入：实际请求 */
+  complete?: TenderCompletionFn;
+  /** @internal 仅测试注入：模型策略的环境 */
+  env?: Gpt6FlagEnv;
+}): { invoker: LlmInvoker; choice: VerifierModelChoice } {
+  const { orgId, userId, finderModels, promptVersion } = input;
+  const policy = resolveTenderModelPolicy({ orgId, userId, tenderStage: "triage", ...(input.env ? { env: input.env } : {}) });
+  const choice = chooseVerifierModel({ primary: policy.model, fallback: policy.fallbackModel }, finderModels);
+  const pinnedPolicy = { ...policy, fallbackModel: choice.model };
+  const invoker: LlmInvoker = async (req) => {
+    const res = await createTenderCompletion({
+      systemPrompt: req.systemPrompt,
+      userPrompt: req.userPrompt,
+      mode: "structured",
+      maxTokens: req.maxTokens,
+      timeoutMs: req.timeoutMs,
+      tenderStage: req.tenderStage ?? "triage",
+      promptVersion,
+      pinnedPolicy,
+      pinnedModel: choice.model,
+      orgId,
+      userId,
+      ...(req.deadlineAt != null ? { deadlineAt: req.deadlineAt } : {}),
+      ...(req.retry ? { structuredRetry: true } : {}),
+      ...(input.complete ? { complete: input.complete } : {}),
+    });
+    return {
+      content: res.content,
+      model: res.model,
+      elapsedMs: res.elapsedMs,
+      finishReason: res.finishReason,
+      fallbackUsed: res.fallbackUsed,
+      requestedModel: res.requestedModel,
+    };
+  };
+  return { invoker, choice };
+}
+
 const productionExternal: ResearchExternalDeps = {
   now: () => Date.now(),
   get env() {
@@ -106,38 +160,7 @@ const productionExternal: ResearchExternalDeps = {
   },
   invokerFor: ({ orgId, userId, promptVersion }) =>
     createPinnedTenderInvoker({ orgId, userId, promptVersion: promptVersion ?? RESEARCH_BRANCH_PROMPT_VERSION, defaultStage: "triage" }),
-  verifierInvokerFor: ({ orgId, userId, finderModels, promptVersion }) => {
-    const policy = resolveTenderModelPolicy({ orgId, userId, tenderStage: "triage" });
-    const choice = chooseVerifierModel({ primary: policy.model, fallback: policy.fallbackModel }, finderModels);
-    // 备用模型设成选定的那个：createTenderCompletion 失败时见到「备用 = 请求的模型」就不再换
-    const pinnedPolicy = { ...policy, fallbackModel: choice.model };
-    const invoker: LlmInvoker = async (req) => {
-      const res = await createTenderCompletion({
-        systemPrompt: req.systemPrompt,
-        userPrompt: req.userPrompt,
-        mode: "structured",
-        maxTokens: req.maxTokens,
-        timeoutMs: req.timeoutMs,
-        tenderStage: req.tenderStage ?? "triage",
-        promptVersion,
-        pinnedPolicy,
-        pinnedModel: choice.model,
-        orgId,
-        userId,
-        ...(req.deadlineAt != null ? { deadlineAt: req.deadlineAt } : {}),
-        ...(req.retry ? { structuredRetry: true } : {}),
-      });
-      return {
-        content: res.content,
-        model: res.model,
-        elapsedMs: res.elapsedMs,
-        finishReason: res.finishReason,
-        fallbackUsed: res.fallbackUsed,
-        requestedModel: res.requestedModel,
-      };
-    };
-    return { invoker, choice };
-  },
+  verifierInvokerFor: (input) => createVerifierInvoker(input),
   openReadSession: (input) => createResearchReadSession(input),
   readPage: (url, ctx) => readPublicPage(url, ctx),
 };
