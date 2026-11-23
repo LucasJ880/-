@@ -40,7 +40,7 @@
 
 ## 3. 验收
 
-- [ ] 3.1 全部门禁。verify：
+- [x] 3.1 全部门禁。verify：
   - `npm test` 与既有失败清单对照，无新增失败；
   - CI 环境变量下 `bash scripts/test-ci-unit.sh` 末行 `CI unit subset PASS`；
   - `npm run lint:baseline` PASS；`bash scripts/test-runtime-architecture.sh` 末行 `runtime-architecture guards PASS`；
