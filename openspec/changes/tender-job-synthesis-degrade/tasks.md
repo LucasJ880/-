@@ -1,6 +1,6 @@
 # Tasks：综合汇总没做出来不再扣住招标分析结果，受阻时说清原因与重试（FIX-20）
 
-前置：GATE G1（生产 SQL）的结果已贴进 design「生产实测」。
+前置（事实）：GATE G1 的生产 SQL 未跑——容器里没有生产连接，按 GATE 结论（Evan 2026-11-22）先实施；SQL 在 design 附录与 FIX-15 分支 `docs/acceptance/fix-15/prod-check.sql` A 段，结果到后补进报告 §1。
 
 ## 1. 测试先行
 
@@ -45,7 +45,7 @@
   - CI 环境变量下 `bash scripts/test-ci-unit.sh` 末行 `CI unit subset PASS`；
   - `npm run lint:baseline` PASS；`bash scripts/test-runtime-architecture.sh` 末行 `runtime-architecture guards PASS`；
   - `openspec validate tender-job-synthesis-degrade --strict` valid；
-  - `git diff origin/main -- prisma/ vercel.json src/lib/runtime-architecture/runtime-architecture-baseline.json src/lib/workforce-runtime/synthesis.ts src/components/tender-analysis/analysis-panel.tsx` 为空；`git diff origin/main --stat -- src/lib/agent-runtime-v2/` 只列出 `executor.ts`。
+  - `git diff origin/main -- prisma/ vercel.json src/lib/runtime-architecture/runtime-architecture-baseline.json src/lib/workforce-runtime/synthesis.ts src/components/tender-analysis/analysis-panel.tsx` 为空；`git diff origin/main --stat -- src/lib/agent-runtime-v2/` 只列出 `executor.ts` 与 `process.ts`（后者只透传归类回调，多维审查后）。
 - [x] 3.2 写 `docs/QINGYAN_FIX-20_REPORT.md`，并更新 TASKFLOW 状态列（新增 FIX-20 一行，`[~]`）。
   - 报告 §1 写生产事实：来源是 Evan 2026-11-22 实测与 `[tender-alert]` 16:44:29 `code=blocked_graph`；抄入 design 附录的两条 SQL 与 G1 跑出的结果，按 design「四种结果」写明结论。
   - 报告还要写：改前 / 改后的测试输出；与 FIX-15、FIX-18、FIX-20b 的合并顺序与让出分支的协调；契约损坏时原因改为「执行出错」；多维审查结论。

@@ -39,40 +39,15 @@
 - 没有失败的步骤时，取第一个还没完成的步骤；
 - 每一步都已完成时，取最后一步。
 
-所取的是失败步骤时，〈原因〉SHALL 按以下顺序由确定性的查表得出：
-
-1. 该步错误码若是具体原因码：AI 账户余额不足、本组织本月 AI 费用已达上限、重试次数用尽、长时间没有进展。取表中文字。
-2. 否则（项目卡片与失败通知这条路）在该步自己的错误里认招投标工具的已知标记：AI 账户余额不足、模型调用全部失败（未产出有效分析）、模型调用被限流、单次调用超时。余额不足 SHALL 排在限流之前。
-3. 否则按该步的笼统错误码，如「工具执行失败」「综合汇总生成失败」。
-4. 都不认识时写「执行出错」，Job 停在需要人工处理时也一样。
-
-所取的不是失败步骤时，〈原因〉SHALL 只按 Job 的错误码查表（如 `blocked_graph`「前置步骤没有完成」、`verification_failed`「结果没有通过校验」），SHALL NOT 用该步骤上留下的错误码；Job 的错误码也查不到时，Job 停在需要人工处理写「需要人工处理」，否则写「执行出错」。
-
-失败的那一步 SHALL NOT 被写成「前置步骤没有完成」。一个步骤都没有时，原因 SHALL 为「系统未记录原因」。原因 SHALL NOT 含原始错误文本、英文堆栈与内部错误码原文。长度 SHALL NOT 超过 300 字。
+〈原因〉SHALL 由确定性的查表得出，取法见「失败步骤与非失败步骤怎样取原因」。一个步骤都没有时，原因 SHALL 为「系统未记录原因」。原因 SHALL NOT 含原始错误文本、英文堆栈与内部错误码原文。长度 SHALL NOT 超过 300 字。
 
 #### Scenario: 已知标记
 - **WHEN** 第 3 步〈Canonical V2 包级分析〉失败，步骤错误里含 `ANALYSIS_EMPTY`
 - **THEN** 原因为「卡在第 3 步〈Canonical V2 包级分析〉：模型调用全部失败，未产出有效分析」（`npx tsx src/lib/tender-workforce/__tests__/job-failure-surfacing.test.ts`）
 
-#### Scenario: 余额不足
-- **WHEN** 第 8 步〈Workforce 执行汇总〉失败，步骤错误码为 `model_quota_exhausted`，Job 错误码为 `blocked_graph`
-- **THEN** 原因为「卡在第 8 步〈Workforce 执行汇总〉：AI 账户余额不足，请联系平台管理员充值」，不含「前置步骤没有完成」（同一测试）
-
-#### Scenario: 余额不足的文本带 429
-- **WHEN** 失败步骤的错误码是笼统的 `tool_failed`，错误文本是「HTTP 429 insufficient_quota」
-- **THEN** 原因为「AI 账户余额不足，请联系平台管理员充值」，不是「模型调用被限流」（同一测试）
-
-#### Scenario: 笼统错误码不回落到 Job 的错误码
-- **WHEN** 第 8 步失败，步骤错误码为 `synthesis_failed`，错误文本不含任何已知标记，Job 错误码为 `blocked_graph`
-- **THEN** 原因为「卡在第 8 步〈…〉：综合汇总生成失败」（同一测试）
-
-#### Scenario: 已完成步骤上的旧错误码不算数
-- **WHEN** 每一步都已完成，第 9 步在一次重试前留下了错误码 `model_quota_exhausted`，验证器把 Job 判为「需要人工处理」（`verification_failed`）
-- **THEN** 原因为「卡在第 9 步〈…〉：结果没有通过校验」（`npx tsx src/lib/workforce-runtime/read-model/__tests__/stop-reason.test.ts` 与 `job-failure-surfacing.test.ts`）
-
 #### Scenario: 不认识的错误
-- **WHEN** 第 2 步失败，错误码与错误文本都不认识，错误文本是一段英文堆栈
-- **THEN** 原因为「卡在第 2 步〈…〉：执行出错」，不含堆栈里的任何一行（`job-failure-surfacing.test.ts`）
+- **WHEN** 第 2 步失败，错误码与错误文本都不认识，错误文本是一段英文堆栈，Job 也没有认得出的错误码
+- **THEN** 原因为「卡在第 2 步〈…〉：执行出错」，不含堆栈里的任何一行（同一测试）
 
 #### Scenario: 没有步骤
 - **WHEN** Job 在规划阶段就失败，还没有任何步骤
@@ -94,7 +69,7 @@ AI 任务详情页在以下三种情况下 SHALL 写明「卡在第 N 步〈步�
 
 - Job「需要你处理」、等待类型为「需要人工处理」或「未知」、且没有结构化说明时，写在「需要你处理」框里。澄清、权限、审批等类型的标题本身已说明，不在此列。
 - Job 失败时，显示一张「任务未能完成」卡，写这句原因。
-- Job 本身还在进行中（含两轮之间回到排队）而有失败的步骤时，写在「进度」一节「N 项受阻」旁边。
+- Job 本身还在进行中（含两轮之间回到排队）而有失败的步骤时，写在「进度」一节「N 项受阻」后面（「N 项受阻 · 卡在第 N 步〈…〉：…」）。
 
 Job 已完成、部分完成、已取消或等待审批时 SHALL NOT 显示这句原因。前三种情况下都算不出原因时 SHALL 写「系统未记录原因」，SHALL NOT 留空白，SHALL NOT 只显示「N 项受阻」。原因只由步骤的标题、顺序与错误码确定性得出，SHALL NOT 读取或显示运行记录与步骤上的原始错误文本。
 
@@ -108,7 +83,7 @@ Job 已完成、部分完成、已取消或等待审批时 SHALL NOT 显示这�
 
 #### Scenario: 进行中的 Job 有失败步骤
 - **WHEN** Job 为「进行中」，第 3 步已失败（错误码 `model_quota_exhausted`）
-- **THEN** 视图带停止原因「卡在第 3 步〈…〉：AI 账户余额不足，请联系平台管理员充值」，作业页进度一节在「1 项受阻」旁写出这句（同一测试）
+- **THEN** 视图带停止原因「卡在第 3 步〈…〉：AI 账户余额不足，请联系平台管理员充值」（同一测试），作业页进度一节写「1 项受阻 · 卡在第 3 步〈…〉：…」（`npx tsx "src/app/(main)/workforce/__tests__/operator-ux.test.ts"` 源码断言）
 
 #### Scenario: 等待审批不算停下
 - **WHEN** Job 等待审批，步骤里有一个失败的
@@ -126,3 +101,46 @@ Job 已完成、部分完成、已取消或等待审批时 SHALL NOT 显示这�
 #### Scenario: 余额不足三处一致
 - **WHEN** 第 3 步因 AI 账户余额不足失败、Job 停下并收尾
 - **THEN** 作业详情视图的停止原因整句、项目卡片接口的原因、失败通知摘要里的原因三者相同（`NODE_ENV=test npx tsx src/lib/tender-workforce/__tests__/job-failure-surfacing-db.isolated.test.ts`）
+
+#### Scenario: 笼统码那一支
+- **WHEN** 第 3 步失败，步骤错误码为笼统的 `tool_failed`，错误文本含 `ANALYSIS_EMPTY`
+- **THEN** 项目卡片与失败通知写「卡在第 3 步〈Canonical V2 包级分析〉：模型调用全部失败，未产出有效分析」，作业页写「卡在第 3 步〈Canonical V2 包级分析〉：工具执行失败」，步骤序号与步骤名相同（同一测试）
+
+### Requirement: 失败步骤与非失败步骤怎样取原因
+所取的是失败步骤时，〈原因〉SHALL 按以下顺序取第一个认得出的：
+
+1. 该步错误码若是具体原因码（AI 账户余额不足、本组织本月 AI 费用已达上限、重试次数用尽、长时间没有进展），取表中文字；
+2. 项目卡片与失败通知这条路：在该步自己的错误里认招投标工具的已知标记（余额不足排第一，其次模型调用全部失败、限流、单次调用超时）；
+3. 该步错误码的白话（如「工具执行失败」「综合汇总生成失败」，权限 / 模块类写「权限或功能设置有变化，需要管理员处理」）；
+4. Job 错误码的白话，但 Job 的码是 `blocked_graph` 时不用；
+5. 「执行出错」。
+
+失败的那一步 SHALL NOT 被写成「前置步骤没有完成」。所取的不是失败步骤时，〈原因〉SHALL 只按 Job 的错误码查表，SHALL NOT 用该步骤上留下的码；查不到时，需要人工处理写「需要人工处理」，否则写「执行出错」。
+
+#### Scenario: 余额不足
+- **WHEN** 第 8 步〈Workforce 执行汇总〉失败，步骤错误码为 `model_quota_exhausted`，Job 错误码为 `blocked_graph`
+- **THEN** 原因为「卡在第 8 步〈Workforce 执行汇总〉：AI 账户余额不足，请联系平台管理员充值」，不含「前置步骤没有完成」（`npx tsx src/lib/tender-workforce/__tests__/job-failure-surfacing.test.ts`）
+
+#### Scenario: 余额不足的文本带 429
+- **WHEN** 失败步骤的错误码是笼统的 `tool_failed`，错误文本是「HTTP 429 insufficient_quota」或生产原话「429 no credits remaining」
+- **THEN** 原因为「AI 账户余额不足，请联系平台管理员充值」，不是「模型调用被限流」（同一测试）
+
+#### Scenario: 笼统错误码不回落到 Job 的错误码
+- **WHEN** 第 8 步失败，步骤错误码为 `synthesis_failed`，错误文本不含任何已知标记，Job 错误码为 `blocked_graph`
+- **THEN** 原因为「卡在第 8 步〈…〉：综合汇总生成失败」（同一测试）
+
+#### Scenario: 步骤的码认不出时退回 Job 的码
+- **WHEN** 失败步骤的错误码不在表里（或为空），Job 错误码为 `model_failed`
+- **THEN** 原因为「重试次数用尽」（同一测试与 `npx tsx src/lib/workforce-runtime/read-model/__tests__/stop-reason.test.ts`）
+
+#### Scenario: Job 的码是 blocked_graph 时不退回
+- **WHEN** 失败步骤的错误码不在表里（或为空），Job 错误码为 `blocked_graph`
+- **THEN** 原因为「执行出错」，不写「前置步骤没有完成」（同上两个测试）
+
+#### Scenario: 权限或功能设置变化
+- **WHEN** 失败步骤的错误码为 `permission_denied`、`module_disabled`、`org_role_denied` 或 `org_forbidden`
+- **THEN** 原因为「权限或功能设置有变化，需要管理员处理」（四个码逐一：`npx tsx src/lib/workforce-runtime/__tests__/step-failure-visibility.test.ts`；收尾这条路：`job-failure-surfacing.test.ts`）
+
+#### Scenario: 已完成步骤上的旧错误码不算数
+- **WHEN** 每一步都已完成，第 9 步在一次重试前留下了错误码 `model_quota_exhausted`，验证器把 Job 判为「需要人工处理」（`verification_failed`）
+- **THEN** 原因为「卡在第 9 步〈…〉：结果没有通过校验」（`stop-reason.test.ts` 与 `job-failure-surfacing.test.ts`）
