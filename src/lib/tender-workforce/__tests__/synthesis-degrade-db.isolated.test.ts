@@ -133,6 +133,7 @@ async function main() {
   const analysisOf = (id: string) => db.tenderAnalysisRun.findUniqueOrThrow({ where: { id }, select: { status: true, errorCode: true, errorMessageSanitized: true, summaryJson: true, summaryText: true } });
   const eventsOf = (jobId: string, eventType: string, stepKey: string) =>
     db.agentRunEvent.findMany({ where: { runId: jobId, eventType, payload: { path: ["stepKey"], equals: stepKey } }, orderBy: { sequence: "asc" } });
+  const successNotes = (analysisRunId: string) => db.notification.findMany({ where: { orgId: ORG, type: "project_update", entityType: "tender_analysis_run", entityId: analysisRunId }, select: { userId: true, summary: true } });
   const failureNotes = (analysisRunId: string) => db.notification.count({ where: { orgId: ORG, type: "runtime_failed", entityType: "tender_analysis_run", entityId: analysisRunId } });
   async function slice(jobId: string, maxRounds: number) {
     await db.agentRun.updateMany({ where: { id: jobId, status: "queued" }, data: { nextAttemptAt: null } });
@@ -204,6 +205,12 @@ async function main() {
     ok(JSON.stringify(afterA.summaryJson) === JSON.stringify(before.summaryJson) && afterA.summaryText === before.summaryText, "canonical summaryJson / summaryText 与执行前逐字节相同");
     ok(finalA === "completed", "Job 已完成", { status: finalA, errorCode: (await jobOf(a.jobId)).errorCode, t9: t9a.status });
     ok((await failureNotes(a.analysisRunId)) === 0, "没有「招标分析未能完成」的失败通知");
+    // 多维审查（G7 复议为 B）：完成通知照常发，正文多一句「本次 AI 数字员工的综合汇总未生成：〈原因〉。〈下一步〉」
+    const doneNotes = await successNotes(a.analysisRunId);
+    const noteSentence = `本次 AI 数字员工的综合汇总未生成：${QUOTA_ZH}。${QUOTA_NEXT}`;
+    ok(doneNotes.length === 2 && [OWNER, LEAD].every((u) => doneNotes.some((n) => n.userId === u)), "降级后完成通知照常发：发起人与项目负责人各一条", doneNotes.map((n) => n.userId));
+    ok(doneNotes.every((n) => (n.summary ?? "").endsWith(noteSentence)), "完成通知正文末尾写明综合汇总未生成、原因与下一步", doneNotes.map((n) => n.summary));
+    ok(doneNotes.every((n) => leaks(n.summary).length === 0 && !(n.summary ?? "").includes("解读")), "完成通知不含错误原文与错误码，不用「解读」", doneNotes.map((n) => n.summary));
     const doneRead = await readBoth(a.jobId, a.projectId);
     const sng = (doneRead.view as { synthesisNotGenerated?: { stepIndex: number; stepTitle: string; reasonZh: string; nextStepZh?: string } }).synthesisNotGenerated;
     ok(sng?.stepIndex === 8 && sng.stepTitle === "Workforce 执行汇总" && sng.reasonZh === QUOTA_ZH && sng.nextStepZh === QUOTA_NEXT, "作业视图：带「综合汇总未生成」、原因与下一步", sng);
@@ -233,6 +240,8 @@ async function main() {
     ok((await stepOf(b.jobId, "t9_finalize_analysis")).status === "completed" && (await analysisOf(b.analysisRunId)).status === "REVIEW_REQUIRED" && finalB === "completed", "第 9 步完成，分析记录为待审阅，Job 已完成", finalB);
     const bDone = await getTenderWorkforceAnalysisStatus({ orgId: ORG, projectId: b.projectId });
     ok((bDone.job as { synthesisNotGenerated?: { reasonZh: string } } | null)?.synthesisNotGenerated?.reasonZh === "长时间没有进展", "卡片接口：原因「长时间没有进展」", bDone.job);
+    const bNotes = await successNotes(b.analysisRunId);
+    ok(bNotes.length === 2 && bNotes.every((n) => (n.summary ?? "").endsWith("本次 AI 数字员工的综合汇总未生成：长时间没有进展。")), "完成通知：原因「长时间没有进展」、没有下一步", bNotes.map((n) => n.summary));
 
     // —— 3. 第 3 步失败照旧停下 ——
     console.log("\n[3 第 3 步余额不足失败（降级只对综合汇总）]");

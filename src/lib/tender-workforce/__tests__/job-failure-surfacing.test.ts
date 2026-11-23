@@ -132,6 +132,11 @@ console.log("job-failure-surfacing");
   ok(/分析结果已就绪，请在下方审阅确认[\s\S]{0,300}run\.status === "REVIEW_REQUIRED" && job\?\.synthesisNotGenerated \?[\s\S]{0,300}\{job\.synthesisNotGenerated\.sentenceZh\}/.test(card), "项目卡片：待审阅那一行下方写「综合汇总未生成」");
   ok(!/可照常审阅|不影响/.test(card) && !/reasonZh\}/.test(card), "项目卡片：不写「可照常审阅」「不影响」，也不自己拼原因文字");
   ok(/\.\.\.projectAgentCardNotes\(v\)/.test(svc), "项目卡片接口：三项说明从已拿到的作业视图转出");
+  // 多维审查（G7 复议为 B）：完成通知多一句，只在综合汇总未生成时；alerts.ts 只加这一句
+  const alertsSrc = read("src/lib/tender-auto-analysis/alerts.ts");
+  ok(/export async function notifyTenderRunSucceeded\(\s*runId: string,[\s\S]{0,120}opts\?: \{ synthesisNoteZh\?: string \},?\s*\)/.test(alertsSrc) && /const summary =\s*tenderSuccessSummary\([\s\S]{0,600}\) \+ \(opts\?\.synthesisNoteZh \?\? ""\);/.test(alertsSrc), "完成通知：正文末尾接上综合汇总未生成那一句（没有就不接）");
+  const toolsSrc = read("src/lib/tender-workforce/tools.ts");
+  ok(/synthesisNoteZh: synthesis\s*\?\s*undefined\s*:/.test(toolsSrc), "第 9 步只在综合汇总未生成时把那一句交给完成通知");
 }
 
 // ── FIX-20：卡片接口的三项说明（纯函数） ──

@@ -53,6 +53,11 @@ import {
   type TenderRiskItem,
 } from "./result-contract";
 import { z } from "zod";
+import {
+  synthesisNotGeneratedNextStepZh,
+  synthesisNotGeneratedReasonZh,
+  synthesisNotGeneratedSentenceZh,
+} from "@/lib/workforce-runtime/read-model/stop-reason";
 
 /** 与 adapters.ts 内部 RuntimeV2ToolHandler 结构一致（structural typing） */
 type TenderToolHandler = (ctx: AdapterContext) => Promise<AdapterResult>;
@@ -362,12 +367,32 @@ function findSynthesisEvidence(
  * 降级为已跳过时写进它的产出）。与上面同一纪律：只认声明依赖里的产出形状，不读 stepKey 字面量。
  */
 function hasSynthesisNotGeneratedEvidence(prior: Record<string, unknown>): boolean {
-  return evidenceValues(prior).some(
-    (v) =>
-      !!v &&
-      typeof v === "object" &&
-      (v as Record<string, unknown>).synthesisNotGenerated === true,
-  );
+  return synthesisNotGeneratedEvidence(prior) !== null;
+}
+
+function synthesisNotGeneratedEvidence(
+  prior: Record<string, unknown>,
+): { reasonCode: string | null } | null {
+  for (const v of evidenceValues(prior)) {
+    if (!v || typeof v !== "object") continue;
+    const r = v as Record<string, unknown>;
+    if (r.synthesisNotGenerated === true) {
+      return { reasonCode: typeof r.reasonCode === "string" ? r.reasonCode : null };
+    }
+  }
+  return null;
+}
+
+/**
+ * FIX-20（G7 复议为 B）：完成通知末尾那一句——与项目卡片同一句（去掉「招标分析结果见下方。」），
+ * 原因与下一步按原错误码查表，不含错误原文与错误码。
+ */
+function synthesisNotGeneratedNoteZh(prior: Record<string, unknown>): string {
+  const code = synthesisNotGeneratedEvidence(prior)?.reasonCode ?? null;
+  return `本次 ${synthesisNotGeneratedSentenceZh({
+    reasonZh: synthesisNotGeneratedReasonZh(code),
+    nextStepZh: synthesisNotGeneratedNextStepZh(code),
+  })}`;
 }
 
 /**
@@ -1094,6 +1119,9 @@ async function handleFinalizeAnalysis(
       orgId: ctx.orgId,
       projectId: jobCtx.job.projectId,
       analysisRunId: runId,
+      synthesisNoteZh: synthesis
+        ? undefined
+        : synthesisNotGeneratedNoteZh(ctx.priorEvidence),
     });
     if (!finalizedV2.ok) {
       return { ok: false, error: `TOOL_FAILED: ${finalizedV2.error}` };
