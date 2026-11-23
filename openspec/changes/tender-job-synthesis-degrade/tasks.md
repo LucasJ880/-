@@ -12,13 +12,13 @@
 ## 2. 实现
 
 - [x] 2.1 写入侧的归类与痕迹。
-  - `src/lib/workforce-runtime/constants.ts`：加错误码常量、归类规则（design D5）、降级判定（D3），保持零依赖（D6）。G1 的结果若显示余额不足的原文不是现有写法，把那段原文加进规则。
-  - `executor.ts` 批量路径的失败分支（`:1661-1690`）：还会重试与最终失败两种情况都写归类后的错误码，`tool.failed` 事件同码。
+  - `src/lib/workforce-runtime/constants.ts`：加错误码常量、归类规则（design D5），保持零依赖（D6）。降级判定在 `src/lib/workforce-runtime/synthesis-degrade.ts`（多维审查后从 `constants.ts` 挪出，见 D6）。G1 的结果若显示余额不足的原文不是现有写法，把那段原文加进规则。
+  - `executor.ts` 批量路径的失败分支（`:1661-1690`）：还会重试与最终失败两种情况都写错误码，`tool.failed` 事件同码；归类规则由处理器经 `process.ts` 作为回调注入（多维审查后，执行器从 `constants.ts` 只取 `WORKFORCE_JOB_RUN_TYPE`）。
   - `executor.ts` 批量路径的让出分支（`:1615-1650`）：重试那次认领让出时保留错误码，`if (batchContinuation)` 到 `completedAt: null` 之间不加字符（D8）。
   - `processor.ts` 回收段（`:251-261`）：写 `stale_running_recovered` 与不对用户显示的 `step.ready` 事件。
   - verify：`step-failure-visibility.test.ts` 的归类、回收、让出用例通过；`npx tsx src/lib/tender-workforce/__tests__/t5-p11-resumability.test.ts` 通过数不变；`phase2b2-final-gate.test.ts`、`phase2a-stale-worker.test.ts` 通过数不变。
 - [x] 2.2 综合汇总降级与第 9 步。
-  - `executor.ts` 每轮开头（`:234-249` 之间）按 D2 降级：条件更新、命中才写 `step.completed` 事件；交接数据收不齐时保持失败。
+  - 按 D2 降级（多维审查后改在 `processor.ts` 每轮驱动执行器之前做，判定与清单在 `synthesis-degrade.ts`；初版在 `executor.ts` 每轮开头）：条件更新、命中才写 `step.completed` 事件；交接数据收不齐、上游没有 canonical V2 证据时保持失败。
   - `handoff.ts` 跳过综合汇总时的摘要与警告（`:367-370`、`:460-462`）。
   - `tools.ts` 第 9 步按 D4：先判 canonical V2，再处理综合结果可选。
   - verify：隔离库测试的余额不足、中断回收、第 3 步失败、契约损坏、canonical 摘要逐字节不变、依赖里什么都没有，这六组全过；`t5-seg3-v2-convergence.test.ts`、`p0-execution-alignment.test.ts`、`phase2b1-task-handoff.test.ts` 通过数不变。

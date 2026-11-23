@@ -39,6 +39,10 @@
 
 非招投标域的 Job、由模型规划出计划的招投标 Job SHALL NOT 降级。降级 SHALL NOT 改变任何步骤的最多尝试次数，SHALL NOT 增加模型调用。
 
+#### Scenario: 第 5 步失败照旧停下
+- **WHEN** 第 3 步带 canonical V2 证据，第 5 步「Canonical 风险投影」因余额不足重试用尽而失败
+- **THEN** 第 5 步保持失败、不被当成综合汇总降级，第 8、9 步不开工，Job 为「需要人工处理」，原因写第 5 步的余额不足（`synthesis-degrade-db.isolated.test.ts`）
+
 #### Scenario: 第 3 步失败照旧停下
 - **WHEN** 第 3 步「Canonical V2 包级分析」因余额不足（生产原话「429 no credits remaining」）重试用尽而失败
 - **THEN** 第 3 步保持失败、不被当成综合汇总降级，第 4–9 步不开工，Job 为「需要人工处理」，分析记录为「AI 分析未完成」、原因写第 3 步的余额不足（`synthesis-degrade-db.isolated.test.ts`）
@@ -90,6 +94,10 @@ canonical V2 模式下，声明依赖里的综合汇总步骤带「未生成」�
 #### Scenario: 完成通知写明
 - **WHEN** 第 8 步因余额不足被跳过、第 9 步终态化
 - **THEN** 发起人与项目负责人各收到一条完成通知，正文末尾为「本次 AI 数字员工的综合汇总未生成：AI 账户余额不足，请联系平台管理员充值。充值后不必为此重新分析，下次分析会照常生成综合汇总。」（`synthesis-degrade-db.isolated.test.ts`）
+
+#### Scenario: 综合汇总正常完成时不写
+- **WHEN** 第 8 步综合汇总正常完成、第 9 步终态化
+- **THEN** 完成通知照常 2 条，正文不含「综合汇总未生成」；作业视图与项目卡片接口都不带这项说明（`synthesis-degrade-db.isolated.test.ts`）
 
 #### Scenario: 销售域里审批被拒而跳过的综合汇总
 - **WHEN** 一个销售域 Job 的综合汇总步骤因审批被拒而为「已跳过」

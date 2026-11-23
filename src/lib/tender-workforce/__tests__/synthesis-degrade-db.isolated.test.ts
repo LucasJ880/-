@@ -284,6 +284,15 @@ async function main() {
     ok(t8d2.status === "failed" && t8d2.errorCode === "synthesis_failed" && finalD2 === "needs_human", "跳过所需的上游交接数据收不齐：第 8 步保持失败，Job 需要人工处理", { status: t8d2.status, finalD2 });
     ok((await analysisOf(d2.analysisRunId)).errorMessageSanitized === "卡在第 8 步〈Workforce 执行汇总〉：综合汇总生成失败", "原因写第 8 步自己的「综合汇总生成失败」，不写「前置步骤没有完成」");
 
+    // —— 3c. 第 5 步（第 4–7 步之一）余额不足失败、上游有 canonical V2：不被当成综合汇总降级 ——
+    console.log("\n[3c 第 5 步余额不足失败（上游有 canonical V2）]");
+    const c5 = await seedJob({ t5_risk_analysis: { status: "failed", attemptCount: 2, errorCode: "model_quota_exhausted", errorMessage: `TOOL_FAILED: ${NO_CREDITS_ERROR}` } });
+    const finalC5 = await driveToTerminal(c5.jobId);
+    ok((await stepOf(c5.jobId, "t5_risk_analysis")).status === "failed" && (await eventsOf(c5.jobId, "step.completed", "t5_risk_analysis")).length === 0, "第 5 步保持失败（降级只认综合汇总）", finalC5);
+    const c5t8 = await stepOf(c5.jobId, "t8_synthesis");
+    ok(finalC5 === "needs_human" && c5t8.status === "pending" && c5t8.attemptCount === 0 && (await stepOf(c5.jobId, "t9_finalize_analysis")).status === "pending", "第 8、9 步不开工，Job 需要人工处理", { finalC5, t8: c5t8.status });
+    ok((await analysisOf(c5.analysisRunId)).errorMessageSanitized === `卡在第 5 步〈Canonical 风险投影〉：${QUOTA_ZH}`, "原因写第 5 步自己的余额不足", await analysisOf(c5.analysisRunId));
+
     // —— 4c. 降级函数重复调用：条件更新只命中一次、只有一条跳过事件 ——
     console.log("\n[4c 降级只做一次]");
     const twice = await seedJob({ t8_synthesis: { status: "failed", attemptCount: 2, errorCode: "synthesis_failed", errorMessage: "SYNTHESIS_INVALID_OUTPUT: x" } });
@@ -292,6 +301,24 @@ async function main() {
     const secondPass = await degradeFailedSynthesisSteps({ orgId: ORG, runId: twice.jobId, runMetadata: twiceMeta });
     ok(firstPass === 1 && secondPass === 0 && (await stepOf(twice.jobId, "t8_synthesis")).status === "skipped", "第一次降级 1 步，第二次 0 步", { firstPass, secondPass });
     ok((await eventsOf(twice.jobId, "step.completed", "t8_synthesis")).length === 1, "只有一条「综合汇总未生成，已跳过」事件");
+
+    // —— 4d. 综合汇总正常完成：完成通知不含「综合汇总未生成」 ——
+    console.log("\n[4d 综合汇总正常完成]");
+    setWorkforceSynthesisModelForTests(async () =>
+      JSON.stringify({ summary: "本项目为室内旗帜采购：要求已逐条提取，建议先澄清交货期再报价。", conclusions: ["强制要求已识别"], recommendations: ["先发澄清问题"], evidenceRefs: ["t3_analyze_package_v2"] }),
+    );
+    const normal = await seedJob();
+    const finalNormal = await driveToTerminal(normal.jobId);
+    const t8n = await stepOf(normal.jobId, "t8_synthesis");
+    const out9n = ((await stepOf(normal.jobId, "t9_finalize_analysis")).outputJson ?? {}) as Record<string, unknown>;
+    ok(finalNormal === "completed" && t8n.status === "completed" && typeof out9n.jobSummary === "string" && out9n.synthesisNotGenerated === undefined, "第 8 步正常完成，第 9 步带 Job 级汇总、不带「未生成」", { finalNormal, t8: t8n.status, out9n: { jobSummary: out9n.jobSummary, synthesisNotGenerated: out9n.synthesisNotGenerated } });
+    const normalNotes = await successNotes(normal.analysisRunId);
+    ok(normalNotes.length === 2 && normalNotes.every((n) => !(n.summary ?? "").includes("综合汇总未生成")), "完成通知照常 2 条，正文不含「综合汇总未生成」", normalNotes.map((n) => n.summary));
+    const normalRead = await readBoth(normal.jobId, normal.projectId);
+    ok((normalRead.view as { synthesisNotGenerated?: unknown }).synthesisNotGenerated === undefined && (normalRead.card.job as { synthesisNotGenerated?: unknown } | null)?.synthesisNotGenerated === undefined, "作业视图与卡片接口都不带「综合汇总未生成」");
+    setWorkforceSynthesisModelForTests(async () => {
+      throw new Error(NO_CREDITS_ERROR);
+    });
 
     // —— 5. 第 9 步：依赖里什么都没有 / 旧兼容模式 ——
     console.log("\n[5 第 9 步输入]");

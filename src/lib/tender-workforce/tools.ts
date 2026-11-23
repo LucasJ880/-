@@ -363,8 +363,9 @@ function findSynthesisEvidence(
 }
 
 /**
- * FIX-20 D4：声明依赖里的综合汇总带「未生成」的跳过标记（执行器把执行失败的综合汇总
- * 降级为已跳过时写进它的产出）。与上面同一纪律：只认声明依赖里的产出形状，不读 stepKey 字面量。
+ * FIX-20 D4：声明依赖里的综合汇总带「未生成」的跳过标记（处理器每轮驱动执行器之前把执行失败的
+ * 综合汇总降级为已跳过时写进它的产出；判定在 workforce-runtime/synthesis-degrade.ts）。
+ * 与上面同一纪律：只认声明依赖里的产出形状，不读 stepKey 字面量。
  */
 function hasSynthesisNotGeneratedEvidence(prior: Record<string, unknown>): boolean {
   return synthesisNotGeneratedEvidence(prior) !== null;
