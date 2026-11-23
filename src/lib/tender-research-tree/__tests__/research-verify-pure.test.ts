@@ -108,6 +108,10 @@ console.log("\n[② 重读后逐字]");
   const million = verifyItemsFrom([handoff([webRecord({ url: "https://m.example.com/x", amount: "1.25 million", quantity: "50,000" })])])[0]!;
   ok(checkRereadText(million, "contract worth 1.25 million for 50,000 units").outcome === "ok", "原值逐字在页上也算（1.25 million）");
   ok(unverifiable(item, "重读被挡").outcome === "unverifiable", "读不到 → 未能核对");
+  const ten = verifyItemsFrom([handoff([webRecord({ url: "https://t.example.com/x", winner: "Acme Bins Ltd", amount: "$230", quantity: "10" })])])[0]!;
+  const amb = checkRereadText(ten, "Acme Bins Ltd: $230 for 10.000 units");
+  ok(amb.outcome === "rejected" && amb.missing.join() === "quantity", "页上的「10.000」认不清（一万还是十）：不拿来对上数量 10 → 被拒", amb);
+  ok(checkRereadText(ten, "Acme Bins Ltd: $230 for 10 units").outcome === "ok", "页上写的是 10：照常通过");
 }
 
 /* ── 联邦数据重查 ── */
