@@ -456,8 +456,9 @@ console.log("\n[工具登记与守卫]");
   );
   // 发起服务只许人发起的入口引用（定时任务、cron 路由都不许）
   ok(
-    JSON.stringify(starters.sort()) === JSON.stringify(["src/app/api/projects/[id]/research-tree/route.ts", "src/lib/tender-research-tree/start.ts"]),
-    "发起服务只被「开始调研」接口引用（定时任务不发起）",
+    JSON.stringify(starters.sort()) ===
+      JSON.stringify(["src/app/api/projects/[id]/research-tree/route.ts", "src/lib/tender-research-tree/auto-start.ts", "src/lib/tender-research-tree/start.ts"]),
+    "发起服务只被「开始调研」接口与批准后自动起一次引用（定时任务不发起）",
     starters,
   );
   const probe = (code: string) => /\[?\s*["'`]?researchTree["'`]?\s*\]?\s*[:=]\s*true/.test(code);

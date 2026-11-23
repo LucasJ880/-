@@ -8,6 +8,7 @@ import {
 import { approveAnalysisRun } from "@/lib/tender-auto-analysis/review";
 import { maybeAutoDraftRfq } from "@/lib/tender-rfq/auto-draft-service";
 import { maybeAutoSupplierRun } from "@/lib/tender-intel/auto-supplier-run";
+import { maybeAutoStartResearchTree } from "@/lib/tender-research-tree/auto-start";
 
 /**
  * POST — REVIEW_REQUIRED → APPROVED（需项目写权限）
@@ -56,6 +57,8 @@ export async function POST(
   const rfqAutoDraft = result.idempotent
     ? null
     : await maybeAutoDraftRfq({ orgId, projectId, runId: result.runId, userId: access.user.id, trigger: "approve_run" });
+  // TREE-5：招标要求已确认 → 自动起一次情报调研树（开关关立刻返回；出错只记日志，不影响批准与响应；重复批准不触发）
+  if (!result.idempotent) await maybeAutoStartResearchTree({ orgId, projectId, runId: result.runId, userId: access.user.id, role: access.user.role });
 
   return NextResponse.json({
     ok: true,
