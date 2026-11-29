@@ -12,7 +12,7 @@
 
 ### Requirement: 发起接口的错误响应
 
-发起接口 SHALL：请求体不是 JSON 对象时返回 400「无效的请求体」；`action` 给了但不是 `"start"`、`"exclude_record"`、`"restore_record"` 之一时返回 400「不支持的操作」；剔除与恢复缺 `jobId` 或 `recordId` 时返回 400；项目不是招投标项目时返回 409；别的请求正在发起同一项目、等了 2 秒仍没建好时返回 409「正在开始调研，请稍后再看」；任务运行时没开时返回 503；AI 任务额度不够时返回 429；其它失败返回 500。错误响应 SHALL NOT 含原始错误文本。
+发起接口 SHALL：请求体不是 JSON 对象时返回 400「无效的请求体」；`action` 给了但不是 `"start"`、`"exclude_record"`、`"restore_record"` 之一时返回 400「不支持的操作」；剔除与恢复缺 `jobId` 或 `recordId` 时返回 400；项目不是招投标项目时返回 409；别的请求正在发起同一项目、等了 2 秒仍没建好时返回 409「正在开始调研，请稍后再看」；任务运行时没开时返回 503；AI 任务额度不够时返回 429；其它失败返回 500「开始调研失败，请稍后重试」。错误响应 SHALL NOT 含原始错误文本。
 
 #### Scenario: 坏请求
 - **WHEN** 请求体是 `[1,2]`、坏 JSON，或 `action` 是 `"cancel"` / `1`
@@ -24,19 +24,27 @@
 
 ### Requirement: 交接单 research-handoff/v1
 
-每一支完成时 SHALL 在步骤业务输出 `researchHandoff` 里交一张 `research-handoff/v1`（另有摘要 `researchSummary`）：`branchKey`、`kind`、`labelZh`、`status`（found / none / blocked / limit / unavailable / not_needed / flag_off）、`statusZh`、`reasonZh`、`found[]`、`records[]`、`clauses`（别的支为 null）、`notFound[]`（没有 / 未接通 / 被挡 / 到上限 + 中文句）、`suggestedBranches[]`、`usage`（含用过的模型 `models`）、`blockedSites[]`、`rejectedFacts`。核对一步 SHALL 交 `research-verify/v1`：每条记录的状态与原因、用的模型、是否换成功、用量。没有 records / clauses / models 的旧单按空处理。
+每一支完成时 SHALL 在步骤业务输出 `researchHandoff` 里交一张 `research-handoff/v1`（另有摘要 `researchSummary`）：`branchKey`、`kind`、`labelZh`、`status`（found / none / blocked / limit / unavailable / not_needed / flag_off）、`statusZh`（短标签：查到 N 条 / 写明了 N 项 / 都未写明 / 没查到 / 被挡 / 到上限 / 未接通 / 无需追查 / 未开启；授标支 N 为记录数）、`reasonZh`、`found[]`、`records[]`、`clauses`（别的支为 null）、`notFound[]`（没有 / 未接通 / 被挡 / 到上限 + 中文句）、`suggestedBranches[]`、`usage`（含用过的模型 `models`）、`blockedSites[]`（站与原因句）、`rejectedFacts`。核对一步的交单见 tender/research-verify。
 
 #### Scenario: 交单字段
 - **WHEN** 一支跑完
 - **THEN** 业务输出里有字段齐全的交接单，用量里有用过的模型（`tree2-research-branch.test.ts`、`tree3-research-branches.test.ts`、`src/lib/web-reader/__tests__/tree4-research-verify.test.ts`）
 
+#### Scenario: 只有零散事实
+- **WHEN** 同类项目一支只收下了采购方名，凑不成记录
+- **THEN** 状态「没查到」，原因句写只收下了零散的事实（`tree3-research-branches.test.ts`）
+
+#### Scenario: 旧单
+- **WHEN** 读到没有 records / clauses / models 的旧交接单
+- **THEN** 缺的按空处理，不报错（没有 records 的见 `research-tree-pure.test.ts`）
+
 ### Requirement: 树干汇总只写摘要
 
-树干 SHALL 确定性地汇总（不调模型），写进情报室 `summaryJson.researchTree`：版本、jobId、状态、起止时间、每支的键、类别、中文名、短状态、理由、查到条数、记录数、已核实条数、未查到原因与用量、条款三问的答案、核对一步的状态与已核实 / 总条数与是否换了模型、待反查、未追的线索（只有类别）、全树用量。它 SHALL NOT 含金额、单价、摘录、页码、正文、网址、被挡站或模型写的自由文字；待反查 SHALL NOT 收带数字、货币、@ 或域名的名字。已核实条数 SHALL 是核对当时的（之后的人工剔除以读取接口为准）。没有情报室时 SHALL NOT 新建。
+树干 SHALL 确定性地汇总（不调模型），写进情报室 `summaryJson.researchTree`：版本、jobId、状态、起止时间、每支的键、类别、中文名、短状态、理由、查到条数、记录数、已核实条数、未查到原因与用量、条款三问的答案、核对一步的状态与已核实 / 总条数与是否换了模型、待反查、未追的线索（只有类别）、全树用量。它 SHALL NOT 含金额、单价、摘录、页码、正文、网址、被挡站或模型写的自由文字；待反查 SHALL NOT 收带数字、货币、@ 或域名的名字。已核实条数 SHALL 是核对当时的（之后的人工剔除以读取接口为准）。没有情报室时 SHALL NOT 新建，树干结果 `researchTrunk` 写明没写入。
 
 #### Scenario: 树干写摘要
 - **WHEN** 一棵树跑完
-- **THEN** `summaryJson.researchTree` 有每支状态、记录数、已核实条数与核对结果，没有网址、金额、单价、页码与摘录（`tree2-research-tree-job-db.isolated.test.ts`、`tree4-research-verify.test.ts`）
+- **THEN** `summaryJson.researchTree` 有每支状态、记录数、已核实条数与核对结果，没有网址、金额、单价、页码与摘录，情报室别的键不变（`tree2-research-tree-job-db.isolated.test.ts`、`tree4-research-verify.test.ts`）
 
 ### Requirement: 跨处理切片续跑不多花额度
 
@@ -68,7 +76,11 @@
 
 #### Scenario: 开关关着执行分支
 - **WHEN** 开关关着时执行一支、核对或一整条调研 Job
-- **THEN** 搜索、读页、数据接口、模型调用都是 0，整库只有运行时自己的表变化（`tree2-research-tree-job-db.isolated.test.ts`、`tree4-research-verify.test.ts`）
+- **THEN** 搜索、读页、数据接口、模型调用都是 0，整库只有运行时自己的表变化（`tree2-research-branch.test.ts`、`tree2-research-tree-job-db.isolated.test.ts`、`tree4-research-verify.test.ts`）
+
+#### Scenario: 开关关着打开招标要求页
+- **WHEN** 开关关着读取接口
+- **THEN** 返回 404，卡片什么都不渲染（`research-branches-db.isolated.test.ts`、`src/components/tender-analysis/__tests__/research-clauses-card.test.tsx`）
 
 #### Scenario: 开关关着剔除
 - **WHEN** 开关关着请求剔除一条记录
