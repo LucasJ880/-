@@ -489,6 +489,9 @@ npx tsx src/lib/procurement-records/__tests__/disclosure-analysis-pure.test.ts
 npx tsx src/lib/tender-rfq/__tests__/compare.test.ts
 npx tsx src/lib/tender-rfq/__tests__/interpretation-guard.test.ts
 
+# FIX-24：报价备注自动段防冒充——附件文件名 / 证据 / 币种不能变成回读字段（纯逻辑，无 DB / 无 AI）
+npx tsx src/lib/tender-rfq/__tests__/notes-forgery.test.ts
+
 # W-1：询价 Web 入口（纯逻辑，无 DB / 无 AI）
 npx tsx src/lib/tender-rfq/__tests__/web-entry-pure.test.ts
 
@@ -512,6 +515,7 @@ npx tsx src/lib/tender-import-leads/__tests__/import-leads.test.ts
 NODE_ENV=test npx tsx src/lib/tender-import-leads/__tests__/import-leads-db.isolated.test.ts
 NODE_ENV=test npx tsx src/lib/tender-import-leads/__tests__/alias-decisions-db.isolated.test.ts
 NODE_ENV=test npx tsx src/lib/tender-import-leads/__tests__/readiness-count-db.isolated.test.ts
+NODE_ENV=test npx tsx src/lib/tender-intel/__tests__/award-readiness-db.isolated.test.ts
 npx tsx src/lib/__tests__/google-email-mime.test.ts
 NODE_ENV=test npx tsx src/lib/tender-rfq/__tests__/auto-draft-db.isolated.test.ts
 npx tsx src/lib/tender-rfq/__tests__/auto-followup-optin.test.ts
