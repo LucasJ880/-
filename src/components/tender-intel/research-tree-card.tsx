@@ -233,7 +233,7 @@ export type TreeActions = {
   onExclude?: (recordId: string) => void;
   onRestore?: (recordId: string) => void;
   onLookAgain?: () => void;
-  /** TREE-7：起草资料申请（往期同标与补查两支） */
+  /** TREE-7：起草资料申请（只有往期同标一支） */
   onRecordsRequest?: (branchKey: string) => void;
 };
 

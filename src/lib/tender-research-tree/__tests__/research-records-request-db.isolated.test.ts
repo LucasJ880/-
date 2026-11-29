@@ -1,7 +1,7 @@
 /**
  * TREE-7 查不到金额就去申请公开：真实 DB（隔离库）。读取接口每支的起草信息、建草稿接口（守卫与开关、采购记录申请没启用
  * 409、只读 403、不是组织成员 403、不是最新的树 404、没有触发 409、建一张草稿、重复点与并发只一张、重查树沿用的支用同
- * 一张、剔除后不再触发）、整库只多采购记录申请的三行与一条审计（没有通知 / 任务 / 待批卡 / 邮件）。
+ * 一张、剔除后不再触发、同类项目与补查两支不触发）、整库只多采购记录申请的三行与一条审计（没有通知 / 任务 / 待批卡 / 邮件）。
  *
  * 运行（隔离库）：
  *   DATABASE_URL=… DIRECT_URL=… NODE_ENV=test DATABASE_ENVIRONMENT=isolated JWT_SECRET=… \
@@ -203,6 +203,7 @@ async function main() {
         { recordId: "rr-c", url: "https://www.ontario.ca/page/awards-2019", winner: "Beta Chairs Inc.", amount: "120000.00", year: 2019 },
       ],
       [SIMILAR]: [{ recordId: "rr-s", url: "https://www.example-region.ca/x", winner: "Gamma Ltd", year: 2023 }],
+      [FULL]: [{ recordId: "rr-w", url: "https://www.example-county.ca/w", winner: "Omega Ltd", year: 2022 }],
     }, "queued");
 
     const v1 = await viewOf(p.id);
@@ -220,7 +221,7 @@ async function main() {
       rr1?.prefill,
     );
     ok(rr1?.existingRequestId === null && rr1?.existingUrl === null, "还没建过");
-    ok(rrOf(v1, SIMILAR) === null && rrOf(v1, FULL) === null && rrOf(v1, RESEARCH_STEP_IDS.clauses) === null, "同类项目、补查（没交单）、条款都没有起草信息");
+    ok(rrOf(v1, SIMILAR) === null && rrOf(v1, FULL) === null && rrOf(v1, RESEARCH_STEP_IDS.clauses) === null, "同类项目（初查、补查）有「有中标方、没金额」的记录也没有起草信息；条款也没有");
     ok(v1.branches.every((b) => "recordsRequest" in b), "每一支都带 recordsRequest（没有的为 null）");
     ok(!/987654|876543/.test(JSON.stringify(rr1)), "起草信息里没有我方报价与项目估值");
     const vReader = await viewOf(p.id, READER);
@@ -259,14 +260,19 @@ async function main() {
     const noJob = await post(WRITER, p.id, { branchKey: PRIOR });
     ok(noJob.status === 400, "缺 jobId：400");
     const badBranch = await post(WRITER, p.id, { jobId: job1, branchKey: SIMILAR });
-    ok(badBranch.status === 400 && badBranch.body.error === "只有往期同标与补查两支可以起草资料申请", "同类项目一支：400", badBranch);
+    ok(badBranch.status === 400 && badBranch.body.error === "只有往期同标一支可以起草资料申请", "同类项目一支：400", badBranch);
+    const fullBranch = await post(WRITER, p.id, { jobId: job1, branchKey: FULL });
+    ok(fullBranch.status === 400 && fullBranch.body.error === "只有往期同标一支可以起草资料申请", "补查一支（同类项目（补查））：400", fullBranch);
     const unknownJob = await post(WRITER, p.id, { jobId: "nope", branchKey: PRIOR });
     ok(unknownJob.status === 404, "不认识的 jobId：404", unknownJob);
     const otherProjectJob = await post(WRITER, p.id, { jobId: jobV, branchKey: PRIOR });
     ok(otherProjectJob.status === 404, "别的项目的调研树：404", otherProjectJob);
-    const noTrigger = await post(WRITER, p.id, { jobId: job1, branchKey: FULL });
-    ok(noTrigger.status === 409 && noTrigger.body.error === "这一支没有需要申请公开的记录", "补查一支没有触发记录：409", noTrigger);
-    const errs = [notReady, flagOff, asViewer, asOutsider, badBody, noJob, badBranch, unknownJob, noTrigger];
+    const pn = await mkProject();
+    const jobN = await mkTree(pn.id, { [PRIOR]: [{ recordId: "rr-n", url: "https://www.ontario.ca/n", winner: "Beta Chairs Inc.", amount: "99000.00", year: 2020 }] });
+    ok(rrOf(await viewOf(pn.id), PRIOR) === null, "往期同标的记录都有金额：没有起草信息");
+    const noTrigger = await post(WRITER, pn.id, { jobId: jobN, branchKey: PRIOR });
+    ok(noTrigger.status === 409 && noTrigger.body.error === "这一支没有需要申请公开的记录", "往期同标没有触发记录：409", noTrigger);
+    const errs = [notReady, flagOff, asViewer, asOutsider, badBody, noJob, badBranch, fullBranch, unknownJob, noTrigger];
     ok(
       errs.every((r) => typeof r.body.error === "string" && !/[A-Za-z]/.test(r.body.error) && Object.keys(r.body).every((k) => k === "error" || k === "code")),
       "错误响应只有固定的中文句（与代号），没有原始错误文本",
@@ -342,11 +348,11 @@ async function main() {
     /* ── 联邦、没有年份：缺的留方括号；并发两次只一张 ── */
     const pf = await mkProject({ clientOrganization: "Public Services and Procurement Canada", location: null });
     const jobF = await mkTree(pf.id, {
-      [FULL]: [{ recordId: "rr-f", source: "open_data", url: "https://search.open.canada.ca/contracts/x", winner: "Delta Furniture Corp", referenceNumber: "W8486-207001/001/ZF" }],
+      [PRIOR]: [{ recordId: "rr-f", source: "open_data", url: "https://search.open.canada.ca/contracts/x", winner: "Delta Furniture Corp", referenceNumber: "W8486-207001/001/ZF" }],
     });
-    const rrF = rrOf(await viewOf(pf.id), FULL);
-    ok(rrF?.prefill.jurisdiction === "CA-FED" && rrF.prefill.startDate === null && rrF.prefill.endDate === null && rrF.prefill.instrumentNumbers[0] === "W8486-207001/001/ZF", "补查一支的联邦数据记录：联邦、没有年份不填日期", rrF?.prefill);
-    const [c1, c2] = await Promise.all([post(WRITER, pf.id, { jobId: jobF, branchKey: FULL }), post(WRITER, pf.id, { jobId: jobF, branchKey: FULL })]);
+    const rrF = rrOf(await viewOf(pf.id), PRIOR);
+    ok(rrF?.prefill.jurisdiction === "CA-FED" && rrF.prefill.startDate === null && rrF.prefill.endDate === null && rrF.prefill.instrumentNumbers[0] === "W8486-207001/001/ZF", "联邦数据记录：联邦、没有年份不填日期", rrF?.prefill);
+    const [c1, c2] = await Promise.all([post(WRITER, pf.id, { jobId: jobF, branchKey: PRIOR }), post(WRITER, pf.id, { jobId: jobF, branchKey: PRIOR })]);
     for (const c of [c1, c2]) if (typeof c.body.requestId === "string") reqIds.add(c.body.requestId);
     ok(c1.body.requestId === c2.body.requestId && [c1.body.created, c2.body.created].filter((x) => x === true).length <= 1, "同时点两次：同一张", { c1: c1.body, c2: c2.body });
     ok((await db.recordsRequest.count({ where: { orgId: ORG, projectId: pf.id } })) === 1, "库里只有一张");

@@ -2,7 +2,7 @@
 
 ## Context
 
-- 往期同标（②）与补查（第二波甲）交回授标记录（TREE-3 `awards.ts`：字段 `priorTender` / `winner` / `buyer` / `amount` / `quantity` / `year`，联邦数据记录另有 `referenceNumber`），TREE-4 给每条一个核对状态，TREE-5 的读取接口（`view.ts`）按支列出记录与剔除。
+- 往期同标（②）交回同一采购方上一期的授标记录（TREE-3 `awards.ts`：字段 `priorTender` / `winner` / `buyer` / `amount` / `quantity` / `year`，联邦数据记录另有 `referenceNumber`），TREE-4 给每条一个核对状态，TREE-5 的读取接口（`view.ts`）按支列出记录与剔除。第二波甲 `research_wave2_full` 是「同类项目（补查）」（`fork-rules.ts` 的 kind `similar_full`），找的是别家的同类合同，不是往期同标的补查（原稿误作「补查」一支，实现时核对代码更正）。
 - PROC-1（开工调研，只读子 agent 2026-11-29）：建草稿是 `procurement-records/requests.ts` 的 `createRequestDraft(input)`——采购方 `recipientInstitution`、自由填写的编号 `instrumentNumbers`（都当合同编号）、`startDate` / `endDate`（`YYYY-MM-DD`）、辖区 `jurisdiction`（`CA-FED` / `CA-ON` / `CA-BC` / `CA-MB` / `CA-QC` / `CA-AB` / `CA-SK` / `OTHER`，不给默认 `CA-FED`）、`title`、`purposeZh`、`gapsZh`、`projectId`、`autoDraftKey`（组织内唯一）、`createdVia`。建草稿只写申请、版本、事件三行与一条审计，不发任何东西、不建任务与通知；缺的字段在正文里留方括号，就绪闸 `evaluateReady` 只在「标为就绪 / 交接」时拦。`PROCUREMENT_RECORDS_SCHEMA_READY`（`flags.ts` 的 `isProcurementSchemaReady`）关时 `/api/procurement/**` 写 503；PROC-1 报告写各环境都未设（**未核实**现值）。现在没有「从项目带参数建草稿」的入口；`POST /api/procurement/requests` 要 `org_member` 以上。申请卡页面 `/projects/intelligence/records/<id>`。
 - 「不确定处」第 9 条的结论：PROC-1 在生产上是否就绪**未核实**（实现者不读生产环境变量）；从项目带参数建草稿没有现成入口——本 change 新开一个接口，调用既有的建草稿服务，不改 PROC-1。
 
@@ -19,13 +19,14 @@
 
 ### D1 触发条件
 
-只看往期同标与补查两支（同类项目找的是别家的合同，申请公开对象不明）。一条记录触发，当且仅当它没被人工剔除、核对状态不是「被拒」，并且：
+只看往期同标一支（同类项目找的是别家的合同，申请公开对象不明）。一条记录触发，当且仅当它没被人工剔除、核对状态不是「被拒」，并且：
 - (a) 有中标方、没有合同额（`amount` 为空）；或
 - (b) 有上一期招标编号或合同编号（`priorTender` 字段或 `referenceNumber`），既没有中标方也没有合同额。
 有任一触发记录，这一支出现「起草资料申请」。核对还没跑完（在查）时也可以出现（触发只看记录本身）。
 
 - 否决「这一支状态是没查到就触发」：没查到时连编号都没有，草稿全是方括号；任务书给的两种情形都要求已经知道点什么。
 - 否决「矛盾、单一来源的记录不触发」：正是因为金额不确定才要申请；只排除人工剔除与被拒（值对不上原文的）。
+- 否决「补查一支也算」：它是同类项目（补查），找的是别家的合同，申请公开的对象不对（实现时核对代码发现原稿写错）。
 
 ### D2 预填
 
@@ -45,7 +46,7 @@
 2. 项目没有组织或调研树开关关 → 404；
 3. PROC-1 没就绪 → 409「采购记录申请还没在本环境启用」；
 4. 当前用户在本组织不是 `org_member` 以上 → 403（与 PROC-1 建草稿同一门槛，用它的 `requireProcurementOrg`）；
-5. `jobId` 不是本项目最新一棵树（含它沿用的树）里的、`branchKey` 不是往期同标 / 补查 → 404 / 400；这一支没有触发记录 → 409「这一支没有需要申请公开的记录」；
+5. `jobId` 不是本项目最新一棵树（含它沿用的树）里的、`branchKey` 不是往期同标（`research_prior_awards`）→ 404 / 400；这一支没有触发记录 → 409「这一支没有需要申请公开的记录」；
 6. 调用 `createRequestDraft`；已有同一 `autoDraftKey` 的 → 返回那一张（`created: false`）；PROC-1 返回错误 → 原样转它的中文句与状态码。
 成功返回 `{requestId, created, url: "/projects/intelligence/records/<requestId>"}`。错误响应不含原始错误文本。
 
@@ -53,7 +54,7 @@
 
 ### D4 读取接口与卡片
 
-读取接口每支的视图加 `recordsRequest`：PROC-1 就绪且这一支有触发记录时给 `{eligible: true, prefill: {采购方、编号、起止日期、辖区、触发记录号}, existingRequestId}`（按 `autoDraftKey` 查已建的那张），否则为 `null`。卡片：能改项目的人看到「起草资料申请」（已建过的写「已起草，去看申请卡」并链到申请卡）；点了先确认（框里列出预填的内容与一句「只建草稿，不会提交；提交按申请卡上的步骤由人办」），成功后跳到申请卡。
+读取接口每支的视图加 `recordsRequest`：只有往期同标一支、PROC-1 就绪且有触发记录时给 `{eligible: true, prefill: {采购方、编号、起止日期、辖区、触发记录号}, existingRequestId}`（按 `autoDraftKey` 查已建的那张），其余各支与不满足时为 `null`。卡片：能改项目的人看到「起草资料申请」（已建过的写「已起草，去看申请卡」并链到申请卡）；点了先确认（框里列出预填的内容与一句「只建草稿，不会提交；提交按申请卡上的步骤由人办」），成功后跳到申请卡。
 
 ## 八条硬纪律
 

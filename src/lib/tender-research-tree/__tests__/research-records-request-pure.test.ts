@@ -74,7 +74,6 @@ console.log("\n[两种触发]");
   ok(triggerKindOf(ref) === "known_prior_no_result", "联邦数据的合同编号也算编号");
   const t = recordsRequestTriggersOf(PRIOR, [acme, prior]);
   ok(t.length === 2 && t[0]!.kind === "winner_no_amount" && t[1]!.kind === "known_prior_no_result", "往期同标一支：两条都触发", t);
-  ok(recordsRequestTriggersOf(FULL, [acme]).length === 1, "补查一支同样判断");
   ok(triggerKindOf(cand({ winner: "Acme", priorTender: "RFT-1" })) === "winner_no_amount", "既有中标方又有编号、没有金额 → 按「查到中标方」算");
   for (const status of ["not_checked", "single_source", "contradicted", "unverifiable", "name_pending", "basis_unclear", "verified"]) {
     ok(triggerKindOf(cand({ winner: "Acme", status })) === "winner_no_amount", `核对状态「${status}」不挡触发（只排除剔除与被拒）`);
@@ -92,11 +91,12 @@ console.log("\n[不触发]");
   ok(triggerKindOf({ ...shape, amount: "230000.00" }) === null, "有合同额 → 不触发");
   ok(triggerKindOf(cand({ priorTender: "RFT-1", amount: "1000.00" })) === null, "有编号也有合同额 → 不触发");
   ok(triggerKindOf(cand({ buyer: "City of Example", year: 2021 })) === null, "既没有中标方也没有编号 → 不触发");
-  for (const key of BRANCH_STEP_IDS.filter((k) => k !== PRIOR && k !== FULL)) {
-    ok(recordsRequestTriggersOf(key, [shape]).length === 0, `「${key}」一支不触发（同类项目、条款）`);
+  ok(recordsRequestTriggersOf(FULL, [shape]).length === 0, "补查一支（同类项目（补查），找的是别家的合同）不触发");
+  for (const key of BRANCH_STEP_IDS.filter((k) => k !== PRIOR)) {
+    ok(recordsRequestTriggersOf(key, [shape]).length === 0, `「${key}」一支不触发（同类项目初查 / 补查 / 放宽、条款）`);
   }
   ok(recordsRequestTriggersOf(RESEARCH_STEP_IDS.verify, [shape]).length === 0 && recordsRequestTriggersOf("nonsense", [shape]).length === 0, "核对一行与不认识的支不触发");
-  ok(JSON.stringify(RECORDS_REQUEST_BRANCH_KEYS) === JSON.stringify([PRIOR, FULL]) && isRecordsRequestBranchKey(PRIOR) && isRecordsRequestBranchKey(FULL) && !isRecordsRequestBranchKey(RESEARCH_STEP_IDS.similar) && !isRecordsRequestBranchKey(undefined), "只有往期同标与补查两支");
+  ok(JSON.stringify(RECORDS_REQUEST_BRANCH_KEYS) === JSON.stringify([PRIOR]) && isRecordsRequestBranchKey(PRIOR) && !isRecordsRequestBranchKey(FULL) && !isRecordsRequestBranchKey(RESEARCH_STEP_IDS.similar) && !isRecordsRequestBranchKey(undefined), "只有往期同标一支");
 }
 
 /* ── 记录 → 候选 ── */
@@ -218,7 +218,7 @@ console.log("\n[辖区推断表]");
 console.log("\n[去重键与地址]");
 {
   ok(recordsRequestDraftKeyOf("job123", PRIOR) === "research:job123:research_prior_awards", "去重键 research:<调研 Job 号>:<支>");
-  ok(recordsRequestDraftKeyOf("job123", PRIOR) !== recordsRequestDraftKeyOf("job123", FULL) && recordsRequestDraftKeyOf("job123", PRIOR) !== recordsRequestDraftKeyOf("job124", PRIOR), "不同的树、不同的支不同的键");
+  ok(recordsRequestDraftKeyOf("job123", PRIOR) !== recordsRequestDraftKeyOf("job124", PRIOR), "不同的树不同的键");
   ok(recordsRequestUrlOf("req_1") === "/projects/intelligence/records/req_1" && recordsRequestUrlOf("a/b?c") === "/projects/intelligence/records/a%2Fb%3Fc", "申请卡的地址（号按网址编码）");
 }
 

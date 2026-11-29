@@ -26,7 +26,7 @@ import {
 export type RecordVerdictLookup = ReadonlyMap<string, { status: string; excluded: boolean }>;
 
 /**
- * 往期同标与补查两支的起草信息（键 → 视图；没有触发记录的支不在里面）。只用读取接口已经拿到的东西：各支的交接单、
+ * 往期同标一支的起草信息（键 → 视图；没有触发记录的不在里面）。只用读取接口已经拿到的东西：各支的交接单、
  * 每条记录的核对状态、这一支的结果是哪一棵查的；另读项目名、采购方与所在地，查已建的草稿。
  * 核对状态里没有的记录（核对视图读不出来时）不算触发——宁可不出按钮，也不把剔除了的记录拿去起草。
  */
@@ -72,7 +72,7 @@ export async function loadRecordsRequestViews(input: {
 }
 
 /**
- * 读取接口的每一行加上起草信息（不是那两支、没有触发、没启用的为 null）。读不出来（例如开关开了、表还没建）不连累
+ * 读取接口的每一行加上起草信息（不是往期同标、没有触发、没启用的为 null）。读不出来（例如开关开了、表还没建）不连累
  * 整个读取：起草信息都按 null。
  */
 export async function withRecordsRequests<Row extends { key: string }>(

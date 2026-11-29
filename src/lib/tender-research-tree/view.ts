@@ -34,7 +34,7 @@ import { priceRangesOf, type PriceRange } from "./range";
 import { MANUAL_VERIFY_ZH, VERIFY_STATUS_ZH, awardKeysOf, finalVerdicts, verifySummaryZh, type RereadCheck, type VerifyItem, type VerifyStatus } from "./verify";
 import type { AwardComparability, BranchStatus, ClauseFindingsV1, IntakeKind, RecordFieldKey, ResearchAwardRecordV1, ResearchHandoffV1, ScopeBasisTag } from "./types";
 import { SCOPE_BASIS_ZH } from "./awards";
-// TREE-7：往期同标与补查两支的「起草资料申请」（只加不改：每支多一项 recordsRequest）
+// TREE-7：往期同标一支的「起草资料申请」（只加不改：每支多一项 recordsRequest）
 import { withRecordsRequests } from "./records-request-draft";
 import type { ResearchRecordsRequestView } from "./records-request";
 
@@ -154,7 +154,7 @@ export type ResearchTrunkSummaryView = {
   usage: { searches: number; reads: number; modelCalls: number };
 };
 
-/** 每支一行；TREE-7 加起草资料申请的信息（往期同标与补查两支有触发记录、采购记录申请已启用时才有，否则为 null） */
+/** 每支一行；TREE-7 加起草资料申请的信息（往期同标一支有触发记录、采购记录申请已启用时才有，否则为 null） */
 export type ResearchBranchView = BranchRowView & { recordsRequest?: ResearchRecordsRequestView | null };
 
 export type ResearchTreeView = {

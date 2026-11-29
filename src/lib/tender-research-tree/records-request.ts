@@ -1,7 +1,7 @@
 /**
  * TREE-7 查不到金额就去申请公开（纯函数，不读库、不调模型）：哪一支出现「起草资料申请」、草稿预填什么。
  *
- * - 只看往期同标与补查两支（design D1）。一条记录触发：没被人工剔除、核对状态不是「被拒」，并且「有中标方、没有合同额」
+ * - 只看往期同标一支（design D1；第二波甲是「同类项目（补查）」，找的是别家的合同，不算）。一条记录触发：没被人工剔除、核对状态不是「被拒」，并且「有中标方、没有合同额」
  *   或「有上一期招标编号或合同编号、既没有中标方也没有合同额」。在查（核对没跑完）时也可以触发，只看记录本身。
  * - 预填（design D2）：采购方先取项目的、没有再取触发记录的；编号取触发记录的合同编号与上一期招标编号（按采购记录申请
  *   的编号归一去重，最多 5 个）；起止日期取触发记录年份的最早一年 1 月 1 日到最晚一年 12 月 31 日；辖区按记录来源与网址、
@@ -17,8 +17,8 @@ import { RESEARCH_STEP_IDS } from "./fork-rules";
 import { hostOf } from "./official-sources";
 import type { ResearchAwardRecordV1 } from "./types";
 
-/** 出现「起草资料申请」的两支：往期同标、同类项目（补查） */
-export const RECORDS_REQUEST_BRANCH_KEYS = Object.freeze([RESEARCH_STEP_IDS.priorAwards, RESEARCH_STEP_IDS.wave2Full] as const);
+/** 出现「起草资料申请」的支：只有往期同标（同类项目的初查、补查、放宽找的都是别家的合同，申请公开的对象不对） */
+export const RECORDS_REQUEST_BRANCH_KEYS = Object.freeze([RESEARCH_STEP_IDS.priorAwards] as const);
 export type RecordsRequestBranchKey = (typeof RECORDS_REQUEST_BRANCH_KEYS)[number];
 
 export function isRecordsRequestBranchKey(v: unknown): v is RecordsRequestBranchKey {
@@ -101,7 +101,7 @@ export function triggerKindOf(c: RecordsRequestCandidate): RecordsRequestTrigger
   return null;
 }
 
-/** 这一支的触发记录（不是往期同标与补查的支一律没有） */
+/** 这一支的触发记录（不是往期同标的支一律没有） */
 export function recordsRequestTriggersOf(branchKey: string, candidates: ReadonlyArray<RecordsRequestCandidate>): RecordsRequestTrigger[] {
   if (!isRecordsRequestBranchKey(branchKey)) return [];
   const out: RecordsRequestTrigger[] = [];

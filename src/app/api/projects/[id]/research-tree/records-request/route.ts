@@ -17,7 +17,8 @@ import { db } from "@/lib/db";
  *
  * 第一步、不带条件地校验项目写权限（失败原样返回）；项目没有组织或调研树开关关着 → 404；采购记录申请没在本环境启用
  * （PROCUREMENT_RECORDS_SCHEMA_READY 关）→ 409；不是本组织 org_member 以上 → 403（与采购记录申请建草稿同一门槛）；
- * jobId 不是本项目最新一棵调研树或它沿用的树 → 404；branchKey 不是往期同标或补查 → 400；这一支没有触发记录 → 409。
+ * jobId 不是本项目最新一棵调研树或它沿用的树 → 404；branchKey 不是往期同标（research_prior_awards）→ 400；这一支没有
+ * 触发记录 → 409。
  * 都过了才用采购记录申请既有的建草稿服务建一张草稿：只写申请、版本、事件三行与一条审计，不提交、不发邮件、
  * 不建通知 / 任务 / 待批卡。错误只回固定的中文句或采购记录申请自己的中文句，不带原始错误文本。
  */
@@ -27,7 +28,7 @@ const NOT_READY = { error: "采购记录申请还没在本环境启用", code: "
 const NOT_MEMBER = { error: "只有本组织的成员可以起草资料申请", code: "ORG_MEMBER_REQUIRED" } as const;
 const BAD_BODY = { error: "无效的请求体" } as const;
 const BAD_JOB = { error: "请求里缺少这棵调研树的编号，或编号不对" } as const;
-const BAD_BRANCH = { error: "只有往期同标与补查两支可以起草资料申请" } as const;
+const BAD_BRANCH = { error: "只有往期同标一支可以起草资料申请" } as const;
 const NO_TREE = { error: "没有这棵调研树，或它已经不是最新的一棵，请刷新后再试" } as const;
 const TREE_CHANGED = { error: "调研树刚刚更新了，请刷新后再试", code: "TREE_CHANGED" } as const;
 const NO_TRIGGER = { error: "这一支没有需要申请公开的记录", code: "NOTHING_TO_REQUEST" } as const;
