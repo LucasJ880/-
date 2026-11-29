@@ -1,5 +1,6 @@
 /**
- * TREE-8 直接问采购方：真实 DB（隔离库）——读取接口在往期同标一支上给出这一条（截止日取项目字段 / 分析那句话）、
+ * TREE-8 直接问采购方：真实 DB（隔离库）——读取接口在往期同标一支上给出这一条（补查一支的同类授标不算；截止日取项目字段 /
+ * 正好是 UTC 零点的当作只填了日期 / 分析那句话）、
  * 把项目的提问截止日改到昨天后不再给、导出的 RFI 问题清单 HTML 里有「调研树（待确认）」那一行（改到昨天后没有）、
  * 开关关时导出与没有本功能时一致、两者都有的记录让它不出现（剔除后又出现）、整库没有新的 RFI 邮件记录、待批卡、通知与邮件。
  *
@@ -134,6 +135,7 @@ async function main() {
   const tomorrowNoon = new Date(endOfDayToronto(now).getTime() + 12 * 3600_000);
   const yesterdayNoon = new Date(todayStart.getTime() - 12 * 3600_000);
   const TOMORROW = torontoDateStr(tomorrowNoon);
+  const TODAY = torontoDateStr(now);
   const YESTERDAY = torontoDateStr(yesterdayNoon);
 
   const handoffOf = (stepKey: typeof RESEARCH_STEP_IDS.priorAwards | typeof RESEARCH_STEP_IDS.wave2Full, status: "none" | "found", records: unknown[]) => {
@@ -209,9 +211,9 @@ async function main() {
     const pending = await priorRow(p.id);
     ok(pending?.status === "pending" && pending.buyerQuestion === null, "往期同标还在查：这一条为空", pending);
 
-    /* ── 往期同标没查到、补查只查到中标方没有金额 → 问 ── */
+    /* ── 往期同标没查到；补查（同类项目，别家的合同）查到一条既有中标方又有金额的 → 仍然问 ── */
     await setStep(jobId, RESEARCH_STEP_IDS.priorAwards, handoffOf(RESEARCH_STEP_IDS.priorAwards, "none", []));
-    await setStep(jobId, RESEARCH_STEP_IDS.wave2Full, handoffOf(RESEARCH_STEP_IDS.wave2Full, "found", [record("bq-winner-only", "comparable_award", { winner: "Acme Bins Ltd" })]));
+    await setStep(jobId, RESEARCH_STEP_IDS.wave2Full, handoffOf(RESEARCH_STEP_IDS.wave2Full, "found", [record("bq-similar-both", "comparable_award", { winner: "Other Buyer Supplier Inc", amount: "120000.00" })]));
     await db.agentRun.update({ where: { id: jobId }, data: { status: "completed", completedAt: new Date() } });
 
     const beforeRead = await snapshot();
@@ -219,7 +221,7 @@ async function main() {
     const afterRead = await snapshot();
     const rows = (got.body.branches ?? []) as Row[];
     const q = rows.find((r) => r.key === RESEARCH_STEP_IDS.priorAwards)?.buyerQuestion ?? null;
-    ok(got.status === 200 && q !== null && q.questionZh === BUYER_QUESTION_ZH && q.questionEn === BUYER_QUESTION_EN, "读取接口：往期同标一支给出这一条（只有读权限的人也看得到）", rows.find((r) => r.key === RESEARCH_STEP_IDS.priorAwards));
+    ok(got.status === 200 && q !== null && q.questionZh === BUYER_QUESTION_ZH && q.questionEn === BUYER_QUESTION_EN, "读取接口：往期同标一支给出这一条（补查那条同类授标不算；只有读权限的人也看得到）", rows.find((r) => r.key === RESEARCH_STEP_IDS.priorAwards));
     ok(q?.emailSubject === "Clarification request – 24062-27-057" && q.emailBody.includes("solicitation 24062-27-057 (Waste Bins Supply)") && q.emailBody.endsWith("Thank you."), "邮件草稿：主题带招标编号，正文带编号与英文项目名", q);
     ok(q?.deadline.date === TOMORROW && q.deadline.source === "project", "截止日取项目的提问截止日（多伦多日期）", q?.deadline);
     ok(rows.filter((r) => r.key !== RESEARCH_STEP_IDS.priorAwards).every((r) => !("buyerQuestion" in r)), "别的支没有这个键");
@@ -241,6 +243,14 @@ async function main() {
     ok(past !== undefined && past.buyerQuestion === null, `提问截止日改到昨天（${YESTERDAY}）：读取不再给这一条`, past);
     const ex2 = await exportRfi(p.id);
     ok(!ex2.html.includes(RESEARCH_ROW) && !ex2.html.includes(BUYER_QUESTION_EN), "改到昨天后导出：没有那一行", ex2.html.slice(-800));
+
+    /* ── 截止日存成 UTC 零点（只填了日期）：今天的仍给，昨天的不给 ── */
+    await db.project.update({ where: { id: p.id }, data: { questionCloseDate: new Date(`${TODAY}T00:00:00.000Z`) } });
+    const utcToday = (await priorRow(p.id))?.buyerQuestion ?? null;
+    ok(utcToday !== null && utcToday.deadline.date === TODAY && utcToday.deadline.source === "project", `截止日存成今天（${TODAY}）的 UTC 零点：仍给，截止日写今天`, utcToday?.deadline);
+    await db.project.update({ where: { id: p.id }, data: { questionCloseDate: new Date(`${YESTERDAY}T00:00:00.000Z`) } });
+    ok((await priorRow(p.id))?.buyerQuestion === null, "截止日存成昨天的 UTC 零点：不给");
+    await db.project.update({ where: { id: p.id }, data: { questionCloseDate: yesterdayNoon } });
 
     /* ── 开关关：读取 404，导出与没有本功能时一致 ── */
     off();

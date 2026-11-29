@@ -1,5 +1,5 @@
 /**
- * TREE-8 直接问采购方：纯函数（触发真值表、提问截止日与多伦多日期、问题与邮件模板、RFI 问题清单的第三种来源与去重、
+ * TREE-8 直接问采购方：纯函数（触发真值表（只看往期同标一支）、提问截止日与多伦多日期（UTC 零点当作只填了日期）、问题与邮件模板、RFI 问题清单的第三种来源与去重、
  * 翻译只送没有英文的项）。无 DB、无网络、不调真实模型：
  *   npx tsx src/lib/tender-research-tree/__tests__/research-buyer-question-pure.test.ts
  */
@@ -50,13 +50,13 @@ const rec = (over: Partial<BuyerQuestionRecordInput> = {}): BuyerQuestionRecordI
   ...over,
 });
 const row = (key: string, status: string) => ({ key, status });
-const trig = (records: BuyerQuestionRecordInput[], priorStatus: string | null = "none", fullStatus: string | null = "none") =>
-  buyerQuestionTriggered({ prior: priorStatus === null ? null : row(PRIOR, priorStatus), wave2Full: fullStatus === null ? null : row(FULL, fullStatus), records });
+const trig = (records: BuyerQuestionRecordInput[], priorStatus: string | null = "none") =>
+  buyerQuestionTriggered({ prior: priorStatus === null ? null : row(PRIOR, priorStatus), records });
 
 async function main() {
   /* ── 触发真值表（D1） ── */
   console.log("\n[什么时候问]");
-  ok(BUYER_QUESTION_BRANCH_KEYS.priorAwards === PRIOR && BUYER_QUESTION_BRANCH_KEYS.wave2Full === FULL, "两支的步骤号与分支定义一致");
+  ok(BUYER_QUESTION_BRANCH_KEYS.priorAwards === PRIOR && Object.keys(BUYER_QUESTION_BRANCH_KEYS).length === 1, "只认往期同标一支，步骤号与分支定义一致");
   ok(trig([rec({ amount: null })]) === true, "只有中标方、没有金额：问");
   ok(trig([rec({ winner: null })]) === true, "只有金额、没有中标方：问");
   ok(trig([rec({ winner: null }), rec({ amount: null })]) === true, "一条只有中标方、另一条只有金额（凑不成一笔）：问");
@@ -67,15 +67,18 @@ async function main() {
   for (const s of ["single_source", "contradicted", "name_pending", "basis_unclear", "unverifiable", "not_checked"]) {
     ok(trig([rec({ status: s })]) === false, `两者都有、核对是「${s}」（没被拒）：照样算查到，不问`);
   }
-  ok(trig([rec({ branchKey: FULL })]) === false, "补查一支里有一条两者都有：不问");
-  ok(trig([rec({ branchKey: RESEARCH_STEP_IDS.similar }), rec({ branchKey: RESEARCH_STEP_IDS.wave2Relaxed })]) === true, "只有同类项目（初查 / 放宽）里有：不算，问");
+  ok(trig([rec({ amount: null }), rec({ branchKey: FULL })]) === true, "往期同标没有两者都有的、补查一支有一条两者都有：仍然问（补查找的是别家的同类合同）");
+  ok(trig([rec({ branchKey: RESEARCH_STEP_IDS.similar }), rec({ branchKey: RESEARCH_STEP_IDS.wave2Relaxed }), rec({ branchKey: FULL })]) === true, "同类项目三支（初查 / 补查 / 放宽）里都有：都不算，问");
+  ok(trig([rec({ branchKey: FULL }), rec()]) === false, "往期同标里有一条两者都有：不问（补查有没有都一样）");
   ok(trig([rec({ winner: "   ", amount: "230000.00" })]) === true && trig([rec({ amount: " " })]) === true, "空白的中标方或金额按没有算");
   ok(trig([], "pending") === false, "往期同标还在查：不问");
-  ok(trig([], "none", "pending") === false, "补查还在查：不问");
   ok(trig([], "flag_off") === false, "往期同标未开启：不问");
   ok(trig([], null) === false, "这棵树里没有往期同标一行（还没跑到 / 没有树）：不问");
   for (const s of ["none", "blocked", "limit", "unavailable", "stopped", "found"]) ok(trig([], s) === true, `往期同标「${s}」、没有能用的记录：问`);
-  ok(trig([], "none", "not_needed") === true && trig([], "none", null) === true && trig([], "none", "stopped") === true, "补查无需追查、没有这一行、停下了：都不算在查");
+  ok(
+    buyerQuestionTriggered({ prior: row(PRIOR, "none"), records: [] }) === true && buyerQuestionTriggered({ prior: row(PRIOR, "stopped"), records: [] }) === true,
+    "往期同标查完或停下就算不在查（不再等补查查完）",
+  );
 
   /* ── 提问截止日（D2） ── */
   console.log("\n[提问截止日]");
@@ -101,6 +104,17 @@ async function main() {
   // 项目字段按多伦多换算成日期：UTC 11-30 03:00 是多伦多 11-29 晚上
   ok(questionDeadlineOf({ projectQuestionCloseDate: new Date("2026-11-30T03:00:00Z"), analysisQuestionDeadline: null }).date === "2026-11-29", "项目字段按多伦多日期换算");
   ok(questionDeadlinePassed(today, new Date("2026-11-30T05:30:00Z")), "多伦多第二天凌晨：过了");
+  // 项目字段正好是 UTC 零点：当作只填了日期，取它的 UTC 日期（按多伦多换算会落到前一天）
+  const utcToday = questionDeadlineOf({ projectQuestionCloseDate: new Date("2026-11-29T00:00:00.000Z"), analysisQuestionDeadline: null });
+  ok(utcToday.date === "2026-11-29" && utcToday.source === "project" && !questionDeadlinePassed(utcToday, NOW), "截止日存成今天的 UTC 零点：今天仍显示", utcToday);
+  ok(!questionDeadlinePassed(utcToday, evening), "存成今天的 UTC 零点、多伦多晚上 9 点：仍显示");
+  const utcYesterday = questionDeadlineOf({ projectQuestionCloseDate: "2026-11-28T00:00:00.000Z", analysisQuestionDeadline: null });
+  ok(utcYesterday.date === "2026-11-28" && questionDeadlinePassed(utcYesterday, NOW), "截止日存成昨天的 UTC 零点：不显示", utcYesterday);
+  ok(
+    questionDeadlineOf({ projectQuestionCloseDate: new Date("2026-11-29T00:00:00.001Z"), analysisQuestionDeadline: null }).date === "2026-11-28" &&
+      questionDeadlineOf({ projectQuestionCloseDate: new Date("2026-11-29T00:00:01.000Z"), analysisQuestionDeadline: null }).date === "2026-11-28",
+    "差 1 毫秒 / 1 秒不算零点：照旧按多伦多换算",
+  );
   ok(firstYmdIn("截止 2026-02-30，改为 2026-03-01") === "2026-03-01", "不存在的日期跳过，取下一个真实日期");
   ok(firstYmdIn("编号 12026-11-30 与 2026-11-301") === null && firstYmdIn("ref 2026-11-30T14:00") === "2026-11-30", "前后贴着数字的不算；后面接时间的算");
   ok(firstYmdIn(null) === null && firstYmdIn("") === null, "空的那句话：认不出");
@@ -221,6 +235,12 @@ async function main() {
     "取数文件只读：不写库、不调模型、不碰 RFI 邮件记录、待批卡、通知与发信",
   );
   ok(read.includes("isResearchTreeEnabledForOrg(orgId)") && /if \(!orgId \|\| !isResearchTreeEnabledForOrg\(orgId\)\) return null;/.test(read), "导出取这一条先看开关（关 → 不加）");
+  const warns = [...read.matchAll(/console\.(?:warn|error|log|info)\(([\s\S]*?)\);/g)].map((m) => m[1]!);
+  ok(
+    warns.length === 1 && !/\.message|\.stack|projectId|orgId|String\(e\)|JSON\.stringify/.test(warns[0]!) && warns[0]!.includes("e.name"),
+    "导出出错的那一行只写固定文字与错误类名（不写错误内容、项目号或任何资料）",
+    warns,
+  );
   const gd = code("src/lib/projects/generate/generate-docs.ts");
   ok(gd.includes("researchQuestions: researchQuestion ? [researchQuestion] : null") && gd.indexOf("researchBuyerQuestionForRfi(") < gd.indexOf("buildRfiItems(") && gd.indexOf("buildRfiItems(") < gd.indexOf("translateRfiToEn("), "导出：先取调研树那一条，再建清单、再翻译");
 

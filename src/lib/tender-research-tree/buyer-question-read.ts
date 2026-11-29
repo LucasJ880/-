@@ -39,7 +39,6 @@ export async function loadBuyerQuestionView(input: {
 }): Promise<ResearchBuyerQuestionView | null> {
   const triggered = buyerQuestionTriggered({
     prior: input.rows.find((r) => r.key === BUYER_QUESTION_BRANCH_KEYS.priorAwards) ?? null,
-    wave2Full: input.rows.find((r) => r.key === BUYER_QUESTION_BRANCH_KEYS.wave2Full) ?? null,
     records: input.records,
   });
   if (!triggered) return null;
@@ -79,7 +78,8 @@ export async function researchBuyerQuestionForRfi(
     const prior = view.branches.find((r) => r.key === BUYER_QUESTION_BRANCH_KEYS.priorAwards);
     return buyerQuestionRfiInputOf(prior?.buyerQuestion ?? null);
   } catch (e) {
-    console.warn(`[research-buyer-question] 读调研树没有成功，RFI 问题清单不加这一条：${e instanceof Error ? e.message.slice(0, 120) : "unknown"}`);
+    // 只写固定文字与错误类名，不写错误内容（可能带着项目资料或查询参数）
+    console.warn(`[research-buyer-question] 读调研树没有成功，RFI 问题清单不加这一条（${e instanceof Error ? e.name : typeof e}）`);
     return null;
   }
 }

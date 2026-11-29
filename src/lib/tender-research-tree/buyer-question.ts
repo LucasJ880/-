@@ -1,8 +1,9 @@
 /**
  * 直接问采购方（TREE-8；纯函数，不读库、不调模型、不发任何东西）。设计见 openspec/changes/research-buyer-question/design.md。
  *
- * 往期同标与补查两支都不在查、而两支里能用的记录（没被人工剔除、核对不是「被拒」）没有一条既有中标方又有合同额 →
+ * 往期同标一支不在查、而它能用的记录（没被人工剔除、核对不是「被拒」）没有一条既有中标方又有合同额 →
  * 往 RFI 问题清单里加一条待确认的问题，并给一段可以复制的英文邮件草稿（收件人留空，由人按标书规定的提问方式发出）。
+ * 同类项目各支（初查、补查、放宽条件）找的是别家的合同，不参与判断。
  * 过了提问截止日（多伦多日期，今天晚于截止日）不再出现；认不出截止日照常出现并提示核对。
  * 这一条不存（现算）：同一份调研结果、同一天，算出来的一定一样。问题与邮件都是固定模板。
  */
@@ -27,8 +28,8 @@ const EMAIL_QUESTIONS: readonly string[] = Object.freeze([
 /** 招标编号与项目名的长度上限（去掉换行与控制字符之后） */
 export const BUYER_QUESTION_TEXT_MAX = 200;
 
-/** 这两支的步骤号（与 fork-rules.ts 的 RESEARCH_STEP_IDS 一致；这里不引它，免得纯函数文件带上分支定义） */
-export const BUYER_QUESTION_BRANCH_KEYS = Object.freeze({ priorAwards: "research_prior_awards", wave2Full: "research_wave2_full" });
+/** 往期同标一支的步骤号（与 fork-rules.ts 的 RESEARCH_STEP_IDS 一致；这里不引它，免得纯函数文件带上分支定义） */
+export const BUYER_QUESTION_BRANCH_KEYS = Object.freeze({ priorAwards: "research_prior_awards" });
 
 /* ───────────────────────────── 触发（D1） ───────────────────────────── */
 
@@ -44,24 +45,18 @@ export type BuyerQuestionRecordInput = {
   status: string;
 };
 
-const IN_PROGRESS: ReadonlySet<string> = new Set(["pending"]);
-
 const filled = (v: unknown) => typeof v === "string" && v.trim().length > 0;
 
 /**
- * 触发吗（design D1）：往期同标一支没有、在查或未开启 → 不触发；补查一支在查 → 不触发；两支里没被剔除、不是「被拒」的
- * 记录中有一条既有中标方又有合同额 → 不触发；其余触发（停下了、到上限、被挡、没查到、只有中标方或只有金额，都问）。
+ * 触发吗（design D1）：往期同标一支没有、在查或未开启 → 不触发；它的记录里有一条没被剔除、不是「被拒」、既有中标方又有
+ * 合同额的 → 不触发；其余触发（停下了、到上限、被挡、没查到、只有中标方或只有金额，都问）。别的支的记录不看。
  */
-export function buyerQuestionTriggered(input: {
-  prior: BuyerQuestionRowInput;
-  wave2Full: BuyerQuestionRowInput;
-  records: ReadonlyArray<BuyerQuestionRecordInput>;
-}): boolean {
+export function buyerQuestionTriggered(input: { prior: BuyerQuestionRowInput; records: ReadonlyArray<BuyerQuestionRecordInput> }): boolean {
   const prior = input.prior;
-  if (!prior || IN_PROGRESS.has(prior.status) || prior.status === "flag_off") return false;
-  if (input.wave2Full && IN_PROGRESS.has(input.wave2Full.status)) return false;
-  const keys = new Set<string>([BUYER_QUESTION_BRANCH_KEYS.priorAwards, BUYER_QUESTION_BRANCH_KEYS.wave2Full]);
-  const answered = input.records.some((r) => keys.has(r.branchKey) && !r.excluded && r.status !== "rejected" && filled(r.winner) && filled(r.amount));
+  if (!prior || prior.status === "pending" || prior.status === "flag_off") return false;
+  const answered = input.records.some(
+    (r) => r.branchKey === BUYER_QUESTION_BRANCH_KEYS.priorAwards && !r.excluded && r.status !== "rejected" && filled(r.winner) && filled(r.amount),
+  );
   return !answered;
 }
 
@@ -89,14 +84,20 @@ export function firstYmdIn(text: string | null | undefined): string | null {
   return null;
 }
 
+/** 正好是 UTC 零点（时分秒毫秒全为 0）：项目编辑与外部导入只给日期时存成这样 */
+function isUtcMidnight(d: Date): boolean {
+  return d.getUTCHours() === 0 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0 && d.getUTCMilliseconds() === 0;
+}
+
 /**
- * 提问截止日：项目的提问截止日（按多伦多换算成日期）；没填时取分析出的提问截止日那句话里第一个 YYYY-MM-DD；都没有 → 认不出
+ * 提问截止日：项目的提问截止日——正好是 UTC 零点的当作只填了日期，取它的 UTC 日期（换成多伦多日期会落到前一天、截止当天
+ * 就不显示了）；其余按多伦多换算成日期。没填时取分析出的提问截止日那句话里第一个 YYYY-MM-DD；都没有 → 认不出
  */
 export function questionDeadlineOf(input: { projectQuestionCloseDate: Date | string | null | undefined; analysisQuestionDeadline: string | null | undefined }): QuestionDeadline {
   const raw = input.projectQuestionCloseDate;
   if (raw) {
     const d = raw instanceof Date ? raw : new Date(raw);
-    if (!Number.isNaN(d.getTime())) return { date: torontoDateStr(d), source: "project" };
+    if (!Number.isNaN(d.getTime())) return { date: isUtcMidnight(d) ? d.toISOString().slice(0, 10) : torontoDateStr(d), source: "project" };
   }
   const fromText = firstYmdIn(input.analysisQuestionDeadline);
   if (fromText) return { date: fromText, source: "analysis" };
