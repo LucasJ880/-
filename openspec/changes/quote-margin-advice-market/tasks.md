@@ -63,7 +63,7 @@
   verify：
   - `npx tsx src/components/bid-page-v2/__tests__/margin-advice.test.tsx` 全过，覆盖 spec「按钮的位置与可点条件」「只在人点的时候调用」「返回的内容」与「采用」的界面部分（含采用后又保存，提示消失）；挂载、保存、换报价都不请求取建议接口；
   - 照样全过：`quote-step.test.tsx`、`lump-sum-editor.test.tsx`、`bid-page-v2.test.tsx`、`quote-actions.test.tsx`。
-- [ ] 5. 门禁、开关关对比、浏览器抽检：
+- [x] 5. 门禁、开关关对比、浏览器抽检：
   - 全量门禁；
   - 开关关时，新旧页签渲染与专业模式 advise 接口对比；
   - 本地合成数据走一遍验收 6 能走的部分，截图放 `docs/acceptance/bidpage-5/`。
@@ -76,7 +76,7 @@
   - `git diff origin/main -- prisma/ vercel.json` 为空；
   - `git diff origin/main -- 'src/app/api/projects/[id]/quote-engine/' src/components/quote-engine/` 为空；
   - 开关关：分支与 main 的页签 HTML 逐字节相同，截图逐像素一致。
-- [ ] 6. 写 `docs/QINGYAN_BIDPAGE-5_REPORT.md` + 更新 TASKFLOW 状态列（BIDPAGE-5 改 `[~]`）+ 更新 `docs/QINGYAN_BIDPAGE_HANDOFF.md`。
+- [x] 6. 写 `docs/QINGYAN_BIDPAGE-5_REPORT.md` + 更新 TASKFLOW 状态列（BIDPAGE-5 改 `[~]`）+ 更新 `docs/QINGYAN_BIDPAGE_HANDOFF.md`。
 
   verify：
   - 报告含：
