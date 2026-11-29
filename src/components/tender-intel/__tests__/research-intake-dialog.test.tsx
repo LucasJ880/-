@@ -148,7 +148,7 @@ console.log("证据表里的补页记录");
   ok(row.includes('href="/api/files/projects/p1/research-intake/ri_shot0000000001/original.png"') && t.includes(RESEARCH_TREE_TEXT.viewImage), "有看原图的链接");
   ok(t.includes("人工提供，未复读"), "核对结果是「人工提供，未复读」");
   const evil = panel(viewWith({ records: [rec({ manual: { ...rec({}).manual!, fileUrl: "javascript:alert(1)", byZh: null } })] }), true);
-  ok(!evil.includes("javascript:") && text(evil).includes("人工提供（提交人没有填名字，2026-11-29）"), "原文件地址不是经文件代理的不当链接；没填名字写明");
+  ok(!evil.includes("javascript:") && text(evil).includes("人工提供（提交人不明，2026-11-29）"), "原文件地址不是经文件代理的不当链接；没填名字写明");
   const web = panel(viewWith({ records: [rec({ source: "web", manual: null, url: "https://www.city.example.ca/a", status: "single_source", statusZh: "单一来源", reasonsZh: ["合同额只在一个非官方网站上读到"] })] }), true);
   ok(!text(web).includes("人工提供"), "网页记录不写人工提供");
 }
@@ -162,7 +162,11 @@ console.log("补页框：三种方式");
   ok(["粘贴", "截图", "PDF"].every((x) => p.includes(`>${x}</button>`)) && p.includes('data-testid="research-intake-paste"'), "三种方式各一页签，默认是粘贴");
   ok(p.includes('type="url"') && text(p).includes(INTAKE_DIALOG_TEXT.title) && /<textarea/.test(p), "粘贴：网址、标题（可空）、正文");
   const submitOf = (m: string) => /<button[^>]*data-testid="research-intake-submit"[^>]*>/.exec(m)?.[0] ?? "";
-  ok(/disabled=""/.test(submitOf(p)), "什么都没填：提交不可点");
+  ok(/disabled=""/.test(submitOf(p)) && text(p).includes(INTAKE_TEXT_ZH.urlRequired), "什么都没填：提交不可点，先写要填网址");
+  const noText = form({ url: "https://a.ca/x" });
+  ok(text(noText).includes("请粘贴页面文字（至少 20 字）") && !text(noText).includes("页面文字太短"), "正文还空着：写「请粘贴页面文字」（不说「太短」）");
+  ok(text(form({ url: "https://a.ca/x", text: "太短" })).includes("页面文字太短（至少 20 字）"), "填了几个字：写「页面文字太短」");
+  ok(text(form({ tab: "screenshot" })).includes("请选一张截图") && text(form({ tab: "pdf" })).includes("请选一份 PDF"), "没选文件：按页签写「请选一张截图」/「请选一份 PDF」");
   const good = form({ url: "https://portal.example-city.ca/award?id=77", text: "The City of Example awarded the contract to Acme Bins Ltd for $230,000." });
   ok(!/disabled=""/.test(submitOf(good)), "网址与正文都有：可以提交");
   const shot = form({ tab: "screenshot", fileName: "a.png", fileSize: 100, fileType: "image/png", previewUrl: "blob:http://localhost/123", transcription: "" });
@@ -220,10 +224,10 @@ console.log("补页页面");
   ok(/disabled=""/.test(doneBtn) && doneBtn.endsWith(INTAKE_PAGE_TEXT.submitted) && done.includes('href="/projects/p1?tab=intel"') && text(done).includes(INTAKE_PAGE_TEXT.closeHint) && /text-emerald-700[^>]*>这一页已收下/.test(done), "收下后：按钮变「已提交」不可点、成功句绿色、链接到情报页签、写可以关掉窗口", doneBtn);
   ok(!got.includes("<script>") && got.includes("&lt;b&gt;Chairs&lt;/b&gt;"), "外来文字与项目名按文字显示");
   const submit = /<button[^>]*data-testid="research-intake-page-submit"[^>]*>/.exec(got)?.[0] ?? "";
-  ok(/disabled=""/.test(submit) && text(got).includes("请选一个项目"), "人自己选项目之前不能提交");
+  ok(/disabled=""/.test(submit) && text(got).includes(INTAKE_PAGE_TEXT.pickProject) && new RegExp(`<option value=""[^>]*>${INTAKE_PAGE_TEXT.pickProject}</option>`).test(got) && !got.includes(">—</option>"), "人自己选项目之前不能提交（下拉写「请选项目」）");
   ok(intakePageProblem({ ...f, projectId: "p1", url: "https://a.ca/x", text: "Awarded to Acme Bins Ltd for $230,000" }, projects) === null, "选了项目、有网址与正文：可以提交");
   ok(intakePageProblem({ ...f, projectId: "p9", url: "https://a.ca/x", text: "x".repeat(30) }, projects) !== null, "不在列表里的项目：不能提交");
-  ok(text(renderToStaticMarkup(<ResearchIntakePagePanel projects={[]} phase="no_opener" form={f} />)).includes(INTAKE_PAGE_TEXT.noProjects), "没有能补页的项目：写明");
+  ok(text(renderToStaticMarkup(<ResearchIntakePagePanel projects={[]} phase="no_opener" form={f} />)).includes("本组织里没有你能改的招投标项目"), "没有能补页的项目：写「本组织里没有你能改的招投标项目」");
   ok(["往期同标", "同类项目（初查）", "同类项目（补查）", "同类项目（放宽条件）"].every((x) => got.includes(`>${x}</option>`)) && !got.includes(">条款</option>"), "能选的支只有四支");
 }
 

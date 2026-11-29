@@ -18,7 +18,7 @@
 
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
-import { OPEN_RESEARCH_STATUSES, researchJobWhere, researchStartLockKey, startResearchTree, type StartResearchTreeResult } from "./start";
+import { OPEN_RESEARCH_STATUSES, findOpenResearchJob, researchJobWhere, researchStartLockKey, startResearchTree, type StartResearchTreeResult } from "./start";
 import {
   intakeCapReason,
   intakeFileStore,
@@ -138,7 +138,13 @@ async function restartBranch(actor: IntakeActor, branchKey: IntakeBranchKey, req
       rerun: latest ? { baseJobId: latest.id, branchKey } : null,
     });
     if (r.ok) return { ...none, started: true, reused: r.reused, covers: r.reused ? await openTreeCovers(r.jobId, branchKey) : true, jobId: r.jobId };
-    return { ...none, busy: r.code === "BUSY", reasonZh: START_FAIL_ZH[r.code] ?? START_ERROR_ZH };
+    if (r.code === "BUSY") {
+      // 别人正在发起（锁被拿着、等了一会儿还没建好）：按实际结果说——已经建出来了就看它的计划；还没建出来就说正在开始
+      const open = await findOpenResearchJob(actor.orgId, actor.projectId);
+      if (open) return { ...none, started: true, reused: true, covers: await openTreeCovers(open.id, branchKey), jobId: open.id };
+      return { ...none, busy: true, reasonZh: START_FAIL_ZH.BUSY };
+    }
+    return { ...none, reasonZh: START_FAIL_ZH[r.code] ?? START_ERROR_ZH };
   } catch (err) {
     // 只认额度不够这一种（照发起接口的口径），不把原始错误文本带出去
     const quota = err instanceof Error && err.message.includes("配额");

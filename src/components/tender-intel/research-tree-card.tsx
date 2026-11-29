@@ -67,7 +67,7 @@ export const RESEARCH_TREE_TEXT = {
   confirmWithdrawIntake: "撤回这一页？撤回后这一支会重新查，不再用这一页。",
   viewImage: "看原图",
   viewFile: "看原文件",
-  manualBy: (by: string | null, day: string) => `人工提供（${by ?? "提交人没有填名字"}，${day || "日期不明"}）`,
+  manualBy: (by: string | null, day: string) => `人工提供（${by ?? "提交人不明"}，${day || "日期不明"}）`,
   columns: ["查找方向", "核对结果", "采购方", "中标方", "年份", "数量", "合同额", "换算单价", "口径", "可比度", "原文"],
 } as const;
 

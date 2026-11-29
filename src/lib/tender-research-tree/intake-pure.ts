@@ -71,16 +71,18 @@ export const INTAKE_LIMITS = Object.freeze({
 export const INTAKE_TEXT_ZH = Object.freeze({
   branchNotAccepted: "这一支不收补页",
   branchCap: `这一支最多补 ${INTAKE_LIMITS.PER_BRANCH} 页，请先撤回一页`,
-  projectCap: `这个项目最多补 ${INTAKE_LIMITS.PER_PROJECT} 页`,
+  projectCap: `这个项目最多补 ${INTAKE_LIMITS.PER_PROJECT} 页，请先撤回一页`,
   urlRequired: "请填写这一页的网址",
   urlInvalid: "网址只收 http 或 https 开头的",
   urlTooLong: `网址太长（最多 ${INTAKE_LIMITS.URL_MAX} 字）`,
   urlHasCredentials: "网址里不能带用户名或密码",
+  textMissing: `请粘贴页面文字（至少 ${INTAKE_LIMITS.TEXT_MIN} 字）`,
   textTooShort: `页面文字太短（至少 ${INTAKE_LIMITS.TEXT_MIN} 字）`,
   textTooLong: `页面文字太长（最多 ${INTAKE_LIMITS.TEXT_MAX} 字），请只粘贴有用的部分`,
   transcriptionTooShort: `请抄下图里的要点（至少 ${INTAKE_LIMITS.TRANSCRIPTION_MIN} 字：合同额、数量、中标方、年份等）`,
   transcriptionTooLong: `抄录太长（最多 ${INTAKE_LIMITS.TRANSCRIPTION_MAX} 字）`,
-  fileMissing: "请选一个文件",
+  imageMissing: "请选一张截图",
+  pdfMissing: "请选一份 PDF",
   imageType: "截图只收 PNG、JPG 或 WebP 图片",
   imageTooBig: "截图太大（最多 6 MB）",
   pdfType: "只收 PDF 文件",
@@ -96,18 +98,18 @@ export const INTAKE_TEXT_ZH = Object.freeze({
   storeMissing: "这个环境没有配置文件存储，暂时不能补页",
   saveFailed: "这一页没有存下来，请稍后重试",
   withdrawFailed: "撤回没有成功，请稍后重试",
-  notFound: "没有这一页补页",
+  notFound: "找不到这一页补页",
   alreadyWithdrawn: "这一页已经撤回过了",
   saved: "这一页已收下，这一支开始重算",
   savedReused: "这一页已收下；调研树已经在查，会用上这一页",
   savedOtherBranch: "这一页已收下，但调研树正在查别的支，这次没用上；查完后点「重新查」",
-  savedBusy: "这一页已收下，但正好有人在开始调研，这次没排上；查完后点「重新查」",
+  savedBusy: "这一页已收下；调研树正在开始，稍后会用上这一页",
   savedNotStarted: "这一页已收下，但重算没开始",
   withdrawn: "已撤回这一页，这一支开始重算",
   withdrawnNoTree: "已撤回这一页",
   withdrawnReused: "已撤回这一页；调研树已经在查，不会再用这一页",
   withdrawnOtherBranch: "已撤回这一页，但调研树正在查别的支，这次没重算；查完后点「重新查」",
-  withdrawnBusy: "已撤回这一页，但正好有人在开始调研，这次没排上重算；查完后点「重新查」",
+  withdrawnBusy: "已撤回这一页；调研树正在开始，不会再用这一页",
   withdrawnNotStarted: "已撤回这一页，但重算没开始",
   rerunHint: "可以点「重新查」",
   popupBlocked: "青砚的补页窗口没有打开（可能被浏览器拦了），请允许本站弹出窗口后再点一次",
@@ -316,10 +318,10 @@ export function validatePasteIntake(input: {
   if (!isIntakeBranchKey(input.branchKey)) return { ok: false, reasonZh: INTAKE_TEXT_ZH.branchNotAccepted };
   const u = cleanIntakeUrl(input.url);
   if (!u.ok) return u;
-  if (typeof input.text !== "string") return { ok: false, reasonZh: INTAKE_TEXT_ZH.textTooShort };
+  if (typeof input.text !== "string") return { ok: false, reasonZh: INTAKE_TEXT_ZH.textMissing };
   if (input.text.length > INTAKE_LIMITS.TEXT_MAX * 2) return { ok: false, reasonZh: INTAKE_TEXT_ZH.textTooLong };
   const text = cleanIntakeText(input.text);
-  if (text.length < INTAKE_LIMITS.TEXT_MIN) return { ok: false, reasonZh: INTAKE_TEXT_ZH.textTooShort };
+  if (text.length < INTAKE_LIMITS.TEXT_MIN) return { ok: false, reasonZh: text ? INTAKE_TEXT_ZH.textTooShort : INTAKE_TEXT_ZH.textMissing };
   if (text.length > INTAKE_LIMITS.TEXT_MAX) return { ok: false, reasonZh: INTAKE_TEXT_ZH.textTooLong };
   return {
     ok: true,
@@ -368,7 +370,7 @@ export const INTAKE_FILE_CONTENT_TYPE: Readonly<Record<"png" | "jpg" | "webp" | 
 
 /** 上传的文件（截图或 PDF）：按文件头认类型、看大小 */
 export function validateIntakeFile(kind: "screenshot" | "pdf", bytes: Uint8Array | null): IntakeCheck<{ ext: "png" | "jpg" | "webp" | "pdf" }> {
-  if (!bytes || bytes.length === 0) return { ok: false, reasonZh: INTAKE_TEXT_ZH.fileMissing };
+  if (!bytes || bytes.length === 0) return { ok: false, reasonZh: kind === "screenshot" ? INTAKE_TEXT_ZH.imageMissing : INTAKE_TEXT_ZH.pdfMissing };
   const ext = sniffIntakeFile(bytes);
   if (kind === "screenshot") {
     if (ext !== "png" && ext !== "jpg" && ext !== "webp") return { ok: false, reasonZh: INTAKE_TEXT_ZH.imageType };
@@ -505,21 +507,23 @@ export function intakePagePhaseOf(input: { hasOpener: boolean; requested: boolea
 /* ───────────────────────────── 补页接口的请求 ───────────────────────────── */
 
 /**
- * 补页接口只收本站页面发来的请求（D10）：浏览器给了 Sec-Fetch-Site 且不是 same-origin → 不收；给了 Origin 且主机与请求的
- * 主机（x-forwarded-host 或 host）都对不上（含 "null"）→ 不收。两个都没给（浏览器以外的调用）→ 放行（照样要会话与写权限）。
+ * 补页接口只收本站页面发来的请求（D10）。主路径靠浏览器给的 Sec-Fetch-Site（现代浏览器都带，不经代理改写）：有这个头时只放行
+ * same-origin 与 none，same-site、cross-site 一律不收。没有这个头时才退回比 Origin 的主机与请求的主机（x-forwarded-host 的
+ * 第一个值优先，没有再看 host；Origin 是 "null" 或读不出也不收）；Origin 也没有（浏览器以外的调用）→ 放行（照样要会话与写权限）。
+ * `hosts` 按优先顺序给：[x-forwarded-host, host]。
  */
 export function intakeRequestCrossSite(h: { secFetchSite: string | null; origin: string | null; hosts: ReadonlyArray<string | null> }): boolean {
   const site = (h.secFetchSite ?? "").trim().toLowerCase();
-  if (site && site !== "same-origin") return true;
+  if (site) return site !== "same-origin" && site !== "none";
   if (h.origin === null || h.origin === undefined) return false;
-  let host = "";
+  let originHost = "";
   try {
-    host = new URL(h.origin).host.toLowerCase();
+    originHost = new URL(h.origin).host.toLowerCase();
   } catch {
     return true;
   }
-  const hosts = h.hosts.flatMap((x) => (x ?? "").split(",")).map((x) => x.trim().toLowerCase()).filter(Boolean);
-  return !hosts.includes(host);
+  const requestHost = h.hosts.map((x) => (x ?? "").split(",")[0]!.trim().toLowerCase()).find(Boolean) ?? "";
+  return !requestHost || requestHost !== originHost;
 }
 
 /** 请求体的类型：粘贴与撤回只收 application/json，截图与 PDF 只收 multipart/form-data；别的 → null（415） */

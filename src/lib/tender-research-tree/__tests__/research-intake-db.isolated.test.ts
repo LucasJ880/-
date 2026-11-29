@@ -262,9 +262,14 @@ async function main() {
     }
     const plain = track(await postJson(WRITER, p1, paste(), { "content-type": "text/plain" }));
     ok(plain.status === 415 && (await intakeAudits(p1)).length === 0, "请求体不是 application/json 或 multipart/form-data：415，不存", plain);
-    const evil = track(await postJson(WRITER, p1, paste(), { origin: "https://evil.example" }));
+    const evil = track(await postJson(WRITER, p1, paste(), { origin: "https://evil.example", host: "localhost" }));
     const sameSite = track(await postJson(WRITER, p1, paste(), { "sec-fetch-site": "same-site" }));
-    ok(evil.status === 403 && sameSite.status === 403 && (await intakeAudits(p1)).length === 0 && filesOf(p1).length === 0, "浏览器说不是本站页面发来的（别的站的 Origin、Sec-Fetch-Site 不是 same-origin）：403，不存", [evil.status, sameSite.status]);
+    const crossSite = track(await postJson(WRITER, p1, paste(), { "sec-fetch-site": "cross-site", origin: "http://localhost", host: "localhost" }));
+    ok(
+      evil.status === 403 && sameSite.status === 403 && crossSite.status === 403 && (await intakeAudits(p1)).length === 0 && filesOf(p1).length === 0,
+      "不是本站页面发来的（Sec-Fetch-Site 是 same-site / cross-site，即使 Origin 对得上；没有这个头时 Origin 是别的站）：403，不存",
+      [evil.status, sameSite.status, crossSite.status],
+    );
     const cl = track(await postJson(WRITER, p1, paste("research_clauses")));
     ok(cl.status === 400 && cl.body.error === "这一支不收补页" && (await intakeAudits(p1)).length === 0, "条款一支：400「这一支不收补页」，不存", cl);
     const sales = track(await postJson(WRITER, pSales, paste()));
@@ -276,7 +281,8 @@ async function main() {
 
     /* ── 粘贴一页：还没有树 → 整棵树 ── */
     console.log("\n[粘贴一页：存放、审计、整棵树]");
-    const s1 = track(await postJson(WRITER, p1, paste(), { origin: "http://localhost", host: "localhost", "sec-fetch-site": "same-origin" }));
+    // Sec-Fetch-Site 是 same-origin：主路径只看它（代理后 host 写成什么都不影响）
+    const s1 = track(await postJson(WRITER, p1, paste(), { origin: "http://localhost", host: "internal-proxy.example", "sec-fetch-site": "same-origin" }));
     const intake1 = String(s1.body.intakeId);
     ok(s1.status === 200 && s1.body.saved === true && s1.body.started === true && typeof s1.body.jobId === "string" && /开始重算/.test(String(s1.body.messageZh)), "粘贴：saved true、started true，接口给中文句", s1.body);
     const jobs1 = await researchJobs(p1);
@@ -434,7 +440,7 @@ async function main() {
     /* ── 撤回 ── */
     console.log("\n[撤回]");
     const ghost = track(await postJson(WRITER, p1, { action: "withdraw", intakeId: "ri_nosuch000000000" }));
-    ok(ghost.status === 404 && ghost.body.error === "没有这一页补页", "撤回一页不存在的补页：404", ghost);
+    ok(ghost.status === 404 && ghost.body.error === "找不到这一页补页", "撤回一页不存在的补页：404", ghost);
     const cross = track(await postJson(WRITER, pOther, { action: "withdraw", intakeId: intake1 }));
     ok(cross.status === 404 && (await intakeAudits(p1)).filter((a) => a.action === INTAKE_WITHDRAW_AUDIT_ACTION).length === 0, "拿别的项目的补页号来撤回：404", cross);
     const roW = track(await postJson(READER, p1, { action: "withdraw", intakeId: intake1 }));

@@ -113,7 +113,10 @@ console.log("\n[三种方式的校验]");
   ok(p.ok && p.kind === "paste" && p.url === "https://x.ca/a?id=1" && p.urlCleaned && p.title === "Award <b>notice</b>" && p.text === body, "粘贴：网址清洗、标题去掉零宽与多余空白（外来文字照原样留作纯文本）、正文去掉控制字符", p);
   const via = validatePasteIntake({ branchKey: RESEARCH_STEP_IDS.similar, url: "https://x.ca/a", text: body, via: "bookmarklet" });
   ok(via.ok && via.kind === "bookmarklet", "书签小工具带来的记方式 bookmarklet");
-  ok(!validatePasteIntake({ branchKey: RESEARCH_STEP_IDS.similar, url: "https://x.ca/a", text: "太短了" }).ok, "正文少于 20 字不收");
+  const tooShort = validatePasteIntake({ branchKey: RESEARCH_STEP_IDS.similar, url: "https://x.ca/a", text: "太短了" });
+  const empty = validatePasteIntake({ branchKey: RESEARCH_STEP_IDS.similar, url: "https://x.ca/a", text: "   " });
+  ok(!tooShort.ok && tooShort.reasonZh === "页面文字太短（至少 20 字）" && !empty.ok && empty.reasonZh === "请粘贴页面文字（至少 20 字）", "正文少于 20 字不收；还空着时写「请粘贴页面文字」");
+  ok(INTAKE_TEXT_ZH.projectCap === "这个项目最多补 20 页，请先撤回一页" && INTAKE_TEXT_ZH.notFound === "找不到这一页补页", "上限与找不到的句子");
   const long = validatePasteIntake({ branchKey: RESEARCH_STEP_IDS.similar, url: "https://x.ca/a", text: "x".repeat(50_001) });
   ok(!long.ok && long.reasonZh === INTAKE_TEXT_ZH.textTooLong, "正文超过 5 万字不收");
   ok(validatePasteIntake({ branchKey: RESEARCH_STEP_IDS.similar, url: "https://x.ca/a", text: "x".repeat(50_000) }).ok, "正好 5 万字收");
@@ -134,7 +137,9 @@ console.log("\n[三种方式的校验]");
   const big = new Uint8Array(INTAKE_LIMITS.IMAGE_MAX_BYTES + 1);
   big.set(png);
   ok(!validateIntakeFile("screenshot", big).ok, "截图超过 6 MB 不收");
-  ok(!validateIntakeFile("screenshot", null).ok && !validateIntakeFile("pdf", new Uint8Array(0)).ok, "没选文件不收");
+  const noShot = validateIntakeFile("screenshot", null);
+  const noPdf = validateIntakeFile("pdf", new Uint8Array(0));
+  ok(!noShot.ok && noShot.reasonZh === "请选一张截图" && !noPdf.ok && noPdf.reasonZh === "请选一份 PDF", "没选文件不收：写「请选一张截图」/「请选一份 PDF」");
   ok(cleanIntakeFileName("C:\\fakepath\\..\\award<script>.png") === "award_script_.png" && cleanIntakeFileName("") === null, "原文件名去掉路径与怪符号");
   ok(cleanIntakeTitle("x".repeat(300))!.length === 200 && cleanIntakeTitle(42) === null, "标题截到 200 字");
 }
@@ -422,12 +427,17 @@ console.log("\n[补页的事实与记录]");
 
 console.log("\n[补页接口的请求]");
 {
-  const H = ["qy.example.com"];
-  ok(!intakeRequestCrossSite({ secFetchSite: "same-origin", origin: "https://qy.example.com", hosts: H }), "本站页面发来的：收");
-  ok(!intakeRequestCrossSite({ secFetchSite: null, origin: null, hosts: H }), "浏览器以外的调用（两个头都没有）：放行（照样要会话）");
-  ok(intakeRequestCrossSite({ secFetchSite: "same-site", origin: "https://sub.qy.example.com", hosts: H }) && intakeRequestCrossSite({ secFetchSite: "cross-site", origin: null, hosts: H }), "同站子域、跨站：不收");
-  ok(intakeRequestCrossSite({ secFetchSite: null, origin: "https://evil.example", hosts: H }) && intakeRequestCrossSite({ secFetchSite: null, origin: "null", hosts: H }), "Origin 是别的站或 \"null\"：不收");
-  ok(!intakeRequestCrossSite({ secFetchSite: null, origin: "https://qy.example.com", hosts: ["qy.example.com, proxy.internal", null] }), "x-forwarded-host 带几个值时认第一个之一");
+  const H = ["qy.example.com", "internal.proxy"];
+  ok(!intakeRequestCrossSite({ secFetchSite: "same-origin", origin: "https://qy.example.com", hosts: H }), "有 Sec-Fetch-Site、是 same-origin：收");
+  ok(!intakeRequestCrossSite({ secFetchSite: "same-origin", origin: "https://qy.example.com", hosts: ["wrong.internal", "also.wrong"] }), "有 Sec-Fetch-Site 时只看它（代理后的 host 对不上也不影响）");
+  ok(!intakeRequestCrossSite({ secFetchSite: "none", origin: null, hosts: H }), "Sec-Fetch-Site 是 none（人直接打开）：收");
+  ok(intakeRequestCrossSite({ secFetchSite: "same-site", origin: "https://qy.example.com", hosts: H }), "Sec-Fetch-Site 是 same-site：不收（即使 Origin 对得上）");
+  ok(intakeRequestCrossSite({ secFetchSite: "cross-site", origin: "https://qy.example.com", hosts: H }), "Sec-Fetch-Site 是 cross-site：不收");
+  ok(!intakeRequestCrossSite({ secFetchSite: null, origin: "https://qy.example.com", hosts: H }) && intakeRequestCrossSite({ secFetchSite: null, origin: "https://evil.example", hosts: H }), "没有 Sec-Fetch-Site：按 Origin 与 x-forwarded-host 比");
+  ok(!intakeRequestCrossSite({ secFetchSite: null, origin: "https://qy.example.com", hosts: [null, "qy.example.com"] }) && intakeRequestCrossSite({ secFetchSite: null, origin: "https://qy.example.com", hosts: ["internal.proxy", "qy.example.com"] }), "x-forwarded-host 优先，没有它才看 host");
+  ok(!intakeRequestCrossSite({ secFetchSite: null, origin: "https://qy.example.com", hosts: ["qy.example.com, proxy.internal", null] }), "x-forwarded-host 带几个值时认第一个");
+  ok(intakeRequestCrossSite({ secFetchSite: null, origin: "null", hosts: H }) && intakeRequestCrossSite({ secFetchSite: null, origin: "https://qy.example.com", hosts: [null, null] }), "没有 Sec-Fetch-Site 时 Origin 是 \"null\"、或请求没有主机：不收");
+  ok(!intakeRequestCrossSite({ secFetchSite: null, origin: null, hosts: H }), "都没有（浏览器以外的调用）：放行（照样要会话）");
   ok(intakeBodyKind("application/json; charset=utf-8") === "json" && intakeBodyKind("multipart/form-data; boundary=x") === "form" && intakeBodyKind("text/plain") === null && intakeBodyKind(null) === null && intakeBodyKind("application/x-www-form-urlencoded") === null, "请求体只收 application/json 与 multipart/form-data");
   ok(INTAKE_TEXT_ZH.modelSeesHead.includes(String(RESEARCH_TREE_LIMITS.PAGE_CHARS_FOR_MODEL).replace(/\B(?=(\d{3})+(?!\d))/g, " ")), "「只看前 12 000 字」与给模型的上限一致");
 }

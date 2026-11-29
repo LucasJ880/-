@@ -72,7 +72,7 @@ async function formSubmission(request: NextRequest, actor: Actor): Promise<{ ok:
   const pre = await precheckResearchIntake(actor, branchKey);
   if (pre) return { ok: false, res: NextResponse.json(pre.body, { status: pre.status }) };
   const file = form.get("file");
-  if (!file || typeof file === "string") return { ok: false, res: bad(INTAKE_TEXT_ZH.fileMissing) };
+  if (!file || typeof file === "string") return { ok: false, res: bad(kind === "screenshot" ? INTAKE_TEXT_ZH.imageMissing : INTAKE_TEXT_ZH.pdfMissing) };
   const max = kind === "screenshot" ? INTAKE_LIMITS.IMAGE_MAX_BYTES : INTAKE_LIMITS.PDF_MAX_BYTES;
   if (file.size > max) return { ok: false, res: bad(kind === "screenshot" ? INTAKE_TEXT_ZH.imageTooBig : INTAKE_TEXT_ZH.pdfTooBig) };
   const bytes = Buffer.from(await file.arrayBuffer());

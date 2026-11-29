@@ -105,7 +105,7 @@
 ### D10 正文不进网址与日志
 
 - 补页接口与补页页面的网址里没有正文；书签小工具不把正文放进网址。
-- 补页接口只收 `application/json`（粘贴、撤回）与 `multipart/form-data`（截图、PDF），别的 415；浏览器给了 `Sec-Fetch-Site` 且不是 `same-origin`、或给了 `Origin` 而主机与请求的主机（`x-forwarded-host` / `host`）对不上（含 `"null"`）→ 403；两个头都没有（浏览器以外的调用）放行，照样要会话与写权限（审查 ③5）。
+- 补页接口只收 `application/json`（粘贴、撤回）与 `multipart/form-data`（截图、PDF），别的 415。同源检查（审查 ③5）主路径看浏览器给的 `Sec-Fetch-Site`：有这个头时只放行 `same-origin` 与 `none`，`same-site`、`cross-site` 一律 403；没有这个头时才退回比 `Origin` 的主机与请求的主机（`x-forwarded-host` 的第一个值优先，没有再看 `host`；`Origin` 是 `"null"` 或请求没有主机也 403）；`Origin` 也没有（浏览器以外的调用）放行，照样要会话与写权限。预发与生产在代理之后 `host` / `x-forwarded-host` 的实际值**未核实**，但现代浏览器都带 `Sec-Fetch-Site`，主路径不靠它们。
 - 补页模块不 `console.*`、不把正文放进错误；接口出错只回固定的中文句（不带原始错误文本）；`withAuth` 只记路径；审计只记 sha256 与字数（D1）；游标只记补页号与字数（D3）。
 - 测试：源码扫描（补页模块与接口里没有 `console.`、没有把正文变量拼进错误或日志）；接口出错时响应里没有正文；审计与游标行里没有正文。
 

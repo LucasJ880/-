@@ -20,11 +20,11 @@
 
 ### Requirement: 补页接口只收本站页面发来的请求
 
-补页接口的请求体类型 SHALL 只收 `application/json`（粘贴、撤回）与 `multipart/form-data`（截图、PDF），别的 SHALL 返回 415。浏览器给了 `Sec-Fetch-Site` 而不是 `same-origin`、或给了 `Origin` 而主机与请求的主机对不上（含 `"null"`）时 SHALL 返回 403 且不存；两个头都没有时放行（照样要会话与写权限）。
+补页接口的请求体类型 SHALL 只收 `application/json`（粘贴、撤回）与 `multipart/form-data`（截图、PDF），别的 SHALL 返回 415。浏览器给了 `Sec-Fetch-Site` 时 SHALL 只放行 `same-origin` 与 `none`，别的（`same-site`、`cross-site`）SHALL 返回 403 且不存；没有这个头时 SHALL 退回比 `Origin` 的主机与请求的主机（`x-forwarded-host` 优先，再看 `host`），对不上（含 `"null"`）SHALL 返回 403；`Origin` 也没有时放行（照样要会话与写权限）。
 
 #### Scenario: 不是本站页面发来的
-- **WHEN** 请求体是 `text/plain`，或 `Origin` 是别的站、`Sec-Fetch-Site` 是 `same-site`
-- **THEN** 前者 415，后者 403，都不存（`research-intake-db.isolated.test.ts`、`research-intake-pure.test.ts`）
+- **WHEN** 请求体是 `text/plain`；或 `Sec-Fetch-Site` 是 `same-site` / `cross-site`（即使 `Origin` 对得上）；或没有这个头而 `Origin` 是别的站
+- **THEN** 前者 415，后几种 403，都不存；`Sec-Fetch-Site` 是 `same-origin` 时不看代理后的 `host`，两个头都没有时放行（`research-intake-db.isolated.test.ts`、`research-intake-pure.test.ts`）
 
 ### Requirement: 收之前先查的几项
 
@@ -100,7 +100,7 @@
 
 ### Requirement: 上限
 
-每一支 SHALL 最多 5 页有效补页、每个项目最多 20 页（撤回的不算）；超了 SHALL 返回 400「这一支最多补 5 页，请先撤回一页」或「这个项目最多补 20 页」且不存。
+每一支 SHALL 最多 5 页有效补页、每个项目最多 20 页（撤回的不算）；超了 SHALL 返回 400「这一支最多补 5 页，请先撤回一页」或「这个项目最多补 20 页，请先撤回一页」且不存。
 
 #### Scenario: 第 6 页
 - **WHEN** 一支已有 5 页有效补页时再提交一页

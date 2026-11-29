@@ -73,13 +73,13 @@ export function intakeFormProblem(s: IntakeFormState): string | null {
     const u = cleanIntakeUrl(s.url);
     if (!u.ok) return u.reasonZh;
     const t = cleanIntakeText(s.text);
-    if (t.length < INTAKE_LIMITS.TEXT_MIN) return INTAKE_TEXT_ZH.textTooShort;
+    if (t.length < INTAKE_LIMITS.TEXT_MIN) return t ? INTAKE_TEXT_ZH.textTooShort : INTAKE_TEXT_ZH.textMissing;
     if (t.length > INTAKE_LIMITS.TEXT_MAX) return INTAKE_TEXT_ZH.textTooLong;
     return null;
   }
   const u = optionalIntakeUrl(s.url);
   if (!u.ok) return u.reasonZh;
-  if (!s.fileName) return INTAKE_TEXT_ZH.fileMissing;
+  if (!s.fileName) return s.tab === "screenshot" ? INTAKE_TEXT_ZH.imageMissing : INTAKE_TEXT_ZH.pdfMissing;
   if (s.tab === "screenshot") {
     if ((s.fileSize ?? 0) > INTAKE_LIMITS.IMAGE_MAX_BYTES) return INTAKE_TEXT_ZH.imageTooBig;
     const t = cleanIntakeText(s.transcription);

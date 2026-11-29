@@ -35,7 +35,8 @@ export const INTAKE_PAGE_TEXT = {
   receivedFrom: (host: string | null) => (host ? `已收到 ${host} 带来的这一页，看过内容再提交：` : "已收到书签小工具带来的这一页，看过内容再提交："),
   project: "项目",
   projectFilter: "按名字筛",
-  noProjects: "没有能补页的项目（本组织里你能改的招投标项目）",
+  noProjects: "本组织里没有你能改的招投标项目",
+  pickProject: "请选项目",
   branch: "补给哪一支",
   url: "网址",
   pageTitle: "标题（可以不填）",
@@ -53,12 +54,12 @@ export type IntakePageForm = { projectId: string; branchKey: IntakeBranchKey; ur
 
 /** 补页页面能不能提交：能 → null；不能 → 写明缺什么 */
 export function intakePageProblem(f: IntakePageForm, projects: ReadonlyArray<{ id: string }>): string | null {
-  if (!projects.some((p) => p.id === f.projectId)) return "请选一个项目";
+  if (!projects.some((p) => p.id === f.projectId)) return INTAKE_PAGE_TEXT.pickProject;
   if (!isIntakeBranchKey(f.branchKey)) return INTAKE_TEXT_ZH.branchNotAccepted;
   const u = cleanIntakeUrl(f.url);
   if (!u.ok) return u.reasonZh;
   const t = cleanIntakeText(f.text);
-  if (t.length < INTAKE_LIMITS.TEXT_MIN) return INTAKE_TEXT_ZH.textTooShort;
+  if (t.length < INTAKE_LIMITS.TEXT_MIN) return t ? INTAKE_TEXT_ZH.textTooShort : INTAKE_TEXT_ZH.textMissing;
   if (t.length > INTAKE_LIMITS.TEXT_MAX) return INTAKE_TEXT_ZH.textTooLong;
   return null;
 }
@@ -137,7 +138,7 @@ export function ResearchIntakePagePanel({
             {T.project}
             <input className={INPUT} type="search" placeholder={T.projectFilter} value={filter} disabled={locked} onChange={(e) => onFilter(e.target.value)} />
             <select className={`${INPUT} mt-1`} value={form.projectId} disabled={locked} onChange={(e) => onChange({ projectId: e.target.value })}>
-              <option value="">—</option>
+              <option value="">{T.pickProject}</option>
               {shown.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
