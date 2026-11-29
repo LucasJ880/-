@@ -8,6 +8,9 @@
  * 开关关着时读取接口 404 → 什么都不渲染（情报页签与没有本功能时一样）；第一次读到之前、第一次就读不出来，也不渲染
  * （守卫在开关之前，开关关时 500 / 401 / 403 也到不了开关那一步）。读到过之后再读不出来，保留上一次的内容并写一句。
  * 在查时每 15 秒重读一次，最多 40 次（10 分钟）。外来文字一律按纯文本渲染；出处只有 http / https 才是链接。
+ *
+ * TREE-6：授标四支各有「我来补一页」（打开补页框，research-intake-dialog.tsx）与这一支的补页列表（撤回先确认）；条款一支没有，
+ * 写明去处。证据表里补页来的记录写「人工提供（提交人，日期）」，截图来的另写「截图，人工抄录」并给看原图的链接。
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -15,8 +18,10 @@ import { GitBranch } from "lucide-react";
 import { apiFetch } from "@/lib/api-fetch";
 import { ResearchClausesPanel, startedAtZh } from "@/components/tender-analysis/research-clauses-card";
 import type { ResearchRecordView, ResearchTreeView } from "@/lib/tender-research-tree/view";
-import type { BranchRowView } from "@/lib/tender-research-tree/trunk-view";
+import type { BranchRowView, ResearchIntakeView } from "@/lib/tender-research-tree/trunk-view";
 import type { AwardComparability, ScopeBasisTag } from "@/lib/tender-research-tree/types";
+import { INTAKE_TEXT_ZH, intakeDateZh, isIntakeFileUrl } from "@/lib/tender-research-tree/intake-pure";
+import { ResearchIntakeDialog } from "./research-intake-dialog";
 
 export const RESEARCH_TREE_TEXT = {
   title: "调研树",
@@ -49,6 +54,16 @@ export const RESEARCH_TREE_TEXT = {
   restored: "已恢复，区间已重算",
   actionFailed: "操作没有成功，请稍后重试",
   readOnlyNote: "只有能改项目的人可以开始、重新查、停止或剔除",
+  intake: "我来补一页",
+  intakeBusyHint: "查完才能补页",
+  intakeClausesNote: "条款这一支只读本项目的招标文件；补遗请上传到项目文件",
+  intakeListTitle: "人工补的页：",
+  intakeWithdraw: "撤回",
+  intakeWithdrawn: "已撤回",
+  confirmWithdrawIntake: "撤回这一页？撤回后这一支会重新查，不再用这一页。",
+  viewImage: "看原图",
+  viewFile: "看原文件",
+  manualBy: (by: string | null, day: string) => `人工提供（${by ?? "提交人没有填名字"}，${day || "日期不明"}）`,
   columns: ["查找方向", "核对结果", "采购方", "中标方", "年份", "数量", "合同额", "换算单价", "口径", "可比度", "原文"],
 } as const;
 
@@ -129,7 +144,18 @@ export function groupDigits(v: string): string {
 }
 
 /** 证据表的顺序：已核实在前，其余按离能用的远近（口径不明、单一来源 … 未核对、被拒、人工剔除在最后） */
-const DISPLAY_ORDER: readonly string[] = ["verified", "basis_unclear", "single_source", "name_pending", "contradicted", "unverifiable", "not_checked", "rejected", "excluded"];
+const DISPLAY_ORDER: readonly string[] = [
+  "verified",
+  "basis_unclear",
+  "single_source",
+  "manual_unverified",
+  "name_pending",
+  "contradicted",
+  "unverifiable",
+  "not_checked",
+  "rejected",
+  "excluded",
+];
 export function sortedRecords(records: ReadonlyArray<ResearchRecordView>): ResearchRecordView[] {
   const rank = (r: ResearchRecordView) => {
     const i = DISPLAY_ORDER.indexOf(r.excluded ? "excluded" : r.status);
@@ -162,6 +188,9 @@ export function excludePromptOf(r: Pick<ResearchRecordView, "winner" | "year" | 
 export type TreeActions = {
   onStart?: () => void;
   onRerun?: (branchKey: string) => void;
+  /** TREE-6：打开这一支的补页框 / 撤回一页补页 */
+  onOpenIntake?: (branchKey: string) => void;
+  onWithdrawIntake?: (intakeId: string) => void;
   onStop?: () => void;
   onExclude?: (recordId: string) => void;
   onRestore?: (recordId: string) => void;
@@ -190,6 +219,41 @@ function RecordLine({ r }: { r: ResearchRecordView }) {
             {siteLabelOf(r.url)}
           </a>
         </>
+      ) : null}
+    </li>
+  );
+}
+
+/** 一页补页（TREE-6）：方式、标题、网址（只有 http / https 是链接）、提交人、时间、字数；撤回的划掉；能改项目的人能撤回 */
+function IntakeLine({ it, canManage, disabled, actions }: { it: ResearchIntakeView; canManage: boolean; disabled: boolean; actions: TreeActions }) {
+  const href = safeHref(it.url);
+  const fileHref = isIntakeFileUrl(it.fileUrl) ? it.fileUrl : null;
+  const parts = [it.kindZh, it.title, it.byZh, startedAtZh(it.at), `${it.chars} 字`, it.pages ? `${it.pages} 页` : null].filter((x): x is string => Boolean(x));
+  return (
+    <li className="text-[11px] text-muted" data-testid="research-intake-item">
+      <span className={it.withdrawn ? "line-through" : ""}>{parts.join(" · ")}</span>
+      {" · "}
+      {href ? (
+        <a href={href} target="_blank" rel="noopener noreferrer" className="underline">
+          {siteLabelOf(it.url)}
+        </a>
+      ) : (
+        <span>{INTAKE_TEXT_ZH.noUrl}</span>
+      )}
+      {fileHref ? (
+        <>
+          {" · "}
+          <a href={fileHref} target="_blank" rel="noopener noreferrer" className="underline">
+            {it.kind === "screenshot" ? RESEARCH_TREE_TEXT.viewImage : RESEARCH_TREE_TEXT.viewFile}
+          </a>
+        </>
+      ) : null}
+      {it.withdrawn ? <span className="ml-1 text-amber-700">{RESEARCH_TREE_TEXT.intakeWithdrawn}</span> : null}
+      {it.urlCleaned ? <span className="block">{INTAKE_TEXT_ZH.urlCleaned}</span> : null}
+      {canManage && !it.withdrawn ? (
+        <button type="button" className={`${BTN} ml-1`} disabled={disabled} onClick={() => actions.onWithdrawIntake?.(it.intakeId)}>
+          {RESEARCH_TREE_TEXT.intakeWithdraw}
+        </button>
       ) : null}
     </li>
   );
@@ -252,10 +316,38 @@ function BranchRow({
           ) : row.status !== "pending" && row.status !== "not_needed" && row.status !== "flag_off" ? (
             <p className="text-[11px] text-muted">{RESEARCH_TREE_TEXT.noRecordsInBranch}</p>
           ) : null}
-          {showRerun ? (
-            <button type="button" className={BTN} disabled={busy || open} title={open ? RESEARCH_TREE_TEXT.rerunBusyHint : undefined} onClick={() => actions.onRerun?.(row.key)}>
-              {RESEARCH_TREE_TEXT.rerun}
-            </button>
+          {/* 人工补页（TREE-6）：这一支的补页列表 */}
+          {row.acceptsIntake && (row.intakes ?? []).length > 0 ? (
+            <div data-testid="research-intake-list">
+              <p className="text-[11px] text-muted">{RESEARCH_TREE_TEXT.intakeListTitle}</p>
+              <ul className="space-y-0.5">
+                {(row.intakes ?? []).map((it) => (
+                  <IntakeLine key={it.intakeId} it={it} canManage={canManage} disabled={busy || open} actions={actions} />
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          {isClauses && canManage ? <p className="text-[11px] text-muted">{RESEARCH_TREE_TEXT.intakeClausesNote}</p> : null}
+          {showRerun || (canManage && row.acceptsIntake) ? (
+            <div className="flex flex-wrap gap-1.5">
+              {showRerun ? (
+                <button type="button" className={BTN} disabled={busy || open} title={open ? RESEARCH_TREE_TEXT.rerunBusyHint : undefined} onClick={() => actions.onRerun?.(row.key)}>
+                  {RESEARCH_TREE_TEXT.rerun}
+                </button>
+              ) : null}
+              {canManage && row.acceptsIntake ? (
+                <button
+                  type="button"
+                  className={BTN}
+                  disabled={busy || open}
+                  title={open ? RESEARCH_TREE_TEXT.intakeBusyHint : undefined}
+                  onClick={() => actions.onOpenIntake?.(row.key)}
+                  data-testid="research-intake-open"
+                >
+                  {RESEARCH_TREE_TEXT.intake}
+                </button>
+              ) : null}
+            </div>
           ) : null}
         </div>
       </details>
@@ -322,13 +414,24 @@ function EvidenceTable({ records, canManage, busy, actions }: { records: Researc
                   {comp.detail ? <span className="block text-muted">{comp.detail}</span> : null}
                 </td>
                 <td className="min-w-[10rem] px-1.5 py-1">
+                  {r.manual ? (
+                    <span className="block" data-testid="research-manual-source">
+                      {RESEARCH_TREE_TEXT.manualBy(r.manual.byZh, intakeDateZh(r.manual.at))}
+                    </span>
+                  ) : null}
+                  {r.manual?.screenshot ? <span className="block text-muted">{INTAKE_TEXT_ZH.screenshotSource}</span> : null}
+                  {r.manual && isIntakeFileUrl(r.manual.fileUrl) ? (
+                    <a href={r.manual.fileUrl} target="_blank" rel="noopener noreferrer" className="block underline">
+                      {r.manual.screenshot ? RESEARCH_TREE_TEXT.viewImage : RESEARCH_TREE_TEXT.viewFile}
+                    </a>
+                  ) : null}
                   {href ? (
                     <a href={href} target="_blank" rel="noopener noreferrer" className="underline">
                       {siteLabelOf(r.url)}
                     </a>
                   ) : r.referenceNumber ? (
                     `合同编号 ${r.referenceNumber}`
-                  ) : (
+                  ) : r.manual ? null : (
                     "—"
                   )}
                   {r.excerpts.length > 0 ? (
@@ -497,6 +600,8 @@ export function ResearchTreeCard({ projectId, canManage }: { projectId: string; 
   const [reload, setReload] = useState(0);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  // TREE-6：开着补页框的那一支
+  const [intakeFor, setIntakeFor] = useState<string | null>(null);
   // 同一次意图（开始 / 重新查某一支）内请求号不变：双击只算一次；Job 到终态后换新的
   const requestIds = useRef<Map<string, string>>(new Map());
   const lastJob = useRef<{ id: string; open: boolean } | null>(null);
@@ -541,14 +646,18 @@ export function ResearchTreeCard({ projectId, canManage }: { projectId: string; 
   }, [state]);
 
   const post = useCallback(
-    async (body: Record<string, unknown>, okNotice: string | null = null) => {
+    async (body: Record<string, unknown>, okNotice: string | null = null, target: string = url) => {
       setBusy(true);
       setNotice(null);
       try {
-        const res = await apiFetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        const res = await apiFetch(target, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
         if (!res.ok) {
           const j = (await res.json().catch(() => null)) as { error?: unknown } | null;
           setNotice(typeof j?.error === "string" && j.error ? j.error : RESEARCH_TREE_TEXT.actionFailed);
+        } else if (okNotice === null && target !== url) {
+          // 补页接口：照它给的那一句
+          const j = (await res.json().catch(() => null)) as { messageZh?: unknown } | null;
+          setNotice(typeof j?.messageZh === "string" && j.messageZh ? j.messageZh : null);
         } else {
           setNotice(okNotice);
         }
@@ -601,7 +710,13 @@ export function ResearchTreeCard({ projectId, canManage }: { projectId: string; 
       setReads(0);
       setReload((n) => n + 1);
     },
+    onOpenIntake: (branchKey) => setIntakeFor(branchKey),
+    onWithdrawIntake: (intakeId) => {
+      if (!window.confirm(RESEARCH_TREE_TEXT.confirmWithdrawIntake)) return;
+      void post({ action: "withdraw", intakeId }, null, `${url}/intake`);
+    },
   };
+  const intakeRow = intakeFor && view ? view.branches.find((b) => b.key === intakeFor && b.acceptsIntake) ?? null : null;
 
   // 开关关（404）、第一次读到之前、第一次就读不出来：什么都不渲染
   if (state.kind !== "ok") return null;
@@ -621,6 +736,21 @@ export function ResearchTreeCard({ projectId, canManage }: { projectId: string; 
         notice={notice ?? (staleError ? RESEARCH_TREE_TEXT.readError : null)}
         actions={actions}
       />
+      {canManage && intakeRow ? (
+        <ResearchIntakeDialog
+          projectId={projectId}
+          branchKey={intakeRow.key}
+          branchLabelZh={intakeRow.labelZh}
+          onClose={() => setIntakeFor(null)}
+          onDone={(messageZh) => {
+            // 收下了：关掉框、写那一句、立刻重读卡片
+            setIntakeFor(null);
+            setNotice(messageZh);
+            setReads(0);
+            setReload((n) => n + 1);
+          }}
+        />
+      ) : null}
     </section>
   );
 }

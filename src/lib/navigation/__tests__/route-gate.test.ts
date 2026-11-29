@@ -266,6 +266,7 @@ const PAGE_RULE_SNAPSHOT: Array<[string, string]> = [
   ["/projects/intelligence/supply-chain", "/projects/intelligence/supply-chain nav-intel-supply"],
   ["/projects/intelligence/supply-chain/supplier", "/projects/intelligence/supply-chain nav-intel-supply"],
   ["/reports", "/reports growth-reports"],
+  ["/research-intake", "/research-intake= route-project-detail +项目成员"],
   ["/revenue", "/revenue biz-revenue"],
   ["/revenue/[id]", "/revenue biz-revenue"],
   ["/revenue/today", "/revenue/today biz-revenue-today"],
