@@ -12,15 +12,15 @@
 
 | 项 | 值 |
 |---|---|
-| 当前 main | `5f3570c9`（#590 CHAIN-4d 合并后；2026-11-29 17:50 UTC 核对）。BIDPAGE-6 归档 #589 合并为 `96113ce4` |
+| 当前 main | `d3d962eb`（#601 BIDPAGE-5 合并后；2026-11-29 20:52 UTC 核对） |
 | 工作分支 | `claude/laughing-curie-2b9s1v`（每个 PR 合并后从最新 main 重开同名分支做下一个） |
 | BIDPAGE-1 | **已合并**（#557，`d1b0d3e2`，2026-11-23）；开关默认关，合并后页面无变化；生产部署：**已部署**——2026-11-23 04:41 UTC `release-drift`（workflow_dispatch，run 45113342662）读到线上 `deployedCommit = f9c73ba`，即 main 当时的最新提交，`d1b0d3e` 是它的祖先（中间只多了 FIX-21 的归档 #560）。合并后约 1.5 分钟那次查时线上还是 `212613e`（太早）。开关没设，页面与改版前相同（开关是否确实未设：未核实，会话看不到生产环境变量）；归档 `2026-11-23-bid-page-v2-shell`（主规格 `tender/bid-page` 13 条），归档 PR 见下表 |
 | BIDPAGE-3 | **已合并**（#564，`c376be86`，2026-11-23 09:31）；开关默认关；生产部署：**已部署**——2026-11-23 09:47 UTC `release-drift`（workflow_dispatch，run 45150109772）读到线上 `deployedCommit = c376be8`，与 main 一致；合并后约 1 分钟那次（run 45147965079）线上还是 `2a0eb96`（太早）。开关没设，页面与改版前相同（开关是否确实未设：未核实，会话看不到生产环境变量）；归档 `2026-11-23-quote-line-mode-persist`（主规格 `tender/quote-line-mode` 15 条、`tender/bid-page` 改 3 条），归档 PR 见下表 |
 | BIDPAGE-4 | **已合并**（#581，`4b6c3dd4`，2026-11-23）；开关默认关；生产部署：**已部署**——2026-11-23 13:50 UTC `release-drift`（workflow_dispatch，run 45187960729）读到线上 `deployedCommit = 4b6c3dd`，与 main 一致。开关没设，页面与改版前相同（开关是否确实未设：未核实，会话看不到生产环境变量）；归档 `2026-11-23-quote-lump-sum-mode`（主规格新增 `tender/quote-lump-sum-mode` 19 条、`tender/quote-line-mode` 改 6 条；1 个子代理逐字核对主规格与增量一致），归档 PR 见下表 |
 | BIDPAGE-6 | **已合并**（#587，`8a866cd8`，2026-11-23 17:34 UTC）；开关默认关；生产部署：**已部署**——2026-11-23 17:48 UTC `release-drift`（workflow_dispatch，run 45231665741）读到线上 `deployedCommit = 8a866cd`，与 main 一致；合并后约 3 分钟那次（run 45229549529）线上还是 `5eade65`（太早）；开关没设，页面与改版前相同（开关是否确实未设：未核实，会话看不到生产环境变量）；归档 `2026-11-23-quote-one-step-confirm`（主规格新增 `tender/quote-one-step-confirm` 23 条、`tender/quote-line-mode` 改 2 条、`tender/bid-page` 改 3 条、`notifications/click-targets` 加 1 条；归档前在增量里补了新能力的 Purpose、把「按招标方价格表导出」正文缩到 500 字以内，主规格只由归档生成；1 个子代理逐字核对主规格与增量一致），归档 PR 见下表；报告 `docs/QINGYAN_BIDPAGE-6_REPORT.md` |
-| BIDPAGE-5 | PR #601 已开；交叉验证第二次复核结论「可以合」（`cf3fb020`），之后按它的建议收紧了成本数豁免、补了汇率写法（`acd0e82b` 起）；最终门禁与 CI 进行中；报告 `docs/QINGYAN_BIDPAGE-5_REPORT.md` |
-| 正在做 | BIDPAGE-5 合并前的最终门禁、CI 与对最后几处修改的复核 |
-| 下一步 | BIDPAGE-5 合并 → 部署核对 → 归档小 PR；之后 BIDPAGE-2 `bid-page-sourcing-step` |
+| BIDPAGE-5 | **已合并**（#601，`d3d962eb`，2026-11-29 20:52 UTC）；开关默认关；生产部署：**已部署**——2026-11-29 21:10 UTC `release-drift`（workflow_dispatch，run 46310599800）读到线上 `deployedCommit = d3d962e`，即 #601 的合并提交；工作流报失败是因为 main 已前进到 `e87dc3c`（#603，只有交接文档）。合并后约 7 分钟那次（run 46309570869）线上还是 `79f1b1c`（太早）。开关没设，页面与改版前相同（开关是否确实未设：未核实，会话看不到生产环境变量）；归档 `2026-11-29-quote-margin-advice-market`（主规格新增 `tender/quote-margin-advice` 20 条；归档前增量已有 Purpose、每条正文都在 500 字以内，没再改；1 个子代理逐字核对主规格与增量），归档 PR 见下表；报告 `docs/QINGYAN_BIDPAGE-5_REPORT.md` |
+| 正在做 | BIDPAGE-5 归档小 PR；之后 BIDPAGE-2 |
+| 下一步 | BIDPAGE-2 `bid-page-sourcing-step`（找供应商与询价一步；FIX-26b 询价明细里的供应商原价给谁看，等 Lucas 拍板前先按现状） |
 
 | change | ID | 状态 | PR | 分支 |
 |---|---|---|---|---|
@@ -28,7 +28,7 @@
 | `quote-line-mode-persist` | BIDPAGE-3 | 已合并、已归档 | #564（合并 `c376be86`）；归档 #572（合并 `325cbdc0`） | `claude/laughing-curie-2b9s1v` |
 | `quote-lump-sum-mode` | BIDPAGE-4 | 已合并、已归档 | #581（合并 `4b6c3dd4`）；归档 #582（合并 `9ff1b29e`） | `claude/laughing-curie-2b9s1v` |
 | `quote-one-step-confirm` | BIDPAGE-6 | 已合并、已归档 | #587（合并 `8a866cd8`）；归档 #589（合并 `96113ce4`） | `claude/laughing-curie-2b9s1v` |
-| `quote-margin-advice-market` | BIDPAGE-5 | 实现完成、审查已改、交叉验证中 | 未开 | `claude/laughing-curie-2b9s1v` |
+| `quote-margin-advice-market` | BIDPAGE-5 | 已合并、归档中 | #601（合并 `d3d962eb`）；归档小 PR（本次） | `claude/laughing-curie-2b9s1v` |
 | `bid-page-sourcing-step` | BIDPAGE-2 | 未开始 | — | — |
 | `bid-page-documents-step` | BIDPAGE-7 | 未开始 | — | — |
 | `bid-page-zh-copy` | BIDPAGE-8 | 未开始 | — | — |
@@ -104,7 +104,7 @@
   - 「按招标方价格表导出」正文为过 500 字警告缩短后，「没有批准权限的点『提交给负责人』」只剩在代码文案里；按钮按权限的分法由 `tender/quote-one-step-confirm`「主按钮按状态与权限」约束。不改。
   - 同一条「原因里 SHALL NOT 再写『在专业模式里做』」字面上与专业模式报价那句原因（「我方报价是在专业模式里做的，这里只能导出逐行报价…」）冲突；本意只管「没定 / 新版没定」两句（测试也只断言这两句）。#587 合并时就有，归档没改。**BIDPAGE-8 改中文文案时把这条措辞收窄**（例如「没定与新版没定的原因里 SHALL NOT …」）。
   - 主规格只由归档生成：归档前在增量里补 Purpose、缩短正文；直接改 `openspec/specs/**` 会被权限检查拦下（BIDPAGE-6 归档时试过一次，已撤回重做）。
-- **BIDPAGE-5 的做法与留下的事**（细节见 `openspec/changes/quote-margin-advice-market/design.md`，归档后在 `openspec/changes/archive/` 下；报告 `docs/QINGYAN_BIDPAGE-5_REPORT.md`）：
+- **BIDPAGE-5 的做法与留下的事**（细节见 `openspec/changes/archive/2026-11-29-quote-margin-advice-market/design.md`；报告 `docs/QINGYAN_BIDPAGE-5_REPORT.md`）：
   - 专业模式的毛利建议一律不改：advise 接口、按钮、`adviseMargin` 不传市场输入时的提示词与 15–30 夹取都照旧。新页面走自己的两个接口，`adviseMargin` 仍是唯一的毛利建议调用点（`advisors.ts` 里 `createCompletion(` 2 处，源码断言看住）。开关开着时，同一份报价在两个入口得到两套范围；要不要让专业模式也走新逻辑，列给 Lucas（报告 §6 第 3 条）。
   - 每次点击：核对修改时间 → 冻结 / 算不出 / 成本为 0 → 月度 AI 费用预检（429）→ 读库里四类价格信息 → 最多 2 条 Tavily 检索 → 1 次模型（输出上限 2000、超时 30 秒、推理力度 low、温度 0）。SDK 在同一次调用里的自动重试不另算，最坏 3 个模型请求；回 429 带 `retry-after` 时会超过 30 秒，可能被 60 秒的 `maxDuration` 切断（审查 ⑦ 实测 45 秒）。
   - **检索要两样都在**：`TENDER_EXTERNAL_INTEL_ENABLED` 开着 + `TAVILY_API_KEY`（与外部情报、供应商情报、调研树一致）。缺一样时页面写「这次没检索（…）」，只用库里的价格信息。
