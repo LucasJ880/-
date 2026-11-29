@@ -24,6 +24,9 @@ import { JURISDICTIONS, JURISDICTION_LABELS, type Jurisdiction } from "@/lib/pro
 import type { AwardComparability, ScopeBasisTag } from "@/lib/tender-research-tree/types";
 import { INTAKE_LIMITS, INTAKE_TEXT_ZH, intakeDateZh, isIntakeFileUrl } from "@/lib/tender-research-tree/intake-pure";
 import { ResearchIntakeDialog } from "./research-intake-dialog";
+// TREE-8 直接问采购方：往期同标一支展开后的那一块（读取接口给了才显示）
+import { BuyerQuestionBox } from "@/components/tender-intel/research-buyer-question";
+import type { ResearchBranchRowView } from "@/lib/tender-research-tree/view";
 
 export const RESEARCH_TREE_TEXT = {
   title: "调研树",
@@ -470,6 +473,8 @@ function BranchRow({
   const isVerify = row.key === "research_verify";
   const showRerun = canManage && row.rerunnable;
   const open = view.job?.open === true;
+  // TREE-8：只有往期同标一行带这一条
+  const buyerQuestion = (row as ResearchBranchRowView).buyerQuestion ?? null;
   return (
     <li className="rounded-md border border-border/60 bg-background/60" data-testid={`research-branch-${row.key}`}>
       <details>
@@ -511,6 +516,8 @@ function BranchRow({
           ) : row.status !== "pending" && row.status !== "not_needed" && row.status !== "flag_off" ? (
             <p className="text-[11px] text-muted">{RESEARCH_TREE_TEXT.noRecordsInBranch}</p>
           ) : null}
+          {/* TREE-8 直接问采购方：问题、英文邮件草稿、复制按钮与说明（只能看的人也能复制） */}
+          {buyerQuestion ? <BuyerQuestionBox question={buyerQuestion} /> : null}
           {/* 人工补页（TREE-6）：这一支的补页列表 */}
           {row.acceptsIntake && (row.intakes ?? []).length > 0 ? (
             <div data-testid="research-intake-list">
