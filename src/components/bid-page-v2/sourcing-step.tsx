@@ -26,6 +26,7 @@ import {
   SOURCING_TEXT,
   addedZh,
   alreadyLinkedZh,
+  askButtonCopyV2,
   askThisBlockedReason,
   classifySupplierSearch,
   draftPreselection,
@@ -187,9 +188,10 @@ export function addResultZh(r: AddSupplierResponse): string {
 
 type Notice = { tone: "ok" | "warn" | "err" | "muted"; text: string };
 
-const noticeOfDecision = (o: RfqDecisionOutcome): Notice => ({
+/** 审批面板的结果文字放到表上方的提示里（面板随后会卸载）；按钮名换成新页面上的「起草询价」 */
+export const noticeOfDecision = (o: RfqDecisionOutcome): Notice => ({
   tone: o.kind === "sent" ? "ok" : o.kind === "partial" ? "warn" : o.kind === "error" ? "err" : "muted",
-  text: o.text,
+  text: askButtonCopyV2(o.text),
 });
 
 const btnPrimary =
@@ -626,7 +628,7 @@ function SourcingTableRow({
   };
 
   return (
-    <tr className={cn("border-b border-border/60 align-top", !row.inUse && "text-muted")} data-testid="sourcing-row" data-supplier-id={row.supplierId}>
+    <tr className={cn("border-b border-border/60 align-middle", !row.inUse && "text-muted")} data-testid="sourcing-row" data-supplier-id={row.supplierId}>
       <td className="py-2 pr-3 font-medium text-foreground">{row.name}</td>
       <td className="py-2 pr-3">{SOURCE_ZH[row.source]}</td>
       <td className="py-2 pr-3">{supplierStatusZh(row)}</td>

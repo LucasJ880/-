@@ -27,6 +27,7 @@ import {
   addResultZh,
   classifyTableResponse,
   draftGateOf,
+  noticeOfDecision,
   patchInUse,
   postAddSupplier,
   refreshAfterWrite,
@@ -339,6 +340,8 @@ const asyncChecks = (async () => {
   const drawer = (o: Parameters<typeof entryFixture>[0]) => render(<RfqWebEntryDrawer open onClose={noop} projectId="p_fixture" entry={entryFixture(o)} onChanged={noop} onDecision={noop} v2Copy />);
   ok(drawer({ hasCloseDate: false }).includes(">请尽快（项目没有截标日）<"), "回复截止：没有截标日 → 请尽快（项目没有截标日）");
   ok(drawer({ hasCloseDate: true, state: { ...okState, message: "还没有已确认的要求，询价单会是空的。" } }).includes(">还算不出来：还没有已确认的要求，询价单会是空的。<"), "回复截止：有截标日但算不出来 → 还算不出来：原因");
+  ok(drawer({}).includes(">起草询价</h2>") || /<h2[^>]*>起草询价</.test(drawer({})), "新页面的抽屉标题叫「起草询价」（与表上的按钮同名）");
+  ok(noticeOfDecision({ kind: "rejected", text: "已驳回，这一轮不会发出。需要的话重新「问供应商要价」。" }).text === "已驳回，这一轮不会发出。需要的话重新「起草询价」。" && noticeOfDecision({ kind: "sent", text: "已发出 2 封。" }).tone === "ok", "批准 / 驳回的结果放进表上方的提示，按钮名写成「起草询价」");
   const emptyDrawer = drawer({ suppliers: "none" });
   ok(emptyDrawer.includes("组织里还没有供应商。先在上面「添加供应商」") && !emptyDrawer.includes("href=\"/suppliers\""), "空名单：指向本页的「添加供应商」，不再跳到供应商库");
 }

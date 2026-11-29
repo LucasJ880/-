@@ -66,6 +66,9 @@ export const INQUIRY_STATUS_ZH = { not_asked: "未询", pending: "已起草待�
 export const INQUIRY_DETAIL_ZH = { expired: "已过期", quoted: "已报价", declined: "拒绝", replied_no_quote: "回了没报价", no_response: "没回复" } as const;
 export const ASK_BLOCKED_ZH = { no_email: "这家还没有邮箱，先补上邮箱", inactive: "这家供应商已停用", not_in_list: "这家现在不能询价" } as const;
 
+/** 新页面上没有「问供应商要价」按钮（叫「起草询价」）：共用面板给的结果文字在新页面的提示里改成这个名字 */
+export const askButtonCopyV2 = (text: string) => text.split("「问供应商要价」").join(`「${SOURCING_TEXT.draft}」`);
+
 export const addedZh = (name: string) => `已添加「${name}」`;
 export const matchedExistingZh = (name: string) => `组织里已有这家供应商「${name}」，已关联到本项目`;
 export const alreadyLinkedZh = (name: string) => `「${name}」已经在本项目的供应商里`;

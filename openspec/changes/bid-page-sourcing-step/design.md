@@ -185,7 +185,9 @@
     - 「回复截止」按 D7 写；
     - 空名单那句改指本页（「组织里还没有供应商。先在上面「添加供应商」」）；
     - 结果页「之后的进度在「供应商询价」的这一轮里看」换成「之后的进度看上面「本项目的供应商」表」；
-    - 审批面板传 `v2Copy`。
+    - 审批面板传 `v2Copy`；
+    - 抽屉标题写「起草询价」（与打开它的按钮同名）。
+  - 表上方的提示：审批面板批准 / 驳回后的结果文字放进表上方的提示（面板随后卸载），其中的「「问供应商要价」」写成「「起草询价」」（新页面上没有前者）。共用面板自己的字、服务端的说明不在本 change 改，留给 BIDPAGE-8。
   - 原来那句 `groupPreselection({ groups: entry.supplierGroups, suppliers: entry.suppliers, max: MAX_SUPPLIERS }).selected` 原样保留，`supplier-groups.test.ts:210` 的断言不受影响。
 - **两个入口**：
   - 「起草询价」：`initialSupplierIds` = 表里在用、未询、邮箱就绪的供应商，按表的顺序；

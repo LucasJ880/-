@@ -142,7 +142,8 @@ export function RfqWebEntryDrawer({ open, onClose, projectId, entry, onChanged, 
         stateMessage: entry.state.message,
       })
     : entry.preview.replyBy ? `${monthDay(entry.preview.replyBy, entry.timeZone)}（截标日前留出余量）` : "请尽快（项目没有截标日）";
-  const title = created ? `第 ${created.roundNumber} 轮询价已生成` : "问供应商要价";
+  // BIDPAGE-2 新页面：打开它的按钮叫「起草询价」，标题跟着写（旧页面原样）
+  const title = created ? `第 ${created.roundNumber} 轮询价已生成` : v2Copy ? SOURCING_TEXT.draft : "问供应商要价";
 
   const footer = created ? (
     <div className="flex justify-end">

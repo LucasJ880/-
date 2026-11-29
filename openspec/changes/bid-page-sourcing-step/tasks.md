@@ -1,6 +1,6 @@
 # Tasks：第 ① 步「找供应商、询价」合成一块（BIDPAGE-2）
 
-- [ ] 1. 纯逻辑：`src/lib/bid-page-v2/sourcing/contract.ts`、`copy.ts`。
+- [x] 1. 纯逻辑：`src/lib/bid-page-v2/sourcing/contract.ts`、`copy.ts`。
   - 来源先后、在用 / 不用了、每家询价状态（design D2，含已批准正在发出、过期、拒绝、没回复）；
   - 报价单元格、排序；
   - 「起草询价」的预先勾选，「向这家询价」的不可点原因；
@@ -21,7 +21,7 @@
     - 发起搜索带 `useLlm: false`；
   - 注册进 `scripts/test-all.sh` 与 `scripts/test-ci-unit.sh`，接在 BIDPAGE-5 的行之后。
 
-- [ ] 2. 服务与三个接口：
+- [x] 2. 服务与三个接口：
   - `src/lib/bid-page-v2/sourcing/service.ts`、`amounts-gate.ts`、`copy-server.ts`；
   - `src/app/api/projects/[id]/bid-page/suppliers/route.ts`（GET / POST）、`…/suppliers/[supplierId]/route.ts`（PATCH）；
   - 顺序：守卫（项目读 / 写）→ 写接口要求在职成员（403）→ 开关、组织名单、招投标项目（404）→ 校验（400）→ 服务；
@@ -38,7 +38,7 @@
   - 全局出网计数不变、通知条数不变。
   注册进两个脚本。
 
-- [ ] 3. 共用的服务端：
+- [x] 3. 共用的服务端：
   - 询价入口接口与 `loadRfqWebEntry`：开关开着时多给 `bidPage.hasCloseDate`，名单在排序前并进本项目在用、状态正常的供应商（D7）；
   - 出口替换（D8），都经 `copyForOrg`：
     - 入口接口；
@@ -55,7 +55,7 @@
   - 覆盖 spec `tender/rfq-web-entry`「新页面开着时询价入口多给的内容」、`tender/rfq-supplier-attachment` 三条与 `tender/supplier-identity-guard` 一条的「新页面开关开着」场景、`tender/bid-page-sourcing`「开关开着时询价说明里的「招标要求」」「开关关着时零变化」的入口响应；
   - 照样全过：`web-entry-pure.test.ts`、`auto-draft-pure.test.ts`、`attachment.test.ts`、`attachment-db.isolated.test.ts`、`muse-bridge-pure.test.ts`、`tracking-notify-wiring.test.ts`（第 145–148 行 entry 路由与 `web-entry.ts` 的逐字正则）、`project-identity-deny.test.ts`、`stage-auto.test.ts`。
 
-- [ ] 4. 页面：
+- [x] 4. 页面：
   - `src/components/bid-page-v2/sourcing-step.tsx`：
     - 表、空表与读表出错；
     - 添加供应商（新建 / 从库选）、让系统去找、寻源建议摘要入口（只在能看金额时，点开挂原卡片）；
