@@ -18,8 +18,8 @@
 | BIDPAGE-3 | **已合并**（#564，`c376be86`，2026-11-23 09:31）；开关默认关；生产部署：**已部署**——2026-11-23 09:47 UTC `release-drift`（workflow_dispatch，run 45150109772）读到线上 `deployedCommit = c376be8`，与 main 一致；合并后约 1 分钟那次（run 45147965079）线上还是 `2a0eb96`（太早）。开关没设，页面与改版前相同（开关是否确实未设：未核实，会话看不到生产环境变量）；归档 `2026-11-23-quote-line-mode-persist`（主规格 `tender/quote-line-mode` 15 条、`tender/bid-page` 改 3 条），归档 PR 见下表 |
 | BIDPAGE-4 | **已合并**（#581，`4b6c3dd4`，2026-11-23）；开关默认关；生产部署：**已部署**——2026-11-23 13:50 UTC `release-drift`（workflow_dispatch，run 45187960729）读到线上 `deployedCommit = 4b6c3dd`，与 main 一致。开关没设，页面与改版前相同（开关是否确实未设：未核实，会话看不到生产环境变量）；归档 `2026-11-23-quote-lump-sum-mode`（主规格新增 `tender/quote-lump-sum-mode` 19 条、`tender/quote-line-mode` 改 6 条；1 个子代理逐字核对主规格与增量一致），归档 PR 见下表 |
 | BIDPAGE-6 | **已合并**（#587，`8a866cd8`，2026-11-23 17:34 UTC）；开关默认关；生产部署：**已部署**——2026-11-23 17:48 UTC `release-drift`（workflow_dispatch，run 45231665741）读到线上 `deployedCommit = 8a866cd`，与 main 一致；合并后约 3 分钟那次（run 45229549529）线上还是 `5eade65`（太早）；开关没设，页面与改版前相同（开关是否确实未设：未核实，会话看不到生产环境变量）；归档 `2026-11-23-quote-one-step-confirm`（主规格新增 `tender/quote-one-step-confirm` 23 条、`tender/quote-line-mode` 改 2 条、`tender/bid-page` 改 3 条、`notifications/click-targets` 加 1 条；归档前在增量里补了新能力的 Purpose、把「按招标方价格表导出」正文缩到 500 字以内，主规格只由归档生成；1 个子代理逐字核对主规格与增量一致），归档 PR 见下表；报告 `docs/QINGYAN_BIDPAGE-6_REPORT.md` |
-| BIDPAGE-5 | 实现、七维审查修改、交叉验证修改、第一次复核修改都已完成（分支头 `cf3fb020`，已合入 main `546603e6`）；第二次复核与门禁 bp5g 进行中；报告 `docs/QINGYAN_BIDPAGE-5_REPORT.md` |
-| 正在做 | BIDPAGE-5 开 PR 前的第二次复核与门禁 |
+| BIDPAGE-5 | PR #601 已开；交叉验证第二次复核结论「可以合」（`cf3fb020`），之后按它的建议收紧了成本数豁免、补了汇率写法（`acd0e82b` 起）；最终门禁与 CI 进行中；报告 `docs/QINGYAN_BIDPAGE-5_REPORT.md` |
+| 正在做 | BIDPAGE-5 合并前的最终门禁、CI 与对最后几处修改的复核 |
 | 下一步 | BIDPAGE-5 合并 → 部署核对 → 归档小 PR；之后 BIDPAGE-2 `bid-page-sourcing-step` |
 
 | change | ID | 状态 | PR | 分支 |
