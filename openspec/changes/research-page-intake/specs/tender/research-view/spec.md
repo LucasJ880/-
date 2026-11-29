@@ -37,3 +37,7 @@
 #### Scenario: 补页标题里的脚本
 - **WHEN** 补页的标题是 `<img src=x onerror=alert(1)>`、网址是 `javascript:` 开头
 - **THEN** 标题按文字显示，网址不是链接（同上测试）
+
+#### Scenario: 补页后的重查树停在中途
+- **WHEN** 补了一页后建的重查树没跑完就停了，往期同标整组退回显示上一次的结果
+- **THEN** 这一支照样列出本项目给它的补页（含刚补、还没用上的那页）；证据表显示上一次的补页记录，原图地址照给，没用上的那页不出记录（`src/lib/web-reader/__tests__/tree6-research-intake-db.isolated.test.ts`）

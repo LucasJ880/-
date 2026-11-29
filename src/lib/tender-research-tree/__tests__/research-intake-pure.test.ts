@@ -39,6 +39,8 @@ import { MANUAL_ENTRY_NOTE_ZH, buildVerifyUserPrompt, verifyPromptEntries } from
 import { RESEARCH_TREE_LIMITS } from "../limits";
 import { assembleRecords } from "../awards";
 import { restoreCursorState } from "../cursor";
+import { RECORD_EXCLUDED_ACTION, effectiveExclusions, exclusionIndexOf, isExcluded, recordKeyOf, verifyItemKeyOf, type ExclusionRow } from "../exclusions";
+import { recordKeysOf, shownStepsOf } from "../view";
 import { RESEARCH_HANDOFF_VERSION, type FoundFact, type IntakeRef, type ResearchHandoffV1 } from "../types";
 
 let pass = 0;
@@ -421,6 +423,63 @@ console.log("\n[补页的事实与记录]");
   const st2 = restoreCursorState([{ branchKey: "b", seq: 0, kind: "decision", data: { ok: true, action: "finish", facts: [{ ...manFacts[0], intake: { bad: 1 } }] } }], "b");
   ok(st2.facts.length === 0, "来源 manual、出处读不出来的事实不要（不当成网上读到的）");
   ok(!JSON.stringify(rows.filter((r) => r.kind === "intake_page")).includes("Acme"), "游标的「补页」行只有补页号与字数");
+}
+
+/* ─────────────────────── 补页记录与 TREE-5 的剔除、整组退回 ─────────────────────── */
+
+console.log("\n[补页记录的剔除指纹与整组退回（与 TREE-5 合起来）]");
+{
+  const URL1 = "https://www.example-city.ca/award";
+  const fact = (o: Partial<FoundFact>): FoundFact => ({ factType: "winner", value: "Acme Bins Ltd", url: URL1, excerpt: "awarded the contract to Acme Bins Ltd", fetchedAt: INTAKE.at, source: "manual", intake: INTAKE, ...o });
+  const pasteFacts = [fact({}), fact({ factType: "award_amount", value: "$230,000", excerpt: "Total value $230,000 including delivery." })];
+  const again = pasteFacts.map((f) => ({ ...f, intake: { ...INTAKE, intakeId: "ri_zzz999yyy888" }, value: f.factType === "winner" ? "ACME  bins ltd" : "230000" }));
+  const webFacts = pasteFacts.map((f) => ({ ...f, source: "web" as const, intake: undefined }));
+  const shotFacts = pasteFacts.map((f) => ({ ...f, url: "", intake: { ...INTAKE, intakeId: "ri_shot00000001", kind: "screenshot" as const } }));
+  const cmp = { buyer: null, quantity: null, refYear: 2026, specTokens: [] };
+  const recs = assembleRecords([...pasteFacts, ...again, ...webFacts, ...shotFacts], "prior_award", cmp);
+  const byIntake = (id: string) => recs.find((r) => r.source === "manual" && r.intake?.intakeId === id)!;
+  const man = byIntake(INTAKE.intakeId);
+  const man2 = byIntake("ri_zzz999yyy888");
+  const web = recs.find((r) => r.source === "web")!;
+  const shot = byIntake("ri_shot00000001");
+  const k1 = recordKeyOf(man);
+  ok(k1.fingerprint !== null && k1.fingerprint === recordKeyOf(man2).fingerprint && man.recordId !== man2.recordId, "补页记录照同一规则算指纹：另一页补页抄来同样的内容（写法不同）记录号不同、指纹相同", [k1, recordKeyOf(man2)]);
+  ok(recordKeyOf(web).fingerprint === k1.fingerprint, "同一网址、同样内容的网页记录与补页记录指纹相同（规则只看网址、金额、数量、中标方，不看来源）");
+  ok(recordKeyOf(shot).fingerprint !== null && recordKeyOf(shot).fingerprint !== k1.fingerprint, "截图没有网址：照样按金额与中标方算指纹（网址一项为空）", recordKeyOf(shot));
+  const items = verifyItemsFrom([{ version: RESEARCH_HANDOFF_VERSION, kind: "prior_awards", branchKey: RESEARCH_STEP_IDS.priorAwards, records: recs, found: [], notFound: [] } as unknown as ResearchHandoffV1]);
+  const manItem = items.find((i) => i.recordId === man.recordId)!;
+  ok(JSON.stringify(verifyItemKeyOf(manItem)) === JSON.stringify(k1), "补页记录的核对项与记录的剔除键相同");
+  const row = (o: Partial<ExclusionRow>): ExclusionRow => ({ action: RECORD_EXCLUDED_ACTION, recordId: man.recordId, fingerprint: k1.fingerprint, at: 1_000, seq: 1, userId: "u1", reason: null, ...o });
+  const excludedNow = effectiveExclusions([row({})], [k1, recordKeyOf(man2), recordKeyOf(shot)]);
+  ok(excludedNow.has(man.recordId) && excludedNow.has(man2.recordId) && !excludedNow.has(shot.recordId), "剔除一条补页记录：别的树里另一页补页抄来的同样内容也剔除（按指纹跨树），内容不同的不动", [...excludedNow]);
+  const predicate = (r: typeof man) => isExcluded(exclusionIndexOf([row({})]), recordKeyOf(r));
+  ok(predicate(man2) && !predicate(shot), "第二波分叉用的判定（研究库的剔除判定）对补页记录同样按指纹认");
+  // 没有金额、数量、中标方的补页记录：没有指纹，照记录号认
+  const bare = { ...man, amount: null, quantity: null, fields: { priorTender: { value: "RFT-2023-044 Waste bins", excerpt: "RFT-2023-044 Waste bins" } } } as typeof man;
+  const bare2 = { ...bare, recordId: man2.recordId };
+  const kb = recordKeyOf(bare);
+  ok(kb.fingerprint === null && kb.recordId === man.recordId, "补页记录没有金额、数量、中标方：没有指纹，照记录号认", kb);
+  const byId = effectiveExclusions([row({ fingerprint: null })], [kb, recordKeyOf(bare2)]);
+  ok(byId.has(bare.recordId) && !byId.has(bare2.recordId), "按记录号剔除的补页记录：只剔这一条，不连到别的补页", [...byId]);
+
+  // 整组退回：重查树（补页触发的）停在中途 → 显示上一次的往期同标（含上一次的补页记录），剔除键照样算得出
+  const out = (records: unknown[]) => ({ researchHandoff: { version: RESEARCH_HANDOFF_VERSION, kind: "prior_awards", branchKey: RESEARCH_STEP_IDS.priorAwards, records, found: [], notFound: [] } });
+  const shown = shownStepsOf({
+    jobId: "K2",
+    open: false,
+    rerun: true,
+    own: [
+      { stepKey: RESEARCH_STEP_IDS.priorAwards, status: "completed", outputJson: out([man2]) },
+      { stepKey: RESEARCH_STEP_IDS.verify, status: "cancelled", outputJson: null },
+    ],
+    inherited: {},
+    inheritFrom: {},
+    previous: { research_prior_awards: out([man]) },
+    previousFrom: { research_prior_awards: "K1", research_verify: "K1" },
+  });
+  const shownPrior = shown.stepFor(RESEARCH_STEP_IDS.priorAwards);
+  const keys = recordKeysOf([shownPrior?.outputJson]);
+  ok(shown.fellBack && keys.has(man.recordId) && !keys.has(man2.recordId) && keys.get(man.recordId)?.fingerprint === k1.fingerprint, "补页触发的重查树停在中途：整组退回上一次（显示上一次的补页记录，不混这一次的），剔除键按显示的那一份算", [...keys.keys()]);
 }
 
 /* ───────────────────────────── 补页文件的链接 ───────────────────────────── */

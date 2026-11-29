@@ -6,7 +6,7 @@
  *
  * 运行（隔离库）：
  *   DATABASE_URL=… DIRECT_URL=… NODE_ENV=test DATABASE_ENVIRONMENT=isolated JWT_SECRET=… \
- *   npx tsx src/lib/tender-research-tree/__tests__/research-intake-db.isolated.test.ts
+ *   npx tsx src/lib/web-reader/__tests__/tree6-research-intake-db.isolated.test.ts
  * 无隔离库时自动跳过。全部数据为 fixture；不发任何外部请求、不调真实模型、不连真实文件存储。
  */
 
@@ -84,8 +84,8 @@ async function main() {
   const { loadResearchJobRow, loadOrgSettingsJson, loadTreeHistory, writeWebReadAudit } = await import("@/lib/web-reader/db-deps");
   const { readPublicPage } = await import("@/lib/web-reader");
   const { makeWorld } = await import("@/lib/web-reader/__tests__/fake-world");
-  const { __setResearchTreeDepsForTest } = await import("../deps");
-  const { __setIntakeFileStoreForTest, writeIntakeAudit, loadBranchIntakePages, loadIntakeTexts, INTAKE_AUDIT_ACTION, INTAKE_WITHDRAW_AUDIT_ACTION, sha256Hex } = await import("../intake-store");
+  const { __setResearchTreeDepsForTest } = await import("@/lib/tender-research-tree/deps");
+  const { __setIntakeFileStoreForTest, writeIntakeAudit, loadBranchIntakePages, loadIntakeTexts, INTAKE_AUDIT_ACTION, INTAKE_WITHDRAW_AUDIT_ACTION, sha256Hex } = await import("@/lib/tender-research-tree/intake-store");
   const { buildPdf } = await import("@/lib/tender-auto-analysis/__tests__/fixtures/nul-pdf");
   const intakeRoute = await import("@/app/api/projects/[id]/research-tree/intake/route");
   const treeRoute = await import("@/app/api/projects/[id]/research-tree/route");
@@ -187,6 +187,14 @@ async function main() {
   async function view(user: { id: string; email: string; role: string }, projectId: string): Promise<Call> {
     const req = new NextRequest(`http://localhost/api/projects/${projectId}/research-tree`, { method: "GET", headers: { cookie: await cookieFor(user) } });
     return asCall(await treeRoute.GET(req, { params: Promise.resolve({ id: projectId }) }));
+  }
+  async function postTree(user: { id: string; email: string; role: string }, projectId: string, body: unknown): Promise<Call> {
+    const req = new NextRequest(`http://localhost/api/projects/${projectId}/research-tree`, {
+      method: "POST",
+      headers: { cookie: await cookieFor(user), "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return asCall(await treeRoute.POST(req, { params: Promise.resolve({ id: projectId }) }));
   }
   async function runToEnd(jobId: string, maxSlices = 40) {
     for (let i = 0; i < maxSlices; i++) {
@@ -405,7 +413,7 @@ async function main() {
     const pdfRec = (vPdf.body.verify as { records: Array<Record<string, unknown>> }).records.find((r) => (r.manual as Record<string, unknown> | null)?.intakeId === intake3);
     ok(pdfRec !== undefined && pdfRec.status === "verified" && (vPdf.body.summary as { verifiedCount: number }).verifiedCount >= 1, "PDF → 记录 →（政府网址、口径写明）已核实：端到端", pdfRec);
     const many = buildPdf(Array.from({ length: 55 }, (_, i) => `BT /F1 12 Tf 72 720 Td (page ${i + 1} text here) Tj ET`));
-    const { extractIntakePdfPages } = await import("../intake-store");
+    const { extractIntakePdfPages } = await import("@/lib/tender-research-tree/intake-store");
     const ex = await extractIntakePdfPages(many);
     ok(ex.totalPages === 55 && ex.pages.length === 50 && ex.pages[49]!.contentText.includes("page 50"), "PDF 一页一页只取前 50 页", { t: ex.totalPages, n: ex.pages.length });
 
@@ -468,8 +476,8 @@ async function main() {
     const inW = ((vW.body.branches as Array<Record<string, unknown>>).find((b) => b.key === "research_prior_awards")!.intakes as Array<Record<string, unknown>>);
     ok(inW.find((x) => x.intakeId === intake1)?.withdrawn === true && inW.find((x) => x.intakeId === intake2)?.withdrawn === false, "补页列表里撤回的那页标已撤回", inW);
     ok((await roomPrior())?.recordCount === 1, "树干结论跟着变：撤回后往期同标回到 1 条（只剩截图那条）");
-    const { intakeViewsOf } = await import("../view");
-    const { loadProjectIntakeIndex } = await import("../intake-store");
+    const { intakeViewsOf } = await import("@/lib/tender-research-tree/view");
+    const { loadProjectIntakeIndex } = await import("@/lib/tender-research-tree/intake-store");
     const idx = await loadProjectIntakeIndex(ORG, p1);
     const shotEntry = idx.find((e) => e.intakeId === intake2)!;
     const asWithdrawn = intakeViewsOf([{ ...shotEntry, withdrawn: true, withdrawnAt: new Date().toISOString() }], new Map()).get("research_prior_awards")![0]!;
@@ -477,10 +485,66 @@ async function main() {
     const again = track(await postJson(WRITER, p1, { action: "withdraw", intakeId: intake1 }));
     ok(again.status === 200 && again.body.changed === false && (await intakeAudits(p1)).filter((a) => a.action === INTAKE_WITHDRAW_AUDIT_ACTION).length === 1, "再撤回一次：不再写、不再重算", again.body);
 
+    /* ── 与 TREE-5 合起来：停在中途整组退回、补页记录按指纹剔除 ── */
+    console.log("\n[补页与整组退回、补页记录按指纹剔除（与 TREE-5 合起来）]");
+    const { RECORD_EXCLUDED_ACTION } = await import("@/lib/tender-research-tree/exclusions");
+    const { productionStore } = await import("@/lib/tender-research-tree/deps");
+    type Rec = Record<string, unknown> & { manual?: Record<string, unknown> | null };
+    const priorRow = (c: Call) => (c.body.branches as Array<Record<string, unknown>>).find((b) => b.key === "research_prior_awards")!;
+    const recsOf = (c: Call) => (c.body.verify as { records: Rec[] }).records;
+    const PNG2 = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9, 8, 7, 6])], { type: "image/png" });
+    const shotAgain = track(await postForm(WRITER, p1, { branchKey: "research_prior_awards", kind: "screenshot", file: PNG2, transcription: SHOT_TEXT }));
+    const intake4 = String(shotAgain.body.intakeId);
+    const stoppedJob = String(shotAgain.body.jobId);
+    ok(shotAgain.status === 200 && shotAgain.body.started === true, "准备：同样内容的截图再补一页，开始重算", shotAgain.body);
+    const stop = track(await postTree(WRITER, p1, { action: "cancel", jobId: stoppedJob }));
+    ok(stop.status === 200 && stop.body.cancelled === true, "这棵重查树还没跑完就停了", stop.body);
+    const vStop = track(await view(WRITER, p1));
+    const rowStop = priorRow(vStop);
+    const inStop = rowStop.intakes as Array<Record<string, unknown>>;
+    ok(
+      rowStop.inherited === true && inStop.some((x) => x.intakeId === intake4 && x.withdrawn === false) && inStop.some((x) => x.intakeId === intake2 && x.withdrawn === false),
+      "停在中途、往期同标整组退回上一次：这一行照样列出本项目给它的补页（含刚补、还没用上的那页）",
+      { inherited: rowStop.inherited, intakes: inStop.map((x) => x.intakeId) },
+    );
+    const recsStop = recsOf(vStop);
+    const shotStop = recsStop.find((r) => r.manual?.intakeId === intake2);
+    ok(
+      shotStop !== undefined && shotStop.manual!.fileUrl === shotView.fileUrl && shotStop.status === "manual_unverified" && !recsStop.some((r) => r.manual?.intakeId === intake4),
+      "退回时证据表显示上一次的补页记录（提交人、原图地址照给），没用上的那页不出记录",
+      recsStop.map((r) => [r.source, r.manual?.intakeId ?? null]),
+    );
+    const exc = track(await postTree(WRITER, p1, { action: "exclude_record", jobId: stoppedJob, recordId: shotStop!.recordId, reason: "截图抄错了" }));
+    const exRow = await db.auditLog.findFirst({ where: { orgId: ORG, targetId: stoppedJob, action: RECORD_EXCLUDED_ACTION }, orderBy: { createdAt: "desc" } });
+    const exAfter = exRow ? (JSON.parse(String(exRow.afterData)) as Record<string, unknown>) : {};
+    ok(
+      exc.status === 200 && exc.body.excluded === true && exAfter.recordId === shotStop!.recordId && /^[0-9a-f]{32}$/.test(String(exAfter.fingerprint)),
+      "停下后剔除页面上那条补页记录：按显示的那一份记下内容指纹",
+      { exc: exc.body, exAfter },
+    );
+    const vEx = track(await view(WRITER, p1));
+    ok(recsOf(vEx).find((r) => r.recordId === shotStop!.recordId)?.excluded === true, "读取接口：这条补页记录标已剔除");
+    const rr = track(await postTree(WRITER, p1, { action: "rerun_branch", jobId: stoppedJob, branchKey: "research_prior_awards" }));
+    ok(rr.status === 200 && typeof rr.body.jobId === "string" && (await runToEnd(String(rr.body.jobId))) === "completed", "再点「重新查」往期同标：跑完", rr.body);
+    const vRe = track(await view(WRITER, p1));
+    const rec4 = recsOf(vRe).find((r) => r.manual?.intakeId === intake4);
+    const rec2 = recsOf(vRe).find((r) => r.manual?.intakeId === intake2);
+    ok(
+      rec4 !== undefined && rec4.recordId !== shotStop!.recordId && rec4.excluded === true && rec2?.excluded === true && (rec4.exclusion as Record<string, unknown> | null)?.byZh === "王经理",
+      "新树里另一页补页抄来的同样内容（记录号不同）：按指纹跨树照样剔除，标剔除人",
+      recsOf(vRe).map((r) => [r.recordId, r.manual?.intakeId ?? null, r.excluded]),
+    );
+    const step4 = await db.agentRunStep.findFirst({ where: { orgId: ORG, runId: String(rr.body.jobId), stepKey: "research_prior_awards" }, select: { outputJson: true } });
+    const raw4 = ((step4?.outputJson as { researchHandoff?: { records?: Array<Record<string, unknown>> } } | null)?.researchHandoff?.records ?? []).find(
+      (r) => (r.intake as Record<string, unknown> | undefined)?.intakeId === intake4,
+    );
+    const isEx = await productionStore.loadExclusionCheck!(ORG, p1);
+    ok(raw4 !== undefined && isEx(raw4 as never), "第二波分叉用的剔除判定（研究库）对这条补页记录也认（不让它压住第二波）");
+
     /* ── 存好了而发起失败 ── */
     console.log("\n[存好了而发起失败、存文件出错、没配文件存储]");
     // 别的请求正拿着发起服务那把项目级咨询锁（正在发起这个项目的调研树）：补页不存，409
-    const { researchStartLockKey } = await import("../start");
+    const { researchStartLockKey } = await import("@/lib/tender-research-tree/start");
     const locked = await db.$transaction(
       async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${researchStartLockKey(ORG, p2)}))`;
@@ -525,7 +589,7 @@ async function main() {
     // 复用了别人刚建的、在查别的支的树：照实说这次没用上
     const r0 = track(await postJson(WRITER, pRace, paste("research_similar")));
     ok(r0.status === 200 && (await runToEnd(String(r0.body.jobId))) === "completed", "准备：pRace 有一棵查完的树");
-    const { startResearchTree } = await import("../start");
+    const { startResearchTree } = await import("@/lib/tender-research-tree/start");
     const runDelegate = db.agentRun as unknown as { findFirst: (args: Record<string, unknown>) => Promise<unknown> };
     const realFindFirst = runDelegate.findFirst.bind(runDelegate);
     let armed = true;
@@ -555,12 +619,12 @@ async function main() {
 
     /* ── 补页页面的项目列表 ── */
     console.log("\n[补页页面的项目列表]");
-    const { listIntakeProjects, resolveIntakeOrgId } = await import("../intake-store");
+    const { listIntakeProjects, resolveIntakeOrgId } = await import("@/lib/tender-research-tree/intake-store");
     const listed = await listIntakeProjects({ id: WRITER.id, role: WRITER.role }, ORG);
     ok(projectIds.filter((id) => id !== pSales).every((id) => listed.some((x) => x.id === id)) && !listed.some((x) => x.id === pSales) && listed.every((x) => Object.keys(x).sort().join() === "id,name"), "能改的人：列出本组织的招投标项目（只给编号与名字），不列别的业务", listed.length);
     ok((await listIntakeProjects({ id: READER.id, role: READER.role }, ORG)).length === 0, "只读的项目成员：一个都不列（不能补）");
     ok((await resolveIntakeOrgId({ id: WRITER.id, role: WRITER.role, activeOrgId: null })) === ORG, "只有一家组织：当前组织就是它");
-    const { decideIntakePage } = await import("../intake-store");
+    const { decideIntakePage } = await import("@/lib/tender-research-tree/intake-store");
     const projectDelegate = db.project as unknown as { findMany: (args: unknown) => Promise<unknown> };
     const realFindMany = projectDelegate.findMany.bind(projectDelegate);
     let projectQueries = 0;

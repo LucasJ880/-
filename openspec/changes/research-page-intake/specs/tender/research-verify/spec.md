@@ -46,8 +46,12 @@
 
 #### Scenario: 政府网址的补页
 - **WHEN** 同样的补页把网址换成政府域名
-- **THEN** 记录可以是「已核实」并进区间（同上测试；PDF 配政府网址另由 `research-intake-db.isolated.test.ts` 端到端核对）
+- **THEN** 记录可以是「已核实」并进区间（同上测试；PDF 配政府网址另由 `tree6-research-intake-db.isolated.test.ts` 端到端核对）
 
 #### Scenario: 截图配政府网址
 - **WHEN** 一页截图的网址填的是政府域名，抄录里有那条记录的合同额与数量
 - **THEN** 记录仍是「人工提供，未复读」，原因「截图，人工抄录，需对照原图确认」，不进区间（同上测试）
+
+#### Scenario: 补页记录被剔除
+- **WHEN** 有人把一条补页记录标成「这条不对」，之后另一页补页抄来同样的内容（网址、合同额、数量、中标方相同），在新的一棵树里成了另一条记录（记录号不同）
+- **THEN** 新的那条也是已剔除（补页记录的内容指纹与别的记录同一规则；合同额、数量、中标方都没有的补页记录没有指纹，只按记录号认），第二波分叉也不把它算成查到了（`research-intake-pure.test.ts`、`src/lib/web-reader/__tests__/tree6-research-intake-db.isolated.test.ts`）

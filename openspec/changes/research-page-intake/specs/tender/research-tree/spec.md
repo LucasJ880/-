@@ -20,7 +20,7 @@
 
 #### Scenario: 补页后重算的发起方式
 - **WHEN** 补页接口存好一页之后发起重算
-- **THEN** 新的调研 Job 记的发起方式是 `human_page_intake`，不是 `human_rerun`（`src/lib/tender-research-tree/__tests__/research-intake-db.isolated.test.ts`）
+- **THEN** 新的调研 Job 记的发起方式是 `human_page_intake`，不是 `human_rerun`（`src/lib/web-reader/__tests__/tree6-research-intake-db.isolated.test.ts`）
 
 ### Requirement: 第二波按分叉规则确定性决定
 

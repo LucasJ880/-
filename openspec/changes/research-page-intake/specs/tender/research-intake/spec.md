@@ -12,7 +12,7 @@
 
 #### Scenario: 条款一支
 - **WHEN** 给条款一支提交补页
-- **THEN** 返回 400「这一支不收补页」，不存（`src/lib/tender-research-tree/__tests__/research-intake-db.isolated.test.ts`）
+- **THEN** 返回 400「这一支不收补页」，不存（`src/lib/web-reader/__tests__/tree6-research-intake-db.isolated.test.ts`）
 
 #### Scenario: 守卫与开关
 - **WHEN** 只有读权限的成员提交，或开关关着时有写权限的人提交
@@ -24,7 +24,7 @@
 
 #### Scenario: 不是本站页面发来的
 - **WHEN** 请求体是 `text/plain`；或 `Sec-Fetch-Site` 是 `same-site` / `cross-site`（即使 `Origin` 对得上）；或没有这个头而 `Origin` 是别的站
-- **THEN** 前者 415，后几种 403，都不存；`Sec-Fetch-Site` 是 `same-origin` 时不看代理后的 `host`，两个头都没有时放行（`research-intake-db.isolated.test.ts`、`research-intake-pure.test.ts`）
+- **THEN** 前者 415，后几种 403，都不存；`Sec-Fetch-Site` 是 `same-origin` 时不看代理后的 `host`，两个头都没有时放行（`tree6-research-intake-db.isolated.test.ts`、`research-intake-pure.test.ts`）
 
 ### Requirement: 收之前先查的几项
 
@@ -32,7 +32,7 @@
 
 #### Scenario: 没配文件存储
 - **WHEN** 这个环境没有配置私有文件存储时提交
-- **THEN** 返回 503「这个环境没有配置文件存储，暂时不能补页」（`research-intake-db.isolated.test.ts`）
+- **THEN** 返回 503「这个环境没有配置文件存储，暂时不能补页」（`tree6-research-intake-db.isolated.test.ts`）
 
 ### Requirement: 提交后这一支重算
 
@@ -60,7 +60,7 @@
 
 #### Scenario: 截图没有抄录
 - **WHEN** 上传了截图但抄录不到 20 字
-- **THEN** 返回 400，写明要抄下图里的要点，不存（`research-intake-db.isolated.test.ts`）
+- **THEN** 返回 400，写明要抄下图里的要点，不存（`tree6-research-intake-db.isolated.test.ts`）
 
 #### Scenario: 扫描件 PDF
 - **WHEN** 上传一份没有文字层的 PDF
@@ -92,7 +92,7 @@
 
 #### Scenario: 撤回后重算
 - **WHEN** 撤回往期同标的一页补页
-- **THEN** 多一行撤回审计与一棵重查树，这一页的正文删掉了，新树里这一支不再读这一页，树干结论跟着变（`research-intake-db.isolated.test.ts`）
+- **THEN** 多一行撤回审计与一棵重查树，这一页的正文删掉了，新树里这一支不再读这一页，树干结论跟着变（`tree6-research-intake-db.isolated.test.ts`）
 
 #### Scenario: 没有树时撤回
 - **WHEN** 项目还没有调研树时撤回一页
@@ -104,7 +104,7 @@
 
 #### Scenario: 第 6 页
 - **WHEN** 一支已有 5 页有效补页时再提交一页
-- **THEN** 返回 400，不存（`research-intake-db.isolated.test.ts`）
+- **THEN** 返回 400，不存（`tree6-research-intake-db.isolated.test.ts`）
 
 ### Requirement: 存放与审计不含正文
 
@@ -112,7 +112,7 @@
 
 #### Scenario: 审计行没有正文
 - **WHEN** 粘贴一页之后查审计
-- **THEN** 审计行有字数与哈希，整行里找不到正文里的任何一句（`research-intake-db.isolated.test.ts`）
+- **THEN** 审计行有字数与哈希，整行里找不到正文里的任何一句（`tree6-research-intake-db.isolated.test.ts`）
 
 ### Requirement: 正文不进网址与日志
 
@@ -124,7 +124,7 @@
 
 #### Scenario: 出错时的响应
 - **WHEN** 存文件出错
-- **THEN** 接口返回固定的中文句，响应里没有正文（`research-intake-db.isolated.test.ts`）
+- **THEN** 接口返回固定的中文句，响应里没有正文（`tree6-research-intake-db.isolated.test.ts`）
 
 ### Requirement: 书签小工具
 
@@ -144,7 +144,7 @@
 
 #### Scenario: 补页页面的开关
 - **WHEN** 开关不设、设成 0，或组织不在名单
-- **THEN** 判定是找不到页面、没有查项目（前两种也没读用户）（`research-intake-db.isolated.test.ts`）
+- **THEN** 判定是找不到页面、没有查项目（前两种也没读用户）（`tree6-research-intake-db.isolated.test.ts`）
 
 #### Scenario: 收下以后
 - **WHEN** 补页页面提交成功
@@ -176,4 +176,4 @@
 
 #### Scenario: 读到补页列表
 - **WHEN** 补了一页粘贴、一页截图之后读取
-- **THEN** 往期同标一支的视图里有两页补页、截图那页有原文件地址，整个响应里没有正文（`research-intake-db.isolated.test.ts`）
+- **THEN** 往期同标一支的视图里有两页补页、截图那页有原文件地址，整个响应里没有正文（`tree6-research-intake-db.isolated.test.ts`）

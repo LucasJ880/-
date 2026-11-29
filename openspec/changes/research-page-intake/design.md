@@ -138,6 +138,6 @@
 
 - 纯函数：`npx tsx src/lib/tender-research-tree/__tests__/research-intake-pure.test.ts`（网址清洗、正文与抄录的长度、书签小工具代码只读三样东西、补页页面收到的消息校验、核对 `manual` 的状态与优先级、官方网址例外、补页不作印证、分叉规则「有补页照跑」）。
 - 分支与核对（假依赖）：`npx tsx src/lib/web-reader/__tests__/tree6-research-intake.test.ts`（补页当页交给模型、不占读页、不调读网页层、不进缓存、续跑不重复、来源 manual、核对在正文里逐字回查、撤回后不再读）。
-- 隔离库：`research-intake-db.isolated.test.ts`（三种方式提交 → 审计行没有正文 → 建了重查树 / 整棵树；有在查的树 409 不存；撤回；上限；守卫与开关关 404；接口出错时响应与审计里没有正文；整库只多审计行与 Job）。
+- 隔离库：`src/lib/web-reader/__tests__/tree6-research-intake-db.isolated.test.ts`（三种方式提交 → 审计行没有正文 → 建了重查树 / 整棵树；有在查的树 409 不存；撤回；上限；守卫与开关关 404；接口出错时响应与审计里没有正文；整库只多审计行与 Job）。
 - 卡片与补页框：`src/components/tender-intel/__tests__/research-intake-dialog.test.tsx`（三种方式、截图与抄录并排、条款一支没有入口、补页列表、证据表的出处、开关关没有入口）。
 - 全量门禁：`npm test`、`npm run test:ci`、`npm run typecheck`、`npm run lint:baseline`、`bash scripts/check-test-registry.sh`、`bash scripts/test-runtime-architecture.sh`、`openspec validate research-page-intake --strict`。
