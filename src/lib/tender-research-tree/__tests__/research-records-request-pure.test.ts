@@ -141,6 +141,8 @@ console.log("\n[预填]");
   ok(p.gapsZh === "Acme Bins Ltd 2021 年：查到中标方、没查到金额；编号 rft 2021 07：知道有上一期合同、没查到结果", "缺口句列出每条触发记录", p.gapsZh);
   ok(JSON.stringify(p.recordIds) === JSON.stringify(["a", "b"]), "触发记录号");
 
+  const both = recordsRequestPrefillOf(project({ clientOrganization: "City of Example" }), [trig(cand({ winner: "Acme", buyer: "Region of Example" }))]);
+  ok(both.recipientInstitution === "City of Example", "项目与记录都有采购方：取项目的", both.recipientInstitution);
   const fromRecord = recordsRequestPrefillOf(project({ clientOrganization: "  " }), [trig(cand({ winner: "Acme", buyer: "Region of Example" }))]);
   ok(fromRecord.recipientInstitution === "Region of Example", "项目没有采购方：取触发记录的采购方");
   const none = recordsRequestPrefillOf(project({ clientOrganization: null }), [trig(cand({ winner: "Acme" }))]);
