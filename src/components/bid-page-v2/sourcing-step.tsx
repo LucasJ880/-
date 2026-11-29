@@ -55,6 +55,8 @@ export type SourcingStepProps = {
   showAmounts: boolean;
   /** 第 ① 步写成功后请求一次页面汇总 */
   onChanged?: () => void;
+  /** 只给服务端静态渲染的测试用：首屏就带着这份表与入口（页面不传，首屏是「正在读取」，挂载后自己取） */
+  initial?: { table?: TableState; entry?: RfqEntryView | null };
 };
 
 /* ------------------------------- 纯函数：读表 ------------------------------- */
@@ -197,9 +199,9 @@ const btnSecondary =
 const linkBtn = "text-xs font-medium text-accent underline-offset-4 hover:underline disabled:cursor-not-allowed disabled:opacity-50 disabled:no-underline";
 const inputCls = "w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-sm text-foreground outline-none focus:border-accent/60";
 
-export function SourcingStep({ projectId, orgId, canManage, showAmounts, onChanged }: SourcingStepProps) {
-  const [table, setTable] = useState<TableState>({ view: null, error: false });
-  const [entry, setEntry] = useState<RfqEntryView | null>(null);
+export function SourcingStep({ projectId, orgId, canManage, showAmounts, onChanged, initial }: SourcingStepProps) {
+  const [table, setTable] = useState<TableState>(initial?.table ?? { view: null, error: false });
+  const [entry, setEntry] = useState<RfqEntryView | null>(initial?.entry ?? null);
   const [entryError, setEntryError] = useState(false);
   const [reloadToken, setReloadToken] = useState(0);
   const [drawer, setDrawer] = useState<{ open: boolean; ids?: string[] }>({ open: false });

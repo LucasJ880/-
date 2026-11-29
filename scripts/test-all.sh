@@ -796,6 +796,9 @@ run_test "BIDPAGE-6 定报价 DB+HTTP（开关 / 守卫与门 / 0 份、已有�
 run_test "BIDPAGE-5 AI 毛利建议：关键词、检索词与外发闸、检索情况、市场依据计入规则、夹取与区间、把握程度兜底、调用次数、先核对后花钱、专业模式提示词照旧、审计字面量（纯函数 + 假检索 / 假模型 + 源码断言）" "npx tsx src/lib/bid-page-v2/__tests__/margin-advice.test.ts"
 run_test "BIDPAGE-5 ②「AI 建议毛利率」按钮、不可点原因、请求中、结果面板（品类 / 建议值 / 区间 / 把握程度 / 出处 / 依据 / 检索情况）、采用与提示、接进两个编辑器（渲染 + 源码断言）" "npx tsx src/components/bid-page-v2/__tests__/margin-advice.test.tsx"
 run_test "BIDPAGE-5 AI 毛利建议 DB+HTTP（开关 / 守卫与门 / 别的项目 / 专业模式与旧版报价单 / 先核对后花钱 / 四类市场依据与计入 / 检索情况 / 没配置检索 / 模型失败不写库 / 取建议不写库 / 采用与审计 / 修改时间与算不出；隔离库执行，否则跳过）" "NODE_ENV=test npx tsx src/lib/bid-page-v2/__tests__/margin-advice-db.isolated.test.ts"
+# BIDPAGE-2（openspec change bid-page-sourcing-step）：第 ① 步「找供应商、询价」合成一块
+run_test "BIDPAGE-2 第 ① 步：来源先后、在用与不用了、每家询价状态、报价单元格与排序、预先勾选与不可点原因、请求校验与邮箱对照、回复截止三种写法、让系统去找的写法、「招标要求」只换四个字符、纯模块未改、审计字面量（纯函数 + 源码断言）" "npx tsx src/lib/bid-page-v2/__tests__/sourcing.test.ts"
+run_test "BIDPAGE-2 第 ① 步页面：表与报价列、读表出错与空表、按钮与只读、让系统去找两步请求（不调用模型）、寻源建议入口、起草询价与预先勾选、入口不可发、待批卡审批面板、写后刷新、看不到金额、询价区新页面模式、共用组件不传新属性与改动前相同（渲染 + 注入 fetch + 源码断言）" "npx tsx src/components/bid-page-v2/__tests__/sourcing-step.test.tsx"
 
 # 组织驾驶舱 × FDE 任务书 A-1（openspec change org-cockpit-posts）：岗位注册表穷举——纯逻辑，无 DB
 run_test "组织驾驶舱 岗位注册表（A-1）" "npx tsx src/lib/cockpit/__tests__/posts.test.ts"
