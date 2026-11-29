@@ -34,6 +34,8 @@ export type ResearchIntakeView = {
   urlCleaned: boolean;
   /** 截图与 PDF 的原文件（经 /api/files 读，要项目读权限）；粘贴为 null */
   fileUrl: string | null;
+  /** 比这一支当前显示的结果新、还没用上时的小标（intakeUnusedZh）；用上了或没算为 null / 没有这一项 */
+  unusedZh?: string | null;
 };
 
 export type BranchRowView = {

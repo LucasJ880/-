@@ -507,6 +507,11 @@ async function main() {
       "停在中途、往期同标整组退回上一次：这一行照样列出本项目给它的补页（含刚补、还没用上的那页）",
       { inherited: rowStop.inherited, intakes: inStop.map((x) => x.intakeId) },
     );
+    ok(
+      inStop.find((x) => x.intakeId === intake4)?.unusedZh === "还没用上（这一次没查完，点「重新查」）" && !inStop.find((x) => x.intakeId === intake2)?.unusedZh && !inStop.find((x) => x.intakeId === intake1)?.unusedZh,
+      "刚补、没用上的那页标「还没用上（这一次没查完，点「重新查」）」；上一次用上的、撤回的不标",
+      inStop.map((x) => [x.intakeId, x.unusedZh ?? null]),
+    );
     const recsStop = recsOf(vStop);
     const shotStop = recsStop.find((r) => r.manual?.intakeId === intake2);
     ok(
@@ -527,6 +532,7 @@ async function main() {
     const rr = track(await postTree(WRITER, p1, { action: "rerun_branch", jobId: stoppedJob, branchKey: "research_prior_awards" }));
     ok(rr.status === 200 && typeof rr.body.jobId === "string" && (await runToEnd(String(rr.body.jobId))) === "completed", "再点「重新查」往期同标：跑完", rr.body);
     const vRe = track(await view(WRITER, p1));
+    ok(!(priorRow(vRe).intakes as Array<Record<string, unknown>>).some((x) => x.unusedZh), "再重查跑完：补页都用上了，不再标「还没用上」");
     const rec4 = recsOf(vRe).find((r) => r.manual?.intakeId === intake4);
     const rec2 = recsOf(vRe).find((r) => r.manual?.intakeId === intake2);
     ok(
@@ -616,6 +622,9 @@ async function main() {
       raced.body,
     );
     if (otherJob) await runToEnd(otherJob);
+    const vRace = track(await view(WRITER, pRace));
+    const raceIntakes = ((vRace.body.branches as Array<Record<string, unknown>>).find((b) => b.key === "research_prior_awards")!.intakes as Array<Record<string, unknown>>);
+    ok(raceIntakes.length === 1 && raceIntakes[0]!.unusedZh === "还没用上（点「重新查」）", "复用了查别的支的树、查完后：这页标「还没用上（点「重新查」）」", raceIntakes);
 
     /* ── 补页页面的项目列表 ── */
     console.log("\n[补页页面的项目列表]");

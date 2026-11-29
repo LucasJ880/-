@@ -23,7 +23,7 @@ import {
 } from "./fork-rules";
 import { BRANCH_ROW_KEYS, branchRowOf, headlineOf as treeHeadlineOf, leadLabelZh, rangePhraseZh, usageTotal, type BranchRowView, type ResearchIntakeView } from "./trunk-view";
 import { toProxyUrl } from "@/lib/files/blob-url";
-import { INTAKE_KIND_ZH } from "./intake-pure";
+import { INTAKE_BRANCH_KEYS, INTAKE_KIND_ZH, intakeUnusedZh } from "./intake-pure";
 import { loadIntakeUserNames, loadProjectIntakeIndex, type IntakeIndexEntry } from "./intake-store";
 import { baseJobIdOf, inheritFromOf, previousFromOf, rerunBranchOf } from "./rerun";
 import { loadInheritedOutputsFromDb } from "./deps";
@@ -605,6 +605,31 @@ async function loadIntakeLookup(orgId: string, projectId: string): Promise<{ vie
   }
 }
 
+/**
+ * 补页列表的「还没用上」（TREE-6）：每支显示的结果那一步开始跑的时间与它里面来自补页的记录的补页号。读不出来 → 不标（不连累
+ * 别的部分）。
+ */
+async function loadIntakeUsage(
+  orgId: string,
+  shown: ShownSteps,
+  branchOutputs: Readonly<Record<string, unknown>>,
+  keys: ReadonlyArray<string>,
+): Promise<Map<string, { shownFrom: string | null; usedIds: Set<string> }>> {
+  const out = new Map<string, { shownFrom: string | null; usedIds: Set<string> }>();
+  const pairs = keys.map((k) => ({ stepKey: k, runId: shown.sourceOf(k) })).filter((x): x is { stepKey: string; runId: string } => Boolean(x.runId));
+  const steps = pairs.length
+    ? await db.agentRunStep.findMany({ where: { orgId, OR: pairs }, select: { runId: true, stepKey: true, startedAt: true, createdAt: true } })
+    : [];
+  for (const k of keys) {
+    const src = shown.sourceOf(k);
+    const st = src ? steps.find((s) => s.runId === src && s.stepKey === k) : undefined;
+    const usedIds = new Set<string>();
+    for (const r of recordsOf(handoffFromOutput(branchOutputs[k]))) if (r && r.source === "manual" && r.intake?.intakeId) usedIds.add(r.intake.intakeId);
+    out.set(k, { shownFrom: st ? (st.startedAt ?? st.createdAt).toISOString() : null, usedIds });
+  }
+  return out;
+}
+
 /** 证据表里补页来的记录：填上原文件地址（截图与 PDF） */
 function withIntakeFiles(records: ResearchRecordView[], fileUrlOf: ReadonlyMap<string, string>): ResearchRecordView[] {
   return records.map((r) => (r.manual ? { ...r, manual: { ...r.manual, fileUrl: fileUrlOf.get(r.manual.intakeId) ?? null } } : r));
@@ -650,6 +675,11 @@ export async function loadResearchTreeView(orgId: string, projectId: string): Pr
   // 每支一行与树干结论：交接单形状不对时不连累条款与核对视图
   let branches: BranchRowView[] = [];
   let summary: ResearchTrunkSummaryView | null = null;
+  const treeStopped = shown.fellBack || (!open && TREE_STOPPED_STATUSES.has(job.status));
+  const usage =
+    intakes.views.size > 0
+      ? await loadIntakeUsage(orgId, shown, branchOutputs, [...INTAKE_BRANCH_KEYS]).catch(() => new Map<string, { shownFrom: string | null; usedIds: Set<string> }>())
+      : new Map<string, { shownFrom: string | null; usedIds: Set<string> }>();
   try {
     const done = verify.state === "done" ? verify : null;
     branches = BRANCH_ROW_KEYS.map((key) => {
@@ -660,8 +690,17 @@ export async function loadResearchTreeView(orgId: string, projectId: string): Pr
         inherited: isInherited(key),
         absent: key === RESEARCH_STEP_IDS.verify && planned && !stepFor(key),
       });
-      // 核对一行的条数按剔除重算（与顶上一句话一致）；授标四支挂上本项目给它的人工补页
-      const withIntakes = row.acceptsIntake ? { ...row, intakes: intakes.views.get(key) ?? [] } : row;
+      // 核对一行的条数按剔除重算（与顶上一句话一致）；授标四支挂上本项目给它的人工补页（比显示的结果新的标「还没用上」）
+      const use = usage.get(key);
+      const withIntakes = row.acceptsIntake
+        ? {
+            ...row,
+            intakes: (intakes.views.get(key) ?? []).map((v) => ({
+              ...v,
+              unusedZh: use ? intakeUnusedZh({ intakeId: v.intakeId, at: v.at, withdrawn: v.withdrawn, treeOpen: open, treeStopped, shownFrom: use.shownFrom, usedIds: use.usedIds }) : null,
+            })),
+          }
+        : row;
       return key === RESEARCH_STEP_IDS.verify && done && !done.legacy ? { ...withIntakes, status: done.status, statusZh: done.statusZh } : withIntakes;
     });
     const handoffs = BRANCH_STEP_IDS.map((k) => handoffFromOutput(branchOutputs[k]));

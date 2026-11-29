@@ -263,6 +263,11 @@ function IntakeLine({ it, canManage, disabled, actions }: { it: ResearchIntakeVi
         </>
       ) : null}
       {it.withdrawn ? <span className="ml-1 text-amber-700">{RESEARCH_TREE_TEXT.intakeWithdrawn}</span> : null}
+      {!it.withdrawn && it.unusedZh ? (
+        <span className="ml-1 text-amber-700" data-testid="research-intake-unused">
+          {it.unusedZh}
+        </span>
+      ) : null}
       {it.urlCleaned ? <span className="block">{INTAKE_TEXT_ZH.urlCleaned}</span> : null}
       {canManage && !it.withdrawn ? (
         <button

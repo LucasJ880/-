@@ -121,6 +121,9 @@ export const INTAKE_TEXT_ZH = Object.freeze({
   modelSeesHead: "超过 12 000 字时只看前 12 000 字",
   manualNote: "补进来的内容记为人工提供，系统不会去重读这个网址；不是官方网址的不进建议区间",
   urlCleaned: "网址里像登录凭证的部分已去掉",
+  /** 补页列表：比这一支当前显示的结果新的补页（显示的那一份没读过它）。树停在中途 / 树查完了而这一页没赶上 */
+  unusedStopped: "还没用上（这一次没查完，点「重新查」）",
+  unusedLater: "还没用上（点「重新查」）",
   noUrl: "人工上传的文件",
   screenshotSource: "截图，人工抄录",
 });
@@ -544,6 +547,27 @@ export function intakeDirOf(projectId: string, intakeId: string): string {
 /** 经文件代理读的补页原文件地址才渲染成链接（别的一律不当链接） */
 export function isIntakeFileUrl(u: unknown): u is string {
   return typeof u === "string" && /^\/api\/files\/projects\/[A-Za-z0-9_-]+\/research-intake\/[A-Za-z0-9_-]+\/original\.(?:png|jpg|webp|pdf)$/.test(u);
+}
+
+/**
+ * 这一页补页是不是比这一支当前显示的结果新（显示的那一份没读过它）→ 补页列表上的小标；用上了、撤回了、树还在查 → null。
+ * `shownFrom`：显示的结果那一步开始跑的时间（没有显示的结果为 null）；`usedIds`：显示的结果里来自补页的记录的补页号
+ * （开始之后才存进来、却赶上读了的，也算用上）。树停在中途或停下了用「这一次没查完」，查完了而没赶上用「点重新查」。
+ */
+export function intakeUnusedZh(i: {
+  intakeId: string;
+  at: string;
+  withdrawn: boolean;
+  treeOpen: boolean;
+  treeStopped: boolean;
+  shownFrom: string | null;
+  usedIds: ReadonlySet<string>;
+}): string | null {
+  if (i.withdrawn || i.treeOpen || i.usedIds.has(i.intakeId)) return null;
+  const at = Date.parse(i.at);
+  const from = i.shownFrom ? Date.parse(i.shownFrom) : Number.NaN;
+  if (Number.isFinite(at) && Number.isFinite(from) && at <= from) return null;
+  return i.treeStopped ? INTAKE_TEXT_ZH.unusedStopped : INTAKE_TEXT_ZH.unusedLater;
 }
 
 /** 补页号的形状（审计行与请求里只认这种） */

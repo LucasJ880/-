@@ -41,6 +41,7 @@ import { assembleRecords } from "../awards";
 import { restoreCursorState } from "../cursor";
 import { RECORD_EXCLUDED_ACTION, effectiveExclusions, exclusionIndexOf, isExcluded, recordKeyOf, verifyItemKeyOf, type ExclusionRow } from "../exclusions";
 import { recordKeysOf, shownStepsOf } from "../view";
+import { intakeUnusedZh } from "../intake-pure";
 import { RESEARCH_HANDOFF_VERSION, type FoundFact, type IntakeRef, type ResearchHandoffV1 } from "../types";
 
 let pass = 0;
@@ -480,6 +481,16 @@ console.log("\n[补页记录的剔除指纹与整组退回（与 TREE-5 合起�
   const shownPrior = shown.stepFor(RESEARCH_STEP_IDS.priorAwards);
   const keys = recordKeysOf([shownPrior?.outputJson]);
   ok(shown.fellBack && keys.has(man.recordId) && !keys.has(man2.recordId) && keys.get(man.recordId)?.fingerprint === k1.fingerprint, "补页触发的重查树停在中途：整组退回上一次（显示上一次的补页记录，不混这一次的），剔除键按显示的那一份算", [...keys.keys()]);
+  // 补页列表的「还没用上」：比显示的结果那一步开始跑的时间新、显示的结果里也没有它的记录
+  const u = (o: Partial<Parameters<typeof intakeUnusedZh>[0]>) =>
+    intakeUnusedZh({ intakeId: "ri_new000000001", at: "2026-11-29T10:00:00.000Z", withdrawn: false, treeOpen: false, treeStopped: true, shownFrom: "2026-11-29T09:00:00.000Z", usedIds: new Set(), ...o });
+  ok(u({}) === "还没用上（这一次没查完，点「重新查」）" && INTAKE_TEXT_ZH.unusedStopped === u({}), "树停在中途、显示的是上一次的：比它新的补页标「还没用上（这一次没查完，点「重新查」）」");
+  ok(u({ treeStopped: false }) === INTAKE_TEXT_ZH.unusedLater && INTAKE_TEXT_ZH.unusedLater === "还没用上（点「重新查」）", "树查完了而这一页没赶上（没开始重算 / 复用了查别的支的树）：「还没用上（点「重新查」）」");
+  ok(u({ at: "2026-11-29T08:00:00.000Z" }) === null && u({ at: "2026-11-29T09:00:00.000Z" }) === null, "显示的结果开始跑之前存的：用上了，不标");
+  ok(u({ usedIds: new Set(["ri_new000000001"]) }) === null, "开始之后才存、却赶上读了（显示的结果里有它的记录）：不标");
+  ok(u({ treeOpen: true }) === null && u({ withdrawn: true }) === null, "树还在查、撤回了的：不标");
+  ok(u({ shownFrom: null }) === INTAKE_TEXT_ZH.unusedStopped && u({ shownFrom: "坏" }) === INTAKE_TEXT_ZH.unusedStopped, "这一支没有显示的结果（或时间读不出）：没用上");
+
 }
 
 /* ───────────────────────────── 补页文件的链接 ───────────────────────────── */

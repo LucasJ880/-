@@ -129,6 +129,13 @@ console.log("补页列表");
   const openRow = rowHtml(panel(viewWith({ open: true, intakes: INTAKES }), true), "research_prior_awards");
   ok((openRow.match(/<button[^>]*title="查完才能撤回"[^>]*disabled=""[^>]*>撤回<\/button>|<button[^>]*disabled=""[^>]*title="查完才能撤回"[^>]*>撤回<\/button>/g) ?? []).length === 3, "在查时撤回不可点，写明查完才能撤回", openRow.match(/<button[^>]*>撤回<\/button>/g));
   ok(/<li class="[^"]*break-words[^"]*" data-testid="research-intake-item"/.test(row), "补页一行长了能折行");
+  const unused = rowHtml(panel(viewWith({ intakes: [intake({ unusedZh: INTAKE_TEXT_ZH.unusedStopped }), intake({ intakeId: "ri_used000000001", unusedZh: null }), intake({ intakeId: "ri_gone0000000002", withdrawn: true, unusedZh: INTAKE_TEXT_ZH.unusedStopped })] }), true), "research_prior_awards");
+  const unusedItems = unused.split('data-testid="research-intake-item"').slice(1);
+  ok(
+    text(unusedItems[0]!).includes("还没用上（这一次没查完，点「重新查」）") && !text(unusedItems[1]!).includes("还没用上") && !text(unusedItems[2]!).includes("还没用上") && !text(row).includes("还没用上"),
+    "比显示的结果新的补页标「还没用上（这一次没查完，点「重新查」）」；用上了的、撤回的不标",
+    unusedItems.map(text),
+  );
 }
 
 console.log("补页标题里的脚本");

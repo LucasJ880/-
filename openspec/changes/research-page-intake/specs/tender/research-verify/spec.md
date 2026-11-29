@@ -54,4 +54,4 @@
 
 #### Scenario: 补页记录被剔除
 - **WHEN** 有人把一条补页记录标成「这条不对」，之后另一页补页抄来同样的内容（网址、合同额、数量、中标方相同），在新的一棵树里成了另一条记录（记录号不同）
-- **THEN** 新的那条也是已剔除（补页记录的内容指纹与别的记录同一规则；合同额、数量、中标方都没有的补页记录没有指纹，只按记录号认），第二波分叉也不把它算成查到了（`research-intake-pure.test.ts`、`src/lib/web-reader/__tests__/tree6-research-intake-db.isolated.test.ts`）
+- **THEN** 新的那条也是已剔除——「这条不对」按同一笔授标的内容生效（补页记录的内容指纹与别的记录同一规则，同一网址同样内容的网页记录也一起剔；合同额、数量、中标方都没有的补页记录没有指纹，只按记录号认），第二波分叉也不把它算成查到了（`research-intake-pure.test.ts`、`src/lib/web-reader/__tests__/tree6-research-intake-db.isolated.test.ts`）
