@@ -43,7 +43,7 @@
 
 | 项 | 结果 |
 |---|---|
-| `npm test`（本机，带隔离库 `qingyan_iso_gate`） | FULL_SUITE_RESULT |
+| `npm test`（本机，带隔离库 `qingyan_iso_gate`） | `752/762 通过, 10 失败`（`af42e391`，合入 main `96113ce4` 后；跑之前删掉了 Mention Gateway M2-A 的残留那一行）；10 项与 main 基线逐条相同：来信观察 DB、Sunny 工艺单 DB、Phase3A-3 Approvals、Phase3A-4 Governance、Phase3A-4 Acceptance、Autopilot A2-P0、Phase3A-5 Overview、T4 授标情报 Postgres 矩阵、客户报价 PDF 分页布局、招标询价自动起草 DB。之后只改了静态测试、`ci.yml` 与文档，静态测试 25 / 25、`test:ci` 另跑通过 |
 | `npm run test:ci`（不带数据库，与 CI 相同） | PASS（注册校验：已注册 725 个，历史欠账 66 条） |
 | `npm run typecheck` | 通过 |
 | `npm run lint:baseline` | PASS（无新增指纹） |

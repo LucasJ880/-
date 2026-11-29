@@ -9,5 +9,5 @@
 
 ## 3. 门禁与收尾
 
-- [ ] 3.1 门禁（verify：`env -u DATABASE_URL -u DIRECT_URL -u DATABASE_ENVIRONMENT npm run test:ci` PASS；`npm test` 与 main 基线相同；`npm run typecheck`；`npm run lint:baseline` PASS；`openspec validate ci-openspec-strict-validate --strict`；归档演练后 `openspec validate --specs --strict` 全过；`git diff origin/main -- prisma/ package.json package-lock.json` 为空）
-- [ ] 3.2 写 `docs/QINGYAN_CHAIN-4d_REPORT.md` + 更新 TASKFLOW（verify：报告含多维审查与门禁结果、留给 GATE 的问题（D3）；TASKFLOW 情报串联表 CHAIN-3c 行之后新增 CHAIN-4d 一行为 `[~]`，另登记一行「待定」：CI 既有各步的加固）
+- [x] 3.1 门禁（verify：`env -u DATABASE_URL -u DIRECT_URL -u DATABASE_ENVIRONMENT npm run test:ci` PASS；`npm test` 与 main 基线相同；`npm run typecheck`；`npm run lint:baseline` PASS；`openspec validate ci-openspec-strict-validate --strict`；归档演练后 `openspec validate --specs --strict` 全过；`git diff origin/main -- prisma/ package.json package-lock.json` 为空）
+- [x] 3.2 写 `docs/QINGYAN_CHAIN-4d_REPORT.md` + 更新 TASKFLOW（verify：报告含多维审查与门禁结果、留给 GATE 的问题（D3）；TASKFLOW 情报串联表 CHAIN-3c 行之后新增 CHAIN-4d 一行为 `[~]`，另登记一行「待定」：CI 既有各步的加固）
