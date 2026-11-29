@@ -751,6 +751,7 @@ run_test "调研树起草资料申请 纯函数：两种触发（只看往期同
 run_test "调研树起草资料申请 DB：读取接口的起草信息与 canDraft、建草稿接口（没启用 409、开关关 / 不设 / 名单外 404、只读 403、观察者与不在组织 403、请求体与辖区 400、不是最新的树 404、没有触发 / 被拒 / 剔除 409）、每个项目一张（重复点、并发、重查树、停在中途、整棵重查）、网页原文不进正文方括号与就绪闸、辖区要人选、整库只多建草稿服务自己写的（隔离库执行，否则跳过，TREE-7）" "NODE_ENV=test npx tsx src/lib/tender-research-tree/__tests__/research-records-request-db.isolated.test.ts"
 run_test "招标要求页「标书条款（调研树）」卡片渲染：各状态文字、只读、404 与读取中不显示（TREE-3）" "npx tsx src/components/tender-analysis/__tests__/research-clauses-card.test.tsx"
 run_test "直接问采购方 纯函数：触发真值表（只有中标方 / 只有金额 / 两者都有 / 剔除 / 被拒 / 在查 / 未开启）、提问截止日（项目字段、分析那句话、当天、昨天、多伦多晚上）、问题与英文邮件模板（编号、中文项目名、控制字符）、RFI 清单第三种来源与去重、翻译只送没有英文的（TREE-8）" "npx tsx src/lib/tender-research-tree/__tests__/research-buyer-question-pure.test.ts"
+run_test "直接问采购方 DB：读取接口给出这一条、截止日改到昨天不再给、导出的 RFI 问题清单里有「调研树（待确认）」、开关关导出不变、剔除后重算、整库无出站（隔离库执行，否则跳过，TREE-8）" "NODE_ENV=test npx tsx src/lib/tender-research-tree/__tests__/research-buyer-question-db.isolated.test.ts"
 run_test "询价追踪页（T-2）" "npx tsx src/lib/tender-rfq/__tests__/tracker-pure.test.tsx"
 run_test "询价追踪页 DB（隔离库执行，否则跳过，T-2）" "NODE_ENV=test npx tsx src/lib/tender-rfq/__tests__/tracker-db.isolated.test.ts"
 run_test "组织页 询价与落地价设置（W-2）" "npx tsx src/lib/tender-rfq/__tests__/settings-form.test.tsx"
