@@ -69,7 +69,7 @@ proposal 列了九条，理由见 design。
 |---|---|---|
 | bp5a | `a58ed51f`（实现完成、审查前） | `npm test` 754/764，10 项失败与 main 基线逐项相同；`test:ci` PASS；lint 基线 PASS；注册 OK（726，历史欠账 66） |
 | bp5b | `33facb8b`（七维审查修改后） | 跑了约 4 分钟后作废：main 合入了 TREE-3 的代码（改 `guards.ts`），停掉重来 |
-| bp5c | `8d890920`（合入 main `5f3570c9`） | （待填） |
+| bp5c | `8d890920`（合入 main `5f3570c9`） | `npm test` 759/769，10 项失败与 main 基线逐项相同；`test:ci` PASS；lint 基线 PASS；注册 OK（730，历史欠账 66）。本 PR 三份测试：103 / 44 / 40 全过 |
 
 - 生产构建 `next build --webpack`：在 `66f7d5a3` 上通过（exit 0）。
   - ④ 审查时这里是阻断：`contract.ts` 引了调研树的守卫，把 `node:` 模块带进了前端，所有项目页的前端都编译不过。
