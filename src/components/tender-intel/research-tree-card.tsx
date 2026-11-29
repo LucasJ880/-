@@ -17,8 +17,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { GitBranch } from "lucide-react";
 import { apiFetch } from "@/lib/api-fetch";
 import { ResearchClausesPanel, startedAtZh } from "@/components/tender-analysis/research-clauses-card";
-import type { ResearchRecordView, ResearchTreeView } from "@/lib/tender-research-tree/view";
-import type { BranchRowView, ResearchIntakeView } from "@/lib/tender-research-tree/trunk-view";
+import type { ResearchBranchView, ResearchRecordView, ResearchTreeView } from "@/lib/tender-research-tree/view";
+import type { ResearchIntakeView } from "@/lib/tender-research-tree/trunk-view";
+import type { RecordsRequestPrefill, ResearchRecordsRequestView } from "@/lib/tender-research-tree/records-request";
 import type { AwardComparability, ScopeBasisTag } from "@/lib/tender-research-tree/types";
 import { INTAKE_LIMITS, INTAKE_TEXT_ZH, intakeDateZh, isIntakeFileUrl } from "@/lib/tender-research-tree/intake-pure";
 import { ResearchIntakeDialog } from "./research-intake-dialog";
@@ -69,6 +70,18 @@ export const RESEARCH_TREE_TEXT = {
   viewFile: "看原文件",
   manualBy: (by: string | null, day: string) => `人工提供（${by ?? "提交人不明"}，${day || "日期不明"}）`,
   columns: ["查找方向", "核对结果", "采购方", "中标方", "年份", "数量", "合同额", "换算单价", "口径", "可比度", "原文"],
+} as const;
+
+/** TREE-7「查不到金额就去申请公开」的文字（单独一份，免得与别的改动挤在一起） */
+export const RECORDS_REQUEST_CARD_TEXT = {
+  hint: "这一支有查到中标方或编号、没查到金额的记录，可以向采购方申请公开",
+  draft: "起草资料申请",
+  drafted: "已起草，去看申请卡",
+  confirmHead: "起草一张资料申请草稿，预填这些：",
+  note: "只建草稿，不会提交；提交按申请卡上的步骤由人办",
+  blank: "没查到，申请卡里留空",
+  noYears: "没有年份，申请卡里留空",
+  pickJurisdiction: "（没认出来，请在申请卡里选）",
 } as const;
 
 /** 在查时重读的间隔与次数（15 秒一次，最多 40 次 ≈ 10 分钟） */
@@ -189,6 +202,27 @@ export function excludePromptOf(r: Pick<ResearchRecordView, "winner" | "year" | 
   return `把这条标成「不对」：${what}。\n哪里不对？（可以不填，点确定就剔除；剔除后不进区间，随时可以恢复）`;
 }
 
+/** 「起草资料申请」的确认框：列出预填的内容（纯文本，浏览器自带的确认框） */
+export function recordsRequestConfirmZh(p: RecordsRequestPrefill): string {
+  const t = RECORDS_REQUEST_CARD_TEXT;
+  return [
+    t.confirmHead,
+    `采购方：${p.recipientInstitution ?? t.blank}`,
+    `编号：${p.instrumentNumbers.length ? p.instrumentNumbers.join("、") : t.blank}`,
+    `起止日期：${p.startDate && p.endDate ? `${p.startDate} ～ ${p.endDate}` : t.noYears}`,
+    `辖区：${p.jurisdictionZh}${p.jurisdictionRecognized ? "" : t.pickJurisdiction}`,
+    "",
+    t.note,
+  ].join("\n");
+}
+
+/** 建好之后跳去的申请卡：只认采购记录申请的申请卡页面（接口给的地址不是这个样子就按号拼） */
+export function recordsRequestHrefOf(url: unknown, requestId: unknown): string | null {
+  if (typeof url === "string" && /^\/projects\/intelligence\/records\/[A-Za-z0-9_-]+$/.test(url)) return url;
+  if (typeof requestId === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(requestId)) return `/projects/intelligence/records/${requestId}`;
+  return null;
+}
+
 export type TreeActions = {
   onStart?: () => void;
   onRerun?: (branchKey: string) => void;
@@ -199,6 +233,8 @@ export type TreeActions = {
   onExclude?: (recordId: string) => void;
   onRestore?: (recordId: string) => void;
   onLookAgain?: () => void;
+  /** TREE-7：起草资料申请（往期同标与补查两支） */
+  onRecordsRequest?: (branchKey: string) => void;
 };
 
 const BTN =
@@ -284,6 +320,25 @@ function IntakeLine({ it, canManage, disabled, actions }: { it: ResearchIntakeVi
   );
 }
 
+/** TREE-7：一支上的「起草资料申请」或「已起草，去看申请卡」 */
+function RecordsRequestLine({ rr, busy, onDraft }: { rr: ResearchRecordsRequestView; busy: boolean; onDraft: () => void }) {
+  const href = recordsRequestHrefOf(rr.existingUrl, rr.existingRequestId);
+  return (
+    <div className="space-y-0.5" data-testid="research-records-request">
+      <p className="text-[11px] text-muted">{RECORDS_REQUEST_CARD_TEXT.hint}</p>
+      {rr.existingRequestId && href ? (
+        <a href={href} className="text-[11px] text-accent underline">
+          {RECORDS_REQUEST_CARD_TEXT.drafted}
+        </a>
+      ) : (
+        <button type="button" className={BTN} disabled={busy} onClick={onDraft}>
+          {RECORDS_REQUEST_CARD_TEXT.draft}
+        </button>
+      )}
+    </div>
+  );
+}
+
 function BranchRow({
   row,
   records,
@@ -292,7 +347,7 @@ function BranchRow({
   busy,
   actions,
 }: {
-  row: BranchRowView;
+  row: ResearchBranchView;
   records: ResearchRecordView[];
   view: ResearchTreeView;
   canManage: boolean;
@@ -379,6 +434,10 @@ function BranchRow({
                 </>
               ) : null}
             </div>
+          ) : null}
+          {/* TREE-7：查不到金额就去申请公开（只给能改项目的人；采购记录申请没启用、没有触发记录时读取接口不给） */}
+          {canManage && row.recordsRequest ? (
+            <RecordsRequestLine rr={row.recordsRequest} busy={busy} onDraft={() => actions.onRecordsRequest?.(row.key)} />
           ) : null}
         </div>
       </details>
@@ -703,6 +762,28 @@ export function ResearchTreeCard({ projectId, canManage }: { projectId: string; 
     [url],
   );
 
+  // TREE-7：起草资料申请——先确认（列出预填的内容），建好跳去申请卡；没成功写一句、重读一次
+  const draftRecordsRequest = useCallback(
+    async (jobId: string, branchKey: string) => {
+      setBusy(true);
+      setNotice(null);
+      let target: string | null = null;
+      try {
+        const res = await apiFetch(`${url}/records-request`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jobId, branchKey }) });
+        const j = (await res.json().catch(() => null)) as { error?: unknown; url?: unknown; requestId?: unknown } | null;
+        if (res.ok) target = recordsRequestHrefOf(j?.url, j?.requestId);
+        if (!target) setNotice(typeof j?.error === "string" && j.error ? j.error : RESEARCH_TREE_TEXT.actionFailed);
+      } catch {
+        setNotice(RESEARCH_TREE_TEXT.actionFailed);
+      } finally {
+        setBusy(false);
+      }
+      if (target) window.location.assign(target);
+      else setReload((n) => n + 1);
+    },
+    [url],
+  );
+
   const intentId = (key: string) => {
     let id = requestIds.current.get(key);
     if (!id) {
@@ -745,6 +826,11 @@ export function ResearchTreeCard({ projectId, canManage }: { projectId: string; 
     onWithdrawIntake: (intakeId) => {
       if (!window.confirm(RESEARCH_TREE_TEXT.confirmWithdrawIntake)) return;
       void post({ action: "withdraw", intakeId }, null, `${url}/intake`);
+    },
+    onRecordsRequest: (branchKey) => {
+      const rr = view?.branches.find((b) => b.key === branchKey)?.recordsRequest;
+      if (!jobId || !rr || !window.confirm(recordsRequestConfirmZh(rr.prefill))) return;
+      void draftRecordsRequest(jobId, branchKey);
     },
   };
   const intakeRow = intakeFor && view ? view.branches.find((b) => b.key === intakeFor && b.acceptsIntake) ?? null : null;

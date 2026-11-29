@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   BASIS_ZH,
+  RECORDS_REQUEST_CARD_TEXT,
   RESEARCH_TREE_TEXT,
   ResearchTreeCard,
   ResearchTreePanel,
@@ -18,6 +19,8 @@ import {
   excludePromptOf,
   groupDigits,
   keepTreeOnError,
+  recordsRequestConfirmZh,
+  recordsRequestHrefOf,
   safeHref,
   shouldPollTree,
   sortedRecords,
@@ -29,6 +32,7 @@ import { SCOPE_BASIS_ZH } from "@/lib/tender-research-tree/awards";
 import { RESEARCH_HANDOFF_VERSION } from "@/lib/tender-research-tree/types";
 import { BRANCH_ROW_KEYS, branchRowOf } from "@/lib/tender-research-tree/trunk-view";
 import type { ResearchRecordView, ResearchTreeView } from "@/lib/tender-research-tree/view";
+import type { ResearchRecordsRequestView } from "@/lib/tender-research-tree/records-request";
 
 let passed = 0;
 function ok(name: string, cond: boolean, detail?: unknown) {
@@ -279,6 +283,75 @@ console.log("小函数");
   const order = sortedRecords(records).map((r) => r.recordId);
   ok("证据表顺序：已核实在前，人工剔除在最后", order[0] === "r2" && order[order.length - 1] === "r3" && order.indexOf("r5") < order.indexOf("r1"), order);
   ok("用量句", usageLineZh({ searches: 1, reads: 2, modelCalls: 3 }) === "这次调研用了 1 次搜索、2 次读页（含核对重读）、3 次 AI 请求" && usageLineZh(null) === null);
+}
+
+console.log("起草资料申请（TREE-7）");
+{
+  const rr = (over: Partial<ResearchRecordsRequestView> = {}): ResearchRecordsRequestView => ({
+    eligible: true,
+    jobId: "job1",
+    prefill: {
+      recipientInstitution: "City of <b>Example</b>",
+      instrumentNumbers: ["RFT-2021-07"],
+      startDate: "2021-01-01",
+      endDate: "2022-12-31",
+      jurisdiction: "CA-ON",
+      jurisdictionZh: "安大略省",
+      jurisdictionRecognized: true,
+      title: "Ergonomic Chairs",
+      purposeZh: "核对往期同类合同的中标金额（来自调研树）",
+      gapsZh: "Acme 2021 年：查到中标方、没查到金额",
+      recordIds: ["r4"],
+    },
+    existingRequestId: null,
+    existingUrl: null,
+    ...over,
+  });
+  const withRr = (value: ResearchRecordsRequestView | null): ResearchTreeView => ({
+    ...doneView,
+    branches: doneView.branches.map((b) => ({ ...b, recordsRequest: b.key === "research_prior_awards" ? value : null })),
+  });
+  // 这一支的整段（到下一支为止；这一支里的记录也是 <li>）
+  const priorRow = (m: string) => m.split('data-testid="research-branch-research_prior_awards"')[1]?.split('data-testid="research-branch-')[0] ?? "";
+  const draftBtn = `>${RECORDS_REQUEST_CARD_TEXT.draft}</button>`;
+
+  const m = html(withRr(rr()), true);
+  okc(priorRow(m).includes(draftBtn) && text(priorRow(m)).includes(RECORDS_REQUEST_CARD_TEXT.hint), "读取接口给了起草信息、能改项目的人：往期同标一支上有「起草资料申请」", text(priorRow(m)));
+  okc((m.match(new RegExp(draftBtn, "g")) ?? []).length === 1, "只在给了起草信息的那一支上");
+  const ro = html(withRr(rr()), false);
+  okc(!ro.includes(RECORDS_REQUEST_CARD_TEXT.draft) && !ro.includes(RECORDS_REQUEST_CARD_TEXT.hint) && !/<button/.test(ro), "只能看的人：没有按钮、没有这一句");
+  const none = html(withRr(null), true);
+  okc(!none.includes(RECORDS_REQUEST_CARD_TEXT.draft) && !none.includes('data-testid="research-records-request"'), "读取接口没给（采购记录申请没启用、开关关、没有触发记录）：没有按钮");
+  okc(!html(doneView, true).includes(RECORDS_REQUEST_CARD_TEXT.draft), "旧的读取结果（没有这一项）：没有按钮");
+
+  const done = html(withRr(rr({ existingRequestId: "req_123", existingUrl: "/projects/intelligence/records/req_123" })), true);
+  okc(
+    priorRow(done).includes(`href="/projects/intelligence/records/req_123"`) && text(priorRow(done)).includes(RECORDS_REQUEST_CARD_TEXT.drafted) && !done.includes(draftBtn),
+    "已建过：显示「已起草，去看申请卡」并链到申请卡，不再有起草按钮",
+    priorRow(done),
+  );
+  const odd = html(withRr(rr({ existingRequestId: "req_9", existingUrl: "javascript:alert(1)" })), true);
+  okc(!odd.includes("javascript:") && odd.includes(`href="/projects/intelligence/records/req_9"`), "接口给的地址不对：按号拼申请卡的地址，不出现别的协议");
+  okc(html(withRr(rr()), true, { busy: true }).includes(`disabled="">${RECORDS_REQUEST_CARD_TEXT.draft}</button>`), "正在操作时按钮不可点");
+
+  const c = recordsRequestConfirmZh(rr().prefill);
+  okc(
+    c.includes("采购方：City of <b>Example</b>") && c.includes("编号：RFT-2021-07") && c.includes("起止日期：2021-01-01 ～ 2022-12-31") && c.includes("辖区：安大略省") && c.includes("只建草稿，不会提交；提交按申请卡上的步骤由人办"),
+    "确认框列出预填的内容，并写明只建草稿、不会提交",
+    c,
+  );
+  const blank = recordsRequestConfirmZh({ ...rr().prefill, recipientInstitution: null, instrumentNumbers: [], startDate: null, endDate: null, jurisdiction: "OTHER", jurisdictionZh: "其他", jurisdictionRecognized: false });
+  okc(blank.includes(`采购方：${RECORDS_REQUEST_CARD_TEXT.blank}`) && blank.includes(`编号：${RECORDS_REQUEST_CARD_TEXT.blank}`) && blank.includes(RECORDS_REQUEST_CARD_TEXT.noYears) && blank.includes(`辖区：其他${RECORDS_REQUEST_CARD_TEXT.pickJurisdiction}`), "没有的写「申请卡里留空」，辖区认不出写请人选", blank);
+  okc(
+    recordsRequestHrefOf("/projects/intelligence/records/abc_1", "x") === "/projects/intelligence/records/abc_1" &&
+      recordsRequestHrefOf("https://evil.example/x", "abc") === "/projects/intelligence/records/abc" &&
+      recordsRequestHrefOf("//evil.example/projects/intelligence/records/a", null) === null &&
+      recordsRequestHrefOf("/projects/intelligence/records/../../admin", "a/b") === null &&
+      recordsRequestHrefOf(null, null) === null,
+    "建好之后只跳去本站的申请卡页面",
+  );
+  const all = [m, ro, done].map(text).join("\n");
+  okc(!/research_|recordId|branchKey|records-request|autoDraftKey|CA-ON|Job|null|undefined|PROC/.test(all), "没有内部说法", all.match(/research_|recordId|branchKey|records-request|autoDraftKey|CA-ON|Job|null|undefined|PROC/g));
 }
 
 console.log("没有内部说法");
