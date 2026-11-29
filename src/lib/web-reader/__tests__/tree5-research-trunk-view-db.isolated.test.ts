@@ -5,7 +5,7 @@
  *
  * 运行（隔离库）：
  *   DATABASE_URL=… DIRECT_URL=… NODE_ENV=test DATABASE_ENVIRONMENT=isolated JWT_SECRET=… \
- *   npx tsx src/lib/tender-research-tree/__tests__/research-trunk-view-db.isolated.test.ts
+ *   npx tsx src/lib/web-reader/__tests__/tree5-research-trunk-view-db.isolated.test.ts
  * 无隔离库时自动跳过。全部数据为 fixture；不发任何外部请求、不调真实模型。
  */
 
@@ -88,10 +88,10 @@ async function main() {
   const { loadResearchJobRow, loadOrgSettingsJson, loadTreeHistory, writeWebReadAudit } = await import("@/lib/web-reader/db-deps");
   const { readPublicPage } = await import("@/lib/web-reader");
   const { makeWorld, html, status } = await import("@/lib/web-reader/__tests__/fake-world");
-  const { __setResearchTreeDepsForTest } = await import("../deps");
-  const { maybeAutoStartResearchTree } = await import("../auto-start");
-  const { BRANCH_ROW_KEYS } = await import("../trunk-view");
-  const { RERUN_STEPS } = await import("../graph");
+  const { __setResearchTreeDepsForTest } = await import("@/lib/tender-research-tree/deps");
+  const { maybeAutoStartResearchTree } = await import("@/lib/tender-research-tree/auto-start");
+  const { BRANCH_ROW_KEYS } = await import("@/lib/tender-research-tree/trunk-view");
+  const { RERUN_STEPS } = await import("@/lib/tender-research-tree/graph");
   const route = await import("@/app/api/projects/[id]/research-tree/route");
   const approveRoute = await import("@/app/api/projects/[id]/tender-analysis/runs/[runId]/approve/route");
 

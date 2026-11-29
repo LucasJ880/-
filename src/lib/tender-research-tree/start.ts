@@ -11,7 +11,7 @@ import { db } from "@/lib/db";
 import { createWorkforceJob } from "@/lib/workforce-runtime/job";
 import { WORKFORCE_ACTIVE_STATUSES } from "@/lib/workforce-runtime/constants";
 import { researchJobWhere } from "./job-query";
-import { HUMAN_RESEARCH_TRIGGERS } from "@/lib/web-reader/types";
+import { HUMAN_RESEARCH_TRIGGERS } from "@/lib/web-reader";
 import type { Prisma } from "@prisma/client";
 import { isResearchTreeEnabledForOrg } from "./flags";
 import { MAX_INHERITED_BLOCKED_SITES, encodeBlockedSites, encodeStepMap, inheritFromOf, inheritedBlockedSitesOf, planInheritance } from "./rerun";

@@ -15,7 +15,7 @@ PR：（开 PR 后填）。任务书：`docs/QINGYAN_TREE_RESEARCH_TREE_TASKBRIE
 
 ## 2. 改了哪些文件
 
-- 新增：`src/lib/tender-research-tree/{trunk-view,rerun,job-query,auto-start}.ts`（`rerun.ts` 有沿用表的纯函数）、`src/components/tender-intel/research-tree-card.tsx`；测试 `src/lib/tender-research-tree/__tests__/{research-trunk-view-pure.test.ts, research-trunk-view-db.isolated.test.ts}`、`src/components/tender-intel/__tests__/research-tree-card.test.tsx`（都已注册进 `scripts/test-all.sh` 与 `scripts/test-ci-unit.sh`）。
+- 新增：`src/lib/tender-research-tree/{trunk-view,rerun,job-query,auto-start}.ts`（`rerun.ts` 有沿用表的纯函数）、`src/components/tender-intel/research-tree-card.tsx`；测试 `src/lib/tender-research-tree/__tests__/{research-trunk-view-pure.test.ts, tree5-research-trunk-view-db.isolated.test.ts}`、`src/components/tender-intel/__tests__/research-tree-card.test.tsx`（都已注册进 `scripts/test-all.sh` 与 `scripts/test-ci-unit.sh`）。
 - 修改：`src/lib/tender-research-tree/{graph,start,branch-run,verify-run,trunk,view,deps,exclusions,fork-rules}.ts`（fork-rules 只改一句「未接通：AI 暂时不可用」）、`src/components/tender-analysis/research-clauses-card.tsx`（放在情报页签时草稿的去处写「招标要求」页签）、`src/app/api/projects/[id]/research-tree/route.ts`、`src/app/api/projects/[id]/tender-analysis/runs/[runId]/approve/route.ts`（一行钩子）、`src/components/project-detail/tabs/intel-tab.tsx`（一张卡）。
 - 修改的既有测试：`research-tree-pure.test.ts`（「只有发起接口与发起服务引用 `startResearchTree`」的写死名单加 `auto-start.ts`；另加「自动起一次只被批准接口引用」）、`research-tree-start-db.isolated.test.ts`（「不认识的 action」原来用的是 `cancel`，现在 `cancel` 是真的动作，换成 `explode`；断言不变）。
 - 没动：`prisma/**`、`vercel.json`、任务运行时源码（重查树用既有的建 Job 入口、停止用既有的取消函数）、一键分析的 9 节点图与卡片、TREE-1 读页层、模型策略、`openspec/config.yaml`。
@@ -25,7 +25,7 @@ PR：（开 PR 后填）。任务书：`docs/QINGYAN_TREE_RESEARCH_TREE_TASKBRIE
 | 文件 | 内容 | 条数 |
 |---|---|---|
 | `research-trunk-view-pure.test.ts` | 重查树五种计划（过运行时共享的编译校验）、每支一行的短状态表、交接单形状不对、原因句与理由句不重复、一句话的表驱动（从原始数算单价再出区间：验收合成数 21.00–25.00 / 中位 23.00、不足 3 笔、没有记录的原因、在查、旧单、停下了）、沿用表（连续重查 6 次、上一棵停在中途）、合并、只并声明的上游、元数据编码、未追线索中文名、全树用量 | 70 |
-| `research-trunk-view-db.isolated.test.ts` | 整棵树查完后读取接口的新字段；守卫（非成员 403、只读 403、开关关三种关法 404 不建 Job、守卫先于开关）；重查树经处理器跑完（计划四步、沿用的支不再请求、新的搜索只来自重查的支、核对合起来且沿用的记录也核对了、沿用表、树干写全）；剔除跨两层沿用与恢复；在查时复用；停止只动调研 Job、停下后退回上一次的结果；连续重查 6 次、旧树 409、剔除跨新的整棵树；重查往期同标（第二波重新决定）；剔除的记录不压住第二波；上一次被挡的站不再请求；批准后自动起一次（开关关三种关法不起、响应字段不变、重复批准不再起、请求号认回、没批准不起、已有树不起、非招投标不起、读项目抛错与建不了 Job 时批准照常） | 69 |
+| `tree5-research-trunk-view-db.isolated.test.ts` | 整棵树查完后读取接口的新字段；守卫（非成员 403、只读 403、开关关三种关法 404 不建 Job、守卫先于开关）；重查树经处理器跑完（计划四步、沿用的支不再请求、新的搜索只来自重查的支、核对合起来且沿用的记录也核对了、沿用表、树干写全）；剔除跨两层沿用与恢复；在查时复用；停止只动调研 Job、停下后退回上一次的结果；连续重查 6 次、旧树 409、剔除跨新的整棵树；重查往期同标（第二波重新决定）；剔除的记录不压住第二波；上一次被挡的站不再请求；批准后自动起一次（开关关三种关法不起、响应字段不变、重复批准不再起、请求号认回、没批准不起、已有树不起、非招投标不起、读项目抛错与建不了 Job 时批准照常） | 69 |
 | `research-tree-card.test.tsx` | 404、第一次读到之前与第一次就读不出来都不渲染、读到过之后出错保留上一次、没有树、只读的人没有按钮、每支一行与展开、被挡一支、条款只显示一遍、证据表各列（核对结果第二列、千分位、被拒划掉、原文摘录、网站名链接）、往期中标方单独放进引号且不在结论那一行、剔除与恢复、「这条不对」写明是哪一条、全部重新查、链接只给 http / https、`<script>` 与 `<img onerror>` 转义、排队中、在查时重读与等满后「再看一次」、查完不重读、重查树写明重查哪一支与合计用量、卡片在情报页签里的位置、口径中文名与服务端一致、没有内部说法 | 71 |
 
 TREE-2 / TREE-3 / TREE-4 的测试与 `project-routes-guard`、`web-entry-pure`、`sourcing-suggestions`、`ready-gate`、`tender-detail-ia`、`intel-slots-p1p2` 照旧全过。

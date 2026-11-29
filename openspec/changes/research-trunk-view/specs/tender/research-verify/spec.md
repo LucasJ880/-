@@ -12,7 +12,7 @@
 
 #### Scenario: 重查树的核对
 - **WHEN** 重查同类项目一支
-- **THEN** 核对员核对的记录里既有新查到的同类项目，也有沿用的往期同标，沿用的记录也核对了、不是「未核对」（`research-trunk-view-db.isolated.test.ts`）
+- **THEN** 核对员核对的记录里既有新查到的同类项目，也有沿用的往期同标，沿用的记录也核对了、不是「未核对」（`tree5-research-trunk-view-db.isolated.test.ts`）
 
 ### Requirement: 人可以剔除与恢复记录
 
@@ -24,7 +24,7 @@
 
 #### Scenario: 剔除跨重查树生效
 - **WHEN** 在最早那一棵上剔除了一条往期同标的记录，之后连续重查 6 次，再整棵「开始调研」
-- **THEN** 每一棵新树的读取里那条仍是「人工剔除」（`research-trunk-view-db.isolated.test.ts`）
+- **THEN** 每一棵新树的读取里那条仍是「人工剔除」（`tree5-research-trunk-view-db.isolated.test.ts`）
 
 #### Scenario: 剔除的记录不压住第二波
 - **WHEN** 往期同标唯一的记录被剔除后重查第二波甲

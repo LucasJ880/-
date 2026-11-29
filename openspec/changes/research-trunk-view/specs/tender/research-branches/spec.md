@@ -24,7 +24,7 @@
 
 #### Scenario: 读到每支与树干结论
 - **WHEN** 一棵树跑完（或一棵重查树跑完）
-- **THEN** 返回里有五支与核对的短状态、用量与记录，树干结论的一句话与全树用量；重查树里沿用的支标明沿用（`research-trunk-view-db.isolated.test.ts`）
+- **THEN** 返回里有五支与核对的短状态、用量与记录，树干结论的一句话与全树用量；重查树里沿用的支标明沿用（`tree5-research-trunk-view-db.isolated.test.ts`）
 
 #### Scenario: 交接单形状不对
 - **WHEN** 某一支的交接单里被挡的站不是数组、未查到原因与记录里有 null

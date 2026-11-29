@@ -24,7 +24,7 @@
 
 #### Scenario: 坏请求
 - **WHEN** 请求体是 `[1,2]`、坏 JSON，或 `action` 是 `"explode"` / `1`，或重新查给了不认识的支
-- **THEN** 都返回 400，不建 Job（`research-tree-start-db.isolated.test.ts`、`research-trunk-view-db.isolated.test.ts`）
+- **THEN** 都返回 400，不建 Job（`research-tree-start-db.isolated.test.ts`、`tree5-research-trunk-view-db.isolated.test.ts`）
 
 #### Scenario: 不是招投标项目
 - **WHEN** 对销售项目发起
@@ -32,7 +32,7 @@
 
 #### Scenario: 在旧的一棵上重新查
 - **WHEN** 项目已经有更新的一棵调研树，拿更早的一棵来重新查
-- **THEN** 返回 409，不建 Job（`research-trunk-view-db.isolated.test.ts`）
+- **THEN** 返回 409，不建 Job（`tree5-research-trunk-view-db.isolated.test.ts`）
 
 ### Requirement: 同一项目同时只有一棵在查的树
 
@@ -48,7 +48,7 @@
 
 #### Scenario: 在查时重新查
 - **WHEN** 项目有一棵在查的树时对某一支点重新查
-- **THEN** 返回在查的那棵、`reused: true`，不建重查树（`research-trunk-view-db.isolated.test.ts`）
+- **THEN** 返回在查的那棵、`reused: true`，不建重查树（`tree5-research-trunk-view-db.isolated.test.ts`）
 
 ### Requirement: 图由服务端写死
 
@@ -72,7 +72,7 @@
 
 #### Scenario: 重查树的树干
 - **WHEN** 重查同类项目一支的树跑完
-- **THEN** 摘要里五支都在：同类项目与第二波乙是新的，条款、往期同标与第二波甲沿用上一棵（`research-trunk-view-db.isolated.test.ts`）
+- **THEN** 摘要里五支都在：同类项目与第二波乙是新的，条款、往期同标与第二波甲沿用上一棵（`tree5-research-trunk-view-db.isolated.test.ts`）
 
 ## ADDED Requirements
 
@@ -82,7 +82,7 @@
 
 #### Scenario: 重查往期同标
 - **WHEN** 对一棵跑完的树重查往期同标
-- **THEN** 新树只跑往期同标、第二波、核对与树干；条款与同类项目沿用、没有新的模型请求与搜索；核对员重读全部记录的网址（每棵树另计核对的读页与一次模型请求）（`research-trunk-view-db.isolated.test.ts`）
+- **THEN** 新树只跑往期同标、第二波、核对与树干；条款与同类项目沿用、没有新的模型请求与搜索；核对员重读全部记录的网址（每棵树另计核对的读页与一次模型请求）（`tree5-research-trunk-view-db.isolated.test.ts`）
 
 #### Scenario: 连续重查
 - **WHEN** 同一支连续重查 6 次
@@ -98,7 +98,7 @@
 
 #### Scenario: 停止
 - **WHEN** 有写权限的人停止一棵在查的树，或拿一键分析的 Job 来停止
-- **THEN** 前者这条调研 Job 是已取消、一键分析的 Job 不变；后者 404、分析不受影响（`research-trunk-view-db.isolated.test.ts`）
+- **THEN** 前者这条调研 Job 是已取消、一键分析的 Job 不变；后者 404、分析不受影响（`tree5-research-trunk-view-db.isolated.test.ts`）
 
 ### Requirement: 批准分析后自动起一次
 
@@ -106,7 +106,7 @@
 
 #### Scenario: 批准两次
 - **WHEN** 同一次分析批准成功、再重复批准一次
-- **THEN** 只有一条 `requirements_confirmed` 的调研 Job，批准的响应与没有本功能时相同（`research-trunk-view-db.isolated.test.ts`）
+- **THEN** 只有一条 `requirements_confirmed` 的调研 Job，批准的响应与没有本功能时相同（`tree5-research-trunk-view-db.isolated.test.ts`）
 
 #### Scenario: 项目已经有树
 - **WHEN** 项目已经有一棵人点的调研树，再批准一次分析

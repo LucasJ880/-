@@ -735,7 +735,7 @@ run_test "调研树核对 纯函数：八条规则逐条（逐字、两个域名
 run_test "调研树核对员：重读后逐字、联邦数据按编号重查、一次换模型的 AI 核对、续跑、开关关（假网络 / 假模型 / 真读页层，TREE-4）" "npx tsx src/lib/web-reader/__tests__/tree4-research-verify.test.ts"
 run_test "调研树核对 DB：读取接口的核对视图与区间、人工剔除与恢复（守卫、开关关 404、审计一行、即刻重算）、旧单未核对（隔离库执行，否则跳过，TREE-4）" "NODE_ENV=test npx tsx src/lib/tender-research-tree/__tests__/research-verify-db.isolated.test.ts"
 run_test "调研树树干与页面 纯函数：重查树五种计划、每支一行的短状态、顶上的一句话（验收合成数 21.00–25.00 / 中位 23.00、不足 3 笔）、未追线索中文名、全树用量、沿用结果的合并（TREE-5）" "npx tsx src/lib/tender-research-tree/__tests__/research-trunk-view-pure.test.ts"
-run_test "调研树树干与页面 DB：重查树经处理器跑完（沿用不再请求、核对合起来、树干写全）、在查时复用、停止只动调研 Job、剔除跨树、批准分析后自动起一次（开关关不起、出错不影响批准）、读取接口新字段、守卫与 404（隔离库执行，否则跳过，TREE-5）" "NODE_ENV=test npx tsx src/lib/tender-research-tree/__tests__/research-trunk-view-db.isolated.test.ts"
+run_test "调研树树干与页面 DB：重查树经处理器跑完（沿用不再请求、核对合起来、树干写全）、在查时复用、停止只动调研 Job、剔除跨树、批准分析后自动起一次（开关关不起、出错不影响批准）、读取接口新字段、守卫与 404（隔离库执行，否则跳过，TREE-5）" "NODE_ENV=test npx tsx src/lib/web-reader/__tests__/tree5-research-trunk-view-db.isolated.test.ts"
 run_test "情报页签「调研树」卡片渲染：404 与第一次读到之前不渲染、没有树、只读没有按钮、被挡一支的展开、链接只给 http / https、外来文字转义、在查时重读、没有内部说法（TREE-5）" "npx tsx src/components/tender-intel/__tests__/research-tree-card.test.tsx"
 run_test "招标要求页「标书条款（调研树）」卡片渲染：各状态文字、只读、404 与读取中不显示（TREE-3）" "npx tsx src/components/tender-analysis/__tests__/research-clauses-card.test.tsx"
 run_test "询价追踪页（T-2）" "npx tsx src/lib/tender-rfq/__tests__/tracker-pure.test.tsx"
