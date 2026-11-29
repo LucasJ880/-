@@ -7,7 +7,7 @@
 | 拍板 | Lucas 2026-11-29：本会话做三件没人认领的后续；「全部按照你推荐去的做。你全权接管。做好 hand off 和 PR 提交你得要分多个 agent 多层次去审查」 |
 | OpenSpec change | `openspec/changes/import-leads-alias-org-admin/`（已归档到 `openspec/changes/archive/2026-11-29-import-leads-alias-org-admin/`；`tender/import-leads` 新增 12 条，既有要求一条不改） |
 | PR | LucasJ880/-#597，2026-11-29 合并（`8f4b324e`） |
-| 基线 | origin/main `8a866cd8`，先后合入 `077b5c17`、`0a851330`，开 PR 后为带上 CHAIN-3d 再合入 `d04af68d` |
+| 基线 | origin/main `8a866cd8`，开 PR 前先后合入 `2f515081`、`0a851330`、`2f0c0053`，开 PR 后为带上 CHAIN-3d 再合入 `d04af68d` |
 | 开关 | 没有新开关：跟随 `TENDER_IMPORT_LEADS_ENABLED` 与 `TENDER_IMPORT_LEADS_ORG_ALLOWLIST`（生产未开） |
 
 ## 1. 做了什么
