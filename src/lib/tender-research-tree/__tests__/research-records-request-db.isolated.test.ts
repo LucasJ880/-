@@ -1,7 +1,8 @@
 /**
  * TREE-7 查不到金额就去申请公开：真实 DB（隔离库）。读取接口每支的起草信息、建草稿接口（守卫与开关、采购记录申请没启用
  * 409、只读 403、不是组织成员 403、不是最新的树 404、没有触发 409、建一张草稿、重复点与并发只一张、重查树沿用的支用同
- * 一张、剔除后不再触发、同类项目与补查两支不触发）、整库只多采购记录申请的三行与一条审计（没有通知 / 任务 / 待批卡 / 邮件）。
+ * 一张、剔除后不再触发、同类项目与补查两支不触发、往期标名是标题的不进编号）、整库只多采购记录申请建草稿服务自己写的
+ * （组织里第一次：默认的申请规则 + 三行 + 一条审计；之后：三行 + 一条审计；没有通知 / 任务 / 待批卡 / 邮件）。
  *
  * 运行（隔离库）：
  *   DATABASE_URL=… DIRECT_URL=… NODE_ENV=test DATABASE_ENVIRONMENT=isolated JWT_SECRET=… \
@@ -56,7 +57,7 @@ async function main() {
   const route = await import("@/app/api/projects/[id]/research-tree/records-request/route");
   const { startResearchTree } = await import("@/lib/tender-research-tree/start");
   const { BRANCH_DEFS, RESEARCH_STEP_IDS, staticHandoff } = await import("@/lib/tender-research-tree/fork-rules");
-  const { ensureDefaultRules } = await import("@/lib/procurement-records/rules");
+  const { DEFAULT_RULE_SEEDS } = await import("@/lib/procurement-records/rule-seeds");
 
   console.log("TREE-7 research records request — isolated DB");
   const fx = await seedWorkforceFixture("rr");
@@ -191,9 +192,6 @@ async function main() {
   const reqIds = new Set<string>();
 
   try {
-    // 采购记录申请的默认规则每个组织第一次用时写一次（它自己的行为）；先写好，后面整库对比只看建草稿本身
-    await ensureDefaultRules(ORG);
-
     /* ── 有触发记录的往期同标一支 ── */
     const p = await mkProject();
     const job1 = await mkTree(p.id, {
@@ -279,7 +277,8 @@ async function main() {
       errs.map((r) => r.body),
     );
 
-    /* ── 建一张草稿：整库只多三行与一条审计 ── */
+    /* ── 组织里第一张草稿：整库只多默认的申请规则、三行与一条审计 ── */
+    ok((await db.recordsRuleProfile.count({ where: { orgId: ORG } })) === 0, "建草稿之前这个组织还没有申请规则（前面被拒的几次都没写）");
     const before = await snapshot();
     const made = await post(WRITER, p.id, { jobId: job1, branchKey: PRIOR });
     const after = await snapshot();
@@ -287,11 +286,21 @@ async function main() {
     if (requestId) reqIds.add(requestId);
     ok(made.status === 201 && made.body.created === true && made.body.url === `/projects/intelligence/records/${requestId}`, "建了一张草稿，返回申请卡的地址", made.body);
     const changed = changedTables(before, after);
-    ok(JSON.stringify(changed) === JSON.stringify(["AuditLog", "RecordsRequest", "RecordsRequestEvent", "RecordsRequestVersion"]), "整库只变了申请、版本、事件与审计四张表（没有通知、任务、待批卡、邮件）", changed);
+    ok(
+      JSON.stringify(changed) === JSON.stringify(["AuditLog", "RecordsRequest", "RecordsRequestEvent", "RecordsRequestVersion", "RecordsRuleProfile"]),
+      "组织里第一张：整库只变了申请规则、申请、版本、事件与审计（没有通知、任务、待批卡、邮件）",
+      changed,
+    );
     ok(
       ["AuditLog", "RecordsRequest", "RecordsRequestEvent", "RecordsRequestVersion"].every((t) => countOf(after, t) === countOf(before, t) + 1),
-      "每张各多一行",
+      "申请、版本、事件、审计各多一行",
       Object.fromEntries(changed.map((t) => [t, [countOf(before, t), countOf(after, t)]])),
+    );
+    const rules = await db.recordsRuleProfile.findMany({ where: { orgId: ORG }, select: { orgId: true } });
+    ok(
+      countOf(after, "RecordsRuleProfile") - countOf(before, "RecordsRuleProfile") === DEFAULT_RULE_SEEDS.length && rules.length === DEFAULT_RULE_SEEDS.length,
+      "多出来的规则就是采购记录申请默认的那几条（它自己第一次用时补的）",
+      { before: countOf(before, "RecordsRuleProfile"), after: countOf(after, "RecordsRuleProfile"), seeds: DEFAULT_RULE_SEEDS.length },
     );
     const row = await db.recordsRequest.findUniqueOrThrow({ where: { id: requestId } });
     ok(
@@ -345,21 +354,43 @@ async function main() {
     const exPost = await post(WRITER, pe.id, { jobId: jobE, branchKey: PRIOR });
     ok(exPost.status === 409, "剔除之后点：409，没有草稿", exPost);
 
-    /* ── 联邦、没有年份：缺的留方括号；并发两次只一张 ── */
+    /* ── 联邦、没有年份：缺的留方括号；往期标名是标题的不进编号；并发两次只一张；之后的草稿只多三行与一条审计 ── */
     const pf = await mkProject({ clientOrganization: "Public Services and Procurement Canada", location: null });
     const jobF = await mkTree(pf.id, {
-      [PRIOR]: [{ recordId: "rr-f", source: "open_data", url: "https://search.open.canada.ca/contracts/x", winner: "Delta Furniture Corp", referenceNumber: "W8486-207001/001/ZF" }],
+      [PRIOR]: [
+        { recordId: "rr-f", source: "open_data", url: "https://search.open.canada.ca/contracts/x", winner: "Delta Furniture Corp", referenceNumber: "W8486-207001/001/ZF" },
+        { recordId: "rr-t", url: "https://news.example.com/chairs", priorTender: "Supply of Office Chairs 2021" },
+      ],
     });
     const rrF = rrOf(await viewOf(pf.id), PRIOR);
-    ok(rrF?.prefill.jurisdiction === "CA-FED" && rrF.prefill.startDate === null && rrF.prefill.endDate === null && rrF.prefill.instrumentNumbers[0] === "W8486-207001/001/ZF", "联邦数据记录：联邦、没有年份不填日期", rrF?.prefill);
+    ok(rrF?.prefill.jurisdiction === "CA-FED" && rrF.prefill.startDate === null && rrF.prefill.endDate === null, "联邦数据记录：联邦、没有年份不填日期", rrF?.prefill);
+    ok(
+      JSON.stringify(rrF?.prefill.instrumentNumbers) === JSON.stringify(["W8486-207001/001/ZF"]) && (rrF?.prefill.gapsZh ?? "").includes("往期招标：Supply of Office Chairs 2021"),
+      "往期标名是标题：不进编号，写进缺口句",
+      rrF?.prefill,
+    );
+    const beforeF = await snapshot();
     const [c1, c2] = await Promise.all([post(WRITER, pf.id, { jobId: jobF, branchKey: PRIOR }), post(WRITER, pf.id, { jobId: jobF, branchKey: PRIOR })]);
+    const afterF = await snapshot();
     for (const c of [c1, c2]) if (typeof c.body.requestId === "string") reqIds.add(c.body.requestId);
     ok(c1.body.requestId === c2.body.requestId && [c1.body.created, c2.body.created].filter((x) => x === true).length <= 1, "同时点两次：同一张", { c1: c1.body, c2: c2.body });
     ok((await db.recordsRequest.count({ where: { orgId: ORG, projectId: pf.id } })) === 1, "库里只有一张");
+    const changedF = changedTables(beforeF, afterF);
+    ok(
+      JSON.stringify(changedF) === JSON.stringify(["AuditLog", "RecordsRequest", "RecordsRequestEvent", "RecordsRequestVersion"]) &&
+        changedF.every((t) => countOf(afterF, t) === countOf(beforeF, t) + 1),
+      "之后的草稿（规则已有）：整库只多申请、版本、事件三行与一条审计",
+      Object.fromEntries(changedF.map((t) => [t, [countOf(beforeF, t), countOf(afterF, t)]])),
+    );
     const verF = await db.recordsRequestVersion.findFirstOrThrow({ where: { requestId: String(c1.body.requestId) } });
     ok(
-      verF.bodyEn.includes("Access to Information Act") && verF.bodyEn.includes("Public Services and Procurement Canada") && verF.bodyEn.includes("W8486-207001/001/ZF") && verF.bodyEn.includes("[START DATE]") && verF.bodyEn.includes("[END DATE]"),
-      "联邦信息公开模板：采购方与编号预填了，起止日期留方括号（由采购记录申请的就绪闸拦）",
+      verF.bodyEn.includes("Access to Information Act") &&
+        verF.bodyEn.includes("Public Services and Procurement Canada") &&
+        verF.bodyEn.includes("W8486-207001/001/ZF") &&
+        !verF.bodyEn.includes("Supply of Office Chairs") &&
+        verF.bodyEn.includes("[START DATE]") &&
+        verF.bodyEn.includes("[END DATE]"),
+      "联邦信息公开模板：采购方与编号预填了，标题没被当成编号写进正文，起止日期留方括号（由采购记录申请的就绪闸拦）",
       verF.bodyEn.slice(0, 500),
     );
     const reqF = await db.recordsRequest.findUniqueOrThrow({ where: { id: String(c1.body.requestId) } });

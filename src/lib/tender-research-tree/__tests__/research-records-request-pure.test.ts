@@ -8,10 +8,12 @@ import { join } from "node:path";
 import {
   RECORDS_REQUEST_BRANCH_KEYS,
   RECORDS_REQUEST_MAX_NUMBERS,
+  RECORDS_REQUEST_MAX_NUMBER_CHARS,
   RECORDS_REQUEST_TEXT_ZH,
   candidateOf,
   isRecordsRequestBranchKey,
   jurisdictionOf,
+  looksLikeInstrumentNumber,
   prefillDatesOf,
   prefillNumbersOf,
   provinceOfLocation,
@@ -163,6 +165,52 @@ console.log("\n[预填]");
   ok(!/987654|876543|0\.31/.test(s), "预填里没有我方报价、项目估值与毛利", s);
   const twice = recordsRequestPrefillOf(project({ location: "Ottawa, ON" }), recordsRequestTriggersOf(PRIOR, [a, b]));
   ok(JSON.stringify(twice) === JSON.stringify(recordsRequestPrefillOf(project({ location: "Ottawa, ON" }), recordsRequestTriggersOf(PRIOR, [a, b]))), "同样的输入同样的预填（确定性）");
+}
+
+/* ── 像编号的才进编号；往期标名是标题的写进缺口句 ── */
+console.log("\n[像编号的才进编号]");
+{
+  const table: Array<[string, boolean]> = [
+    ["RFT-2021-07", true],
+    ["rft 2021 07", true],
+    ["W8486-207001/001/ZF", true],
+    ["Tender No. 2021-07", true],
+    ["PW-21-00912345", true],
+    ["2021", true],
+    ["Supply of Office Chairs 2021", false],
+    ["Supply and Delivery of Ergonomic Chairs", false],
+    ["Office Chairs", false],
+    ["Lot A", false],
+    ["办公椅 2021", false],
+    ["A".repeat(RECORDS_REQUEST_MAX_NUMBER_CHARS - 1) + "1", true],
+    ["A".repeat(RECORDS_REQUEST_MAX_NUMBER_CHARS) + "1", false],
+    ["", false],
+  ];
+  for (const [raw, want] of table) ok(looksLikeInstrumentNumber(raw) === want, `「${raw.length > 30 ? `${raw.slice(0, 12)}…（${raw.length} 字）` : raw}」${want ? "像" : "不像"}编号`);
+  ok(RECORDS_REQUEST_MAX_NUMBER_CHARS === 40, "编号最长 40 字");
+
+  const title = "Supply of Office Chairs 2021";
+  const pj = project({ location: "Toronto, ON" }); // 认得出辖区，缺口里不多那一句
+  const w = trig(cand({ recordId: "w", winner: "Acme", year: 2021, priorTender: title }));
+  const pw = recordsRequestPrefillOf(pj, [w]);
+  ok(pw.instrumentNumbers.length === 0, "中标方那条的往期标名是标题：不进编号", pw.instrumentNumbers);
+  ok(pw.gapsZh === `Acme 2021 年：查到中标方、没查到金额；往期招标：${title}`, "标题另起一句「往期招标：〈标题〉」", pw.gapsZh);
+  const t = trig(cand({ recordId: "t", priorTender: title }));
+  ok(t.kind === "known_prior_no_result", "只有往期标名（标题）也算「知道有上一期合同」");
+  const pt = recordsRequestPrefillOf(pj, [t]);
+  ok(pt.instrumentNumbers.length === 0 && pt.gapsZh === `往期招标：${title}（知道有上一期合同、没查到结果）`, "只有标题：编号为空，缺口句写标题", pt);
+  const mixed = recordsRequestPrefillOf(pj, [trig(cand({ recordId: "m", source: "open_data", referenceNumber: "W8486-207001/001/ZF", priorTender: title })), t]);
+  ok(
+    JSON.stringify(mixed.instrumentNumbers) === JSON.stringify(["W8486-207001/001/ZF"]) &&
+      mixed.gapsZh === `编号 W8486-207001/001/ZF：知道有上一期合同、没查到结果；往期招标：${title}；往期招标：${title}（知道有上一期合同、没查到结果）`,
+    "合同编号进编号、标题写进缺口句",
+    mixed,
+  );
+  const long = "A".repeat(RECORDS_REQUEST_MAX_NUMBER_CHARS) + "1";
+  const pl = recordsRequestPrefillOf(pj, [trig(cand({ recordId: "l", priorTender: long }))]);
+  ok(pl.instrumentNumbers.length === 0 && pl.gapsZh.includes(`往期招标：${long}`), "超过 40 字：不进编号，写进缺口句");
+  const dup = recordsRequestPrefillOf(pj, [trig(cand({ recordId: "d1", winner: "Acme", priorTender: title })), trig(cand({ recordId: "d2", winner: "Beta", priorTender: title }))]);
+  ok((dup.gapsZh.match(/往期招标：/g) ?? []).length === 1, "同一个标题只写一次", dup.gapsZh);
 }
 
 /* ── 辖区推断表 ── */

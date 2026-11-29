@@ -3,7 +3,8 @@
  *
  * - 只看往期同标一支（design D1；第二波甲是「同类项目（补查）」，找的是别家的合同，不算）。一条记录触发：没被人工剔除、核对状态不是「被拒」，并且「有中标方、没有合同额」
  *   或「有上一期招标编号或合同编号、既没有中标方也没有合同额」。在查（核对没跑完）时也可以触发，只看记录本身。
- * - 预填（design D2）：采购方先取项目的、没有再取触发记录的；编号取触发记录的合同编号与上一期招标编号（按采购记录申请
+ * - 预填（design D2）：采购方先取项目的、没有再取触发记录的；编号取触发记录的合同编号与上一期招标编号里像编号的（含数字、
+ *   不超过 40 字、不是一串英文词；往期标名常常是标题，标题写进缺口句「往期招标：〈标题〉」）（按采购记录申请
  *   的编号归一去重，最多 5 个）；起止日期取触发记录年份的最早一年 1 月 1 日到最晚一年 12 月 31 日；辖区按记录来源与网址、
  *   再按项目所在地推断，认不出就是「其他」并在缺口里写明；缺的字段交给采购记录申请照它的规则留方括号。
  * - 预填只用项目名、项目的采购方与所在地和记录本身，不碰我方报价、项目估值与毛利。
@@ -32,6 +33,7 @@ export const RECORDS_REQUEST_TEXT_ZH = Object.freeze({
   purpose: "核对往期同类合同的中标金额（来自调研树）",
   winnerNoAmount: "查到中标方、没查到金额",
   knownPriorNoResult: "知道有上一期合同、没查到结果",
+  priorTitle: "往期招标：",
   jurisdictionUnknown: "没认出采购方所在的辖区，请在申请卡里选",
 });
 
@@ -199,13 +201,38 @@ export type RecordsRequestPrefill = {
   recordIds: string[];
 };
 
-/** 编号：先合同编号、再上一期招标编号，按采购记录申请的编号归一去重，最多 5 个 */
+/** 编号最长几个字（再长的多半是标题或一句话） */
+export const RECORDS_REQUEST_MAX_NUMBER_CHARS = 40;
+
+/**
+ * 像不像编号：含数字、不超过 40 字、不含汉字、按采购记录申请的写法归一得出东西，并且不是一串英文词（纯字母、4 个字母
+ * 以上的词最多一个：「Tender No. 2021-07」算编号，「Supply of Office Chairs 2021」不算）。往期标名在分支提示里是
+ * 「上一期那次采购的标题或编号」，标题不进编号（申请卡会把编号写成合同编号），写进缺口句。
+ */
+export function looksLikeInstrumentNumber(raw: string | null | undefined): boolean {
+  const s = (raw ?? "").trim();
+  if (!s || s.length > RECORDS_REQUEST_MAX_NUMBER_CHARS) return false;
+  if (!/\d/.test(s) || /\p{Script=Han}/u.test(s)) return false;
+  if (!normalizeInstrumentNumber(s).normalized) return false;
+  return s.split(/[\s,;:()]+/).filter((w) => /^\p{L}{4,}$/u.test(w)).length <= 1;
+}
+
+/** 一条触发记录里像编号的值（合同编号在前） */
+function numbersOfCandidate(c: RecordsRequestCandidate): string[] {
+  return [c.referenceNumber, c.priorTender].filter((x): x is string => looksLikeInstrumentNumber(x));
+}
+
+/** 一条触发记录里不像编号的往期标名 / 编号（当标题写进缺口句） */
+function titlesOfCandidate(c: RecordsRequestCandidate): string[] {
+  return [...new Set([c.referenceNumber, c.priorTender].filter((x): x is string => Boolean(x) && !looksLikeInstrumentNumber(x)))];
+}
+
+/** 编号：先合同编号、再上一期招标编号，只收像编号的，按采购记录申请的编号归一去重，最多 5 个 */
 export function prefillNumbersOf(triggers: ReadonlyArray<RecordsRequestTrigger>, max = RECORDS_REQUEST_MAX_NUMBERS): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
   for (const t of triggers) {
-    for (const raw of [t.candidate.referenceNumber, t.candidate.priorTender]) {
-      if (!raw) continue;
+    for (const raw of numbersOfCandidate(t.candidate)) {
       const n = normalizeInstrumentNumber(raw);
       if (!n.normalized || seen.has(n.normalized)) continue;
       if (out.length >= max) return out;
@@ -223,13 +250,16 @@ export function prefillDatesOf(triggers: ReadonlyArray<RecordsRequestTrigger>): 
   return { startDate: `${Math.min(...years)}-01-01`, endDate: `${Math.max(...years)}-12-31` };
 }
 
-/** 一条触发记录的缺口句 */
-export function gapLineOf(t: RecordsRequestTrigger): string {
+/** 一条触发记录的缺口句（不像编号的往期标名另起一句「往期招标：〈标题〉」） */
+export function gapLinesOf(t: RecordsRequestTrigger): string[] {
+  const T = RECORDS_REQUEST_TEXT_ZH;
+  const titles = titlesOfCandidate(t.candidate).map((x) => `${T.priorTitle}${x}`);
   if (t.kind === "winner_no_amount") {
-    return `${t.candidate.winner ?? ""}${t.candidate.year ? ` ${t.candidate.year} 年` : ""}：${RECORDS_REQUEST_TEXT_ZH.winnerNoAmount}`;
+    return [`${t.candidate.winner ?? ""}${t.candidate.year ? ` ${t.candidate.year} 年` : ""}：${T.winnerNoAmount}`, ...titles];
   }
-  const nums = [t.candidate.referenceNumber, t.candidate.priorTender].filter((x): x is string => Boolean(x));
-  return `编号 ${[...new Set(nums)].join(" / ")}：${RECORDS_REQUEST_TEXT_ZH.knownPriorNoResult}`;
+  const nums = [...new Set(numbersOfCandidate(t.candidate))];
+  if (nums.length) return [`编号 ${nums.join(" / ")}：${T.knownPriorNoResult}`, ...titles];
+  return [`${titles.join("，")}（${T.knownPriorNoResult}）`];
 }
 
 /** 预填：只用项目名、项目的采购方与所在地、触发记录本身 */
@@ -240,7 +270,7 @@ export function recordsRequestPrefillOf(
   const recipient = clean(project.clientOrganization, 200) ?? triggers.map((t) => t.candidate.buyer).find((b): b is string => Boolean(b)) ?? null;
   const j = jurisdictionOf(triggers, project.location);
   const { startDate, endDate } = prefillDatesOf(triggers);
-  const gaps = triggers.map(gapLineOf);
+  const gaps = [...new Set(triggers.flatMap(gapLinesOf))];
   if (!j.recognized) gaps.push(RECORDS_REQUEST_TEXT_ZH.jurisdictionUnknown);
   return {
     recipientInstitution: recipient,
