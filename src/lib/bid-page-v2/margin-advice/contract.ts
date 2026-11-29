@@ -270,14 +270,14 @@ const CUR = `(?:${CODES}|U\\.?S\\.?\\s?[Dd]ollars?|[Cc]anadian\\s[Dd]ollars?|[Dd
 const NUM = `\\d[\\d.,]*`;
 /**
  * 汇率写法（整段去掉，不算价格；交叉验证两轮实测）：
- * - 等式两边都写了币种：「1 USD = 1.37 CAD」「1 USD = CAD 1.37」「1 US dollar = 1.37 CAD」「1 美元兑 1.37 加元」；
- * - 币种对：「USD/CAD 1.37」「USD to CAD 1.37」「美元兑加元 1.37」；
+ * - 等式两边都写了币种：「1 USD = 1.37 CAD」「1 USD = CAD 1.37」「1 US dollar = 1.37 CAD」「1 USD equals 1.37 CAD」「1 USD → 1.37 CAD」「1 美元兑 1.37 加元」；
+ * - 币种对：「USD/CAD 1.37」「USD-CAD 1.37」「USD to CAD 1.37」「美元兑加元 1.37」「加元兑美元汇率 0.73 美元」；
  * - 「CAD 1.37 per USD」「1.37 CAD per US dollar」。
- * 价格区间「$40 to $50」「CAD 45-60」不算汇率。
+ * 价格区间「$40 to $50」「CAD 45-60」不算汇率。币种对先去（「加元兑美元汇率 0.73 美元」整段去掉，不让等式那条只吃掉「加元兑美元」）。
  */
 const FX_RES = [
-  new RegExp(`(?:${NUM}\\s?)?${CUR}\\s?(?:${NUM})?\\s?(?:=|＝|兑)\\s?(?:${NUM}\\s?)?${CUR}(?:\\s?${NUM})?`, "g"),
-  new RegExp(`(?:\\b(?:${CODES})\\s?(?:\\/|to|兑)\\s?(?:${CODES})\\b|(?:美元|加元|人民币|欧元|英镑)兑(?:美元|加元|人民币|欧元|英镑))(?:\\s?${NUM})?`, "g"),
+  new RegExp(`(?:\\b(?:${CODES})\\s?(?:\\/|-|to|兑)\\s?(?:${CODES})\\b|(?:美元|加元|人民币|欧元|英镑)兑(?:美元|加元|人民币|欧元|英镑))(?:\\s?(?:汇率|rate|exchange rate))?(?:\\s?${NUM}(?:\\s?${CUR})?)?`, "g"),
+  new RegExp(`(?:${NUM}\\s?)?${CUR}\\s?(?:${NUM})?\\s?(?:=|＝|兑|→|\\bequals\\b)\\s?(?:${NUM}\\s?)?${CUR}(?:\\s?${NUM})?`, "g"),
   new RegExp(`(?:${CUR}\\s?${NUM}|${NUM}\\s?${CUR})\\s?per\\s(?:1\\s)?(?:${CODES}|U\\.?S\\.?\\s?[Dd]ollars?|[Cc]anadian\\s[Dd]ollars?|美元|加元)(?![A-Za-z])`, "g"),
 ];
 /**
@@ -380,6 +380,9 @@ const SEARCH_CLAIM_RE = /检索|搜索|网上|上网|联网|在线查/;
 const CN_PRICE_RE = /(?:[零〇一二两三四五六七八九]*[十百千万][零〇一二两三四五六七八九十百千万]*|[零〇一二两三四五六七八九]{2,})\s?(?:元(?![件素旦器])|美元|加元)/;
 /** 不带币种的单价写法（「35/㎡」「120 每米」）：数字也当价格核对 */
 const UNIT_PRICE_RE = /(\d[\d,]*(?:\.\d+)?)\s?(?:\/|每)\s?(?:㎡|m²|m2|平方米|平米|平方|sq\.?\s?ft|sqft|each|个|件|套|幅|樘|米)/gi;
+/** 说的是这份报价自己的成本（照抄成本数时才放行），且没有说市场、对手、同类一类的话（交叉验证第二次复核建议 1） */
+const OWN_COST_RE = /成本|货品|货值|运费|海运|关税|报关|合计|费用|管理费|资金|提成|安装/;
+const MARKET_TALK_RE = /市场|对手|竞品|同行|中标|授标|同类|类似|行业|别家/;
 /** 句子里说的价格数字：价格写法 + 不带币种的单价写法 */
 const claimedPriceNumbers = (t: string) => [...priceNumbersIn(t), ...[...t.matchAll(UNIT_PRICE_RE)].map((m) => m[1]!.replace(/,/g, ""))];
 const splitSentences = (s: string) => s.split(/(?<=[。！？；;!?\n])/).filter((x) => x.trim());
@@ -391,7 +394,7 @@ const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1
  * - 用中文数字写价格的句子整句去掉（核对不了）；
  * - 没有计入的依据时：提到价格（含不带币种的单价写法）或「市场价 / 查到 / 批发价 / 公开资料…」的句子整句去掉；
  * - 有依据时：带价格的句子，价格的每个数字（规范写法）要与某条计入的依据或摘要原文里按价格写法出现的一个数字相同，否则整句去掉；
- * - 照抄这份报价自己的成本数（成本合计、各类成本）、又不说市场价 / 查过的句子不算没有依据。
+ * - 照抄这份报价自己的成本数（成本合计、各类成本）、说的是成本、又不说市场价 / 查过 / 对手 / 同类 / 中标的句子不算没有依据。
  * 只看价格与「查过」类说法，不碰百分数。
  */
 export function scrubClaims(
@@ -404,8 +407,10 @@ export function scrubClaims(
   const kept: string[] = [];
   for (const t of texts) {
     const claim = CLAIM_RE.test(t);
-    // 价格数字有依据：在计入的依据 / 摘要原文里按价格写法出现过；或是这份报价自己的成本数（交给 AI 的成本合计与各类成本），且这句不说市场价 / 查过
-    const supported = (n: string) => (opts.counted && ground.has(canonNum(n))) || (!claim && own.has(canonNum(n)));
+    // 价格数字有依据：在计入的依据 / 摘要原文里按价格写法出现过；或是这份报价自己的成本数（交给 AI 的成本合计与各类成本），
+    // 且这句说的是成本（成本 / 货品 / 运费…），不说市场价、查过、对手、同类、中标一类的话
+    const ownCost = !claim && OWN_COST_RE.test(t) && !MARKET_TALK_RE.test(t);
+    const supported = (n: string) => (opts.counted && ground.has(canonNum(n))) || (ownCost && own.has(canonNum(n)));
     const bad =
       (!opts.searched && SEARCH_CLAIM_RE.test(t)) ||
       CN_PRICE_RE.test(t) ||

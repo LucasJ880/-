@@ -221,6 +221,11 @@ async function engineErr(p: Promise<unknown>, status: number): Promise<QuoteEngi
       ["Part no. EUR 2210", "EUR 2210"],
       ["Model CAD300", "CAD300"],
       ["USD 45-RB blind kit", "USD 45"],
+      // 第二次复核建议 2：再补几种汇率写法
+      ["USD-CAD 1.37", "CAD 1.37"],
+      ["1 USD equals 1.37 CAD", "1.37 CAD"],
+      ["1 USD → 1.37 CAD", "1.37 CAD"],
+      ["加元兑美元汇率 0.73 美元", "0.73 美元"],
       ["Kit $12x pack", "$12"],
     ] as const) {
       const v = normalizeAdvice(JSON.parse(modelJson({ confidence: "HIGH", sourceIndexes: [0], sourcePrices: [{ index: 0, priceRaw }] })), { hits: [{ title: "t", url: "https://x.example/a", snippet }], evidence: [], search });
@@ -228,6 +233,7 @@ async function engineErr(p: Promise<unknown>, status: number): Promise<QuoteEngi
     }
     ok(sourcePriceMatches("CAD 42", "Roller blinds CAD 42 per m²") && sourcePriceMatches("$1,250.00", "now $1,250.00 each") && sourcePriceMatches("45 CAD", "from 45 CAD / m²"), "摘要里那处就是价格写法：核对得上");
     ok(sourcePriceMatches("CAD 45", "Roller blind, per item CAD 45") && sourcePriceMatches("$45", "bobcat $45 each") && sourcePriceMatches("CAD 45", "Item: blackout blind, CAD 45") && !sourcePriceMatches("CAD 45", "Item no. CAD 45") && !sourcePriceMatches("$300", "Model: $300"), "型号字样按整词、part / item 要跟编号记号：「per item CAD 45」「bobcat $45」照算，「Item no. CAD 45」「Model: $300」不算");
+    ok(sourcePriceMatches("CAD 45", "Price in CAD/USD: CAD 45") && sourcePriceMatches("$45", "Catalogue price $45") && sourcePriceMatches("CAD 45", "Item price: CAD 45"), "币种对后面另写的价格、「Catalogue」「Item price」照样核对得上");
     ok(sourcePriceMatches("CAD 45", "Roller blinds CAD 45-60 per m²") && sourcePriceMatches("$40", "from $40 to $50 per m²") && sourcePriceMatches("$45", "$45/m², ships to Canada"), "价格区间「CAD 45-60」「$40 to $50」不当汇率、不当型号：照样核对得上");
     ok(!sourcePriceMatches("45 CAD", "from CAD 45 per m²"), "原文价格要逐字在摘要里：数字相同、写法不同（「45 CAD」对「CAD 45」）不算（复核变异 R1）");
   }
@@ -322,6 +328,9 @@ async function engineErr(p: Promise<unknown>, status: number): Promise<QuoteEngi
     ok(fine.kept.length === 4, "没有依据时不误伤：「一般报关」「一般报价会包含…」「统一元件」、照抄这份报价自己的成本数都留下", fine);
     const ownClaim = scrubClaims(["市场价约 800,000 加元。", "货品约 810,000 加元。"], { counted: false, groundTexts: [], searched: false, ownNumbers: [800000] });
     ok(ownClaim.kept.length === 0, "说市场价的句子即使数是自己的成本也去掉；对不上成本数的也去掉", ownClaim);
+    // 第二次复核建议 1：数字恰好等于自己的成本、但说的是对手 / 中标 / 同行 / 竞品 / 市场上同类的句子，照样去掉
+    const ownMarket = scrubClaims(["同类卷帘的对手价约 800,000 加元。", "类似项目以往中标约 900,000 加元。", "同行报价一般在 900,000 加元左右。", "竞品报价约 CAD 800000。", "市场上同类货品约 800,000 加元。"], { counted: false, groundTexts: [], searched: false, ownNumbers: [900000, 800000] });
+    ok(ownMarket.kept.length === 0 && ownMarket.removed === 5, "数是自己的成本、说的却是对手价 / 中标价 / 同行 / 竞品 / 市场上同类：都去掉（变异 N1）", ownMarket);
     // 复核建议 d：依据原文里只认按价格写法出现的数字（年份、尺寸不算）
     const sized: SearchHit = { title: "Blinds", url: "https://shop.example/w", snippet: "widths 35 to 120 cm, from CAD 42" };
     const dz = normalizeAdvice(JSON.parse(modelJson({ confidence: "HIGH", sourceIndexes: [0], sourcePrices: [{ index: 0, priceRaw: "CAD 42" }], rationaleZh: "批发价约 CAD 35/㎡。同类约 CAD 42。" })), { hits: [sized], evidence: [], search: searchOk });
@@ -367,6 +376,9 @@ async function engineErr(p: Promise<unknown>, status: number): Promise<QuoteEngi
       const r = await adviseFromLoaded(loaded(over), { env: env as unknown as NodeJS.ProcessEnv, fetchImpl: s2.fetchImpl, complete: m2.complete, precheck: allow });
       ok(s2.queries.length === 0 && m2.prompts.length === 1 && r.search.status === "NOT_RUN", `${name}：检索 0 次、模型 1 次，检索情况写没检索`, { q: s2.queries.length, m: m2.prompts.length, s: r.search });
     }
+    // 服务把交给 AI 的成本数传给理由过滤（第二次复核变异 N9）：没有依据时照抄成本的句子留下
+    const rOwn = await adviseFromLoaded(loaded({ keywords: [] }), { env: SEARCH_ENV, fetchImpl: fakeSearch(() => ({ results: [] })).fetchImpl, complete: fakeModel(modelJson({ rationaleZh: "货品 800,000 加元、运费 60,000 加元，货品占九成。对手价约 800,000 加元。" })).complete, precheck: allow });
+    ok(rOwn.rationaleZh === "货品 800,000 加元、运费 60,000 加元，货品占九成。" && rOwn.confidence === "LOW", "没有依据：照抄这份报价成本的句子留下，「对手价约 800,000 加元」去掉", rOwn.rationaleZh);
     // 带名称的结果先丢、再截到 8 条（复核变异 R11）：9 条里第 1 条带名称 → 交给 AI 8 条
     const nine = [{ title: `${BUYER} news`, url: "https://n.example/0", content: "x" }, ...Array.from({ length: 8 }, (_, i) => ({ title: `Blinds ${i}`, url: `https://s.example/${i}`, content: "Roller blinds" }))];
     const s9 = fakeSearch(() => ({ results: nine }));
