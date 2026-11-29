@@ -103,7 +103,37 @@ export async function adviseDutyRate(input: { orgId: string; userId: string; mat
   };
 }
 
-export async function adviseMargin(input: {
+/**
+ * BIDPAGE-5（openspec change quote-margin-advice-market，design D1 / D11）：新页面 ② 的「先查市场再给数」。
+ * 市场依据与检索结果由调用方（src/lib/bid-page-v2/margin-advice/service.ts）收集好再传进来，这里只多一套提示词；
+ * 毛利建议仍只有下面这一处模型调用。不传 market 时（专业模式），提示词、输入、夹取与返回逐字照旧。
+ */
+export type MarginMarketInput = {
+  /** 逐行报价 / 总价报价 */
+  entryModeZh: string;
+  /** 只供货 / 供货并安装；不知道时 null */
+  businessTypeZh: string | null;
+  /** 现在的目标毛利率（%）；没填时 null */
+  currentMarginPct: number | null;
+  keywords: string[];
+  evidence: Array<{ kindZh: string; textZh: string; counted: boolean }>;
+  /** hits 为空时 noteZh 写为什么（这次没检索：…… / 查了没找到 / 检索失败） */
+  search: { hits: Array<{ title: string; url: string; snippet: string }>; noteZh: string | null };
+};
+/** 模型原样给出的字段（不夹取；整理见 bid-page-v2/margin-advice/contract.ts） */
+export type MarginMarketRaw = {
+  category: unknown;
+  marginPct: unknown;
+  low: unknown;
+  high: unknown;
+  confidence: unknown;
+  rationaleZh: unknown;
+  considerations: unknown;
+  sourceIndexes: unknown;
+};
+export type MarginAdviseDeps = { complete?: (opts: Parameters<typeof createCompletion>[0]) => Promise<string> };
+
+type MarginInput = {
   orgId: string;
   userId: string;
   quoteType: string;
@@ -111,9 +141,47 @@ export async function adviseMargin(input: {
   projectName: string | null;
   baseCost: number;
   breakdown: Array<{ category: string; amount: number }>;
-}): Promise<MarginAdvice> {
+};
+
+export const MARGIN_MARKET_MAX_TOKENS = 1500;
+export const MARGIN_MARKET_TIMEOUT_MS = 30_000;
+
+/** 市场模式的提示词与输入：不含报价名、项目名、采购方（design D11） */
+function marketCompletionOptions(input: MarginInput, market: MarginMarketInput): Parameters<typeof createCompletion>[0] {
+  const evidence = market.evidence.length
+    ? market.evidence.map((e) => `- [${e.counted ? "市场依据" : "只作参考"}] ${e.kindZh}：${e.textZh}`).join("\n")
+    : "（没有）";
+  const hits = market.search.hits.length
+    ? market.search.hits.map((h, i) => `[${i}] ${h.title}\n${h.url}\n${h.snippet}`).join("\n\n")
+    : `（${market.search.noteZh ?? "没有"}）`;
+  return {
+    systemPrompt:
+      "你是投标定价顾问。毛利率按售价倒扣：税前报价 = 不含销售提成与按售价算的各项的成本 ÷（1 − 目标毛利率 − 按售价算的各项比例）；目标毛利率按扣销售提成前算；" +
+      "销售提成、管理费、资金使用等是这份报价里可改的项，已在成本结构里，你不要再加。" +
+      "先判断货品品类：BULK（大宗通用：标准化、价格透明、竞争激烈，毛利可以低到个位数，例如 8%）、STANDARD（常规）、SPECIALTY（特殊定制：如特殊面料、定制件，按市场价可以更高）。" +
+      "给出建议毛利率 marginPct 与区间 low–high，都在 5 到 40 之间（百分数，12 表示 12%）。" +
+      "依据只能来自用户给你的「市场依据」与「检索结果」；「只作参考」的条目不一定是同类货品；不同币种不要换算；绝不编造来源，sourceIndexes 只填你实际用到的检索结果序号。" +
+      "没有可用的市场依据时，按成本结构给建议，confidence 用 LOW，理由只写成本结构，不许写「参考市场价」一类的话。" +
+      '只输出严格 JSON：{"category": "BULK"|"STANDARD"|"SPECIALTY", "marginPct": number, "low": number, "high": number, "confidence": "HIGH"|"MEDIUM"|"LOW", "rationaleZh": string, "considerations": string[], "sourceIndexes": number[]}（considerations ≤ 4 条，中文）。',
+    userPrompt:
+      `报价做法：${market.entryModeZh}\n业务类型：${market.businessTypeZh ?? "—"}\n币种：${input.currency}\n` +
+      `成本合计（不含销售提成与按售价算的各项）：${input.baseCost.toFixed(2)}\n成本结构：\n${input.breakdown.map((b) => `${b.category}: ${b.amount.toFixed(2)}`).join("\n")}\n` +
+      `现在的目标毛利率：${market.currentMarginPct == null ? "还没填" : `${market.currentMarginPct}%`}\n` +
+      `货品关键词：${market.keywords.length ? market.keywords.join("；") : "（没有）"}\n` +
+      `市场依据：\n${evidence}\n\n检索结果：\n${hits}`,
+    maxTokens: MARGIN_MARKET_MAX_TOKENS,
+    temperature: 0,
+    timeoutMs: MARGIN_MARKET_TIMEOUT_MS,
+    orgId: input.orgId,
+    userId: input.userId,
+  };
+}
+
+export async function adviseMargin(input: MarginInput, deps?: MarginAdviseDeps): Promise<MarginAdvice>;
+export async function adviseMargin(input: MarginInput & { market: MarginMarketInput }, deps?: MarginAdviseDeps): Promise<MarginMarketRaw>;
+export async function adviseMargin(input: MarginInput & { market?: MarginMarketInput }, deps?: MarginAdviseDeps): Promise<MarginAdvice | MarginMarketRaw> {
   if (!(input.baseCost > 0)) throw new AdvisorError("ADVISOR_INPUT_INVALID", "成本为 0，先填成本行再请求毛利建议");
-  const raw = await createCompletion({
+  const opts: Parameters<typeof createCompletion>[0] = input.market ? marketCompletionOptions(input, input.market) : {
     systemPrompt:
       "你是投标定价顾问。Sunny 的冻结口径：毛利率按售价倒扣（S = C ÷ (1−m)），可调区间 15%–30%；销售提成 = 毛利 × 30%（已在成本模型内，不需你考虑）。" +
       "基于成本结构给出 15–30 之间的建议毛利率。竞争激烈/大额/纯供货 → 低档；小额/含安装与风险 → 高档。" +
@@ -123,7 +191,9 @@ export async function adviseMargin(input: {
     temperature: 0,
     orgId: input.orgId,
     userId: input.userId,
-  });
+  };
+  const raw = deps?.complete ? await deps.complete(opts) : await createCompletion(opts);
+  if (input.market) return parseJsonStrict<MarginMarketRaw>(raw);
   const parsed = parseJsonStrict<{ marginPct?: unknown; rationaleZh?: unknown; considerations?: unknown }>(raw);
   const m = Number(parsed.marginPct);
   if (!Number.isFinite(m)) throw new AdvisorError("ADVISOR_PARSE_ERROR", "模型给出的毛利率不合法");

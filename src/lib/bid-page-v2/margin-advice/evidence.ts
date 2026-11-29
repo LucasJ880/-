@@ -1,0 +1,79 @@
+/**
+ * BIDPAGE-5 AI 毛利建议 — 项目里已入库的市场依据（openspec change quote-margin-advice-market，design D2）
+ *
+ * 只读、不新发检索、不写任何表：
+ *   - 历史授标价：本组织授标记录里同一采购方、他人中标、同口径同币种、不少于 3 个样本（CHAIN-2 的判定，授标记录没接通时不读）；
+ *   - 价格带：现任价格带或联邦合同对标（调查室 summaryJson）；
+ *   - 对手价：报价表助手存的（等于价格带中位数时不单列）；
+ *   - 市场参考价：外部情报存的（来源原文与原币种，不换汇）。
+ * 每类单独兜底：读取出错当作这一类没有，不报错。
+ */
+import { db } from "@/lib/db";
+import { isT4AwardSchemaReady } from "@/lib/tender-intel/award-flags";
+import { listOthersAwardsForBuyer } from "@/lib/tender-intel/sourcing-suggestions";
+import { buildAwardColumn, buildMarketColumn } from "@/lib/tender-intel/sourcing-suggestions-pure";
+import { PRICING_INPUTS_KEY, readPricingBenchmark } from "@/lib/tender-pricing/project-context";
+import { MARGIN_ADVICE_MAX_EVIDENCE, awardEvidence, benchmarkEvidence, competitorEvidence, marketEvidence, type MarginEvidenceItem } from "./contract";
+
+const MAX_AWARD_GROUPS = 3;
+
+function warn(what: string, err: unknown) {
+  console.warn(`[bid-page-v2/margin-advice] 读${what}出错，当作没有`, err instanceof Error ? err.message : err);
+}
+
+async function awardItems(orgId: string, buyer: string | null, awardsReady: boolean): Promise<MarginEvidenceItem[]> {
+  if (!awardsReady || !buyer?.trim()) return [];
+  try {
+    const [{ rows, orgName }, { deriveAwardIntelligence }] = await Promise.all([listOthersAwardsForBuyer(orgId, buyer), import("@/lib/tender-intel/award-intelligence")]);
+    const groups = deriveAwardIntelligence(rows, { ownWinnerNames: [orgName] }).comparablePricing.groups;
+    const col = buildAwardColumn({ schemaReady: true, projectBuyer: buyer, groups });
+    return col.status === "ok" ? col.groups.slice(0, MAX_AWARD_GROUPS).map(awardEvidence) : [];
+  } catch (err) {
+    warn("授标记录", err);
+    return [];
+  }
+}
+
+async function roomSummary(orgId: string, projectId: string): Promise<Record<string, unknown> | null> {
+  try {
+    const room = await db.bidIntelligenceRoom.findUnique({ where: { projectId }, select: { orgId: true, summaryJson: true } });
+    return room && room.orgId === orgId && room.summaryJson && typeof room.summaryJson === "object" && !Array.isArray(room.summaryJson) ? (room.summaryJson as Record<string, unknown>) : null;
+  } catch (err) {
+    warn("调查室", err);
+    return null;
+  }
+}
+
+function summaryItems(sj: Record<string, unknown> | null): MarginEvidenceItem[] {
+  if (!sj) return [];
+  const out: MarginEvidenceItem[] = [];
+  let median: number | null = null;
+  try {
+    const b = readPricingBenchmark(sj);
+    median = b.median;
+    const item = benchmarkEvidence(b);
+    if (item) out.push(item);
+  } catch (err) {
+    warn("价格带", err);
+  }
+  try {
+    const inputs = sj[PRICING_INPUTS_KEY];
+    const competitor = inputs && typeof inputs === "object" ? (inputs as Record<string, unknown>).competitorPriceCad : null;
+    const item = competitorEvidence(competitor, median);
+    if (item) out.push(item);
+  } catch (err) {
+    warn("对手价", err);
+  }
+  try {
+    const col = buildMarketColumn(sj.marketPricing);
+    if (col.status === "ok") out.push(...col.items.map(marketEvidence));
+  } catch (err) {
+    warn("市场参考价", err);
+  }
+  return out;
+}
+
+export async function loadMarketEvidence(input: { orgId: string; projectId: string; buyer: string | null; awardsReady?: boolean }): Promise<MarginEvidenceItem[]> {
+  const [awards, sj] = await Promise.all([awardItems(input.orgId, input.buyer, input.awardsReady ?? isT4AwardSchemaReady()), roomSummary(input.orgId, input.projectId)]);
+  return [...awards, ...summaryItems(sj)].slice(0, MARGIN_ADVICE_MAX_EVIDENCE);
+}

@@ -1,6 +1,6 @@
 # Tasks：AI 毛利建议先查市场再给数（BIDPAGE-5）
 
-- [ ] 1. 建议器与整理（design D1、D3、D5、D10、D11）：
+- [x] 1. 建议器与整理（design D1、D3、D5、D10、D11）：
   - `src/lib/quote-engine/advisors.ts`：`adviseMargin` 加可选 `market` 输入与 `deps.complete`。
     - 不传 `market` 时，两段提示词、`maxTokens`、`temperature`、夹取 15–30、返回对象与改动前逐字相同；
     - 传 `market` 时，用 D11 的提示词与输入（不含报价名 / 项目名 / 采购方），`maxTokens: 1500`、`timeoutMs: 30_000`，返回模型原样给出的字段；
