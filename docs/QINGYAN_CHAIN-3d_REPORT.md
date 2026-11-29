@@ -7,7 +7,7 @@
 | 拍板 | Lucas 2026-11-29：本会话做三件没人认领的后续；「全部按照你推荐去的做。你全权接管。做好 hand off 和 PR 提交你得要分多个 agent 多层次去审查」 |
 | OpenSpec change | `openspec/changes/bid-readiness-award-records/`（已归档到 `openspec/changes/archive/2026-11-29-bid-readiness-award-records/`；`tender/bid-workspace` 改 1 条、加 3 条；`tender/stage-policy` 改 1 条） |
 | PR | LucasJ880/-#596，2026-11-29 合并（`d04af68d`） |
-| 基线 | origin/main `8a866cd8`，开 PR 前合入 `2ece8aac` |
+| 基线 | origin/main `8a866cd8`，开 PR 前先后合入 `077b5c17`、`2ece8aac`、`2f0c0053` |
 | 开关 | 没有新开关：授标那一半跟随 `T4_AWARD_INTELLIGENCE_SCHEMA_READY`，历史合同那一半跟随 `PROCUREMENT_RECORDS_SCHEMA_READY`；投标工作区本身在 `TENDER_BID_WORKSPACE_ENABLED` 之后（生产未开） |
 
 ## 1. 做了什么
