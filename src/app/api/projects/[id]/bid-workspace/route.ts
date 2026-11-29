@@ -8,13 +8,17 @@
  * 组织只取自服务端加载的项目记录；操作者只取自登录会话。读取结果不含任何金额。
  */
 import { NextResponse, type NextRequest } from "next/server";
-import { requireProjectReadAccess, requireProjectWriteAccess } from "@/lib/projects/access";
+import { requireProjectReadAccess, requireProjectWriteAccess, type ProjectAccessContext } from "@/lib/projects/access";
+import { isSuperAdmin } from "@/lib/rbac/roles";
 import { firstIssueZh, saveWorkspaceRequestSchema, blocksIn } from "@/lib/tender-bid-workspace/contract";
 import { isBidWorkspaceEnabledForOrg } from "@/lib/tender-bid-workspace/flags";
-import { loadWorkspace, loadWorkspaceContext, saveWorkspaceBlocks } from "@/lib/tender-bid-workspace/store";
+import { loadWorkspace, loadWorkspaceContext, saveWorkspaceBlocks, type WorkspaceHistorySources } from "@/lib/tender-bid-workspace/store";
 import { buildWorkspaceView } from "@/lib/tender-bid-workspace/workspace-view";
 
 const notEnabled = () => NextResponse.json({ error: "投标工作区未启用" }, { status: 404 });
+/** CHAIN-3d：阶段表里的授标那一半是本组织跨项目的信息，只给平台超级管理员与本组织有效成员；其他人只看本项目关联的历史合同 */
+const historySourcesFor = (access: ProjectAccessContext): WorkspaceHistorySources =>
+  isSuperAdmin(access.user.role) || access.orgRole !== null ? "awards_and_links" : "links_only";
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id: projectId } = await params;
@@ -24,7 +28,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   if (!isBidWorkspaceEnabledForOrg(orgId) || !orgId) return notEnabled();
 
   const now = new Date();
-  const [stored, ctx] = await Promise.all([loadWorkspace(projectId), loadWorkspaceContext(projectId, orgId, now)]);
+  const [stored, ctx] = await Promise.all([loadWorkspace(projectId), loadWorkspaceContext(projectId, orgId, now, { historySources: historySourcesFor(access) })]);
   return NextResponse.json({ workspace: stored, view: buildWorkspaceView(stored, ctx) });
 }
 
@@ -44,6 +48,6 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
 
   const now = new Date();
   const stored = await saveWorkspaceBlocks({ projectId, orgId, userId: access.user.id, request: parsed.data, now });
-  const ctx = await loadWorkspaceContext(projectId, orgId, now);
+  const ctx = await loadWorkspaceContext(projectId, orgId, now, { historySources: historySourcesFor(access) });
   return NextResponse.json({ workspace: stored, view: buildWorkspaceView(stored, ctx) });
 }
