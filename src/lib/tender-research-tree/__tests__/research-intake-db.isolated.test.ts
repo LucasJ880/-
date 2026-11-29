@@ -75,7 +75,7 @@ async function main() {
   const { readPublicPage } = await import("@/lib/web-reader");
   const { makeWorld } = await import("@/lib/web-reader/__tests__/fake-world");
   const { __setResearchTreeDepsForTest } = await import("../deps");
-  const { __setIntakeFileStoreForTest, writeIntakeAudit, INTAKE_AUDIT_ACTION, INTAKE_WITHDRAW_AUDIT_ACTION, sha256Hex } = await import("../intake-store");
+  const { __setIntakeFileStoreForTest, writeIntakeAudit, loadBranchIntakePages, loadIntakeTexts, INTAKE_AUDIT_ACTION, INTAKE_WITHDRAW_AUDIT_ACTION, sha256Hex } = await import("../intake-store");
   const { buildPdf } = await import("@/lib/tender-auto-analysis/__tests__/fixtures/nul-pdf");
   const intakeRoute = await import("@/app/api/projects/[id]/research-tree/intake/route");
   const treeRoute = await import("@/app/api/projects/[id]/research-tree/route");
@@ -212,6 +212,7 @@ async function main() {
     /* ── 守卫与开关 ── */
     console.log("\n[守卫、开关与支]");
     const p1 = await mkProject();
+    const pOtherProbe = await mkProject();
     const ro = track(await postJson(READER, p1, paste()));
     ok(ro.status === 403 && (await intakeAudits(p1)).length === 0 && filesOf(p1).length === 0 && (await researchJobs(p1)).length === 0, "只有读权限的成员提交：守卫的 403，什么都不存", ro);
     delete process.env.TENDER_RESEARCH_TREE_ENABLED;
@@ -315,6 +316,19 @@ async function main() {
     );
     ok(recs2.some((r) => (r.manual as Record<string, unknown> | null)?.intakeId === intake1), "重查树里粘贴那一页也照样读到（同一支的有效补页都读）");
     ok(!v2.text.includes("PASTE-SECRET") && !v2.text.includes("SHOT-SECRET"), "整个响应里没有正文与抄录（只有 ≤200 字的摘录）");
+    // 存储里的正文被改过（哈希对不上）：分支与核对都当这一页不存在
+    const shotPath = `projects/${p1}/research-intake/${intake2}/content.json`;
+    const original = files.get(shotPath)!;
+    files.set(shotPath, { ...original, body: Buffer.from(original.body.toString("utf8").replace("$96,000", "$69,000"), "utf8") });
+    const pagesTampered = await loadBranchIntakePages(ORG, p1, "research_prior_awards");
+    const textsTampered = await loadIntakeTexts(ORG, p1, [intake1, intake2]);
+    ok(
+      pagesTampered.map((x) => x.intakeId).join() === intake1 && textsTampered.get(intake2)?.status === "unreadable" && textsTampered.get(intake1)?.status === "ok",
+      "正文被改过、哈希对不上：这一页当不存在（分支不读、核对记读不出来）",
+      { pages: pagesTampered.map((x) => x.intakeId), t: [...textsTampered.entries()].map(([k, v]) => [k, v.status]) },
+    );
+    files.set(shotPath, original);
+    ok((await loadIntakeTexts(ORG, pOtherProbe, [intake1])).get(intake1)?.status === "unreadable", "按别的项目读这一页的正文：读不到（只认本项目的）");
 
     /* ── PDF ── */
     console.log("\n[PDF]");

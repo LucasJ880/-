@@ -376,7 +376,7 @@ console.log("\n[源码扫描：补页的模块、接口与页面不打印、不�
     const src = strip(readFileSync(join(process.cwd(), f), "utf8"));
     ok(!/\bconsole\s*\./.test(src), `${f}：没有 console.`);
     ok(!/\$\{[^}]*\b(?:text|transcription|raw|body|err|error|e)\b[^}]*\}/.test(src), `${f}：模板字符串里不拼正文、请求体与错误`);
-    ok(!/String\(\s*err|err(?:or)?\.message(?!\.includes\()|err(?:or)?\.stack/.test(src), `${f}：不把原始错误文本带出去`);
+    ok(!/String\(\s*(?:e|err|error)\s*\)|\b(?:e|err|error)\.(?:message(?!\.includes\()|stack)|JSON\.stringify\(\s*(?:e|err|error)\s*\)/.test(src), `${f}：不把原始错误文本带出去`);
   }
   const route = strip(readFileSync(join(process.cwd(), "src/app/api/projects/[id]/research-tree/intake/route.ts"), "utf8"));
   ok(!/searchParams|nextUrl\.search/.test(route), "接口不读网址参数（正文只在请求体里）");
