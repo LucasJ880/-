@@ -18,7 +18,11 @@ import { ProjectSupplierLinks } from "@/components/bid-workflow/project-supplier
 import { TenderSourcingEntry } from "@/components/supplier-intel/tender-sourcing-entry";
 import { decideBidPageNextStep, type BidPageFacts, type BidPageView } from "@/lib/bid-page-v2/next-step";
 import { BidTabEntry } from "../bid-tab-entry";
-import { BidPageV2, DOCUMENTS_NO_EDIT_ZH, MoreMenu, NextStepBanner, QUOTE_AMOUNTS_HIDDEN_ZH, SOURCING_AMOUNTS_HIDDEN_ZH, StepSection, initialOpenSection, tabHref } from "../bid-page-v2";
+import { BidPageV2, DOCUMENTS_NO_EDIT_ZH, MoreMenu, NextStepBanner, QUOTE_AMOUNTS_HIDDEN_ZH, StepSection, initialOpenSection, tabHref } from "../bid-page-v2";
+import { SOURCING_TEXT } from "@/lib/bid-page-v2/sourcing/contract";
+
+/** BIDPAGE-2：① 看不到金额的人在供应商表下方看到的那句（spec tender/bid-page「新页面不给看不到金额的人显示带金额的旧组件」） */
+const SOURCING_AMOUNTS_HIDDEN_ZH = SOURCING_TEXT.roundsHidden;
 import { classifySummaryResponse, fetchSummary, nextView, parseSummaryResponse, sectionForAnchor } from "../entry-mode";
 
 let pass = 0;
@@ -176,7 +180,11 @@ async function entryFlow() {
   ok(!html.includes("国内供应商简报"), "新页面不显示国内供应商简报面板");
   const pageSrc = stripComments(read("src/components/bid-page-v2/bid-page-v2.tsx"));
   ok(!/china-supplier-brief|ChinaSupplierBriefPanel/.test(pageSrc), "新页面不引入国内供应商简报面板");
-  ok(["TenderSourcingEntry", "ProjectInquirySection", "ProjectSupplierLinks", "QuoteStep", "ProjectQuoteSection", "ProjectGenerateMenu", "VersionHistoryDrawer"].every((c) => new RegExp(`<${c}\\b`).test(pageSrc)), "三个分区挂的组件（② 是 BIDPAGE-3 的报价区），版本历史用同一个抽屉");
+  ok(["SourcingStep", "QuoteStep", "ProjectQuoteSection", "ProjectGenerateMenu", "VersionHistoryDrawer"].every((c) => new RegExp(`<${c}\\b`).test(pageSrc)), "三个分区挂的组件（① 是 BIDPAGE-2 的供应商表，② 是 BIDPAGE-3 的报价区），版本历史用同一个抽屉");
+  // BIDPAGE-2：① 不再挂采购工作台链接卡与关联供应商卡（改版前的页面照挂）；询价区挂在 ① 的新组件里
+  const stepSrc = stripComments(read("src/components/bid-page-v2/sourcing-step.tsx"));
+  const legacyTabSrc = stripComments(read("src/components/project-detail/tabs/bid-tab.tsx"));
+  ok(!/TenderSourcingEntry|ProjectSupplierLinks|ProjectInquirySection/.test(pageSrc) && !/TenderSourcingEntry|ProjectSupplierLinks/.test(stepSrc) && /<ProjectInquirySection\b/.test(stepSrc) && /<TenderSourcingEntry\b/.test(legacyTabSrc) && /<ProjectSupplierLinks\b/.test(legacyTabSrc), "新页面不挂采购工作台链接卡与关联供应商卡，询价区在 ① 的新组件里；改版前的页面照挂那两张卡");
   // BIDPAGE-6：改版前的我方报价卡并入 ② 最上面的「我方报价」一行（在 QuoteStep 里）；改版前的页面与工作台照旧挂卡
   ok(!/TenderOurBidCard/.test(pageSrc) && /<OurBidLineView\b/.test(stripComments(read("src/components/bid-page-v2/quote-step.tsx"))) && /<TenderOurBidCard\b/.test(stripComments(read("src/components/project-detail/tabs/bid-tab.tsx"))) && /<TenderOurBidCard\b/.test(stripComments(read("src/components/project-detail/tabs/workbench-tab.tsx"))), "新页面不挂改版前的我方报价卡，改成 ② 最上面的「我方报价」一行；改版前的页面与工作台照旧挂卡");
   ok(!/BidWorkspacePanel|BidQuoteArea|bid-workspace-panel|bid-quote-area"/.test(pageSrc.replace(/id="bid-quote-area"/g, "")), "新页面不挂投标工作区面板与改版前的报价区（BIDPAGE-3 design D10；旧页面照挂）");
@@ -209,18 +217,20 @@ async function entryFlow() {
   ok(hidden.includes("id=\"bid-quote-area\"") && shown.includes("id=\"bid-quote-area\""), "两种人都有投标价区块的位置（项目页「下一步」卡跳得过来）");
   const sup = render(<ProjectSupplierLinks projectId="p1" orgId="o1" />);
   const src = render(<TenderSourcingEntry projectId="p1" />);
-  ok(hidden.includes(sup) && hidden.includes(src), "不带金额的寻源入口与供应商关联卡两种人都挂");
+  ok(!hidden.includes(sup) && !hidden.includes(src) && !shown.includes(sup) && !shown.includes(src), "BIDPAGE-2：两种人都不再看到采购工作台链接卡与关联供应商卡");
+  ok(hidden.includes("id=\"project-suppliers\"") && shown.includes("id=\"project-suppliers\""), "两种人都有「本项目的供应商」表的位置（#project-suppliers）");
   const pageSrc = stripComments(read("src/components/bid-page-v2/bid-page-v2.tsx"));
-  ok(/showAmounts \? <ProjectInquirySection /.test(pageSrc) && /quote: showAmounts \? \(/.test(pageSrc) && /const showAmounts = view\.viewer\.canViewAmounts;/.test(pageSrc), "挂不挂只看汇总接口给的 viewer.canViewAmounts");
+  const stepSrc = stripComments(read("src/components/bid-page-v2/sourcing-step.tsx"));
+  ok(/showAmounts \? \(\s*<ProjectInquirySection /.test(stepSrc) && /<SourcingStep [^>]*showAmounts=\{showAmounts\}/.test(pageSrc) && /quote: showAmounts \? \(/.test(pageSrc) && /const showAmounts = view\.viewer\.canViewAmounts;/.test(pageSrc), "挂不挂只看汇总接口给的 viewer.canViewAmounts（① 由页面传给新组件）");
   const qStart = pageSrc.indexOf("quote: showAmounts ? (");
   const qElse = pageSrc.indexOf(") : (", qStart);
   const qEnd = pageSrc.indexOf("documents:", qElse);
   const yes = pageSrc.slice(qStart, qElse), no = pageSrc.slice(qElse, qEnd);
   ok(/<QuoteStep projectId=\{projectId\} onBidChanged=\{onBidChanged\} \/>/.test(yes) && /<ProjectQuoteSection\b/.test(yes), "② 看得到金额的一支：报价区（含我方报价一行，定了以后刷新汇总）、旧版报价单");
   ok(!/<TenderOurBidCard\b|<QuoteStep\b|<ProjectQuoteSection\b/.test(no) && /QUOTE_AMOUNTS_HIDDEN_ZH/.test(no) && /id="bid-quote-area"/.test(no), "② 看不到金额的一支：只有说明和位置，没有这些组件", no);
-  ok((pageSrc.match(/<QuoteStep\b/g) ?? []).length === 1 && (pageSrc.match(/<ProjectQuoteSection\b/g) ?? []).length === 1 && (pageSrc.match(/<ProjectInquirySection\b/g) ?? []).length === 1, "这几个组件在新页面里各只出现一次（没有别处绕过金额门）");
-  ok(QUOTE_AMOUNTS_HIDDEN_ZH.length < 80 && /找/.test(QUOTE_AMOUNTS_HIDDEN_ZH) && /找/.test(SOURCING_AMOUNTS_HIDDEN_ZH) && !/[A-Za-z]{3,}/.test(QUOTE_AMOUNTS_HIDDEN_ZH + SOURCING_AMOUNTS_HIDDEN_ZH), "说明是中文、写了找谁");
-  ok(SOURCING_AMOUNTS_HIDDEN_ZH === "询价里会有供应商报价，所以询价区只给项目负责人和有财务查看权的同事看。要起草或查看询价，请找他们。" && QUOTE_AMOUNTS_HIDDEN_ZH === "报价的金额与成本只给项目负责人和有财务查看权的同事看。要做报价或查看金额，请找他们。", "两句说明与规格逐字一致");
+  ok((pageSrc.match(/<QuoteStep\b/g) ?? []).length === 1 && (pageSrc.match(/<ProjectQuoteSection\b/g) ?? []).length === 1 && (pageSrc.match(/<SourcingStep\b/g) ?? []).length === 1 && (stepSrc.match(/<ProjectInquirySection\b/g) ?? []).length === 1 && (stepSrc.match(/<SourcingSuggestionsCard\b/g) ?? []).length === 1, "这几个组件在新页面里各只出现一次（没有别处绕过金额门）");
+  ok(QUOTE_AMOUNTS_HIDDEN_ZH.length < 80 && /找/.test(QUOTE_AMOUNTS_HIDDEN_ZH) && !/[A-Za-z]{3,}/.test(QUOTE_AMOUNTS_HIDDEN_ZH + SOURCING_AMOUNTS_HIDDEN_ZH), "说明是中文；② 写了找谁");
+  ok(SOURCING_AMOUNTS_HIDDEN_ZH === "询价轮次里有供应商报价，所以轮次明细只给项目负责人和有财务查看权的同事看。各家的询价状态在上面的表里。" && QUOTE_AMOUNTS_HIDDEN_ZH === "报价的金额与成本只给项目负责人和有财务查看权的同事看。要做报价或查看金额，请找他们。", "两句说明与规格逐字一致");
   // 「更多」里的版本历史会经旧接口带出金额：只给看得到金额的人
   ok(shown.includes("data-testid=\"bid-page-more\"") && !hidden.includes("data-testid=\"bid-page-more\""), "看得到金额：右上角有「更多」；看不到：没有「更多」（里面的版本历史会带出金额）");
   ok(/\{showAmounts \? <VersionHistoryDrawer /.test(pageSrc) && (pageSrc.match(/<VersionHistoryDrawer\b/g) ?? []).length === 1, "版本历史抽屉只给看得到金额的人挂");
@@ -245,6 +255,7 @@ async function entryFlow() {
   ok(sectionForAnchor("#bid-page-documents") === "documents" && sectionForAnchor("#bid-page-quote") === "quote", "分区自己的位置");
   ok(sectionForAnchor("") === null && sectionForAnchor(null) === null && sectionForAnchor("#project-discussion") === null && sectionForAnchor("#%E0%A4%A") === null, "空的、不认识的、写坏了的 #位置 → 不展开");
   ok(sectionForAnchor("#rfq-round-%E4%B8%80") === "sourcing", "编码过的 #位置照样认");
+  ok(sectionForAnchor("#project-suppliers") === "sourcing", "#project-suppliers（本项目的供应商表）→ ①（BIDPAGE-2）");
   const html = render(<BidPageV2 projectId="p1" orgId="o1" canManage view={decideBidPageNextStep(facts({ analysisStatus: null }))} />);
   ok(html.includes("id=\"bid-quote-area\""), "投标价区块的位置在页面上（② 收起时也在）");
   const pageSrc = stripComments(read("src/components/bid-page-v2/bid-page-v2.tsx"));
@@ -254,6 +265,12 @@ async function entryFlow() {
   ok(toSourcing.expanded === "sourcing" && initialOpenSection("#bid-quote-area", toSourcing) === "quote", "#位置 优先：下一步指向 ①、地址带 #bid-quote-area → 展开 ②");
   ok(initialOpenSection("", toSourcing) === "sourcing" && initialOpenSection("#project-discussion", toSourcing) === "sourcing", "没有 #位置（或不认识）→ 展开下一步指向的那个");
   ok(initialOpenSection("#bid-quote-q1", toSourcing) === "quote", "从「报价等你批准」通知点进来（#bid-quote-{报价 id}）：展开 ②（BIDPAGE-6）");
+  {
+    // spec tender/bid-page「页内位置照常可达」场景「从工作台跳到本项目供应商」：下一步指向 ②、地址带 #project-suppliers → ① 展开，表在页面上
+    const toQuote = decideBidPageNextStep(facts({ canViewAmounts: false }));
+    const html = render(<BidPageV2 projectId="p1" orgId="o1" canManage view={toQuote} />);
+    ok(toQuote.expanded === "quote" && initialOpenSection("#project-suppliers", toQuote) === "sourcing" && html.includes("id=\"project-suppliers\""), "#project-suppliers 优先：下一步指向 ② 时展开 ①，带 project-suppliers 的表在页面上", toQuote.expanded);
+  }
   ok(/useEffect\(\(\) => \{\s*if \(userTouched\.current \|\| sectionForAnchor\(window\.location\.hash\)\) return;/.test(pageSrc), "汇总刷新后跟着「下一步」展开：人自己开合过、或地址里有 #位置 时不动");
 }
 

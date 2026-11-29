@@ -18,6 +18,7 @@ export const SOURCING_TEXT = {
   emptyEdit: "还没有供应商。添加一家。",
   emptyReadOnly: "还没有供应商。",
   loadError: "供应商表没加载出来，请刷新页面。",
+  entryLoadError: "询价入口没加载出来，「起草询价」暂时不可用。",
   roundsHidden: "询价轮次里有供应商报价，所以轮次明细只给项目负责人和有财务查看权的同事看。各家的询价状态在上面的表里。",
   addSupplier: "添加供应商",
   addNew: "新建一家",
