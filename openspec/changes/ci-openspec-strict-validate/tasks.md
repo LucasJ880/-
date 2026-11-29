@@ -5,7 +5,7 @@
 
 ## 2. 测试
 
-- [x] 2.1 新增 `src/lib/release/__tests__/ci-openspec-gate.test.ts`，注册进 `scripts/test-all.sh` 与 `scripts/test-ci-unit.sh`（verify：`npx tsx src/lib/release/__tests__/ci-openspec-gate.test.ts` 全过、design「验证方式」的变异各自变红；`bash scripts/check-test-registry.sh` OK）
+- [x] 2.1 新增 `src/lib/release/__tests__/ci-openspec-gate.test.ts`，注册进 `scripts/test-all.sh` 与 `scripts/test-ci-unit.sh`（verify：`npx tsx src/lib/release/__tests__/ci-openspec-gate.test.ts` 25 条全过、design「验证方式」的变异各自变红；`bash scripts/check-test-registry.sh` OK）
 
 ## 3. 门禁与收尾
 

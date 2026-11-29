@@ -4,7 +4,7 @@
 
 - `openspec validate --specs --strict` 是 `CLAUDE.md` 里 GATE 的一项，但 CI（`.github/workflows/ci.yml`）只跑 Prisma 校验、ESLint 基线、类型检查、`test:ci` 与构建。CHAIN-4a 归档（#527，2026-11-19）把一条要求撑到 522 个字符后，三天后才靠 CHAIN-4c 手工发现（`docs/QINGYAN_CHAIN-4c_REPORT.md` §5 把「CI 加跑」列为后续）。
 - 本机实跑：main `8a866cd8` 上 162 / 162 通过，`96113ce4` 上 163 / 163 通过——加进必过项不会让现有 PR 变红。
-- OpenSpec 1.15.0：严格模式下 WARNING 也算失败（一条要求正文超过 500 个字符就是 WARNING），批量校验有失败时退出码 1；一份主规格都没有时打印 `No items found to validate.` 并以 0 退出。自带匿名遥测（发往 `edge.openspec.dev`）与版本检查；`CI` 已设、`OPENSPEC_TELEMETRY` 不是 on 值或 `DO_NOT_TRACK` 已设时都不发；版本检查只在 `--version --check` 与 `update` 时跑。包本身没有安装脚本，但 12 个直接依赖都是 `^` 区间、包里没有 shrinkwrap。
+- OpenSpec 1.15.0：严格模式下 WARNING 也算失败（一条要求正文超过 500 个字符就是 WARNING），批量校验有失败时退出码 1；一份主规格都没有时打印 `No items found to validate.` 并以 0 退出。自带匿名遥测（发往 `edge.openspec.dev`）与版本检查；`CI` 已设、`OPENSPEC_TELEMETRY` 不是 on 值或 `DO_NOT_TRACK` 已设时都不发；版本检查只在 `--version --check` 与 `update` 时跑。包本身没有安装脚本，但 12 个直接依赖里 11 个是 `^` 区间（`cross-spawn` 是精确版本）、包里没有 shrinkwrap。
 
 ## Goals / Non-Goals
 
@@ -42,7 +42,7 @@ CI 环境里 OpenSpec 本来就不发，仍在这一步显式设 `OPENSPEC_TELEM
 
 ### D5：静态断言逐行比对
 
-`src/lib/release/__tests__/ci-openspec-gate.test.ts` 只读文件、不连库、不联网，逐行比对（不是子串）：步名与 `id`、run 块的两行（末尾加 `|| true` 或 `; exit 0` 即失败）、环境变量与时限、不用机密与令牌、位置、发布那一行、必过条件（注释掉的不算）、两句输出、`ci/openspec` 的版本与锁文件（每个包有哈希、来自官方源、没有安装脚本）、`CLAUDE.md` 版本、`.gitignore`、主规格份数大于 0（防 `No items found` 时以 0 放行）、两个入口脚本的注册（注释掉的不算）。放在 `src/lib/release/__tests__/` 下，落在 `scripts/check-test-registry.sh` 的扫描范围内。
+`src/lib/release/__tests__/ci-openspec-gate.test.ts` 只读文件、不连库、不联网，逐行比对（不是子串）：步名与 `id`、run 块的两行（末尾加 `|| true` 或 `; exit 0` 即失败）、这一步的键白名单与 `env` 恰好两项（加 `shell:`、`NODE_OPTIONS` 即失败）、不用机密与令牌、位置、发布那一行、两句输出；必过条件不只看「有那一行」，而是把 Fail job 的 run 块抽出来、代入各步结果用 bash 真跑（`||` 改 `&&`、插 `exit 0`、Fail job 加 `continue-on-error` 都会被抓到）；`ci/openspec` 的版本与锁文件（每个包有哈希、来自官方源、没有安装脚本）、`CLAUDE.md` 版本、`.gitignore`、主规格份数大于 0（只数 OpenSpec 真会校验的位置，防 `No items found` 时以 0 放行）、两个入口脚本的注册（注释掉的不算）。放在 `src/lib/release/__tests__/` 下，落在 `scripts/check-test-registry.sh` 的扫描范围内。
 
 - 备选：不写断言。否决：这一步被删掉、改成永远成功或移出必过条件时没人知道——正是 CHAIN-4a 那次的样子。
 - 备选：在 `scripts/` 下写一个 bash 检查。否决：不受第 8 条测试注册约束，也难逐行比对。
@@ -50,7 +50,7 @@ CI 环境里 OpenSpec 本来就不发，仍在这一步显式设 `OPENSPEC_TELEM
 
 ### D6：失败时说清楚看哪里、怎么复现
 
-OpenSpec 失败输出的原因夹在一百多行 ✓ 中间，标的是 WARNING（`requirements[N]` 从 0 数），末尾那行 `Details: openspec validate <spec> --type spec` 漏了 `--strict`，照抄本地会显示通过。所以：这一步上面的注释写明这几点与本地复现命令；失败时输出一行 `::error::`（PR 检查页直接可见）带本地复现命令；Fail job 的说明加一行 `OpenSpec gate = …`。
+OpenSpec 失败输出的原因夹在一百多行 ✓ 中间，标的是 WARNING（`requirements[N]` 从 0 数），末尾那行 `Details: openspec validate <spec> --type spec` 漏了 `--strict`，照抄本地会显示通过。所以：这一步上面的注释写明这几点与本地复现命令；安装与校验失败时各输出一行 `::error::`（PR 检查页直接可见），校验那一行带本地复现命令；Fail job 的说明加一行 `OpenSpec gate = …`。
 
 - 备选：只靠 OpenSpec 自己的输出。否决：上面三处都容易看错（使用流畅维度审查实测）。
 
@@ -67,7 +67,7 @@ OpenSpec 失败输出的原因夹在一百多行 ✓ 中间，标的是 WARNING�
 
 ## 验证方式
 
-- `npx tsx src/lib/release/__tests__/ci-openspec-gate.test.ts`：20 条全过；变异（run 行末加 `|| true`、注释掉必过条件、注释掉注册、去掉 `--ignore-scripts` / `--strict`、`!=` 改 `=`、去掉时限）各自变红。
+- `npx tsx src/lib/release/__tests__/ci-openspec-gate.test.ts`：25 条全过；变异（run 行末加 `|| true`、注释掉必过条件、注释掉注册、去掉 `--ignore-scripts` / `--strict`、`!=` 改 `=`、去掉时限；交叉验证找出的必过条件 `||` 改 `&&`、`&& false`、Fail job 加 `continue-on-error`、插 `exit 0`、env 加 `NODE_OPTIONS`、加 `shell:`）各自变红。
 - `bash scripts/check-test-registry.sh`：OK。
 - 本机照 CI 的两条命令跑：main 上退出码 0；在副本里把一条要求加长到 500 个字符以上，退出码 1 并输出那行 `::error::`。
 - 归档演练：副本里 `openspec archive ci-openspec-strict-validate --yes` 后 `openspec validate --specs --strict` 全过（新主规格带 Purpose，不是 TBD）。
@@ -75,7 +75,7 @@ OpenSpec 失败输出的原因夹在一百多行 ✓ 中间，标的是 WARNING�
 
 ## Risks / Trade-offs
 
-- npm 源不可用时这一步失败、CI 变红：与 `npm ci` 同一风险，重跑即可。
+- npm 源不可用时这一步失败、CI 变红：与 `npm ci` 同一风险，重跑即可。`setup-node` 的 `cache: npm` 只按根目录锁文件做键，这 57 个包每次从 npm 源下载（冷缓存实测约 2 秒）；不改既有的 Setup Node.js 步骤（Non-Goals）。
 - 锁文件里的传递依赖版本固定在生成时：OpenSpec 的依赖有安全更新时要人重新生成锁文件（升级 OpenSpec 时一并做）。
 - 有人在主规格里留下超长要求（例如归档时）后，之后每个 PR 都会红，直到修好——这正是要的效果；归档 PR 本身先红。
 

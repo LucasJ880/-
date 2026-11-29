@@ -14,11 +14,11 @@ CHAIN-4a 归档（LucasJ880/-#527，2026-11-19）把一条主规格要求撑到 
 
 ## What Changes
 
-- 在 `.github/workflows/ci.yml` 的 `verify` 任务里、Typecheck 之后加一步 `OpenSpec validate (main specs, strict)`（`id: openspec_specs`）：先 `npm ci --prefix ci/openspec --ignore-scripts --no-audit --no-fund`，再运行 `ci/openspec/node_modules/.bin/openspec validate --specs --strict --no-interactive`，失败时打一行 `::error::`（写明看哪里、本地怎么复现）并以 1 退出。
+- 在 `.github/workflows/ci.yml` 的 `verify` 任务里、Typecheck 之后加一步 `OpenSpec validate (main specs, strict)`（`id: openspec_specs`）：先 `npm ci --prefix ci/openspec --ignore-scripts --no-audit --no-fund`，再运行 `ci/openspec/node_modules/.bin/openspec validate --specs --strict --no-interactive`；安装或校验失败时各打一行 `::error::`（校验那一行写明看哪里、本地怎么复现）并以 1 退出。
 - 给这一步设 `OPENSPEC_TELEMETRY: "0"`、`DO_NOT_TRACK: "1"`、`timeout-minutes: 5`、`continue-on-error: true`。
 - 新增 `ci/openspec/package.json`（只依赖 `@fission-ai/openspec` 1.15.0，与 `CLAUDE.md` 一致）与它的 `package-lock.json`（整棵依赖树 57 个包，每个带完整性哈希）；`.gitignore` 加 `/ci/openspec/node_modules`。
 - 把这一步的结果写进「Publish step outcomes」，加进「Fail job if any required check failed」的必过条件，失败说明加一行 `OpenSpec gate = …`，成功的最后一句加上 `openspec specs`。
-- 新增静态测试 `src/lib/release/__tests__/ci-openspec-gate.test.ts`（逐行断言上面各条、锁文件与测试注册），注册进 `scripts/test-all.sh` 与 `scripts/test-ci-unit.sh`。
+- 新增静态测试 `src/lib/release/__tests__/ci-openspec-gate.test.ts`（逐行断言上面各条、这一步的键白名单、锁文件与测试注册，并把 Fail job 的脚本代入各步结果用 bash 真跑），注册进 `scripts/test-all.sh` 与 `scripts/test-ci-unit.sh`。
 
 ## Out of scope
 

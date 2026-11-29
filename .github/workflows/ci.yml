@@ -105,7 +105,7 @@ jobs:
           OPENSPEC_TELEMETRY: "0"
           DO_NOT_TRACK: "1"
         run: |
-          npm ci --prefix ci/openspec --ignore-scripts --no-audit --no-fund
+          npm ci --prefix ci/openspec --ignore-scripts --no-audit --no-fund || { echo "::error::安装 OpenSpec（ci/openspec/package-lock.json）失败：多半是 npm 源暂时不可用，重跑即可；锁文件对不上时看本步日志。"; exit 1; }
           ci/openspec/node_modules/.bin/openspec validate --specs --strict --no-interactive || { echo "::error::OpenSpec 主规格严格校验没过：看本步日志里的 ✗ 行。本地复现：npm ci --prefix ci/openspec --ignore-scripts && ci/openspec/node_modules/.bin/openspec validate --specs --strict"; exit 1; }
 
       - name: Unit tests (CI subset)
