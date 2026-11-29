@@ -59,11 +59,10 @@ async function findUsableAward(input: Input): Promise<boolean> {
     let cursor: string | null = null;
     for (;;) {
       const page: Array<{ id: string; solicitationNumber: string | null }> = await db.awardRecord.findMany({
-        where: { ...usable, buyerNameNormalized: buyerKey, OR: [{ projectId: null }, { projectId: { not: input.projectId } }] },
+        where: { ...usable, buyerNameNormalized: buyerKey, OR: [{ projectId: null }, { projectId: { not: input.projectId } }], ...(cursor ? { id: { gt: cursor } } : {}) },
         select: { id: true, solicitationNumber: true },
         orderBy: { id: "asc" },
         take: READINESS_AWARD_PAGE,
-        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
       });
       if (page.some(notOwnTender)) return true;
       if (page.length < READINESS_AWARD_PAGE) break;

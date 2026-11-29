@@ -22,7 +22,7 @@ function finish(): never {
 }
 
 const HIST_RUN = "只用本组织已确认或系统核实、采购方与本项目相同（或挂在本项目上）的历史授标（见「历史中标」页）和本项目关联的历史合同（见「情报」页「历史采购与资料申请」），不是官方来源的全部记录";
-const HIST_MISSING = "官方授标与合同披露仅支持人工提供；还没有可用的记录：需要本组织已确认或系统核实、采购方与本项目相同（或挂在本项目上）的历史授标，或本项目关联的前序 / 相关历史合同（待人工复核的不算）";
+const HIST_MISSING = "官方授标与合同披露仅支持人工提供；还没有可用的记录：需要本组织已确认或系统核实、采购方与本项目相同（或挂在本项目上）的历史授标（待人工复核的不算），或本项目关联的前序 / 相关历史合同";
 
 /** 源码断言与纯函数（不连库） */
 async function staticChecks() {
@@ -277,8 +277,9 @@ async function dbChecks() {
     ok((await has(PS, SOL_BUYER, ORG, "PW-AR-7788")) === false, "挂在本项目上、招标编号是本标自己的：也不算");
     for (const id of solIds.slice(1)) await mkAward({ id, buyer: SOL_BUYER, solicitationNumber: "PW-AR-7788", sources: [`canadabuys:${id}`] });
     ok((await has(PS, SOL_BUYER, ORG, "PW-AR-7788")) === false, `本标自己的授标超过一页（${READINESS_AWARD_PAGE + 2} 条）：仍不算`);
-    await mkAward({ id: `ar_sol_${stamp}_999`, buyer: SOL_BUYER, solicitationNumber: "PW-AR-1111", sources: [`canadabuys:pw-ar-1111-${stamp}`] });
-    ok((await has(PS, SOL_BUYER, ORG, "PW-AR-7788")) === true, "第二页里有一条别的招标：算（翻页取到）");
+    // id 排在第 50 条（_049）之后、第 51 条（_050）之前：恰好是第二页的第一条，翻页跳一行就会漏掉它
+    await mkAward({ id: `ar_sol_${stamp}_0495`, buyer: SOL_BUYER, solicitationNumber: "PW-AR-1111", sources: [`canadabuys:pw-ar-1111-${stamp}`] });
+    ok((await has(PS, SOL_BUYER, ORG, "PW-AR-7788")) === true, "第二页的第一条是别的招标：算（翻页不跳行）");
 
     // —— 4. 历史合同关联 ——
     await mkLink(ORG, P, "CURRENT");
