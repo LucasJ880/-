@@ -5,8 +5,8 @@
 
 | 项 | 值 |
 |---|---|
-| 最后更新 | 2026-11-23（第 6 次：TREE-2 #575 已合并、归档小 PR；TREE-3 实现与九维度审查已改、待变基后门禁与挑错；TREE-4 实现与八维度审查已改） |
-| 当前 main | `58508ecc`（#575 TREE-2 合并，2026-11-23）。TREE-1 合并提交 `99bd7e18`、归档 #567 `86a85724` |
+| 最后更新 | 2026-11-29（第 7 次：TREE-3 #584 已合并、归档小 PR；TREE-4 挑错复核「可以合」、待变基后门禁；TREE-5 实现与八维度审查已改、挑错进行中；TREE-6 / 7 / 8 开工调研已做） |
+| 当前 main | `077b5c17`（#584 TREE-3 合并，2026-11-29）；TREE-2 合并提交 `58508ecc`、归档 #583 `e77e2c72`。TREE-1 合并提交 `99bd7e18`、归档 #567 `86a85724` |
 | 工作分支 | `claude/awesome-maxwell-9wh9m6`（会话指定的唯一可推送分支；八个 PR 依次从它开：上一个合并后把它重置到最新 main 再做下一个） |
 | 授权 | Evan 2026-11-22 20:08：TREE-0 ～ TREE-8 全权交给实现者，PR 自行合并，条件是至少七维度子 agent 独立审查 + 一个挑错子 agent 亲自重跑验证 + 每条意见有去向 + 基于最新 main 重跑门禁。**不在授权内**：改预发 / 生产环境变量与开关、买付费数据、对外发送、改数据库结构、改任务运行时、绕过访问限制 |
 
@@ -16,19 +16,22 @@
 |---|---|---|---|
 | TREE-0 | （随 TREE-1） | 已合并 | 同 TREE-1 |
 | TREE-1 | `public-page-reader` | 已合并（2026-11-23，合并提交 `99bd7e18`）；已归档进 `openspec/specs/tender/public-page-reader/spec.md` | PR [LucasJ880/-#559](https://github.com/LucasJ880/-/pull/559)；归档 [LucasJ880/-#567](https://github.com/LucasJ880/-/pull/567) |
-| TREE-2 | `research-tree-runtime` | 已合并（2026-11-23，合并提交 `58508ecc`，PR 头 `7236a466`）；归档进 `openspec/specs/tender/research-tree/spec.md`（归档小 PR 从工作分支开） | PR [LucasJ880/-#575](https://github.com/LucasJ880/-/pull/575) |
-| TREE-3 | `research-branches-awards` | 四件套 + 实现 + 九维度审查已改（`docs/QINGYAN_TREE-3_REPORT.md` §5）；等 TREE-2 归档合并后变基、全量门禁、挑错交叉验证、开 PR | 本地分支 `tree3-wip`（worktree `/home/user/qy-tree3`，未推送；已叠在 TREE-2 最终头上） |
-| TREE-4 | `research-cross-verify` | 四件套 + 实现 + 八维度审查已改（`docs/QINGYAN_TREE-4_REPORT.md` §5，在 TREE-4 分支上）；排在 TREE-3 之后 | 本地分支 `tree4-wip`（worktree `/home/user/qy-tree4`，未推送；叠在 `tree3-wip` 上） |
-| TREE-5 | `research-trunk-view` | 未开始 | — |
+| TREE-2 | `research-tree-runtime` | 已合并（2026-11-23，合并提交 `58508ecc`，PR 头 `7236a466`）；已归档进 `openspec/specs/tender/research-tree/spec.md` | PR [LucasJ880/-#575](https://github.com/LucasJ880/-/pull/575)；归档 [LucasJ880/-#583](https://github.com/LucasJ880/-/pull/583)（`e77e2c72`） |
+| TREE-3 | `research-branches-awards` | 已合并（2026-11-29，合并提交 `077b5c17`，PR 头 `abde5d4e`）；已归档进 `openspec/specs/tender/research-branches/spec.md`（新）与 `research-tree/spec.md`（改 10 条、删 1 条） | PR [LucasJ880/-#584](https://github.com/LucasJ880/-/pull/584)；归档小 PR 见 TASKFLOW |
+| TREE-4 | `research-cross-verify` | 四件套 + 实现 + 八维度审查已改；挑错交叉验证「改完再合」（矛盾的认定比「同一笔」窄 → 区间旁路）→ 改（`c5fe2b7f`）→ 复核「可以合」；typecheck 补一处（`4bdaefc6`）。差：变基到 TREE-3 归档后的 main、全量门禁、tasks 5 / 6 | 本地分支 `tree4-wip`（worktree `/home/user/qy-tree4`，未推送；叠在 TREE-3 变基前的 `eb5b3d76` 上，与合并的 TREE-3 代码相同） |
+| TREE-5 | `research-trunk-view` | 四件套 + 实现 + 八维度审查已改（报告 `docs/QINGYAN_TREE-5_REPORT.md` §5，在 TREE-5 分支上）；挑错交叉验证进行中（对象 `56ff1edb`、基线 TREE-4 `4bdaefc6`） | 本地分支 `tree5-fix`（worktree `/home/user/qy-tree5b`，未推送；叠在 `tree4-wip` 上）；旧的 `tree5-wip`（`/home/user/qy-tree5`）作废 |
 | TREE-6 | `research-page-intake` | 未开始 | — |
 | TREE-7 | `research-records-request-draft` | 未开始 | — |
 | TREE-8 | `research-buyer-question` | 未开始 | — |
 
 ## 2. 正在做的与下一步
 
-- **TREE-2 已合并**：[LucasJ880/-#575](https://github.com/LucasJ880/-/pull/575)（`58508ecc`）。合并前最后一轮：分支 `53a0576b` 746/756 vs main `4b6c3dd4` 741/752，分支的 10 项失败都在 main 的失败里（详见 `docs/QINGYAN_TREE-2_REPORT.md` §4）；变基到只动文档的 `9ff1b29e` 后快速门禁与 CI 都过。合并后：生产部署用 `release-drift` 工作流核对（结果见本节下一条）；开关的生产值实现者不读，**未核实**；TREE-2 没有页面，情报页签不变。
-- **生产部署**（2026-11-23 14:44 UTC `release-drift` 手动触发，[运行 106](https://github.com/LucasJ880/-/actions/runs/45197370596)）：线上 `deployedCommit` = `9ff1b29`——**包含 TREE-1**（`99bd7e18` 是它的祖先），**不含 TREE-2**（`58508ecc`）。工作流写明「本仓库生产项目未开启自动部署，合并后需要手动 `vercel --prod`」：生产部署由 Lucas / Evan 手动做，实现者没有生产部署权限、也不在授权内，不做。开关默认关，TREE-2 上线后生产行为不变；下次手动部署后再跑一次 `release-drift` 核对。
-- **下一步**：归档小 PR 合并 → `tree3-wip` 变基到 main → 推到工作分支 → 分支与 main 全量门禁 → 挑错交叉验证（亲自重跑门禁、开关关对比、验收 2 / 8）→ 报告 §4 / §5 → 开 PR → 合并 → 归档；然后 TREE-4 同样走一遍（审查已做完，只差变基后门禁与挑错）；然后 TREE-5（开工调研已做：情报页签结构、卡片写法、读取接口的口径，见 scratchpad `tree4-notes.md`「TREE-5 explore」——会话结束会丢，要点已在本文件 §6「给 TREE-5」）。
+- **TREE-3 已合并**：[LucasJ880/-#584](https://github.com/LucasJ880/-/pull/584)（`077b5c17`，2026-11-29）。合并前最后一轮：分支 `b0a1115f`（变基到 main `8a866cd8`，它动过 `scripts/` → 按 D-26 全量）755/765 vs main `8a866cd8` 751/761，10 项失败逐条相同；`test:ci`、typecheck、`lint:baseline`、测试注册、架构、openspec 两边都过。之后 main 只合了 BIDPAGE-6 归档（#589，docs / openspec）→ 变基到 `96113ce4`（代码 0 行差异）+ 快门禁 + CI（`validate-lint-typecheck-test-build` 在 `abde5d4e` 上 success，2026-11-29 17:19 UTC）。挑错交叉验证 + 五轮复核，最后「可以合」（报告 §5）。
+- **生产部署**（2026-11-29 17:20 UTC `release-drift` 手动触发，[运行 115](https://github.com/LucasJ880/-/actions/runs/46289034815)）：线上 `deployedCommit` = `96113ce`——**包含 TREE-1、TREE-2**（`58508ecc` 是它的祖先），**不含 TREE-3**（`077b5c17`）。工作流照例报「生产部署落后于 main，合并后需要手动 `vercel --prod`」：生产部署由 Lucas / Evan 手动做，实现者不做。开关默认关，生产行为不变；开关的生产值实现者不读，**未核实**。TREE-3 的卡片只在招标要求页（开关关 → 读取接口 404 → 不渲染），情报页签不变。
+- **TREE-3 归档核对**：`openspec archive research-branches-awards --yes` 后，一个子 agent 逐块核对：research-branches 14 条 ADDED、research-tree 10 条 MODIFIED 与 delta 逐字相同，REMOVED 的「条款一支本批不查」已去掉，其余 10 条与归档前逐字相同；归档目录与原件逐字相同；`openspec validate --specs --strict` 164/164。
+- **TREE-2 已合并**：[LucasJ880/-#575](https://github.com/LucasJ880/-/pull/575)（`58508ecc`，2026-11-23），归档 #583（`e77e2c72`）。上一次部署核对（运行 106）时线上是 `9ff1b29`、不含 TREE-2；运行 115 时已含。
+- **下一步**：TREE-3 归档小 PR 合并 → `tree4-wip` 变基到 main（`git rebase --onto origin/main eb5b3d76 tree4-wip`；`eb5b3d76` 与合并的 TREE-3 在 `src/lib/tender-research-tree`、`web-reader`、`tender-intel` 组件与 `api/projects` 下代码相同）→ tasks 5 / 6 打勾、TASKFLOW TREE-4 → `[~]`、本文件 → 分支与 main 全量门禁 → 报告 §4 → 推到工作分支、开 PR → CI → 合并 → 归档。然后 TREE-5（`tree5-fix` 再变基到 TREE-4 的最终提交，挑错结论处理完）。TREE-6 / 7 / 8 的开工调研要点见 §6「给 TREE-6 / 7 / 8（开工调研 2026-11-29）」。
+- **门禁锁**：本机内存有限，同一时间只跑一个 `npm test`；实现者与挑错子 agent 都用 `flock <scratchpad>/gate.lock` 包起来。
 
 ## 3. 开工核对（2026-11-23）
 
@@ -131,6 +134,14 @@
 - **给 TREE-5**：`finalUrl` 与正文按不可信显示——只把 http / https 渲染成链接，文字一律转义；被挡明细拼「〈站名〉被挡：〈原因句〉」（站名在 `blocked.site`）。
 - **给 TREE-6**：读网页层不解析 PDF，PDF 只能由人补页——TREE-6 的 PDF 上传走既有的上传解析路径（人提供的文件，信任级与招标文件上传相同），不要调用读网页层；人工补的页不得写进会话缓存（否则别的支与 TREE-4 复读会把粘贴文字当成网上读到的）；独立来源标记、同样 `untrusted: true`。截图读数不调模型（并排给人确认），否则要补登记例外二。
 - **给 TREE-8**：英文邮件草稿用模板，不调模型（否则要补登记例外二）。
+- **给 TREE-6 / 7 / 8（开工调研 2026-11-29，两个只读子 agent 读代码所得；行号以 `tree5-fix` 为准）**：
+  - 上传：私有 Vercel Blob（`files/blob-access.ts` 的 `putPrivateBlob`），浏览器经 `/api/files/[...path]` 读、`projects/{id}/...` 前缀要项目读权限；文件校验 `files/upload-guard.ts` 的 `validateUploadedFileAsync`（魔数）。**不要**走 `POST /api/projects/[id]/files`：它建 `ProjectDocument` 并对每个文件尝试排一键分析、发团队通知；`ProjectDocument` 除 `ai_checklist` 外都会进标书包（`tender-understanding/package-input.ts` 的 `SYSTEM_SOURCES`）。
+  - PDF 只有 unpdf：`tender-auto-analysis/page-parse.ts` 的 `extractPdfPagesFromBuffer`（少于 16 字的页记 OCR_REQUIRED）、`files/parse-buffer.ts` 的 `parseFileBuffer`（内存里、不写库）。D-12 的风险（构造的 PDF 一页 11 秒、711 MB）在上传路径上同样存在。
+  - 图片：服务端没有 OCR；看图只有直连 OpenAI 的视觉调用（`ai/image-to-text.ts`），不走 `callStructured`。截图读数不调模型（上一条）。
+  - 没有任何书签小工具 / `window.opener` 代码；会话 cookie `qy_session` 是 `SameSite=Lax`、httpOnly；CSP 只管页面（`security/csp.ts`：`form-action 'self'`、`frame-ancestors 'self'`，没有 script-src），没有 COOP；没有全局 CSRF 校验，跨站只靠 Lax。日志：`withAuth` 出错只记路径（不带查询串与请求体）；Sentry `captureRequestError` 记请求头与路径（可能带查询串）。
+  - 读页正文只在内存（`branch-run.ts` 的 `this.page`），事实来源只有 `"web"`、记录来源 `"web" | "open_data"`，记录号哈希含来源；`HUMAN_RESEARCH_TRIGGERS` 里已有 `human_page_intake`（没人用）。
+  - PROC-1：建草稿 `procurement-records/requests.ts` 的 `createRequestDraft`（采购方 = `recipientInstitution`、编号 = `instrumentNumbers`、年份要写成 `startDate` / `endDate`、辖区默认 `CA-FED`）；建草稿只写申请 / 版本 / 事件三行与一条审计，不发任何东西；缺的字段留方括号、就绪闸 `ready-gate.ts` 的 `evaluateReady` 只在「标为就绪 / 交接」时拦。`PROCUREMENT_RECORDS_SCHEMA_READY` 关时（PROC-1 报告写各环境都未设）`/api/procurement/**` 写 503、情报页签的申请卡不渲染。现在没有「从项目带参数建草稿」的入口；唯一的建草稿按钮在采购监测页。
+  - 澄清清单有三处存法：表 `TenderClarificationQuestion`（要 `analysisRunId`，重新分析时整批删了重建）、`TenderAnalysisRun.summaryJson.analystSynthesis.clarifications[]`（重新分析时覆盖）、`ProjectQuestion`（人建的 RFI 邮件；它的发送接口真的发 Gmail）。导出 `projects/generate/rfi-export.ts` 的 `buildRfiItems` 只收备忘录与分析两种来源。提问截止日：关键事实 `question_deadline` 存的是一句话（不是日期），另有 `Project.questionCloseDate`；多伦多时区的工具在 `src/lib/time/core.ts`。§3 第 4 条说的 #538（CHAIN-2d，改 `rfi-export.ts`）开工前要再核对是否已合并。
 
 ## 7. 实测用量
 

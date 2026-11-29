@@ -93,6 +93,21 @@ jobs:
         continue-on-error: true
         run: npm run typecheck
 
+      # CHAIN-4d：主规格严格校验。--strict 下 WARNING 也算失败（如一条要求正文超过 500 个字符）；
+      # 原因在本步日志中段的 ✗ 行，requirements[N] 从 0 数。OpenSpec 末尾那行 Details 漏了 --strict，别照抄。
+      # OpenSpec 版本（与 CLAUDE.md 一致）和整棵依赖树锁在 ci/openspec/package-lock.json，不跑安装脚本；关遥测与版本检查（不外发数据）。
+      # 本地复现：npm ci --prefix ci/openspec --ignore-scripts && ci/openspec/node_modules/.bin/openspec validate --specs --strict
+      - name: OpenSpec validate (main specs, strict)
+        id: openspec_specs
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          OPENSPEC_TELEMETRY: "0"
+          DO_NOT_TRACK: "1"
+        run: |
+          npm ci --prefix ci/openspec --ignore-scripts --no-audit --no-fund || { echo "::error::安装 OpenSpec（ci/openspec/package-lock.json）失败：多半是 npm 源暂时不可用，重跑即可；锁文件对不上时看本步日志。"; exit 1; }
+          ci/openspec/node_modules/.bin/openspec validate --specs --strict --no-interactive || { echo "::error::OpenSpec 主规格严格校验没过：看本步日志里的 ✗ 行。本地复现：npm ci --prefix ci/openspec --ignore-scripts && ci/openspec/node_modules/.bin/openspec validate --specs --strict"; exit 1; }
+
       - name: Unit tests (CI subset)
         id: test_ci
         continue-on-error: true
@@ -109,6 +124,7 @@ jobs:
           echo "lint_log=${{ steps.lint_log.outcome }}"
           echo "lint_baseline=${{ steps.lint_baseline.outcome }}"
           echo "typecheck=${{ steps.typecheck.outcome }}"
+          echo "openspec_specs=${{ steps.openspec_specs.outcome }}"
           echo "test_ci=${{ steps.test_ci.outcome }}"
           echo "build=${{ steps.build.outcome }}"
 
@@ -116,14 +132,16 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
-          # lint_log 允许失败（历史债务）；lint_baseline / typecheck / test_ci / build 必须成功
+          # lint_log 允许失败（历史债务）；lint_baseline / typecheck / openspec_specs / test_ci / build 必须成功
           if [ "${{ steps.lint_baseline.outcome }}" != "success" ] || \
              [ "${{ steps.typecheck.outcome }}" != "success" ] || \
+             [ "${{ steps.openspec_specs.outcome }}" != "success" ] || \
              [ "${{ steps.test_ci.outcome }}" != "success" ] || \
              [ "${{ steps.build.outcome }}" != "success" ]; then
             echo "::error::One or more CI checks failed. See step logs above."
             echo "Rules: no production DB, no migrate deploy, no auto-fix."
             echo "Lint gate = eslint baseline (not raw error count)."
+            echo "OpenSpec gate = openspec validate --specs --strict (WARNING counts as failure; see the ✗ lines in step 'OpenSpec validate (main specs, strict)')."
             exit 1
           fi
-          echo "All required CI checks passed (eslint baseline + typecheck + test:ci + build)."
+          echo "All required CI checks passed (eslint baseline + typecheck + openspec specs + test:ci + build)."
