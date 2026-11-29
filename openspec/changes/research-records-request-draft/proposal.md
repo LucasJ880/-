@@ -8,10 +8,10 @@ TASKFLOW：TREE-7（Phase F（续）— 情报调研树）。任务书 `docs/QIN
 
 ## What Changes
 
-- 新增触发判断（纯函数）：只看往期同标一支，没被剔除、没被拒的记录中有「有中标方、没有合同额」的，或「有上一期招标 / 合同编号、既没有中标方也没有合同额」的，这一支出现「起草资料申请」。
-- 新增预填（纯函数）：采购方取本项目的采购方（没有再取记录里的），编号取触发记录的合同编号与上一期招标编号（去重、最多 5 个），起止日期取触发记录的年份范围（`YYYY-01-01` ～ `YYYY-12-31`；没有年份就不填，留给 PROC-1 的方括号），辖区按记录来源与网址推断（联邦数据与联邦政府网址 → 联邦；省政府网址 → 那个省；其余按项目所在地的省份；认不出 → 「其它」并在缺口里写明），标题用项目名，用途句写「核对往期同类合同的中标金额（来自调研树）」。
-- 新增接口 `POST /api/projects/<id>/research-tree/records-request`：项目写权限、开关、PROC-1 的就绪开关与组织成员身份都过了，才用 PROC-1 既有的建草稿服务建一张草稿（同一棵树同一支只建一张，重复点返回已建的那张），返回草稿号与申请卡的地址；卡片随即跳过去。
-- 改读取接口与卡片：触发时这一支的视图带上预填内容与「起草资料申请」；PROC-1 没就绪、开关关或只能看的人不出现按钮；已建过的显示「已起草，去看申请卡」。
+- 新增触发判断（纯函数）：只看往期同标一支，没被剔除、没被拒的记录中有「有中标方、没有核实过的合同额」的，或「有上一期招标的编号或标名、或合同编号，既没有中标方也没有核实过的合同额」的，这一支出现「起草资料申请」（没核实的金额不算有）。
+- 新增预填（纯函数；**只有可信来源——项目自己的字段与联邦合同公开数据——能替换 PROC-1 正文里的方括号**）：采购方只取项目的或联邦数据的；编号取联邦数据的合同编号与网页上严格像编号的往期标名（去重、最多 5 个）；起止日期只看近 10 年、不晚于今天；辖区按联邦数据 → 采购方认出的机关 → 联邦 / 省政府网址 → 项目所在地推断，冲突或认不出 → 「其他」由人在对话框里选，市级机关提醒核对 MFIPPA / LA FOIP；标题「往期合同资料：〈项目名〉」（正文保留 [PROJECT TITLE]）；网页上读到的采购方、标名、范围外的年份只写进缺口句（方括号与尖括号换全角）。
+- 新增接口 `POST /api/projects/<id>/research-tree/records-request`：项目写权限、开关、PROC-1 的就绪开关与组织成员身份都过了，才用 PROC-1 既有的建草稿服务建一张草稿（每个项目只建一张，重复点、重新查后再点都返回已建的那张），返回草稿号与申请卡的地址；卡片随即跳过去。
+- 改读取接口与卡片：往期同标一支的视图带上起草信息（能不能起草、预填、已建的那张）；一行上写「· 可申请公开」/「· 已起草申请」；点了开小对话框（预填内容、要问的、辖区下拉），确认后建草稿；PROC-1 没就绪、开关关、组织观察者或只能看的人不出现按钮；已建过的始终显示「已起草，去看申请卡」。
 
 ## Out of scope
 
@@ -32,9 +32,9 @@ TASKFLOW：TREE-7（Phase F（续）— 情报调研树）。任务书 `docs/QIN
 
 ## Impact
 
-- 新增：`src/lib/tender-research-tree/records-request.ts`（触发、预填、建草稿的调用）与测试 `research-records-request-pure.test.ts`、`research-records-request-db.isolated.test.ts`，注册进 `scripts/test-all.sh`（纯函数另进 `scripts/test-ci-unit.sh`）。
+- 新增：`src/lib/tender-research-tree/records-request.ts`（触发、预填，纯函数）、`records-request-draft.ts`（读起草信息与建草稿的调用）与测试 `research-records-request-pure.test.ts`、`research-records-request-db.isolated.test.ts`，注册进 `scripts/test-all.sh` 与 `scripts/test-ci-unit.sh`。
 - 新增接口：`src/app/api/projects/[id]/research-tree/records-request/route.ts`。
-- 修改：`src/lib/tender-research-tree/view.ts`（每支的预填与是否已建）、`src/components/tender-intel/research-tree-card.tsx`（按钮与跳转）及其测试。
-- 只调用、不改：`src/lib/procurement-records/requests.ts` 的 `createRequestDraft`、`flags.ts` 的就绪判断、`access.ts` 的组织角色判断。
+- 修改：`src/lib/tender-research-tree/view.ts`（往期同标的起草信息；可选参数：看的人的组织角色、strict）、`src/app/api/projects/[id]/research-tree/route.ts`（读取时传看的人的组织角色，一行；动作清单不变）、`src/components/tender-intel/research-tree-card.tsx`（按钮、一行上的小字、对话框与跳转）及其测试。
+- 只调用、不改：`src/lib/procurement-records/requests.ts` 的 `createRequestDraft`（测试另用 `buildRequestContext` 看就绪闸）、`flags.ts` 的就绪判断、`access.ts` 的组织角色判断、`identity.ts` 的编号与机关归一。
 - 文档：`docs/QINGYAN_TREE-7_REPORT.md`、TASKFLOW TREE-7 → `[~]`、`docs/QINGYAN_TREE_HANDOFF.md`。
 - 归档顺序：新能力，不依赖别的 change 的归档；排在 TREE-5 之后合并。

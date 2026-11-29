@@ -166,7 +166,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     return NextResponse.json(NOT_FOUND, { status: 404 });
   }
   try {
-    return NextResponse.json(await loadResearchTreeView(orgId, access.project.id));
+    // TREE-7：看的人在本组织的角色（往期同标一支「起草资料申请」的按钮只给 org_member 以上）
+    return NextResponse.json(await loadResearchTreeView(orgId, access.project.id, { orgRole: access.orgRole }));
   } catch {
     return NextResponse.json({ error: "调研结果暂时读不出来，请稍后再试" }, { status: 500 });
   }

@@ -19,8 +19,11 @@ import {
   excludePromptOf,
   groupDigits,
   keepTreeOnError,
-  recordsRequestConfirmZh,
+  RecordsRequestDialog,
+  initialJurisdictionOf,
   recordsRequestHrefOf,
+  recordsRequestMarkOf,
+  showMunicipalLawNote,
   safeHref,
   shouldPollTree,
   sortedRecords,
@@ -32,7 +35,7 @@ import { SCOPE_BASIS_ZH } from "@/lib/tender-research-tree/awards";
 import { RESEARCH_HANDOFF_VERSION } from "@/lib/tender-research-tree/types";
 import { BRANCH_ROW_KEYS, branchRowOf } from "@/lib/tender-research-tree/trunk-view";
 import type { ResearchRecordView, ResearchTreeView } from "@/lib/tender-research-tree/view";
-import type { ResearchRecordsRequestView } from "@/lib/tender-research-tree/records-request";
+import { RECORDS_REQUEST_TEXT_ZH, type RecordsRequestPrefill, type ResearchRecordsRequestView } from "@/lib/tender-research-tree/records-request";
 
 let passed = 0;
 function ok(name: string, cond: boolean, detail?: unknown) {
@@ -287,22 +290,26 @@ console.log("小函数");
 
 console.log("起草资料申请（TREE-7）");
 {
+  const prefill = (over: Partial<RecordsRequestPrefill> = {}): RecordsRequestPrefill => ({
+    recipientInstitution: "City of <b>Example</b>",
+    instrumentNumbers: ["RFT-2021-07"],
+    startDate: "2021-01-01",
+    endDate: "2022-12-31",
+    jurisdiction: "CA-ON",
+    jurisdictionZh: "安大略省",
+    jurisdictionRecognized: true,
+    jurisdictionNotesZh: [],
+    municipalBuyer: false,
+    title: "往期合同资料：Ergonomic Chairs",
+    purposeZh: RECORDS_REQUEST_TEXT_ZH.purpose,
+    gapItemsZh: ["2021 年中标方 Acme：没查到金额", "往期招标：Supply of ＜b＞Chairs＜/b＞"],
+    recordIds: ["r4"],
+    ...over,
+  });
   const rr = (over: Partial<ResearchRecordsRequestView> = {}): ResearchRecordsRequestView => ({
     eligible: true,
-    jobId: "job1",
-    prefill: {
-      recipientInstitution: "City of <b>Example</b>",
-      instrumentNumbers: ["RFT-2021-07"],
-      startDate: "2021-01-01",
-      endDate: "2022-12-31",
-      jurisdiction: "CA-ON",
-      jurisdictionZh: "安大略省",
-      jurisdictionRecognized: true,
-      title: "Ergonomic Chairs",
-      purposeZh: "核对往期同类合同的中标金额（来自调研树）",
-      gapsZh: "Acme 2021 年：查到中标方、没查到金额",
-      recordIds: ["r4"],
-    },
+    canDraft: true,
+    prefill: prefill(),
     existingRequestId: null,
     existingUrl: null,
     ...over,
@@ -313,35 +320,62 @@ console.log("起草资料申请（TREE-7）");
   });
   // 这一支的整段（到下一支为止；这一支里的记录也是 <li>）
   const priorRow = (m: string) => m.split('data-testid="research-branch-research_prior_awards"')[1]?.split('data-testid="research-branch-')[0] ?? "";
+  const summaryOf = (m: string) => /<summary[^>]*>([\s\S]*?)<\/summary>/.exec(priorRow(m))?.[1] ?? "";
   const draftBtn = `>${RECORDS_REQUEST_CARD_TEXT.draft}</button>`;
 
   const m = html(withRr(rr()), true);
-  okc(priorRow(m).includes(draftBtn) && text(priorRow(m)).includes(RECORDS_REQUEST_CARD_TEXT.hint), "读取接口给了起草信息、能改项目的人：往期同标一支上有「起草资料申请」", text(priorRow(m)));
-  okc((m.match(new RegExp(draftBtn, "g")) ?? []).length === 1, "只在给了起草信息的那一支上");
+  okc(priorRow(m).includes(draftBtn) && text(priorRow(m)).includes(RECORDS_REQUEST_CARD_TEXT.hint), "有触发、能改项目、能起草：往期同标一支上有「起草资料申请」", text(priorRow(m)));
+  okc((m.match(new RegExp(draftBtn, "g")) ?? []).length === 1, "只在往期同标那一支上");
+  okc(text(summaryOf(m)).includes(RECORDS_REQUEST_CARD_TEXT.canDraftMark), "折叠着的那一行写「· 可申请公开」", text(summaryOf(m)));
   const ro = html(withRr(rr()), false);
-  okc(!ro.includes(RECORDS_REQUEST_CARD_TEXT.draft) && !ro.includes(RECORDS_REQUEST_CARD_TEXT.hint) && !/<button/.test(ro), "只能看的人：没有按钮、没有这一句");
+  okc(!ro.includes(draftBtn) && !ro.includes(RECORDS_REQUEST_CARD_TEXT.hint) && !ro.includes(RECORDS_REQUEST_CARD_TEXT.canDraftMark) && !/<button/.test(ro), "只能看的人：没有按钮、没有这一句、没有小字");
+  const viewer = html(withRr(rr({ canDraft: false })), true);
+  okc(!viewer.includes(draftBtn) && !viewer.includes(RECORDS_REQUEST_CARD_TEXT.canDraftMark), "能改项目但在组织里只是观察者：没有按钮（点了也是 403）");
   const none = html(withRr(null), true);
-  okc(!none.includes(RECORDS_REQUEST_CARD_TEXT.draft) && !none.includes('data-testid="research-records-request"'), "读取接口没给（采购记录申请没启用、开关关、没有触发记录）：没有按钮");
+  okc(!none.includes(RECORDS_REQUEST_CARD_TEXT.draft) && !none.includes('data-testid="research-records-request"'), "读取接口没给（采购记录申请没启用、开关关、没有触发也没建过）：没有按钮");
   okc(!html(doneView, true).includes(RECORDS_REQUEST_CARD_TEXT.draft), "旧的读取结果（没有这一项）：没有按钮");
 
   const done = html(withRr(rr({ existingRequestId: "req_123", existingUrl: "/projects/intelligence/records/req_123" })), true);
   okc(
-    priorRow(done).includes(`href="/projects/intelligence/records/req_123"`) && text(priorRow(done)).includes(RECORDS_REQUEST_CARD_TEXT.drafted) && !done.includes(draftBtn),
-    "已建过：显示「已起草，去看申请卡」并链到申请卡，不再有起草按钮",
+    priorRow(done).includes(`href="/projects/intelligence/records/req_123"`) && text(priorRow(done)).includes(RECORDS_REQUEST_CARD_TEXT.drafted) && !done.includes(draftBtn) && text(summaryOf(done)).includes(RECORDS_REQUEST_CARD_TEXT.draftedMark),
+    "已建过：显示「已起草，去看申请卡」并链到申请卡、一行上写「· 已起草申请」，不再有起草按钮",
     priorRow(done),
   );
+  const doneNoTrigger = html(withRr(rr({ eligible: false, prefill: null, existingRequestId: "req_123", existingUrl: "/projects/intelligence/records/req_123" })), true);
+  okc(doneNoTrigger.includes(`href="/projects/intelligence/records/req_123"`), "重新查以后没有触发了：已建过的链接照样在（每个项目一张）");
   const odd = html(withRr(rr({ existingRequestId: "req_9", existingUrl: "javascript:alert(1)" })), true);
   okc(!odd.includes("javascript:") && odd.includes(`href="/projects/intelligence/records/req_9"`), "接口给的地址不对：按号拼申请卡的地址，不出现别的协议");
-  okc(html(withRr(rr()), true, { busy: true }).includes(`disabled="">${RECORDS_REQUEST_CARD_TEXT.draft}</button>`), "正在操作时按钮不可点");
+  okc(html(withRr(rr()), true, { busy: true }).includes(`disabled="">${RECORDS_REQUEST_CARD_TEXT.drafting}</button>`), "正在操作时按钮不可点，写「正在起草…」");
+  okc(recordsRequestMarkOf(null) === null && recordsRequestMarkOf(rr({ eligible: false, prefill: null })) === null, "没有起草信息、没有触发：一行上不写小字");
 
-  const c = recordsRequestConfirmZh(rr().prefill);
+  // 对话框
+  const dlg = (p: RecordsRequestPrefill, j: string, busy = false) => renderToStaticMarkup(<RecordsRequestDialog prefill={p} jurisdiction={j as never} busy={busy} />);
+  const d = dlg(prefill(), "CA-ON");
+  const dt = text(d);
   okc(
-    c.includes("采购方：City of <b>Example</b>") && c.includes("编号：RFT-2021-07") && c.includes("起止日期：2021-01-01 ～ 2022-12-31") && c.includes("辖区：安大略省") && c.includes("只建草稿，不会提交；提交按申请卡上的步骤由人办"),
-    "确认框列出预填的内容，并写明只建草稿、不会提交",
-    c,
+    dt.includes("标题：往期合同资料：Ergonomic Chairs") && dt.includes("采购方：City of &lt;b&gt;Example&lt;/b&gt;") && dt.includes("编号：RFT-2021-07") && dt.includes("起止日期：2021-01-01 ～ 2022-12-31") && dt.includes(RECORDS_REQUEST_CARD_TEXT.fieldAsk) && dt.includes("2021 年中标方 Acme：没查到金额"),
+    "对话框列出标题、采购方、编号、起止日期与「要问的：」逐条",
+    dt,
   );
-  const blank = recordsRequestConfirmZh({ ...rr().prefill, recipientInstitution: null, instrumentNumbers: [], startDate: null, endDate: null, jurisdiction: "OTHER", jurisdictionZh: "其他", jurisdictionRecognized: false });
-  okc(blank.includes(`采购方：${RECORDS_REQUEST_CARD_TEXT.blank}`) && blank.includes(`编号：${RECORDS_REQUEST_CARD_TEXT.blank}`) && blank.includes(RECORDS_REQUEST_CARD_TEXT.noYears) && blank.includes(`辖区：其他${RECORDS_REQUEST_CARD_TEXT.pickJurisdiction}`), "没有的写「申请卡里留空」，辖区认不出写请人选", blank);
+  okc(dt.includes(RECORDS_REQUEST_CARD_TEXT.note), "写明只建草稿、不会提交、由你按申请卡上的步骤提交");
+  okc(!d.includes("<b>") && d.includes("City of &lt;b&gt;Example&lt;/b&gt;"), "外来文字按纯文本显示");
+  okc(/<option value="CA-ON" selected="">安大略省<\/option>/.test(d) && !d.includes(RECORDS_REQUEST_CARD_TEXT.pickPlaceholder), "辖区是下拉，默认推断的那一个", d.match(/<select[\s\S]*?<\/select>/)?.[0]);
+  okc(/<button[^>]*>起草<\/button>/.test(d) && !/<button[^>]*disabled=""[^>]*>起草<\/button>/.test(d), "认出辖区：可以点「起草」");
+  const unknown = prefill({ jurisdiction: "OTHER", jurisdictionZh: "其他", jurisdictionRecognized: false, jurisdictionNotesZh: ["辖区对不上（联邦合同公开数据、安大略省政府网址），请在对话框里选"] });
+  okc(initialJurisdictionOf(unknown) === "" && initialJurisdictionOf(prefill()) === "CA-ON", "认不出时初始不选（要人选一个）");
+  const du = dlg(unknown, "");
+  okc(du.includes(RECORDS_REQUEST_CARD_TEXT.pickPlaceholder) && /<button[^>]*disabled=""[^>]*>起草<\/button>/.test(du) && text(du).includes("辖区对不上（联邦合同公开数据、安大略省政府网址），请在对话框里选"), "冲突或认不出：写明为什么，没选之前「起草」不可点", text(du));
+  okc(!/<button[^>]*disabled=""[^>]*>起草<\/button>/.test(dlg(unknown, "OTHER")), "明确选了「其他」也可以点");
+  okc(/<option value="OTHER"[^>]*>其他<\/option>/.test(du) && !du.includes("其它"), "统一写「其他」");
+  const muni = prefill({ municipalBuyer: true });
+  okc(text(dlg(muni, "CA-ON")).includes(RECORDS_REQUEST_CARD_TEXT.municipalLaw) && text(dlg(muni, "CA-SK")).includes(RECORDS_REQUEST_CARD_TEXT.municipalLaw), "采购方像市级机关、辖区是安省或萨省：提醒核对 MFIPPA / LA FOIP");
+  okc(!text(dlg(muni, "CA-BC")).includes(RECORDS_REQUEST_CARD_TEXT.municipalLaw) && !text(dlg(prefill(), "CA-ON")).includes(RECORDS_REQUEST_CARD_TEXT.municipalLaw), "别的省、不像市级机关：不提醒");
+  okc(showMunicipalLawNote(muni, "CA-ON") && !showMunicipalLawNote(muni, ""), "提醒的条件");
+  okc(RECORDS_REQUEST_CARD_TEXT.municipalLaw === RECORDS_REQUEST_TEXT_ZH.municipalLaw, "卡片的提醒句与服务端写进缺口句的一致");
+  const db = dlg(prefill(), "CA-ON", true);
+  okc(/<button[^>]*disabled=""[^>]*>正在起草…<\/button>/.test(db) && /<select[^>]*disabled=""/.test(db), "点了以后写「正在起草…」，不能再点、不能改辖区");
+  const blank = text(dlg(prefill({ recipientInstitution: null, instrumentNumbers: [], startDate: null, endDate: null, gapItemsZh: [] }), "CA-ON"));
+  okc(blank.includes(RECORDS_REQUEST_CARD_TEXT.recipientBlank) && blank.includes(RECORDS_REQUEST_CARD_TEXT.numbersBlank) && blank.includes(RECORDS_REQUEST_CARD_TEXT.datesBlank), "没有的写「申请卡里留空」", blank);
   okc(
     recordsRequestHrefOf("/projects/intelligence/records/abc_1", "x") === "/projects/intelligence/records/abc_1" &&
       recordsRequestHrefOf("https://evil.example/x", "abc") === "/projects/intelligence/records/abc" &&
@@ -350,8 +384,9 @@ console.log("起草资料申请（TREE-7）");
       recordsRequestHrefOf(null, null) === null,
     "建好之后只跳去本站的申请卡页面",
   );
-  const all = [m, ro, done].map(text).join("\n");
-  okc(!/research_|recordId|branchKey|records-request|autoDraftKey|CA-ON|Job|null|undefined|PROC/.test(all), "没有内部说法", all.match(/research_|recordId|branchKey|records-request|autoDraftKey|CA-ON|Job|null|undefined|PROC/g));
+  okc(text(html(doneView, false)).includes("起草资料申请"), "只读提示里写了起草资料申请");
+  const all = [m, ro, done, d, du].map(text).join("\n");
+  okc(!/research_|recordId|branchKey|records-request|autoDraftKey|CA-ON|CA-FED|OTHER|Job|null|undefined|PROC/.test(all), "没有内部说法", all.match(/research_|recordId|branchKey|records-request|autoDraftKey|CA-ON|CA-FED|OTHER|Job|null|undefined|PROC/g));
 }
 
 console.log("没有内部说法");

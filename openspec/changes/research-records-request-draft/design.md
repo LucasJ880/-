@@ -2,59 +2,79 @@
 
 ## Context
 
-- 往期同标（②）交回同一采购方上一期的授标记录（TREE-3 `awards.ts`：字段 `priorTender` / `winner` / `buyer` / `amount` / `quantity` / `year`，联邦数据记录另有 `referenceNumber`），TREE-4 给每条一个核对状态，TREE-5 的读取接口（`view.ts`）按支列出记录与剔除。第二波甲 `research_wave2_full` 是「同类项目（补查）」（`fork-rules.ts` 的 kind `similar_full`），找的是别家的同类合同，不是往期同标的补查（原稿误作「补查」一支，实现时核对代码更正）。
-- PROC-1（开工调研，只读子 agent 2026-11-29）：建草稿是 `procurement-records/requests.ts` 的 `createRequestDraft(input)`——采购方 `recipientInstitution`、自由填写的编号 `instrumentNumbers`（都当合同编号）、`startDate` / `endDate`（`YYYY-MM-DD`）、辖区 `jurisdiction`（`CA-FED` / `CA-ON` / `CA-BC` / `CA-MB` / `CA-QC` / `CA-AB` / `CA-SK` / `OTHER`，不给默认 `CA-FED`）、`title`、`purposeZh`、`gapsZh`、`projectId`、`autoDraftKey`（组织内唯一）、`createdVia`。建草稿只写申请、版本、事件三行与一条审计（组织里第一次建草稿时它先补默认的申请规则 `RecordsRuleProfile`），不发任何东西、不建任务与通知；缺的字段在正文里留方括号，就绪闸 `evaluateReady` 只在「标为就绪 / 交接」时拦。`PROCUREMENT_RECORDS_SCHEMA_READY`（`flags.ts` 的 `isProcurementSchemaReady`）关时 `/api/procurement/**` 写 503；PROC-1 报告写各环境都未设（**未核实**现值）。现在没有「从项目带参数建草稿」的入口；`POST /api/procurement/requests` 要 `org_member` 以上。申请卡页面 `/projects/intelligence/records/<id>`。
-- 「不确定处」第 9 条的结论：PROC-1 在生产上是否就绪**未核实**（实现者不读生产环境变量）；从项目带参数建草稿没有现成入口——本 change 新开一个接口，调用既有的建草稿服务，不改 PROC-1。
+- 往期同标（②）交回同一采购方上一期的授标记录（TREE-3 `awards.ts`：字段 `priorTender` / `winner` / `buyer` / `amount` / `quantity` / `year`，联邦数据记录另有 `referenceNumber`），TREE-4 给每条一个核对状态，TREE-5 的读取接口（`view.ts`）按支列出记录与剔除。第二波甲 `research_wave2_full` 是「同类项目（补查）」（`fork-rules.ts` 的 kind `similar_full`），找的是别家的同类合同，不是往期同标的补查（原稿误作「补查」一支，实现时核对代码更正）。网页记录的字段（往期标名、采购方、年份）是模型从网页摘的、逐字在页上，但**页上写什么都可能**（审查实测能塞进邮箱、扩大请求范围与占位符）；联邦数据记录的字段来自数据集。
+- PROC-1（开工调研，只读子 agent 2026-11-29）：建草稿是 `procurement-records/requests.ts` 的 `createRequestDraft(input)`——采购方 `recipientInstitution`、自由填写的编号 `instrumentNumbers`（都当合同编号）、`startDate` / `endDate`（`YYYY-MM-DD`）、辖区 `jurisdiction`（`CA-FED` / `CA-ON` / `CA-BC` / `CA-MB` / `CA-QC` / `CA-AB` / `CA-SK` / `OTHER`，不给默认 `CA-FED`）、`title`、`purposeZh`、`gapsZh`、`projectId`、`autoDraftKey`（组织内唯一）、`createdVia`。建草稿只写申请、版本、事件三行与一条审计（组织里第一次建草稿时它先补默认的申请规则 `RecordsRuleProfile`），不发任何东西、不建任务与通知；正文模板里缺的字段留方括号（`[INSTITUTION]`、`[PROJECT TITLE]`、编号、起止日期），标题含汉字时正文保留 `[PROJECT TITLE]`；就绪闸 `evaluateReady` 只在「标为就绪 / 交接」时拦（`BODY_PLACEHOLDER`、`RECIPIENT_MISSING`、`DATE_RANGE_*` 等）。辖区是 `OTHER` 时正文为空，PROC-1 的申请卡里**不能**改辖区。`PROCUREMENT_RECORDS_SCHEMA_READY`（`flags.ts` 的 `isProcurementSchemaReady`）关时 `/api/procurement/**` 写 503；PROC-1 报告写各环境都未设（**未核实**现值）。`POST /api/procurement/requests` 能带参数建草稿，但没有从调研树带预填、去重与缺口句的入口；它要 `org_member` 以上。申请卡页面 `/projects/intelligence/records/<id>`。
+- 「不确定处」第 9 条的结论：PROC-1 在生产上是否就绪**未核实**（实现者不读生产环境变量）；本 change 新开一个接口，调用既有的建草稿服务，不改 PROC-1。
 
 ## Goals / Non-Goals
 
-**Goals**：触发条件与预填由纯函数算；一键建一张预填好的申请卡草稿并跳过去；同一棵树同一支只建一张；PROC-1 没就绪时入口不出现。
+**Goals**：触发条件与预填由纯函数算；**只有可信来源能替换 PROC-1 正文里的方括号**；一键开对话框、确认后建一张预填好的申请卡草稿并跳过去；每个项目只建一张；PROC-1 没就绪时入口不出现。
 
 **Non-Goals**：
 - `src/lib/procurement-records/**`、`src/app/api/procurement/**`、`src/components/procurement-records/**` 一行不改。
 - 不建 `ProcurementInstrument`，不调 `linkInstrumentToTender`，不改授标权威记录（`tender-intel` 的授标矩阵）。
-- 不改发起接口 `src/app/api/projects/[id]/research-tree/route.ts` 的动作清单；不改任务运行时、`prisma/**`、`vercel.json`、`openspec/config.yaml`。
+- 不改发起接口 `src/app/api/projects/[id]/research-tree/route.ts` 的动作清单（读取接口只多传一个看的人的组织角色）；不改任务运行时、`prisma/**`、`vercel.json`、`openspec/config.yaml`。
 
 ## Decisions
 
 ### D1 触发条件
 
 只看往期同标一支（同类项目找的是别家的合同，申请公开对象不明）。一条记录触发，当且仅当它没被人工剔除、核对状态不是「被拒」，并且：
-- (a) 有中标方、没有合同额（`amount` 为空）；或
-- (b) 有上一期招标编号或合同编号（`priorTender` 字段或 `referenceNumber`），既没有中标方也没有合同额。
-有任一触发记录，这一支出现「起草资料申请」。核对还没跑完（在查）时也可以出现（触发只看记录本身）。
+- (a) 有中标方、没有**算数的**合同额；或
+- (b) 有上一期招标的编号或标名、或合同编号（`priorTender` 字段或 `referenceNumber`），既没有中标方也没有算数的合同额。
+
+核对状态是 被拒 / 未能核对 / 未核对 / 人工剔除 的合同额不算数（没核实的金额不能把按钮压下去：网页上写个假金额就能让按钮消失）。有任一触发记录，这一支出现「起草资料申请」。核对还没跑完（在查）时也可以出现。
 
 - 否决「这一支状态是没查到就触发」：没查到时连编号都没有，草稿全是方括号；任务书给的两种情形都要求已经知道点什么。
 - 否决「矛盾、单一来源的记录不触发」：正是因为金额不确定才要申请；只排除人工剔除与被拒（值对不上原文的）。
 - 否决「补查一支也算」：它是同类项目（补查），找的是别家的合同，申请公开的对象不对（实现时核对代码发现原稿写错）。
+- 否决「只有标名（标题）的不触发」：知道有上一期就值得问；只是一个按钮，正文里的方括号照样由就绪闸拦。
 
-### D2 预填
+### D2 预填（原则：只有可信来源能替换正文的方括号）
 
-- 采购方：项目的采购方（`Project.clientOrganization`）；没有时取触发记录的采购方字段；都没有就不填。
-- 编号：触发记录的 `referenceNumber` 与 `priorTender` 字段值里像编号的（含数字、不超过 40 字、不含汉字、不是一串英文词——纯字母 4 个字母以上的词最多一个），按 PROC-1 的编号归一去重，最多 5 个；不像编号的写进缺口句「往期招标：〈标题〉」。往期标名在分支提示里是「上一期那次采购的标题或编号」，PROC-1 会把编号当合同编号写进正文，标题不能进（实现后协调方 2026-11-29 定）。
-- 起止日期：触发记录里有年份的，取最早年份的 1 月 1 日到最晚年份的 12 月 31 日；都没有就不填（PROC-1 正文留方括号，就绪闸会拦）。
-- 辖区：触发记录里有联邦数据记录或联邦政府网址（TREE-4 官方名单里的联邦域名）→ `CA-FED`；省政府网址 → 对应的省（`ontario.ca` → `CA-ON`、`gov.bc.ca` → `CA-BC`、`gov.mb.ca` → `CA-MB`、`quebec.ca` / `gouv.qc.ca` → `CA-QC`、`alberta.ca` → `CA-AB`、`saskatchewan.ca` → `CA-SK`）；否则按项目所在地（`Project.location`）里的省份写法（ON / Ontario、BC / British Columbia……）；都认不出 → `OTHER`，缺口里写「没认出采购方所在的辖区，请在申请卡里选」。
-- 标题：项目名；用途：「核对往期同类合同的中标金额（来自调研树）」；缺口句列出触发记录（「〈中标方〉〈年份〉：查到中标方、没查到金额」/「编号〈…〉：知道有上一期合同、没查到结果」；往期标名不像编号的另写「往期招标：〈标题〉」，只有标题时写「往期招标：〈标题〉（知道有上一期合同、没查到结果）」）。
-- `autoDraftKey` = `research:<调研 Job 号>:<支>`；`createdVia` = `USER`；`projectId` = 本项目。
+可信来源只有项目自己的字段与联邦合同公开数据；网页上读到的一律只进缺口句（外来文字里的 `[ ] < >` 换成全角，免得在 PROC-1 的正文模板与导出里当占位符或链接）。
+
+- 采购方：项目的 `clientOrganization`；没有时取联邦数据记录的采购方；都没有就不填（正文保留 `[INSTITUTION]`），缺口句写「资料持有机关未核实（请在申请卡里填上持有往期合同记录的机关）」，并列出「网页上的采购方：〈…〉（未核实）」。
+- 编号：联邦数据记录的合同编号照收（不超过 60 字）；网页来的（`priorTender`）只收严格白名单——`^[A-Za-z0-9][A-Za-z0-9._/#-]{3,39}$`（不含空格）、含数字、且含字母或 `._/#-` 之一（纯数字年份不算），并排除 Lot / Phase / Q1–Q4 / FY / N/A / No 开头的。按 PROC-1 的编号归一去重，最多 5 个。不收的写进缺口句「往期招标：〈…〉」，只有它时写「往期招标：〈…〉（知道有上一期合同、没查到结果）」。
+- 起止日期：只看「今年（多伦多）往前 10 年到今年」的年份，取最早一年 1 月 1 日到最晚一年 12 月 31 日，结束日期不晚于今天；范围外的年份写进缺口句「〈年〉 年的记录不在近 10 年内，没算进起止日期」；都没有就不填（正文留方括号，就绪闸会拦）。
+- 辖区（不猜；冲突或认不出 → `OTHER`，由人在对话框里选）：
+  1. 有联邦数据记录 → `CA-FED`；同时有省政府网址、或采购方认成了省里的机关 → 冲突；
+  2. 采购方用 PROC-1 的 `normalizeInstitutionKey` 认出的机关：联邦机关（PSPC / CSC / CORCAN / DND / TBS）→ `CA-FED`，多伦多市政府 → `CA-ON`；与省政府网址或联邦政府网址指向不同 → 冲突；此时不看项目所在地（联邦机关在哪个省办公都是联邦）；
+  3. 网页上的联邦政府网址（`canada.ca` / `gc.ca`）→ `CA-FED`；同时有省政府网址或项目所在地写了省份 → 冲突（网页不比项目所在地可信）；
+  4. 省政府网址只指向一个省 → 那个省（`ontario.ca` / `gov.on.ca` → `CA-ON`、`gov.bc.ca` → `CA-BC`、`gov.mb.ca` → `CA-MB`、`quebec.ca` / `gouv.qc.ca` → `CA-QC`、`alberta.ca` → `CA-AB`、`saskatchewan.ca` / `gov.sk.ca` → `CA-SK`）；两个以上 → 冲突；
+  5. 项目所在地（`Project.location`）里的省份写法（全名不分大小写、缩写分大小写、中文名）→ 那个省，缺口句与对话框写「辖区按项目所在地推断为〈省〉，采购方若是联邦或市级机关请在对话框里改」；
+  6. 都认不出 → 「其他」，写「没认出采购方所在的辖区，请在对话框里选」；冲突写「辖区对不上（〈…〉、〈…〉），请在对话框里选」。
+
+  采购方像市级机关（City / Town / Township / Municipality / Region / County / District / Village / Ville / Municipalité / Cité 等）且最后的辖区是安省或萨省：对话框与缺口句加「市级机关适用 MFIPPA / LA FOIP，请在申请卡里核对适用的法律」。人在对话框里改了辖区（或推断不出时选了一个）：缺口句写「辖区由起草人在对话框里选为〈…〉」，不再写推断的说明。
+- 标题：「往期合同资料：〈项目名〉」（含汉字，PROC-1 正文保留 `[PROJECT TITLE]`，就绪闸拦着人补上一期的标名——本期项目名不是上一期的标名）；用途：「核对本采购方上一期合同的中标金额（来自调研树「往期同标」）」；缺口句：「〈年〉 年中标方 〈…〉：没查到金额」（有金额但没核实写「金额没核实」）/「编号〈…〉：知道有上一期合同、没查到结果」。
+- `autoDraftKey` = `research:<项目号>:prior_awards`（**每个项目只建一张**，重新查、整棵重查都还是这一张）；`createdVia` = `USER`；`projectId` = 本项目。
 - 否决「把预填交给前端、前端调 `POST /api/procurement/requests`」：预填可以被改、重复点会建多张；服务端算、用 `autoDraftKey` 去重。
-- 否决「每条触发记录建一张」：同一采购方的往期合同一张申请就能问全；PROC-1 也有「范围重叠」的提示。
+- 否决「每条触发记录建一张」「每棵树建一张」：同一采购方的往期合同一张申请就能问全；整棵重查后再建一张就是重复申请（PROC-1 也有「范围重叠」的提示）。
+- 否决「网页上的采购方 / 往期标名进正文」：审查实测能把邮箱与扩大范围的话写进正式申请正文、顶掉占位符让就绪闸拦不住。
 
 ### D3 接口与守卫
 
-`POST /api/projects/<id>/research-tree/records-request`，请求体 `{jobId, branchKey}`：
+`POST /api/projects/<id>/research-tree/records-request`，请求体 `{jobId, branchKey, jurisdiction?}`：
 1. 第一步项目写权限守卫（FIX-21 写法），失败原样返回；
-2. 项目没有组织或调研树开关关 → 404；
-3. PROC-1 没就绪 → 409「采购记录申请还没在本环境启用」；
-4. 当前用户在本组织不是 `org_member` 以上 → 403（与 PROC-1 建草稿同一门槛，用它的 `requireProcurementOrg`）；
-5. `jobId` 不是本项目最新一棵树（含它沿用的树）里的、`branchKey` 不是往期同标（`research_prior_awards`）→ 404 / 400；这一支没有触发记录 → 409「这一支没有需要申请公开的记录」；
-6. 调用 `createRequestDraft`；已有同一 `autoDraftKey` 的 → 返回那一张（`created: false`）；PROC-1 返回错误 → 原样转它的中文句与状态码。
-成功返回 `{requestId, created, url: "/projects/intelligence/records/<requestId>"}`。错误响应不含原始错误文本。
+2. 项目没有组织或调研树开关关（不设、为假、本组织不在名单里）→ 404；
+3. PROC-1 没就绪 → 409「资料申请还没启用，暂时不能起草」；
+4. 用 PROC-1 的 `requireProcurementOrg` 校验 `org_member` 以上：它的响应原样转，只把「角色不够」那种换成「起草资料申请要本组织成员及以上角色，请找组织管理员」（它原句带英文角色名）；
+5. 请求体不对、缺 `jobId` → 400「请求不完整，请刷新后再试」；`branchKey` 不是往期同标（`research_prior_awards`）→ 400；`jurisdiction` 给了但不是 PROC-1 的辖区枚举 → 400；`jobId` 不是本项目最新一棵树（含它沿用的树）里的 → 404；
+6. 按读取接口同一套算法重算这一支（`strict`：核对视图、每支一行或起草信息读不出来 → 500「起草没有成功，请稍后再试」，不当成没有触发）；中间又起了一棵新树 → 409「已重新读取，请再点一次」；本项目已经建过 → 返回那一张（200，`created: false`）；没有触发记录 → 409「这一支没有需要申请公开的记录」；辖区认不出、又没选 → 400「请先在对话框里选辖区」；
+7. 调用 `createRequestDraft`（建草稿函数自己也先过一次 PROC-1 就绪闸）；并发两次由 PROC-1 的唯一约束兜底，返回同一张；PROC-1 返回错误 → 原样转它的中文句与状态码。
+新建返回 201 `{requestId, created: true, url: "/projects/intelligence/records/<requestId>"}`。错误响应不含原始错误文本。
 
 - 否决「在发起接口上加一个 action」：发起接口的动作清单写在 `tender/research-tree` 的规格里（400「不支持的操作」），加动作要改那条；新接口与 TREE-6 的补页接口同一写法。
 
 ### D4 读取接口与卡片
 
-读取接口每支的视图加 `recordsRequest`：只有往期同标一支、PROC-1 就绪且有触发记录时给 `{eligible: true, prefill: {采购方、编号、起止日期、辖区、触发记录号}, existingRequestId}`（按 `autoDraftKey` 查已建的那张），其余各支与不满足时为 `null`。卡片：能改项目的人看到「起草资料申请」（已建过的写「已起草，去看申请卡」并链到申请卡）；点了先确认（框里列出预填的内容与一句「只建草稿，不会提交；提交按申请卡上的步骤由人办」），成功后跳到申请卡。
+读取接口（`loadResearchTreeView` 多一个可选参数：看的人的组织角色、`strict`）每支的视图加 `recordsRequest`：只有往期同标一支、PROC-1 就绪，并且有触发记录**或本项目已建过一张**时给 `{eligible, canDraft, prefill, existingRequestId, existingUrl}`（`canDraft` = 看的人在本组织 `org_member` 以上；`prefill` 只在有触发时给），其余各支与不满足时为 `null`；PROC-1 没就绪时不读它的表。
+
+卡片：
+- 往期同标一行（折叠着）写「· 可申请公开」（有触发、能改项目、能起草）/「· 已起草申请」（建过）；
+- 展开里：建过的始终显示「已起草，去看申请卡」链接；没建过、有触发、能改项目且能起草的显示一句说明与「起草资料申请」；组织观察者、只能看的人不显示按钮；
+- 点了开一个小对话框：列出标题、采购方、编号、起止日期、「要问的：」逐条缺口句；辖区是下拉（默认推断值；冲突或认不出时没有默认、必须选一个才能点「起草」；改成安省或萨省且采购方像市级机关时出 MFIPPA / LA FOIP 的提醒）；写明「只建草稿，不会提交；建好后打开申请卡，由你按申请卡上的步骤提交」；点了显示「正在起草…」，成功后直接跳到申请卡（只认本站申请卡地址）；
+- 只读提示句加上「起草资料申请」。
 
 ## 八条硬纪律
 
@@ -65,16 +85,17 @@
 5. 不爬登录页：不涉及（不读任何网页）。
 6. 邮箱分离：不涉及。
 7. 确定性优先：触发、预填、辖区推断都是纯函数；不调模型。
-8. 测试注册：两个新测试注册进 `scripts/test-all.sh`，纯函数另进 `scripts/test-ci-unit.sh`。
+8. 测试注册：两个新测试注册进 `scripts/test-all.sh` 与 `scripts/test-ci-unit.sh`（DB 测试无隔离库时自动跳过）。
 
 ## Risks / Trade-offs
 
-- 辖区推断错（市政采购方的网址认不出、项目所在地没写省）→ `OTHER`，PROC-1 正文为空，人要在申请卡里选；不会选错法律（认不出时不猜）。
-- PROC-1 在预发 / 生产未就绪时这个功能看不到（**未核实**现值；验收 12 要先开 `PROCUREMENT_RECORDS_SCHEMA_READY` 且 PROC-1 的迁移已跑）。
+- **辖区仍可能选错**：项目所在地只是推断（联邦机关的项目、市级机关的项目都写着某个省的地址），机关别名表只认得 PROC-1 已有的几个机关；安省、萨省的市级机关适用 MFIPPA / LA FOIP 而不是省级法，PROC-1 按辖区套模板时可能套成省级法。提醒的办法：按所在地推断的写明「采购方若是联邦或市级机关请在对话框里改」；冲突与认不出不给默认、必须由人选；采购方像市级机关时提醒核对适用的法律；缺口句把推断依据带进申请卡。人选了「其他」时 PROC-1 正文为空，要人在申请卡里自己写。
+- 网页上的往期标名常常是标题；严格白名单会漏掉少数写法特别的真编号（例如带空格的）——它们进缺口句，人在申请卡里补。
+- PROC-1 在预发 / 生产未就绪时这个功能看不到（**未核实**现值；验收 12 要先开 `PROCUREMENT_RECORDS_SCHEMA_READY` 且 PROC-1 的迁移已跑）。就绪开关开着、表却没建时，读取接口的起草信息按 null，起草接口回 500。
 
 ## 验证方式
 
-- `npx tsx src/lib/tender-research-tree/__tests__/research-records-request-pure.test.ts`：两种触发、剔除与被拒不触发、同类项目不触发、预填（采购方来源、编号去重与上限、年份范围、没有年份不填）、辖区推断表。
-- 隔离库 `research-records-request-db.isolated.test.ts`：建草稿（申请、版本、事件三行，正文里预填的采购方与编号、没有的留方括号）、重复点返回同一张、PROC-1 没就绪 409、开关关 404、只读 403、不是成员 403、不是最新的树 404、没有触发 409；组织里第一张整库只多 PROC-1 默认的申请规则、三行与一条审计，之后每张只多三行与一条审计，都没有通知 / 任务 / 待批卡 / 邮件；往期标名是标题的不进编号。
-- 卡片：`research-tree-card.test.tsx` 加用例（按钮出现条件、已建的链接、只能看的人没有按钮）。
+- `npx tsx src/lib/tender-research-tree/__tests__/research-records-request-pure.test.ts`：两种触发、没核实的金额不算有、剔除与被拒不触发、同类项目不触发、编号白名单（对抗串）、采购方只用可信来源（对抗串）、年份范围、标题、缺口句全角、辖区推断与冲突表、市级机关提醒、建草稿时的辖区。
+- 隔离库 `research-records-request-db.isolated.test.ts`：读取接口的起草信息与 `canDraft`；PROC-1 没就绪 409（建草稿函数自己也拒绝）、调研树开关关 / 不设 / 名单外 404、只读 403、组织观察者与不在组织 403、请求体与辖区 400、不是最新的树 404、没有触发 / 被拒 / 剔除后 409；建草稿（正文里预填的采购方与编号、`[PROJECT TITLE]` 与没有的留方括号、PROC-1 就绪闸没就绪）；网页原文不进正文、辖区认不出要人选；每个项目一张（重复点、并发、重查树、停在中途的重查树、整棵重查）；组织里第一张整库只多 PROC-1 默认的申请规则、三行与一条审计，之后每张只多三行与一条审计，都没有通知 / 任务 / 待批卡 / 邮件；读起草信息出错时 strict 抛出。
+- 卡片：`research-tree-card.test.tsx` 加用例（按钮与小字出现条件、观察者没有按钮、已建的链接始终在、对话框内容与辖区下拉、市级机关提醒、正在起草、只读提示）。
 - 全量门禁同 TREE-6。

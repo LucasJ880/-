@@ -20,6 +20,7 @@ import { ResearchClausesPanel, startedAtZh } from "@/components/tender-analysis/
 import type { ResearchBranchView, ResearchRecordView, ResearchTreeView } from "@/lib/tender-research-tree/view";
 import type { ResearchIntakeView } from "@/lib/tender-research-tree/trunk-view";
 import type { RecordsRequestPrefill, ResearchRecordsRequestView } from "@/lib/tender-research-tree/records-request";
+import { JURISDICTIONS, JURISDICTION_LABELS, type Jurisdiction } from "@/lib/procurement-records/identity";
 import type { AwardComparability, ScopeBasisTag } from "@/lib/tender-research-tree/types";
 import { INTAKE_LIMITS, INTAKE_TEXT_ZH, intakeDateZh, isIntakeFileUrl } from "@/lib/tender-research-tree/intake-pure";
 import { ResearchIntakeDialog } from "./research-intake-dialog";
@@ -74,14 +75,28 @@ export const RESEARCH_TREE_TEXT = {
 
 /** TREE-7「查不到金额就去申请公开」的文字（单独一份，免得与别的改动挤在一起） */
 export const RECORDS_REQUEST_CARD_TEXT = {
-  hint: "这一支有查到中标方或编号、没查到金额的记录，可以向采购方申请公开",
+  hint: "这一支有查到中标方、上一期的标名或编号，但没有核实过的金额，可以向采购方申请公开往期合同的记录",
   draft: "起草资料申请",
+  drafting: "正在起草…",
   drafted: "已起草，去看申请卡",
-  confirmHead: "起草一张资料申请草稿，预填这些：",
-  note: "只建草稿，不会提交；提交按申请卡上的步骤由人办",
-  blank: "没查到，申请卡里留空",
-  noYears: "没有年份，申请卡里留空",
-  pickJurisdiction: "（没认出来，请在申请卡里选）",
+  canDraftMark: "· 可申请公开",
+  draftedMark: "· 已起草申请",
+  dialogTitle: "起草资料申请",
+  fieldTitle: "标题",
+  fieldRecipient: "采购方",
+  fieldNumbers: "编号",
+  fieldDates: "起止日期",
+  fieldJurisdiction: "辖区",
+  fieldAsk: "要问的：",
+  pickPlaceholder: "请选择辖区",
+  recipientBlank: "没有可信的采购方，申请卡里留空",
+  numbersBlank: "没有可信的编号，申请卡里留空",
+  datesBlank: "没有近 10 年的年份，申请卡里留空",
+  /** 与 records-request.ts 的 RECORDS_REQUEST_TEXT_ZH.municipalLaw 一致（卡片不引服务端模块；测试比对两份） */
+  municipalLaw: "市级机关适用 MFIPPA / LA FOIP，请在申请卡里核对适用的法律",
+  note: "只建草稿，不会提交；建好后打开申请卡，由你按申请卡上的步骤提交",
+  cancel: "取消",
+  confirm: "起草",
 } as const;
 
 /** 在查时重读的间隔与次数（15 秒一次，最多 40 次 ≈ 10 分钟） */
@@ -202,18 +217,95 @@ export function excludePromptOf(r: Pick<ResearchRecordView, "winner" | "year" | 
   return `把这条标成「不对」：${what}。\n哪里不对？（可以不填，点确定就剔除；剔除后不进区间，随时可以恢复）`;
 }
 
-/** 「起草资料申请」的确认框：列出预填的内容（纯文本，浏览器自带的确认框） */
-export function recordsRequestConfirmZh(p: RecordsRequestPrefill): string {
+/** 对话框里辖区的初始值：认出来了用推断的；冲突或认不出（「其他」）留空，要人选一个才能起草 */
+export function initialJurisdictionOf(p: Pick<RecordsRequestPrefill, "jurisdiction" | "jurisdictionRecognized">): Jurisdiction | "" {
+  return p.jurisdictionRecognized ? p.jurisdiction : "";
+}
+
+/** 市级机关的提醒（辖区选的是安省或萨省、采购方像市级机关）；与服务端 needsMunicipalLawNote 同一条件 */
+export function showMunicipalLawNote(p: Pick<RecordsRequestPrefill, "municipalBuyer">, jurisdiction: Jurisdiction | ""): boolean {
+  return p.municipalBuyer && (jurisdiction === "CA-ON" || jurisdiction === "CA-SK");
+}
+
+/** TREE-7：起草前的小对话框——列出预填的内容与要问的，辖区可以改（冲突或认不出时必须选一个才能点） */
+export function RecordsRequestDialog({
+  prefill,
+  jurisdiction,
+  busy = false,
+  onJurisdiction,
+  onConfirm,
+  onCancel,
+}: {
+  prefill: RecordsRequestPrefill;
+  jurisdiction: Jurisdiction | "";
+  busy?: boolean;
+  onJurisdiction?: (j: Jurisdiction | "") => void;
+  onConfirm?: () => void;
+  onCancel?: () => void;
+}) {
   const t = RECORDS_REQUEST_CARD_TEXT;
-  return [
-    t.confirmHead,
-    `采购方：${p.recipientInstitution ?? t.blank}`,
-    `编号：${p.instrumentNumbers.length ? p.instrumentNumbers.join("、") : t.blank}`,
-    `起止日期：${p.startDate && p.endDate ? `${p.startDate} ～ ${p.endDate}` : t.noYears}`,
-    `辖区：${p.jurisdictionZh}${p.jurisdictionRecognized ? "" : t.pickJurisdiction}`,
-    "",
-    t.note,
-  ].join("\n");
+  const row = (label: string, value: string) => (
+    <p className="text-[11px]">
+      <span className="text-muted">{label}：</span>
+      <span className="text-foreground">{value}</span>
+    </p>
+  );
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" data-testid="research-records-request-dialog">
+      <div role="dialog" aria-modal="true" aria-label={t.dialogTitle} className="max-h-[85vh] w-full max-w-md space-y-2 overflow-y-auto rounded-xl border border-border/70 bg-background p-4">
+        <h4 className="text-sm font-medium text-foreground">{t.dialogTitle}</h4>
+        {row(t.fieldTitle, prefill.title)}
+        {row(t.fieldRecipient, prefill.recipientInstitution ?? t.recipientBlank)}
+        {row(t.fieldNumbers, prefill.instrumentNumbers.length ? prefill.instrumentNumbers.join("、") : t.numbersBlank)}
+        {row(t.fieldDates, prefill.startDate && prefill.endDate ? `${prefill.startDate} ～ ${prefill.endDate}` : t.datesBlank)}
+        <label className="block text-[11px]">
+          <span className="text-muted">{t.fieldJurisdiction}：</span>
+          <select
+            className="ml-1 rounded-md border border-border/80 bg-background px-1 py-0.5 text-[11px] text-foreground"
+            value={jurisdiction}
+            disabled={busy}
+            onChange={(e) => onJurisdiction?.(e.target.value as Jurisdiction | "")}
+          >
+            {jurisdiction === "" ? (
+              <option value="" disabled>
+                {t.pickPlaceholder}
+              </option>
+            ) : null}
+            {JURISDICTIONS.map((j) => (
+              <option key={j} value={j}>
+                {JURISDICTION_LABELS[j]}
+              </option>
+            ))}
+          </select>
+        </label>
+        {prefill.jurisdictionNotesZh.map((n, i) => (
+          <p key={`j${i}`} className="text-[11px] text-amber-700">
+            {n}
+          </p>
+        ))}
+        {showMunicipalLawNote(prefill, jurisdiction) ? <p className="text-[11px] text-amber-700">{t.municipalLaw}</p> : null}
+        {prefill.gapItemsZh.length > 0 ? (
+          <div className="text-[11px]">
+            <p className="text-muted">{t.fieldAsk}</p>
+            <ul className="list-disc space-y-0.5 pl-4 text-foreground">
+              {prefill.gapItemsZh.map((g, i) => (
+                <li key={i}>{g}</li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        <p className="text-[11px] text-muted">{t.note}</p>
+        <div className="flex justify-end gap-2 pt-1">
+          <button type="button" className={BTN} disabled={busy} onClick={() => onCancel?.()}>
+            {t.cancel}
+          </button>
+          <button type="button" className={BTN} disabled={busy || jurisdiction === ""} onClick={() => onConfirm?.()}>
+            {busy ? t.drafting : t.confirm}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 /** 建好之后跳去的申请卡：只认采购记录申请的申请卡页面（接口给的地址不是这个样子就按号拼） */
@@ -320,21 +412,32 @@ function IntakeLine({ it, canManage, disabled, actions }: { it: ResearchIntakeVi
   );
 }
 
-/** TREE-7：一支上的「起草资料申请」或「已起草，去看申请卡」 */
+/** TREE-7：往期同标一行上的小字——已起草 / 可申请公开（能改项目、能起草的人才有后者） */
+export function recordsRequestMarkOf(rr: ResearchRecordsRequestView | null | undefined): string | null {
+  if (!rr) return null;
+  if (rr.existingRequestId) return RECORDS_REQUEST_CARD_TEXT.draftedMark;
+  return rr.eligible && rr.canDraft ? RECORDS_REQUEST_CARD_TEXT.canDraftMark : null;
+}
+
+/** TREE-7：一支上的「已起草，去看申请卡」（本项目建过就一直在）或「起草资料申请」（有触发、能起草） */
 function RecordsRequestLine({ rr, busy, onDraft }: { rr: ResearchRecordsRequestView; busy: boolean; onDraft: () => void }) {
   const href = recordsRequestHrefOf(rr.existingUrl, rr.existingRequestId);
-  return (
-    <div className="space-y-0.5" data-testid="research-records-request">
-      <p className="text-[11px] text-muted">{RECORDS_REQUEST_CARD_TEXT.hint}</p>
-      {rr.existingRequestId && href ? (
+  if (rr.existingRequestId && href) {
+    return (
+      <div className="space-y-0.5" data-testid="research-records-request">
         <a href={href} className="text-[11px] text-accent underline">
           {RECORDS_REQUEST_CARD_TEXT.drafted}
         </a>
-      ) : (
-        <button type="button" className={BTN} disabled={busy} onClick={onDraft}>
-          {RECORDS_REQUEST_CARD_TEXT.draft}
-        </button>
-      )}
+      </div>
+    );
+  }
+  if (!rr.eligible || !rr.canDraft) return null;
+  return (
+    <div className="space-y-0.5" data-testid="research-records-request">
+      <p className="text-[11px] text-muted">{RECORDS_REQUEST_CARD_TEXT.hint}</p>
+      <button type="button" className={BTN} disabled={busy} onClick={onDraft}>
+        {busy ? RECORDS_REQUEST_CARD_TEXT.drafting : RECORDS_REQUEST_CARD_TEXT.draft}
+      </button>
     </div>
   );
 }
@@ -366,6 +469,8 @@ function BranchRow({
           <span className="flex items-center gap-1.5">
             {row.inherited ? <span className="text-[10px] text-muted">{RESEARCH_TREE_TEXT.inherited}</span> : null}
             <span className={row.status === "pending" ? "text-accent" : "text-muted"}>{row.statusZh}</span>
+            {/* TREE-7：折叠着也看得到能申请公开 / 已起草 */}
+            {canManage && recordsRequestMarkOf(row.recordsRequest) ? <span className="text-[10px] text-accent">{recordsRequestMarkOf(row.recordsRequest)}</span> : null}
           </span>
         </summary>
         <div className="space-y-1 border-t border-border/50 px-2 py-1.5">
@@ -762,24 +867,33 @@ export function ResearchTreeCard({ projectId, canManage }: { projectId: string; 
     [url],
   );
 
-  // TREE-7：起草资料申请——先确认（列出预填的内容），建好跳去申请卡；没成功写一句、重读一次
+  // TREE-7：起草资料申请——先开小对话框（列出预填的内容，辖区可改），点「起草」后显示「正在起草…」，建好直接跳去申请卡；
+  // 没成功关掉对话框、写接口给的那句、重读一次
+  const [rrDialog, setRrDialog] = useState<{ branchKey: string; prefill: RecordsRequestPrefill; jurisdiction: Jurisdiction | "" } | null>(null);
   const draftRecordsRequest = useCallback(
-    async (jobId: string, branchKey: string) => {
+    async (jobId: string, branchKey: string, jurisdiction: Jurisdiction | "") => {
       setBusy(true);
       setNotice(null);
       let target: string | null = null;
       try {
-        const res = await apiFetch(`${url}/records-request`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jobId, branchKey }) });
+        const res = await apiFetch(`${url}/records-request`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ jobId, branchKey, ...(jurisdiction ? { jurisdiction } : {}) }),
+        });
         const j = (await res.json().catch(() => null)) as { error?: unknown; url?: unknown; requestId?: unknown } | null;
         if (res.ok) target = recordsRequestHrefOf(j?.url, j?.requestId);
         if (!target) setNotice(typeof j?.error === "string" && j.error ? j.error : RESEARCH_TREE_TEXT.actionFailed);
       } catch {
         setNotice(RESEARCH_TREE_TEXT.actionFailed);
-      } finally {
-        setBusy(false);
       }
-      if (target) window.location.assign(target);
-      else setReload((n) => n + 1);
+      if (target) {
+        window.location.assign(target);
+        return;
+      }
+      setBusy(false);
+      setRrDialog(null);
+      setReload((n) => n + 1);
     },
     [url],
   );
@@ -829,8 +943,8 @@ export function ResearchTreeCard({ projectId, canManage }: { projectId: string; 
     },
     onRecordsRequest: (branchKey) => {
       const rr = view?.branches.find((b) => b.key === branchKey)?.recordsRequest;
-      if (!jobId || !rr || !window.confirm(recordsRequestConfirmZh(rr.prefill))) return;
-      void draftRecordsRequest(jobId, branchKey);
+      if (!jobId || !rr?.prefill) return;
+      setRrDialog({ branchKey, prefill: rr.prefill, jurisdiction: initialJurisdictionOf(rr.prefill) });
     },
   };
   const intakeRow = intakeFor && view ? view.branches.find((b) => b.key === intakeFor && b.acceptsIntake) ?? null : null;
@@ -866,6 +980,16 @@ export function ResearchTreeCard({ projectId, canManage }: { projectId: string; 
             setReads(0);
             setReload((n) => n + 1);
           }}
+        />
+      ) : null}
+      {rrDialog ? (
+        <RecordsRequestDialog
+          prefill={rrDialog.prefill}
+          jurisdiction={rrDialog.jurisdiction}
+          busy={busy}
+          onJurisdiction={(j) => setRrDialog((d) => (d ? { ...d, jurisdiction: j } : d))}
+          onCancel={() => setRrDialog(null)}
+          onConfirm={() => jobId && rrDialog.jurisdiction && void draftRecordsRequest(jobId, rrDialog.branchKey, rrDialog.jurisdiction)}
         />
       ) : null}
     </section>
