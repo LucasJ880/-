@@ -119,13 +119,14 @@ export type LoadedAdviceInput = {
   names: Array<string | null | undefined>;
 };
 
-async function runSearch(input: LoadedAdviceInput, keywords: string[], deps: MarginAdviceDeps): Promise<{ hits: SearchHit[]; summary: SearchSummary }> {
+async function runSearch(input: LoadedAdviceInput, keywords: string[], deps: MarginAdviceDeps, allNamed: boolean): Promise<{ hits: SearchHit[]; summary: SearchSummary }> {
   const env = deps.env ?? process.env;
   if (!isExternalIntelEnabled(env)) return { hits: [], summary: notRunSummary("gate_off") };
   if (!hasWebSearchKey(env)) return { hits: [], summary: notRunSummary("no_key") };
   const year = (deps.now?.() ?? new Date()).getFullYear();
   const queries = buildSearchQueries(keywords, year);
-  if (queries.length === 0) return { hits: [], summary: notRunSummary("no_keywords") };
+  // 关键词都因带名称被剔掉：原因是为保密没发出去，不是没写品名（交叉验证复核建议 b）
+  if (queries.length === 0) return { hits: [], summary: notRunSummary(allNamed ? "blocked" : "no_keywords") };
   const { send, blocked } = guardSearchQueries(queries, { internalNumbers: input.internalNumbers, names: input.names, year });
   if (send.length === 0) return { hits: [], summary: notRunSummary("blocked") };
   const results = await Promise.all(send.map((q) => tavilySearchDetailed(q, { env, fetchImpl: deps.fetchImpl, snippetMaxChars: MARGIN_ADVICE_SNIPPET_MAX_CHARS })));
@@ -147,7 +148,7 @@ export async function adviseFromLoaded(input: LoadedAdviceInput, deps: MarginAdv
 
   // 含项目名、报价名、采购方名称的关键词：检索与模型都不给（spec「不输出与不外发的内容」）
   const keywords = stripNamedKeywords(input.keywords, input.names);
-  const { hits, summary } = await runSearch(input, keywords, deps);
+  const { hits, summary } = await runSearch(input, keywords, deps, input.keywords.length > 0 && keywords.length === 0);
   let raw: MarginMarketRaw;
   try {
     raw = await adviseMargin(
@@ -179,7 +180,8 @@ export async function adviseFromLoaded(input: LoadedAdviceInput, deps: MarginAdv
     throw new QuoteEngineError("AI_UNAVAILABLE", MARGIN_ADVICE_TEXT.modelDown, 502);
   }
   try {
-    return normalizeAdvice(raw, { hits, evidence: input.evidence, search: summary });
+    // 交给 AI 的成本数（成本合计、各类成本）：理由里照抄它们不算没有依据的价格
+    return normalizeAdvice(raw, { hits, evidence: input.evidence, search: summary, ownNumbers: [input.baseCost, ...input.breakdown.map((b) => b.amount)] });
   } catch (e) {
     if (e instanceof MarginAdviceUnreadable) throw new QuoteEngineError("AI_UNREADABLE", MARGIN_ADVICE_TEXT.unreadable, 422);
     throw e;

@@ -265,20 +265,40 @@ export function marketEvidence(m: { productName: string; vendor: string | null; 
 const squash = (s: string) => s.replace(/\s+/g, " ").trim();
 const CODES = "CAD|USD|CNY|RMB|EUR|GBP";
 const YEAR = /^(?:19|20)\d{2}$/;
-const FX_RE = new RegExp(`\\d[\\d.,]*\\s?(?:${CODES})\\s?=\\s?\\d[\\d.,]*\\s?(?:${CODES})\\b`, "g");
-const SYMBOL_RE = /(?:C\$|US\$|\$|€|£|¥)\s?(\d[\d,]*(?:\.\d+)?)/g;
-const CODE_BEFORE_RE = new RegExp(`\\b(?:${CODES})\\s?\\$?\\s?(\\d[\\d,]*(?:\\.\\d+)?)`, "g");
+/** 币种的写法（汇率识别用）：代码区分大小写，符号，英文与中文币种名 */
+const CUR = `(?:${CODES}|U\\.?S\\.?\\s?[Dd]ollars?|[Cc]anadian\\s[Dd]ollars?|[Dd]ollars?|美元|加元|人民币|欧元|英镑|C\\$|US\\$|\\$|€|£|¥)`;
+const NUM = `\\d[\\d.,]*`;
+/**
+ * 汇率写法（整段去掉，不算价格；交叉验证两轮实测）：
+ * - 等式两边都写了币种：「1 USD = 1.37 CAD」「1 USD = CAD 1.37」「1 US dollar = 1.37 CAD」「1 美元兑 1.37 加元」；
+ * - 币种对：「USD/CAD 1.37」「USD to CAD 1.37」「美元兑加元 1.37」；
+ * - 「CAD 1.37 per USD」「1.37 CAD per US dollar」。
+ * 价格区间「$40 to $50」「CAD 45-60」不算汇率。
+ */
+const FX_RES = [
+  new RegExp(`(?:${NUM}\\s?)?${CUR}\\s?(?:${NUM})?\\s?(?:=|＝|兑)\\s?(?:${NUM}\\s?)?${CUR}(?:\\s?${NUM})?`, "g"),
+  new RegExp(`(?:\\b(?:${CODES})\\s?(?:\\/|to|兑)\\s?(?:${CODES})\\b|(?:美元|加元|人民币|欧元|英镑)兑(?:美元|加元|人民币|欧元|英镑))(?:\\s?${NUM})?`, "g"),
+  new RegExp(`(?:${CUR}\\s?${NUM}|${NUM}\\s?${CUR})\\s?per\\s(?:1\\s)?(?:${CODES}|U\\.?S\\.?\\s?[Dd]ollars?|[Cc]anadian\\s[Dd]ollars?|美元|加元)(?![A-Za-z])`, "g"),
+];
+/** 紧跟在型号、零件号字样后面的（「Model CAD300」「Part no. EUR 2210」「SKU USD 45-RB」）不算价格 */
+const PART_BEFORE_RE = /(?:model|part|sku|item|ref|cat|型号|货号|编号|料号|款号)\.?\s*(?:no\.?|number|#)?\s*[:#：]?\s*$/i;
+/** 数字后面连着字母的（「USD 45-RB」「$12x」）不算价格；「CAD 45-60」这种区间照算 */
+const NOT_GLUED = "(?![\\w-]*[A-Za-z])";
+const SYMBOL_RE = new RegExp(`(?:C\\$|US\\$|\\$|€|£|¥)\\s?(\\d[\\d,]*(?:\\.\\d+)?)${NOT_GLUED}`, "g");
+const CODE_BEFORE_RE = new RegExp(`\\b(?:${CODES})\\s?\\$?\\s?(\\d[\\d,]*(?:\\.\\d+)?)${NOT_GLUED}`, "g");
 const CODE_AFTER_RE = new RegExp(`(\\d[\\d,]*(?:\\.\\d+)?)\\s?(?:${CODES})(?![-\\w])`, "g");
 const ZH_AFTER_RE = /(\d[\d,]*(?:\.\d+)?)\s?(?:元|美元|加元|人民币)(?!旦)/g;
 
-/** 文字里的价格（数字部分，去掉千分位）：币种符号或代码（区分大小写）紧挨数字、或数字紧挨币种；年份与汇率写法不算 */
+/** 文字里的价格（数字部分，去掉千分位）：币种符号或代码（区分大小写）紧挨数字、或数字紧挨币种；年份、汇率、型号 / 零件号写法不算 */
 export function priceNumbersIn(text: string): string[] {
-  const s = String(text ?? "").replace(FX_RE, " ");
+  let s = String(text ?? "");
+  for (const re of FX_RES) s = s.replace(re, (m) => " ".repeat(m.length));
   const out: string[] = [];
   for (const re of [SYMBOL_RE, CODE_BEFORE_RE, CODE_AFTER_RE, ZH_AFTER_RE]) {
     for (const m of s.matchAll(re)) {
       const n = m[1]!.replace(/,/g, "");
       if (YEAR.test(n)) continue;
+      if (PART_BEFORE_RE.test(s.slice(Math.max(0, (m.index ?? 0) - 24), m.index ?? 0))) continue;
       out.push(n);
     }
   }
@@ -291,8 +311,8 @@ const canonNum = (n: string) => {
   const v = Number(String(n).replace(/,/g, ""));
   return Number.isFinite(v) ? String(v) : "";
 };
-/** 文字里出现的全部数字（规范写法） */
-const numberSetOf = (texts: readonly string[]) => new Set(texts.flatMap((t) => (String(t ?? "").match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map(canonNum)).filter(Boolean));
+/** 文字里按价格写法出现的数字（规范写法）：依据原文里的年份、尺寸、件数不算（交叉验证复核建议 d） */
+const priceSetOf = (texts: readonly string[]) => new Set(texts.flatMap((t) => priceNumbersIn(t).map(canonNum)).filter(Boolean));
 /**
  * 模型给的原文价格核对得上（spec「把握程度与没有市场依据」）：逐字出现在摘要里，本身是价格写法，且它的每个价格数字
  * 都是摘要里按价格写法出现的数字——摘要里只是年份、汇率或型号写法时不算（交叉验证应改 1）
@@ -350,11 +370,11 @@ export type MarginAdviceView = {
 
 const CONF_RANK: Record<MarginConfidence, number> = { LOW: 0, MEDIUM: 1, HIGH: 2 };
 /** 说「查过 / 市场价」的话（没有依据时整句去掉） */
-const CLAIM_RE = /市场价|市场调研|市场行情|行情|市价|检索|搜索|查到|查了|查询|调研显示|批发价|零售价|网上|电商|公开资料|据了解|一般报|普遍报/;
+const CLAIM_RE = /市场价|市场调研|市场行情|行情|市价|检索|搜索|查到|查了|查询|调研显示|批发价|零售价|网上|电商|公开资料|据了解/;
 /** 说「上网查过」的话（这次没有检索结果交给 AI 时，不管有没有依据都整句去掉） */
 const SEARCH_CLAIM_RE = /检索|搜索|网上|上网|联网|在线查/;
-/** 中文数字写的价格（核对不了原文，一律当没有依据） */
-const CN_PRICE_RE = /[零〇一二两三四五六七八九十百千万]+\s?(?:元|美元|加元)/;
+/** 中文数字写的价格（核对不了原文，一律当没有依据）：带十 / 百 / 千 / 万，或至少两位（「统一元件」的「一元」不算） */
+const CN_PRICE_RE = /(?:[零〇一二两三四五六七八九]*[十百千万][零〇一二两三四五六七八九十百千万]*|[零〇一二两三四五六七八九]{2,})\s?(?:元(?![件素旦器])|美元|加元)/;
 /** 不带币种的单价写法（「35/㎡」「120 每米」）：数字也当价格核对 */
 const UNIT_PRICE_RE = /(\d[\d,]*(?:\.\d+)?)\s?(?:\/|每)\s?(?:㎡|m²|m2|平方米|平米|平方|sq\.?\s?ft|sqft|each|个|件|套|幅|樘|米)/gi;
 /** 句子里说的价格数字：价格写法 + 不带币种的单价写法 */
@@ -367,19 +387,27 @@ const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1
  * - 这次没有检索结果交给 AI 时：说「检索 / 搜索 / 网上」的句子整句去掉；
  * - 用中文数字写价格的句子整句去掉（核对不了）；
  * - 没有计入的依据时：提到价格（含不带币种的单价写法）或「市场价 / 查到 / 批发价 / 公开资料…」的句子整句去掉；
- * - 有依据时：带价格的句子，价格的每个数字（规范写法）要与某条计入的依据或摘要原文里的一个数字相同，否则整句去掉。
+ * - 有依据时：带价格的句子，价格的每个数字（规范写法）要与某条计入的依据或摘要原文里按价格写法出现的一个数字相同，否则整句去掉；
+ * - 照抄这份报价自己的成本数（成本合计、各类成本）、又不说市场价 / 查过的句子不算没有依据。
  * 只看价格与「查过」类说法，不碰百分数。
  */
-export function scrubClaims(texts: readonly string[], opts: { counted: boolean; groundTexts: readonly string[]; searched: boolean }): { kept: string[]; removed: number } {
-  const ground = numberSetOf(opts.groundTexts);
+export function scrubClaims(
+  texts: readonly string[],
+  opts: { counted: boolean; groundTexts: readonly string[]; searched: boolean; ownNumbers?: ReadonlyArray<number | null | undefined> },
+): { kept: string[]; removed: number } {
+  const ground = priceSetOf(opts.groundTexts);
+  const own = new Set((opts.ownNumbers ?? []).filter((n): n is number => typeof n === "number" && Number.isFinite(n)).map((n) => canonNum(String(n))));
   let removed = 0;
   const kept: string[] = [];
   for (const t of texts) {
-    const prices = claimedPriceNumbers(t);
+    const claim = CLAIM_RE.test(t);
+    // 价格数字有依据：在计入的依据 / 摘要原文里按价格写法出现过；或是这份报价自己的成本数（交给 AI 的成本合计与各类成本），且这句不说市场价 / 查过
+    const supported = (n: string) => (opts.counted && ground.has(canonNum(n))) || (!claim && own.has(canonNum(n)));
     const bad =
       (!opts.searched && SEARCH_CLAIM_RE.test(t)) ||
       CN_PRICE_RE.test(t) ||
-      (opts.counted ? prices.some((n) => !ground.has(canonNum(n))) : CLAIM_RE.test(t) || prices.length > 0);
+      (!opts.counted && claim) ||
+      claimedPriceNumbers(t).some((n) => !supported(n));
     if (bad) removed += 1;
     else kept.push(t);
   }
@@ -394,7 +422,10 @@ export function scrubClaims(texts: readonly string[], opts: { counted: boolean; 
  * - 计入的依据 = 库里计入的条数 + 计入的出处条数；为 0 → 「低」+ 固定句；只有检索结果 → 最多「中」；
  * - 理由与考虑因素里没有依据的价格说法整句去掉。
  */
-export function normalizeAdvice(raw: MarginMarketRaw, ctx: { hits: readonly SearchHit[]; evidence: readonly MarginEvidenceItem[]; search: SearchSummary }): MarginAdviceView {
+export function normalizeAdvice(
+  raw: MarginMarketRaw,
+  ctx: { hits: readonly SearchHit[]; evidence: readonly MarginEvidenceItem[]; search: SearchSummary; ownNumbers?: ReadonlyArray<number | null | undefined> },
+): MarginAdviceView {
   const m0 = finite(raw.marginPct);
   if (m0 == null) throw new MarginAdviceUnreadable();
   const m1 = round1(m0);
@@ -442,7 +473,7 @@ export function normalizeAdvice(raw: MarginMarketRaw, ctx: { hits: readonly Sear
   // 理由与考虑因素：没有依据的价格 / 「查过」说法整句去掉
   const groundTexts = [...ctx.evidence.filter((e) => e.counted).map((e) => e.textZh), ...sources.filter((s) => s.counted).map((s) => ctx.hits.find((h) => h.url === s.url)?.snippet ?? "")];
   const rationaleRaw = typeof raw.rationaleZh === "string" && raw.rationaleZh.trim() ? raw.rationaleZh : "";
-  const scrub = { counted: countedEvidence > 0, groundTexts, searched: ctx.hits.length > 0 };
+  const scrub = { counted: countedEvidence > 0, groundTexts, searched: ctx.hits.length > 0, ownNumbers: ctx.ownNumbers };
   const r = scrubClaims(splitSentences(rationaleRaw), scrub);
   const considerationsRaw = Array.isArray(raw.considerations) ? (raw.considerations as unknown[]).filter((x): x is string => typeof x === "string" && !!x.trim()) : [];
   const c = scrubClaims(considerationsRaw, scrub);
