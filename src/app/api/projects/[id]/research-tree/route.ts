@@ -4,7 +4,7 @@ import { isResearchTreeEnabledForOrg } from "@/lib/tender-research-tree/flags";
 import { OPEN_RESEARCH_STATUSES, researchJobWhere, startResearchTree } from "@/lib/tender-research-tree/start";
 import { isRerunBranchKey, type RerunBranchKey } from "@/lib/tender-research-tree/graph";
 import { cancelAgentRun } from "@/lib/agent-runtime/run";
-import { loadResearchTreeView, loadTreeRecordIds, treeJobIdsOf } from "@/lib/tender-research-tree/view";
+import { loadResearchTreeView, loadTreeRecordKeys } from "@/lib/tender-research-tree/view";
 import { setRecordExcluded } from "@/lib/tender-research-tree/exclusions";
 import { db } from "@/lib/db";
 
@@ -77,17 +77,19 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       return NextResponse.json({ error: "请求里缺少这棵调研树或这条记录的编号，或编号不对" }, { status: 400 });
     }
     try {
-      const job = await db.agentRun.findFirst({ where: { id: jobId, ...researchJobWhere(orgId, access.project.id) }, select: { id: true, metadata: true } });
+      const job = await db.agentRun.findFirst({ where: { id: jobId, ...researchJobWhere(orgId, access.project.id) }, select: { id: true, status: true, metadata: true } });
       if (!job) return NextResponse.json(NO_RECORD, { status: 404 });
-      // 重查树：记录号也认它沿用的那几棵里的；当前状态按本项目所有调研树合起来算（TREE-5 D11）
-      const ids = await loadTreeRecordIds(orgId, job.id, treeJobIdsOf(job.id, job.metadata));
-      if (!ids.has(recordId)) return NextResponse.json(NO_RECORD, { status: 404 });
+      // 重查树：记录号也认它沿用的与它上一次（停在中途时页面上显示的）那几棵里的；当前状态按本项目所有调研树合起来算，
+      // 按这条记录（页面上显示的那一份）的内容指纹认（TREE-5 D11）
+      const key = (await loadTreeRecordKeys(orgId, access.project.id, job)).get(recordId);
+      if (!key) return NextResponse.json(NO_RECORD, { status: 404 });
       const r = await setRecordExcluded({
         orgId,
         userId: access.user.id,
         projectId: access.project.id,
         jobId: job.id,
         recordId,
+        fingerprint: key.fingerprint,
         exclude: body.action === "exclude_record",
         reason: body.reason,
       });

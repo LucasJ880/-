@@ -34,7 +34,7 @@ import { RESEARCH_BRANCH_PROMPT_VERSION } from "./prompt";
 import { RESEARCH_TREE_LIMITS, RESEARCH_TREE_TIMING } from "./limits";
 import type { OpenDataRow } from "./awards";
 import type { ClausePage } from "./clauses";
-import type { ResearchTreeSummaryV1 } from "./types";
+import type { ResearchAwardRecordV1, ResearchTreeSummaryV1 } from "./types";
 import { chooseVerifierModel, type VerifierModelChoice } from "./verify";
 import { researchJobWhere } from "./job-query";
 
@@ -264,8 +264,11 @@ export type ResearchStore = {
   loadInheritedOutputs?: (orgId: string, projectId: string, sources: Readonly<Record<string, string>>) => Promise<Record<string, unknown>>;
   /** 重查树（TREE-5）：沿用的几支在它们那一棵里读过的网址（游标行，只取这几支的），给「同一网址一棵树只读一次」用 */
   loadInheritedCursorRows?: (orgId: string, projectId: string, sources: Readonly<Record<string, string>>) => Promise<CursorRow[]>;
-  /** 本项目所有调研树里被人工剔除的记录号（第二波分叉不再把它们算成查到了） */
-  loadExcludedRecordIds?: (orgId: string, projectId: string) => Promise<Set<string>>;
+  /**
+   * 本项目所有调研树里的人工剔除 → 判一条记录是不是被剔除了（第二波分叉不再把它们算成查到了）；按内容指纹认，旧行按记录号
+   * （exclusions.ts）
+   */
+  loadExclusionCheck?: (orgId: string, projectId: string) => Promise<(record: ResearchAwardRecordV1) => boolean>;
 };
 
 /** 沿用表里那几棵：只留本组织、本项目的调研 Job */
@@ -326,9 +329,10 @@ function parseAfterData(raw: unknown): Record<string, unknown> | null {
 export const productionStore: ResearchStore = {
   loadInheritedOutputs: (orgId, projectId, sources) => loadInheritedOutputsFromDb(orgId, projectId, sources),
   loadInheritedCursorRows: (orgId, projectId, sources) => loadInheritedCursorRowsFromDb(orgId, projectId, sources),
-  loadExcludedRecordIds: async (orgId, projectId) => {
-    const { loadProjectExclusionRows, effectiveExclusions } = await import("./exclusions");
-    return effectiveExclusions(await loadProjectExclusionRows(orgId, projectId));
+  loadExclusionCheck: async (orgId, projectId) => {
+    const { loadProjectExclusionRows, exclusionIndexOf, isExcluded, recordKeyOf } = await import("./exclusions");
+    const index = exclusionIndexOf(await loadProjectExclusionRows(orgId, projectId));
+    return (record) => isExcluded(index, recordKeyOf(record));
   },
   loadJob: (runId) => db.agentRun.findUnique({ where: { id: runId }, select: { id: true, orgId: true, status: true, metadata: true } }),
   loadProject: (projectId) =>

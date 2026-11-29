@@ -83,7 +83,7 @@ import {
   type ResearchProjectRow,
   type ResearchStore,
 } from "./deps";
-import { RESEARCH_HANDOFF_VERSION, type FoundFact, type ResearchHandoffV1 } from "./types";
+import { RESEARCH_HANDOFF_VERSION, type FoundFact, type ResearchAwardRecordV1, type ResearchHandoffV1 } from "./types";
 
 export type BranchRunDeps = { external: ResearchExternalDeps; store: ResearchStore };
 
@@ -218,9 +218,9 @@ export async function runResearchBranch(ctx: AdapterContext, deps: BranchRunDeps
   let reasonZh: string | null = null;
   if (def.wave === 2) {
     // 人已经标成「这条不对」的记录（本项目任何一棵树里）不算查到了：不让它压住第二波
-    let excluded: Set<string> = new Set();
+    let excluded: (record: ResearchAwardRecordV1) => boolean = () => false;
     try {
-      excluded = store.loadExcludedRecordIds ? await store.loadExcludedRecordIds(ctx.orgId, jc.projectId) : new Set();
+      if (store.loadExclusionCheck) excluded = await store.loadExclusionCheck(ctx.orgId, jc.projectId);
     } catch {
       return done(staticHandoff(def, "unavailable", internalErrorZh(def)));
     }
@@ -361,9 +361,9 @@ export async function runResearchBranch(ctx: AdapterContext, deps: BranchRunDeps
 }
 
 /** 去掉人工剔除的记录（只改这一份副本，不改步骤结果） */
-function withoutExcluded(h: ResearchHandoffV1 | null, excluded: ReadonlySet<string>): ResearchHandoffV1 | null {
-  if (!h || excluded.size === 0 || !Array.isArray(h.records)) return h;
-  return { ...h, records: h.records.filter((r) => r && !excluded.has(r.recordId)) };
+function withoutExcluded(h: ResearchHandoffV1 | null, excluded: (record: ResearchAwardRecordV1) => boolean): ResearchHandoffV1 | null {
+  if (!h || !Array.isArray(h.records)) return h;
+  return { ...h, records: h.records.filter((r) => r && !excluded(r)) };
 }
 
 /** 第二波的「已经查过的」：上游收下的事实（类型与值）、记录的网址与读过的网址 */

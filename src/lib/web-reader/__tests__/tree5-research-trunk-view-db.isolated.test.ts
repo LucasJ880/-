@@ -1,6 +1,7 @@
 /**
  * TREE-5 树干结论与页面：真实 DB（隔离库），搜索 / 模型 / 网络是假的，读页层是 TREE-1 的真实实现 + 假网络。
  * 重查树经处理器跑完（沿用的支不再请求、核对合起来、树干写全）、在查时复用、停止只动调研 Job、剔除跨树、
+ * 停在中途的重查树整组退回上一次（核对时被停不混新旧、停下后页面上那条能剔除）、剔除按内容指纹跨树（组名换了仍剔除）、
  * 批准分析后自动起一次（开关关不起、出错不影响批准）、读取接口的新字段、守卫与 404。
  *
  * 运行（隔离库）：
@@ -62,6 +63,68 @@ const PAGES: Record<string, { html: string; facts: Array<{ factType: string; val
   },
 };
 
+/*
+ * 政府域名（.gov，官方来源）的一组夹具：每条都写了口径，重读与 AI 核对都通过 → 已核实、能出区间（验收合成数
+ * 23.00 / 25.00 / 21.00 → 21.00–25.00，中位 23.00）。往期同标一页上另有一笔 Delta（换组名时用）。
+ */
+const GA = "https://purchasing.example-city.gov/awards/2023-bins";
+const GS = "https://procurement.example-region.gov/awards/bins-2024";
+const GR = "https://bids.example-county.gov/award-results/containers";
+const GB = "https://purchasing.example-town.gov/awards/2024-bins";
+const GA_ACME = "The City of Example awarded contract RFT-2023-044 to Acme Bins Ltd. Total value: $230,000.00 for 10,000 waste bins, delivery included.";
+const GA_DELTA = "The City also awarded a second contract to Delta Bins Inc. for recycling bins.";
+const gaFacts = (acmeGroup: string, withDelta: boolean) => [
+  { factType: "winner", value: "Acme Bins Ltd", excerpt: GA_ACME, group: acmeGroup },
+  { factType: "award_amount", value: "$230,000.00", excerpt: GA_ACME, group: acmeGroup },
+  { factType: "quantity", value: "10,000", excerpt: GA_ACME, group: acmeGroup },
+  { factType: "scope_basis", value: "freight", excerpt: GA_ACME, group: acmeGroup },
+  // 一页一轮最多收 5 条事实（MAX_FACTS_PER_TURN）：Delta 只写中标方
+  ...(withDelta ? [{ factType: "winner", value: "Delta Bins Inc", excerpt: GA_DELTA, group: "a1" }] : []),
+];
+const GS_TEXT = "Region of Example: 8,000 waste bins awarded for $200,000 in 2024, delivery included.";
+const GR_TEXT = "County award: 12,500 refuse containers, $262,500 (2022), delivery included.";
+const GB_TEXT = "The Town of Example awarded Beta Containers Inc. $100,000.00 for 4,000 waste bins, delivery included.";
+const GOV_PAGES: Record<string, { html: string; facts: Array<{ factType: string; value: string; excerpt: string; group?: string }> }> = {
+  [GA]: { html: `<html><body><p>${GA_ACME}</p><p>${GA_DELTA}</p></body></html>`, facts: gaFacts("a1", false) },
+  [GS]: {
+    html: `<html><body><p>${GS_TEXT}</p></body></html>`,
+    facts: [
+      { factType: "quantity", value: "8,000", excerpt: GS_TEXT, group: "s1" },
+      { factType: "award_amount", value: "$200,000", excerpt: GS_TEXT, group: "s1" },
+      { factType: "award_year", value: "2024", excerpt: GS_TEXT, group: "s1" },
+      { factType: "scope_basis", value: "freight", excerpt: GS_TEXT, group: "s1" },
+    ],
+  },
+  [GR]: {
+    html: `<html><body><p>${GR_TEXT}</p></body></html>`,
+    facts: [
+      { factType: "quantity", value: "12,500", excerpt: GR_TEXT, group: "r1" },
+      { factType: "award_amount", value: "$262,500", excerpt: GR_TEXT, group: "r1" },
+      { factType: "scope_basis", value: "freight", excerpt: GR_TEXT, group: "r1" },
+    ],
+  },
+  [GB]: {
+    html: `<html><body><p>${GB_TEXT}</p></body></html>`,
+    facts: [
+      { factType: "winner", value: "Beta Containers Inc", excerpt: GB_TEXT, group: "b1" },
+      { factType: "award_amount", value: "$100,000.00", excerpt: GB_TEXT, group: "b1" },
+      { factType: "quantity", value: "4,000", excerpt: GB_TEXT, group: "b1" },
+      { factType: "scope_basis", value: "freight", excerpt: GB_TEXT, group: "b1" },
+    ],
+  },
+};
+/** 用哪一组夹具：null = 上面那组（非官方站、没写口径）；acme / beta = 政府域名、往期同标查到 Acme / Beta；regroup = 同一页上 Acme 换了组名、旧组名给了 Delta */
+type GovMode = null | "acme" | "beta" | "regroup";
+let govMode: GovMode = null;
+function factsFor(url: string) {
+  if (govMode === "regroup" && url === GA) return gaFacts("lot-1", true);
+  return (govMode ? GOV_PAGES[url]?.facts : undefined) ?? PAGES[url]?.facts ?? null;
+}
+function searchHit(q: string): string | null {
+  if (govMode) return q.startsWith("prior") ? (govMode === "beta" ? GB : GA) : q.startsWith("relaxed") ? GR : q.startsWith("similar") ? GS : null;
+  return q.startsWith("prior") ? A : q.startsWith("relaxed") ? R1 : q.startsWith("similar") ? S1 : null;
+}
+
 function branchTag(systemPrompt: string): string {
   if (systemPrompt.includes("同一个采购方")) return "prior";
   if (systemPrompt.includes("放宽")) return "relaxed";
@@ -72,7 +135,12 @@ function branchTag(systemPrompt: string): string {
 type View = {
   job: { id: string; status: string; createdAt: string; finishedAt: string | null; open: boolean; rerun: { baseJobId: string; branchKey: string } | null } | null;
   clauses: unknown;
-  verify: { state: string; total?: number; verifiedCount?: number; records: Array<{ recordId: string; branchKey: string; excluded: boolean; status: string; exclusion: { byZh: string | null; reasonZh: string | null } | null }> } | null;
+  verify: {
+    state: string;
+    total?: number;
+    verifiedCount?: number;
+    records: Array<{ recordId: string; branchKey: string; winner: string | null; unitPrice: string | null; excluded: boolean; status: string; reasonsZh: string[]; exclusion: { byZh: string | null; reasonZh: string | null } | null }>;
+  } | null;
   branches: Array<{ key: string; labelZh: string; status: string; statusZh: string; inherited: boolean; recordIds: string[]; rerunnable: boolean; usage: { searches: number; reads: number; modelCalls: number } }>;
   summary: { headlineZh: string; ranges: unknown[]; rangesZh: string[]; verifiedCount: number; total: number; pendingReverse: string[]; unchasedLeads: unknown[]; usage: { searches: number; reads: number; modelCalls: number } } | null;
 };
@@ -118,11 +186,14 @@ async function main() {
   delete process.env.TENDER_RFQ_AUTO_DRAFT_ENABLED;
 
   const world = makeWorld();
-  for (const [u, p] of Object.entries(PAGES)) world.handlers.set(u, () => html(p.html));
+  for (const [u, p] of Object.entries({ ...PAGES, ...GOV_PAGES })) world.handlers.set(u, () => html(p.html));
   const searches: string[] = [];
   const modelTags: string[] = [];
   const openDataQueries: string[] = [];
   let verifyCalls = 0;
+  /** 下一次核对员调用时停止的那一棵 */
+  let stopAtVerify: { projectId: string; jobId: string } | null = null;
+  let stopViaRoute: (t: { projectId: string; jobId: string }) => Promise<void> = async () => undefined;
   __setResearchTreeDepsForTest({
     openData: async (q) => {
       openDataQueries.push(q);
@@ -130,7 +201,7 @@ async function main() {
     },
     search: async (q) => {
       searches.push(q);
-      const url = q.startsWith("prior") ? A : q.startsWith("relaxed") ? R1 : q.startsWith("similar") ? S1 : null;
+      const url = searchHit(q);
       return url ? { status: "SUCCESS", httpStatus: 200, hits: [{ title: "award", url, snippet: "award" }] } : { status: "EMPTY", httpStatus: 200, hits: [] };
     },
     invokerFor: () => async (req) => {
@@ -140,7 +211,8 @@ async function main() {
       let decision: unknown;
       const pageUrl = /读到的网页：(\S+)/.exec(latest)?.[1]?.replace(/（.*$/, "");
       const hit = /^\d+\. (\S+)/m.exec(latest)?.[1];
-      if (pageUrl && PAGES[pageUrl]) decision = { facts: PAGES[pageUrl]!.facts, next: { action: "finish" } };
+      const facts = pageUrl ? factsFor(pageUrl) : null;
+      if (facts) decision = { facts, next: { action: "finish" } };
       else if (hit) decision = { next: { action: "read", url: hit } };
       else if (latest.includes("这是第一轮") || latest.includes("联邦合同公开数据")) decision = { next: { action: "search", query: `${tag} waste bins contract award` } };
       else decision = { next: { action: "finish" } };
@@ -150,7 +222,14 @@ async function main() {
       choice: { model: "fake-verifier", switched: true, noteZh: null },
       invoker: async (req) => {
         verifyCalls++;
-        const ids = [...req.userPrompt.matchAll(/^\[(V\d+)\]/gm)].map((m) => m[1]);
+        // 核对员调用时停止（模拟人点「停止」）：这一片之后写不进
+        if (stopAtVerify) {
+          const id = stopAtVerify;
+          stopAtVerify = null;
+          await stopViaRoute(id);
+        }
+        // 项号是 K + 8 位十六进制（verify-prompt.ts）
+        const ids = [...req.userPrompt.matchAll(/^\[(K[0-9a-f]{8})\]/gm)].map((m) => m[1]);
         return { content: JSON.stringify({ items: ids.map((id) => ({ id, verdict: "supports" })) }), model: "fake-verifier", elapsedMs: 1 };
       },
     }),
@@ -195,6 +274,10 @@ async function main() {
     return { status: res.status, body: json, text };
   }
   const view = async (projectId: string) => (await call("GET", WRITER, projectId)).body as unknown as View;
+  stopViaRoute = async (t) => {
+    const r = await call("POST", WRITER, t.projectId, { action: "cancel", jobId: t.jobId });
+    if (r.status !== 200) throw new Error(`fixture: 停止没有成功 ${r.status}`);
+  };
   async function runToEnd(jobId: string, maxSlices = 40) {
     for (let i = 0; i < maxSlices; i++) {
       const row = await db.agentRun.findUniqueOrThrow({ where: { id: jobId }, select: { status: true } });
@@ -233,6 +316,7 @@ async function main() {
     ok(total.searches === sum.s && total.reads === sum.r && total.modelCalls === sum.m && total.modelCalls === (await roomTree(p1))!.usage.modelCalls, "全树用量 = 各行之和，与树干写进情报室的一致", { total, sum });
     const vv = v1.verify!;
     ok(vv.state === "done" && v1.summary!.headlineZh.startsWith(`${vv.total} 条里 ${vv.verifiedCount} 条已核实`), "顶上的一句话写「N 条里 M 条已核实」", v1.summary!.headlineZh);
+    ok(vv.records.length > 0 && vv.records.every((r) => !r.reasonsZh.some((x) => x.includes("没有拿到 AI 对这一条的核对结论"))), "假核对员认得出项号：每条都拿到了 AI 的核对结论（非官方站、没写口径的照规则记单一来源 / 口径不明）", vv.records.map((r) => [r.status, r.reasonsZh]));
     ok(v1.summary!.rangesZh.length === v1.summary!.ranges.length && JSON.stringify(v1.summary!.pendingReverse) === JSON.stringify(["Acme Bins Ltd"]), "区间的说法与区间一一对应；待反查的名字", v1.summary);
     ok(!/https?:\/\/|987654|Fixture Bins/.test(JSON.stringify(v1.summary)), "树干结论里没有网址、估值与项目名", v1.summary);
 
@@ -411,6 +495,92 @@ async function main() {
     await runToEnd(b1);
     ok(world.log.filter((l) => l.url.includes(host)).length === before7, "重查同类项目：上一次被挡的站（含 robots.txt）一个请求都没有再发", world.log.filter((l) => l.url.includes(host)).slice(-3));
     world.handlers.set(S1, () => html(PAGES[S1]!.html));
+
+    /* ── 政府域名：DB 层走到已核实与区间；核对时被停整组退回；停下后页面上那条能剔除 ── */
+    console.log("\n[政府域名夹具：DB 层走到「已核实」与区间]");
+    govMode = "acme";
+    const pG = await mkProject();
+    const g0 = String((await call("POST", WRITER, pG, { action: "start" })).body.jobId);
+    ok((await runToEnd(g0)) === "completed", "整棵树跑完（政府域名）");
+    const vg0 = await view(pG);
+    ok(
+      vg0.verify!.verifiedCount === 3 && vg0.verify!.records.length === 3 && vg0.verify!.records.every((r) => r.status === "verified") && vg0.verify!.records.some((r) => r.winner === "Acme Bins Ltd"),
+      "三条都已核实（官方来源、写了口径、AI 核对支持）",
+      vg0.verify!.records.map((r) => [r.winner, r.unitPrice, r.status, r.reasonsZh]),
+    );
+    ok(
+      vg0.summary!.ranges.length === 1 && vg0.summary!.headlineZh.startsWith("3 条里 3 条已核实；单价（美元，含运费）21.00–25.00，中位 23.00（3 笔不同的授标）"),
+      "区间与一句话：21.00–25.00，中位 23.00",
+      vg0.summary,
+    );
+
+    console.log("\n[重查树在核对时被停：计划里的步骤整组退回上一次，不混新旧]");
+    govMode = "beta";
+    const g1 = String((await call("POST", WRITER, pG, { action: "rerun_branch", jobId: g0, branchKey: "research_prior_awards" })).body.jobId);
+    stopAtVerify = { projectId: pG, jobId: g1 };
+    const vc1 = verifyCalls;
+    ok((await runToEnd(g1)) === "cancelled" && verifyCalls === vc1 + 1 && stopAtVerify === null, "重查往期同标：核对员调用时停止，这棵树是已取消");
+    const g1Steps = new Map((await db.agentRunStep.findMany({ where: { runId: g1 }, select: { stepKey: true, status: true, outputJson: true } })).map((x) => [x.stepKey, x]));
+    ok(
+      g1Steps.get("research_prior_awards")?.status === "completed" && JSON.stringify(g1Steps.get("research_prior_awards")?.outputJson).includes("Beta Containers Inc") && g1Steps.get("research_verify")?.status !== "completed",
+      "前提：这一次的往期同标做完了（查到 Beta，单价 25.00），核对没做完",
+      [...g1Steps.values()].map((x) => [x.stepKey, x.status]),
+    );
+    const vg1 = await view(pG);
+    ok(vg1.job?.id === g1 && vg1.job.open === false && vg1.verify?.state === "done" && vg1.summary!.headlineZh.startsWith("调研停下了，没有查完；3 条里 3 条已核实"), "读取：停下了，核对是上一次做完的", { job: vg1.job, h: vg1.summary?.headlineZh });
+    ok(
+      !vg1.verify!.records.some((r) => r.winner === "Beta Containers Inc") && vg1.verify!.records.find((r) => r.winner === "Acme Bins Ltd")?.status === "verified" && vg1.verify!.records.length === 3,
+      "页面上没有 Beta，旧的 Acme 照旧已核实（不把这一次的往期同标与上一次的核对混在一起）",
+      vg1.verify!.records.map((r) => [r.winner, r.status]),
+    );
+    ok(JSON.stringify(vg1.summary!.ranges) === JSON.stringify(vg0.summary!.ranges) && JSON.stringify(vg1.summary!.rangesZh) === JSON.stringify(vg0.summary!.rangesZh), "区间是上一次的", { g1: vg1.summary!.rangesZh, g0: vg0.summary!.rangesZh });
+    const rowOf = (v: View, k: string) => v.branches.find((b) => b.key === k)!;
+    ok(
+      ["research_prior_awards", "research_wave2_full", "research_wave2_relaxed", "research_verify"].every((k) => rowOf(vg1, k).inherited && rowOf(vg1, k).statusZh === rowOf(vg0, k).statusZh) &&
+        JSON.stringify(rowOf(vg1, "research_prior_awards").recordIds) === JSON.stringify(rowOf(vg0, "research_prior_awards").recordIds),
+      "重查的支、第二波与核对都标沿用、显示上一次的短状态与记录",
+      vg1.branches.map((b) => [b.key, b.statusZh, b.inherited]),
+    );
+
+    console.log("\n[停下的重查树：页面上显示的（上一次的）那条能剔除]");
+    const g2 = String((await call("POST", WRITER, pG, { action: "rerun_branch", jobId: g1, branchKey: "research_prior_awards" })).body.jobId);
+    ok((await runToEnd(g2)) === "completed", "再重查往期同标：跑完（换到 Beta 那一条）");
+    const vg2 = await view(pG);
+    const beta2 = vg2.verify!.records.find((r) => r.winner === "Beta Containers Inc");
+    ok(beta2?.status === "verified" && !vg2.verify!.records.some((r) => r.winner === "Acme Bins Ltd"), "Beta 已核实，Acme 不在了", vg2.verify!.records.map((r) => [r.winner, r.status]));
+    const g3 = String((await call("POST", WRITER, pG, { action: "rerun_branch", jobId: g2, branchKey: "research_prior_awards" })).body.jobId);
+    const stop3 = await call("POST", WRITER, pG, { action: "cancel", jobId: g3 });
+    ok(stop3.status === 200 && (await statusOf(g3)) === "cancelled", "又重查往期同标、立刻停止", stop3);
+    const vg3 = await view(pG);
+    const beta3 = vg3.verify!.records.find((r) => r.winner === "Beta Containers Inc");
+    ok(vg3.job?.id === g3 && beta3 !== undefined && beta3.recordId === beta2?.recordId && rowOf(vg3, "research_prior_awards").inherited, "页面上显示的是上一次（Beta 那一棵）的记录", vg3.verify!.records.map((r) => [r.winner, r.status]));
+    const ex3 = await call("POST", WRITER, pG, { action: "exclude_record", jobId: g3, recordId: beta3?.recordId ?? "", reason: "不是同一个采购方" });
+    ok(ex3.status === 200 && ex3.body.excluded === true, "对页面上显示的那条点「这条不对」：200（不是 404）", ex3);
+    ok((await view(pG)).verify!.records.find((r) => r.recordId === beta3?.recordId)?.excluded === true, "读取时那条是人工剔除");
+
+    console.log("\n[剔除按内容指纹跨树：组名换了仍剔除，旧组名落到别的一笔上不误剔]");
+    govMode = "acme";
+    const pF = await mkProject();
+    const f0 = String((await call("POST", WRITER, pF, { action: "start" })).body.jobId);
+    await runToEnd(f0);
+    const acmeF0 = (await view(pF)).verify!.records.find((r) => r.winner === "Acme Bins Ltd");
+    ok((await call("POST", WRITER, pF, { action: "exclude_record", jobId: f0, recordId: acmeF0?.recordId ?? "", reason: "价格不对" })).status === 200, "在第一棵上剔除 Acme");
+    const exRow = await db.auditLog.findFirst({ where: { orgId: ORG, action: "research.record_excluded", targetId: f0 }, orderBy: { createdAt: "desc" }, select: { afterData: true } });
+    const exData = (typeof exRow?.afterData === "string" ? JSON.parse(exRow.afterData) : (exRow?.afterData ?? {})) as Record<string, unknown>;
+    ok(exData.recordId === acmeF0?.recordId && /^[0-9a-f]{32}$/.test(String(exData.fingerprint ?? "")), "剔除的审计行另记这条记录的内容指纹", exData);
+    govMode = "regroup";
+    const f1 = String((await call("POST", WRITER, pF, { action: "rerun_branch", jobId: f0, branchKey: "research_prior_awards" })).body.jobId);
+    ok((await runToEnd(f1)) === "completed", "重查往期同标：同一页上 Acme 换了组名，旧组名给了另一笔 Delta");
+    const vf1 = await view(pF);
+    const acmeF1 = vf1.verify!.records.find((r) => r.winner === "Acme Bins Ltd");
+    const deltaF1 = vf1.verify!.records.find((r) => r.winner === "Delta Bins Inc");
+    ok(acmeF1 !== undefined && acmeF1.recordId !== acmeF0?.recordId && deltaF1?.recordId === acmeF0?.recordId, "前提：Acme 换了记录号，旧记录号落到了 Delta 上", { acme0: acmeF0?.recordId, acme1: acmeF1?.recordId, delta: deltaF1?.recordId });
+    ok(acmeF1?.excluded === true && acmeF1.status === "excluded" && acmeF1.exclusion?.reasonZh === "价格不对", "Acme 换了记录号仍是人工剔除（按内容指纹认）", acmeF1);
+    ok(deltaF1?.excluded === false && deltaF1.status !== "excluded", "Delta（记录号与被剔的旧记录号相同、内容不同）不误剔", deltaF1);
+    ok(vf1.summary!.ranges.length === 0 && vf1.summary!.headlineZh.includes("只列事实，不给区间"), "被剔的 Acme 不回到区间（剩同类 25.00、放宽 21.00 两笔，不出区间）", vf1.summary);
+    const rs = await call("POST", WRITER, pF, { action: "restore_record", jobId: f1, recordId: acmeF1?.recordId ?? "" });
+    ok(rs.status === 200 && rs.body.changed === true && (await view(pF)).verify!.records.find((r) => r.recordId === acmeF1?.recordId)?.excluded === false, "恢复同理：按指纹认出它是剔除的，恢复后不再剔除", rs);
+    govMode = null;
 
     /* ── 批准分析后自动起一次 ── */
     console.log("\n[批准分析后自动起一次]");

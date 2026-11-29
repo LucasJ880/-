@@ -94,11 +94,15 @@
 
 ### Requirement: 停止一棵在查的树
 
-发起接口的 `cancel` 动作 SHALL 第一步校验项目写权限，开关关 SHALL 返回 404；`jobId` SHALL 是本项目在查的调研 Job，否则 404「没有这棵在查的调研」；停止 SHALL 用运行时既有的取消函数（Job 记为已取消、在跑的那一片之后写不进），SHALL NOT 碰一键分析的 Job、分析记录或项目状态。停在中途的重查树，读取时没做完的那几步 SHALL 退回显示上一次的结果（标「沿用上一次」）。
+发起接口的 `cancel` 动作 SHALL 第一步校验项目写权限，开关关 SHALL 返回 404；`jobId` SHALL 是本项目在查的调研 Job，否则 404「没有这棵在查的调研」；停止 SHALL 用运行时既有的取消函数（Job 记为已取消、在跑的那一片之后写不进），SHALL NOT 碰一键分析的 Job、分析记录或项目状态。重查树不在查了、而计划里只要有一步没做完（停下、失败或取消），读取时计划里的所有步骤（重查的支、第二波、核对、树干）SHALL 一起退回显示上一次的结果（标「沿用上一次」），SHALL NOT 把这一次已做完的步骤与上一次的结果混在一起；上一次也没有结果的那一步 SHALL 显示停下了。
 
 #### Scenario: 停止
 - **WHEN** 有写权限的人停止一棵在查的树，或拿一键分析的 Job 来停止
 - **THEN** 前者这条调研 Job 是已取消、一键分析的 Job 不变；后者 404、分析不受影响（`tree5-research-trunk-view-db.isolated.test.ts`）
+
+#### Scenario: 重查树在核对时被停
+- **WHEN** 重查往期同标查到一条新记录（Beta，单价 25.00）后，核对员调用时这棵树被停止
+- **THEN** 读取接口里往期同标、第二波与核对都标沿用、是上一次的结果：证据表里没有 Beta，上一次已核实的 Acme 照旧已核实，区间与上一次相同（`tree5-research-trunk-view-db.isolated.test.ts`；整组退回的规则另见 `research-trunk-view-pure.test.ts`）
 
 ### Requirement: 批准分析后自动起一次
 

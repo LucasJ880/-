@@ -7,11 +7,14 @@ import { compileServerAuthoredPlan } from "@/lib/workforce-runtime/plan-compile"
 import { TENDER_WORKFORCE_TOOL_DESCRIPTORS } from "@/lib/tender-workforce/tools";
 import { ALL_RESEARCH_STEP_KEYS, RERUN_STEPS, RESEARCH_PLAN_TOOLS, buildResearchRerunPlan, buildResearchTreePlan, fullTreeUpstreamOf, isRerunBranchKey, rerunStepKeys } from "../graph";
 import { encodeBlockedSites, encodeStepMap, inheritFromOf, inheritedBlockedSitesOf, mergeOutputs, onlyDeclaredUpstream, planInheritance, previousFromOf } from "../rerun";
-import { decFromString, parseAmountValue, parseQuantityValue, unitPriceOf } from "../awards";
+import { assembleRecords, decFromString, parseAmountValue, parseQuantityValue, unitPriceOf } from "../awards";
+import { RECORD_EXCLUDED_ACTION, RECORD_RESTORED_ACTION, effectiveExclusions, exclusionInfoOf, recordFingerprintOf, recordKeyOf, verifyItemKeyOf, type ExclusionRow } from "../exclusions";
+import { verifyItemsFrom } from "../verify";
+import { shownStepsOf } from "../view";
 import { BRANCH_DEFS, BRANCH_STEP_IDS, RESEARCH_STEP_IDS, staticHandoff } from "../fork-rules";
 import { priceRangesOf } from "../range";
 import { branchRowOf, headlineOf, leadLabelZh, rangePhraseZh, usageTotal, type BranchRowView } from "../trunk-view";
-import type { ResearchHandoffV1 } from "../types";
+import type { FoundFact, ResearchHandoffV1 } from "../types";
 
 let pass = 0;
 let fail = 0;
@@ -26,6 +29,7 @@ function ok(cond: boolean, name: string, detail?: unknown) {
 }
 
 const TOOLS = TENDER_WORKFORCE_TOOL_DESCRIPTORS.filter((d) => RESEARCH_PLAN_TOOLS.some((t) => t.name === d.name));
+const BRANCH_ROW_KEYS_FOR_TEST: readonly string[] = [...BRANCH_STEP_IDS, RESEARCH_STEP_IDS.verify];
 
 /* ── 重查树的计划 ── */
 console.log("\n[重查树的计划]");
@@ -171,6 +175,78 @@ console.log("\n[重查树：沿用表、合并、只并声明的上游]");
   ok(JSON.stringify(inheritFromOf({ researchInheritFrom: { research_clauses: "K0" } })) === "{}" && JSON.stringify(previousFromOf(null)) === "{}", "形状不对（不是字符串）的当没有");
   const sites = encodeBlockedSites(["merx.com", "merx.com", "bad site", ...Array.from({ length: 60 }, (_, i) => `site${i}.example.ca`)]);
   ok(sites.length <= 500 && inheritedBlockedSitesOf({ researchInheritedBlockedSites: sites })[0] === "merx.com" && !inheritedBlockedSitesOf({ researchInheritedBlockedSites: sites }).includes("bad site"), "被挡的站：去重、不收怪写法、整串不超过 500 字（运行时的元数据上限）", sites.length);
+}
+
+/* ── 停在中途的重查树：整组退回上一次 ── */
+console.log("\n[停在中途的重查树：计划里的步骤整组退回上一次，不混]");
+{
+  const out = (tag: string) => ({ researchHandoff: { tag } });
+  const tagOf = (s: { outputJson: unknown } | null) => ((s?.outputJson as { researchHandoff?: { tag?: string } } | null)?.researchHandoff?.tag ?? null);
+  // 重查往期同标：计划 = 往期同标、第二波甲乙、核对、树干；往期同标与第二波做完了，核对时被停
+  const own = [
+    { stepKey: RESEARCH_STEP_IDS.priorAwards, status: "completed", outputJson: out("new-prior") },
+    { stepKey: RESEARCH_STEP_IDS.wave2Full, status: "completed", outputJson: out("new-full") },
+    { stepKey: RESEARCH_STEP_IDS.wave2Relaxed, status: "completed", outputJson: out("new-relaxed") },
+    { stepKey: RESEARCH_STEP_IDS.verify, status: "running", outputJson: null },
+    { stepKey: RESEARCH_STEP_IDS.trunk, status: "pending", outputJson: null },
+  ];
+  const inheritFrom = { research_clauses: "K0", research_similar: "K0" };
+  const inherited = { research_clauses: out("old-clauses"), research_similar: out("old-similar") };
+  const previousFrom = { research_prior_awards: "K1", research_wave2_full: "K1", research_wave2_relaxed: "K1", research_verify: "K1" };
+  const previous = { research_prior_awards: out("old-prior"), research_wave2_full: out("old-full"), research_wave2_relaxed: out("old-relaxed"), research_verify: out("old-verify") };
+  const stopped = shownStepsOf({ jobId: "K2", open: false, rerun: true, own, inherited, inheritFrom, previous, previousFrom });
+  const tags = BRANCH_ROW_KEYS_FOR_TEST.map((k) => tagOf(stopped.stepFor(k)));
+  ok(stopped.fellBack && JSON.stringify(tags) === JSON.stringify(["old-clauses", "old-prior", "old-similar", "old-full", "old-relaxed", "old-verify"]), "核对时被停：往期同标、第二波、核对一起退回上一次（不把这一次做完的往期同标与上一次的核对混在一起）", tags);
+  ok(BRANCH_ROW_KEYS_FOR_TEST.every((k) => stopped.isInherited(k)) && stopped.sourceOf(RESEARCH_STEP_IDS.priorAwards) === "K1" && stopped.sourceOf(RESEARCH_STEP_IDS.clauses) === "K0", "退回的都标沿用，来源是上一次的那一棵");
+  const running = shownStepsOf({ jobId: "K2", open: true, rerun: true, own, inherited, inheritFrom, previous, previousFrom });
+  ok(!running.fellBack && tagOf(running.stepFor(RESEARCH_STEP_IDS.priorAwards)) === "new-prior" && running.stepFor(RESEARCH_STEP_IDS.verify)?.status === "running" && !running.isInherited(RESEARCH_STEP_IDS.priorAwards), "还在查：这一次做完的照显示，核对在查");
+  const doneOwn = own.map((s) => ({ ...s, status: "completed", outputJson: s.outputJson ?? out(`new-${s.stepKey}`) }));
+  const finished = shownStepsOf({ jobId: "K2", open: false, rerun: true, own: doneOwn, inherited, inheritFrom, previous, previousFrom });
+  ok(!finished.fellBack && tagOf(finished.stepFor(RESEARCH_STEP_IDS.verify)) === "new-research_verify" && tagOf(finished.stepFor(RESEARCH_STEP_IDS.clauses)) === "old-clauses", "全做完：用这一次的，计划之外照沿用");
+  const trunkFailed = shownStepsOf({ jobId: "K2", open: false, rerun: true, own: doneOwn.map((s) => (s.stepKey === RESEARCH_STEP_IDS.trunk ? { ...s, status: "failed" } : s)), inherited, inheritFrom, previous, previousFrom });
+  ok(trunkFailed.fellBack && tagOf(trunkFailed.stepFor(RESEARCH_STEP_IDS.verify)) === "old-verify", "只有树干没做完也整组退回（树干没写，情报室还是上一次的）");
+  // 上一次也没有结果的那一步（上一棵停在核对前，核对并进了这一次的计划）：这一次做完的也不显示，显示停下了
+  const pv = { research_prior_awards: out("old-prior"), research_wave2_full: out("old-full"), research_wave2_relaxed: out("old-relaxed") };
+  const noPrev = shownStepsOf({ jobId: "K2", open: false, rerun: true, own: doneOwn.map((s) => (s.stepKey === RESEARCH_STEP_IDS.trunk ? { ...s, status: "cancelled" } : s)), inherited, inheritFrom, previous: pv, previousFrom: { research_prior_awards: "K1", research_wave2_full: "K1", research_wave2_relaxed: "K1" } });
+  const v = noPrev.stepFor(RESEARCH_STEP_IDS.verify);
+  ok(v !== null && v.status !== "completed" && noPrev.sourceOf(RESEARCH_STEP_IDS.verify) === null && !noPrev.isInherited(RESEARCH_STEP_IDS.verify), "上一次没有核对结果：这一次的核对也不显示（显示停下了）", v);
+  const full = shownStepsOf({ jobId: "K0", open: false, rerun: false, own: own.map((s) => ({ ...s })), inherited: {}, inheritFrom: {}, previous: {}, previousFrom: {} });
+  ok(!full.fellBack && tagOf(full.stepFor(RESEARCH_STEP_IDS.priorAwards)) === "new-prior", "整棵树停下了：照这一棵自己的（没有上一次）");
+}
+
+/* ── 剔除按内容指纹跨树 ── */
+console.log("\n[剔除按内容指纹：组名换了仍剔除；旧组名落到别的一笔上不误剔；旧行照记录号]");
+{
+  const CTX = { buyer: null, quantity: null, refYear: 2026, specTokens: [] };
+  const U = "https://www.example-city.ca/awards/2023-bins";
+  const rec = (group: string, winner: string, amount: string, quantity: string) => {
+    const facts: FoundFact[] = [
+      { factType: "winner", value: winner, url: U, excerpt: winner, fetchedAt: "t", source: "web", group },
+      { factType: "award_amount", value: amount, url: U, excerpt: amount, fetchedAt: "t", source: "web", group },
+      { factType: "quantity", value: quantity, url: U, excerpt: quantity, fetchedAt: "t", source: "web", group },
+    ];
+    return assembleRecords(facts, "prior_award", CTX)[0]!;
+  };
+  const acmeOld = rec("a1", "Acme Bins Ltd", "$230,000.00", "10,000");
+  const acmeNew = rec("lot-1", "ACME  bins ltd", "$230,000", "10,000");
+  const delta = rec("a1", "Delta Bins Inc", "$115,000", "5,000");
+  ok(acmeOld.recordId !== acmeNew.recordId && acmeOld.recordId === delta.recordId, "记录号含组名：同一笔换了组名就换了记录号，旧组名落到另一笔上记录号相同", [acmeOld.recordId, acmeNew.recordId, delta.recordId]);
+  ok(recordKeyOf(acmeOld).fingerprint !== null && recordKeyOf(acmeOld).fingerprint === recordKeyOf(acmeNew).fingerprint && recordKeyOf(delta).fingerprint !== recordKeyOf(acmeOld).fingerprint, "内容指纹：网址、合同额、数量、中标方（归一：大小写、空白、金额写法）相同就相同，与组名无关");
+  const item = verifyItemsFrom([{ ...staticHandoff(BRANCH_DEFS[RESEARCH_STEP_IDS.priorAwards], "found", "x"), records: [acmeNew] } as ResearchHandoffV1])[0]!;
+  ok(verifyItemKeyOf(item).fingerprint === recordKeyOf(acmeNew).fingerprint && verifyItemKeyOf(item).recordId === acmeNew.recordId, "核对项的指纹与它那条记录的相同");
+  const keys = [recordKeyOf(acmeNew), recordKeyOf(delta)];
+  const fpRow: ExclusionRow = { action: RECORD_EXCLUDED_ACTION, recordId: acmeOld.recordId, fingerprint: recordKeyOf(acmeOld).fingerprint, at: 1, seq: 0, userId: "u1", reason: "不是同一个采购方" };
+  const ex = effectiveExclusions([fpRow], keys);
+  ok(ex.has(acmeNew.recordId) && !ex.has(delta.recordId), "有指纹的剔除行：组名换了（记录号不同）仍剔除；旧记录号落到另一笔（指纹不同）不误剔", [...ex]);
+  ok(exclusionInfoOf([fpRow], keys).get(acmeNew.recordId)?.reasonZh === "不是同一个采购方", "剔除信息跟着指纹走");
+  const legacyRow: ExclusionRow = { action: RECORD_EXCLUDED_ACTION, recordId: acmeOld.recordId, at: 1, seq: 0 };
+  const legacy = effectiveExclusions([legacyRow], keys);
+  ok(legacy.has(delta.recordId) && !legacy.has(acmeNew.recordId), "旧的剔除行没有指纹：照旧按记录号认", [...legacy]);
+  const restored = effectiveExclusions([fpRow, { action: RECORD_RESTORED_ACTION, recordId: acmeNew.recordId, fingerprint: recordKeyOf(acmeNew).fingerprint, at: 2, seq: 1 }], keys);
+  ok(restored.size === 0, "恢复同理：有指纹的恢复行按指纹认（换了记录号也恢复）");
+  const legacyThenFp = effectiveExclusions([legacyRow, { action: RECORD_RESTORED_ACTION, recordId: delta.recordId, fingerprint: recordKeyOf(delta).fingerprint, at: 2, seq: 1 }], [recordKeyOf(delta)]);
+  ok(legacyThenFp.size === 0, "旧行（按记录号）与新行（按指纹）都对得上：取最新的那一行");
+  ok(recordFingerprintOf({ url: U, amount: null, quantity: null, winner: null }) === null, "合同额、数量、中标方都没有：不算指纹（只有网址太粗），照记录号认");
 }
 
 /* ── 未追线索 ── */

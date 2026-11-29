@@ -24,7 +24,7 @@ import { baseJobIdOf, inheritFromOf, previousFromOf, rerunBranchOf } from "./rer
 import { loadInheritedOutputsFromDb } from "./deps";
 import { RESEARCH_TREE_LIMITS } from "./limits";
 import { OPEN_RESEARCH_STATUSES, researchJobWhere } from "./start";
-import { exclusionInfoOf, loadProjectExclusionRows, type ExclusionInfo } from "./exclusions";
+import { exclusionInfoOf, loadProjectExclusionRows, recordKeyOf, verifyItemKeyOf, type ExclusionInfo, type ExclusionKey } from "./exclusions";
 import { priceRangesOf, type PriceRange } from "./range";
 import { VERIFY_STATUS_ZH, awardKeysOf, finalVerdicts, verifySummaryZh, type RereadCheck, type VerifyItem, type VerifyStatus } from "./verify";
 import type { AwardComparability, BranchStatus, ClauseFindingsV1, RecordFieldKey, ResearchAwardRecordV1, ResearchHandoffV1, ScopeBasisTag } from "./types";
@@ -406,24 +406,125 @@ export function verifyViewFor(
   return { state: "stopped", messageZh: VERIFY_STOPPED_ZH, records: allNotChecked(branchOutputs, VERIFY_STOPPED_ZH, ex) };
 }
 
-/** 这一棵与它沿用的那几棵（按沿用表；剔除 / 恢复的记录号校验用） */
+/** 这一棵、它沿用的与它上一次的那几棵（按沿用表与 researchPreviousFrom；剔除 / 恢复的记录号校验用） */
 export function treeJobIdsOf(jobId: string, metadata: unknown): string[] {
-  return [...new Set([jobId, ...Object.values(inheritFromOf(metadata))])];
+  return [...new Set([jobId, ...Object.values(inheritFromOf(metadata)), ...Object.values(previousFromOf(metadata))])];
 }
 
-/** 这棵树（含它沿用的几棵）交接单里的记录号（剔除 / 恢复只认这些） */
-export async function loadTreeRecordIds(orgId: string, jobId: string, chainJobIds: ReadonlyArray<string> = [jobId]): Promise<Set<string>> {
-  const steps = await db.agentRunStep.findMany({
-    where: { orgId, runId: { in: [...new Set([jobId, ...chainJobIds])] }, stepKey: { in: [...BRANCH_STEP_IDS, RESEARCH_STEP_IDS.verify] } },
-    select: { stepKey: true, outputJson: true },
+type OwnStepRow = { stepKey: string; status: string; outputJson: unknown };
+export type ShownStep = { status: string; outputJson: unknown };
+export type ShownSteps = {
+  /** 重查树停下了、计划里有一步没做完：计划里的所有步骤一起退回上一次的结果 */
+  fellBack: boolean;
+  /** 页面上这一步显示的结果（没做完的给步骤状态；计划里没有、也不沿用的 → null） */
+  stepFor: (key: string) => ShownStep | null;
+  /** 显示的是更早一棵的结果（计划之外沿用的，或整组退回上一次的） */
+  isInherited: (key: string) => boolean;
+  /** 显示的结果来自哪一棵（没有结果 → null） */
+  sourceOf: (key: string) => string | null;
+  /** 有计划（有步骤行或沿用表；用来认没有核对一步的旧单） */
+  planned: boolean;
+};
+
+/** 整组退回时这一次做完、上一次却没有结果的那一步：不显示这一次的（免得新旧混在一起），显示停下了 */
+const SUPERSEDED_STEP: ShownStep = Object.freeze({ status: "cancelled", outputJson: null });
+
+/** 重查树停下了（不在查）而计划里有一步没做完（停下 / 失败 / 取消 / 还没排出来） */
+export function rerunStoppedMidway(input: { rerun: boolean; open: boolean; own: ReadonlyArray<{ status: string }> }): boolean {
+  return input.rerun && !input.open && (input.own.length === 0 || input.own.some((s) => s.status !== "completed"));
+}
+
+/**
+ * 页面上每一步显示哪一次的结果（纯函数；读取接口与剔除的记录号校验共用，D4）：
+ * - 本树做完的用本树的；计划之外的按沿用表（inherited）；
+ * - 重查树停下了、计划里只要有一步没做完（停下 / 失败 / 取消）→ 计划里的所有步骤（重查的支、第二波、核对、树干）一起退回
+ *   上一次的结果（previous，按 researchPreviousFrom），不把这一次已做完的几步与上一次的混在一起；上一次也没有结果的那一步
+ *   显示停下了。
+ */
+export function shownStepsOf(input: {
+  jobId: string;
+  open: boolean;
+  rerun: boolean;
+  own: ReadonlyArray<OwnStepRow>;
+  inherited: Readonly<Record<string, unknown>>;
+  inheritFrom: Readonly<Record<string, string>>;
+  previous: Readonly<Record<string, unknown>>;
+  previousFrom: Readonly<Record<string, string>>;
+}): ShownSteps {
+  const own = new Map(input.own.map((s) => [s.stepKey, s]));
+  const fellBack = rerunStoppedMidway(input);
+  const inPlan = (key: string) => own.has(key) || (fellBack && key in input.previousFrom);
+  const stepFor = (key: string): ShownStep | null => {
+    const s = own.get(key);
+    if (fellBack && inPlan(key)) {
+      if (key in input.previous) return { status: "completed", outputJson: input.previous[key] };
+      return s && s.status !== "completed" ? s : SUPERSEDED_STEP;
+    }
+    if (s) return s;
+    return key in input.inherited ? { status: "completed", outputJson: input.inherited[key] } : null;
+  };
+  const sourceOf = (key: string): string | null => {
+    if (fellBack && inPlan(key)) return key in input.previous ? input.previousFrom[key] ?? null : null;
+    const s = own.get(key);
+    if (s) return s.status === "completed" ? input.jobId : null;
+    return key in input.inherited ? input.inheritFrom[key] ?? null : null;
+  };
+  const isInherited = (key: string) => {
+    const src = sourceOf(key);
+    return src !== null && src !== input.jobId;
+  };
+  return { fellBack, stepFor, isInherited, sourceOf, planned: input.own.length > 0 || Object.keys(input.inherited).length > 0 };
+}
+
+const SHOWN_STEP_KEYS: readonly string[] = Object.freeze([...BRANCH_STEP_IDS, RESEARCH_STEP_IDS.verify, RESEARCH_STEP_IDS.trunk]);
+
+/** 读库：这棵树的步骤行、沿用的结果，与（停在中途的重查树）上一次的结果 → 页面上每一步显示哪一次的 */
+export async function loadShownSteps(orgId: string, projectId: string, job: { id: string; status: string; metadata: unknown }): Promise<ShownSteps> {
+  const open = (OPEN_RESEARCH_STATUSES as readonly string[]).includes(job.status);
+  const rerun = baseJobIdOf(job.metadata) !== null;
+  const own = await db.agentRunStep.findMany({
+    where: { orgId, runId: job.id, stepKey: { in: [...SHOWN_STEP_KEYS] } },
+    select: { stepKey: true, status: true, outputJson: true },
   });
-  const ids = new Set<string>();
-  for (const s of steps) {
-    const h = handoffFromOutput(s.outputJson);
-    for (const r of recordsOf(h)) ids.add(r.recordId);
-    for (const it of h?.verify?.items ?? []) if (it && typeof it.recordId === "string") ids.add(it.recordId);
+  const inheritFrom = inheritFromOf(job.metadata);
+  const previousFrom = previousFromOf(job.metadata);
+  // 重查树：计划之外的支按沿用表读（读不出来 → 整个读取出错，不假装没有沿用：否则沿用的支与剔除会悄悄消失）
+  const inherited = await loadInheritedOutputsFromDb(orgId, projectId, inheritFrom);
+  // 重查树停在中途：计划里的步骤整组退回显示上一次的结果（标「沿用上一次」）；只在这时才读
+  const previous = rerunStoppedMidway({ rerun, open, own }) ? await loadInheritedOutputsFromDb(orgId, projectId, previousFrom) : {};
+  return shownStepsOf({ jobId: job.id, open, rerun, own, inherited, inheritFrom, previous, previousFrom });
+}
+
+/** 交接单里的记录与核对项 → 记录号 → 剔除判定的键（先给的优先：同一记录号只取第一份） */
+export function recordKeysOf(outputs: ReadonlyArray<unknown>, into: Map<string, ExclusionKey> = new Map()): Map<string, ExclusionKey> {
+  for (const o of outputs) {
+    const h = handoffFromOutput(o);
+    if (!h) continue;
+    for (const it of Array.isArray(h.verify?.items) ? h.verify!.items : []) {
+      if (it && typeof it.recordId === "string" && !into.has(it.recordId)) into.set(it.recordId, verifyItemKeyOf(it as VerifyItem));
+    }
+    for (const r of recordsOf(h)) if (r && typeof r.recordId === "string" && !into.has(r.recordId)) into.set(r.recordId, recordKeyOf(r));
   }
-  return ids;
+  return into;
+}
+
+/**
+ * 剔除 / 恢复认的记录（记录号 → 剔除判定的键）：页面上这棵树显示的那几条优先（指纹按显示的那一份算），再加这一棵、它沿用的与
+ * 它上一次的几棵里的其余记录（页面刚变、人点在变之前看到的那一条也认）。
+ */
+export async function loadTreeRecordKeys(orgId: string, projectId: string, job: { id: string; status: string; metadata: unknown }): Promise<Map<string, ExclusionKey>> {
+  const shown = await loadShownSteps(orgId, projectId, job);
+  const shownOutputs: unknown[] = [];
+  for (const key of [RESEARCH_STEP_IDS.verify, ...BRANCH_STEP_IDS]) {
+    const s = shown.stepFor(key);
+    if (s && s.status === "completed") shownOutputs.push(s.outputJson);
+  }
+  const keys = recordKeysOf(shownOutputs);
+  const steps = await db.agentRunStep.findMany({
+    where: { orgId, runId: { in: treeJobIdsOf(job.id, job.metadata) }, stepKey: { in: [RESEARCH_STEP_IDS.verify, ...BRANCH_STEP_IDS] } },
+    select: { outputJson: true },
+  });
+  return recordKeysOf(steps.map((s) => s.outputJson), keys);
 }
 
 /** 剔除人的显示名（只给名字；没填名字的不显示，不拿邮箱充数） */
@@ -445,28 +546,8 @@ export async function loadResearchTreeView(orgId: string, projectId: string): Pr
   const open = (OPEN_RESEARCH_STATUSES as readonly string[]).includes(job.status);
   const baseJobId = baseJobIdOf(job.metadata);
   const rerunBranch = rerunBranchOf(job.metadata);
-  const steps = await db.agentRunStep.findMany({
-    where: { orgId, runId: job.id, stepKey: { in: [...BRANCH_STEP_IDS, RESEARCH_STEP_IDS.verify] } },
-    select: { stepKey: true, status: true, outputJson: true },
-  });
-  const own = new Map(steps.map((s) => [s.stepKey, s]));
-  // 重查树：计划之外的支按沿用表读（读不出来 → 整个读取出错，不假装没有沿用：否则沿用的支与剔除会悄悄消失）
-  const inherited = await loadInheritedOutputsFromDb(orgId, projectId, inheritFromOf(job.metadata));
-  // 重查树停在中途：本树这一步没做完的，退回显示上一次的结果（标「沿用上一次」）
-  const previous = !open && baseJobId ? await loadInheritedOutputsFromDb(orgId, projectId, previousFromOf(job.metadata)) : {};
-  const fallbackKeys = new Set<string>();
-  const stepFor = (key: string): { status: string; outputJson: unknown } | null => {
-    const s = own.get(key);
-    if (s && s.status === "completed") return s;
-    if (s && !open && key in previous) {
-      fallbackKeys.add(key);
-      return { status: "completed", outputJson: previous[key] };
-    }
-    if (s) return s;
-    return key in inherited ? { status: "completed", outputJson: inherited[key] } : null;
-  };
-  const isInherited = (key: string) => (!own.has(key) && key in inherited) || fallbackKeys.has(key);
-  const planned = steps.length > 0 || Object.keys(inherited).length > 0;
+  const shown = await loadShownSteps(orgId, projectId, job);
+  const { stepFor, isInherited, planned } = shown;
 
   const clauses = clausesViewFor(job.status, stepFor(RESEARCH_STEP_IDS.clauses));
   const branchOutputs: Record<string, unknown> = {};
@@ -474,13 +555,16 @@ export async function loadResearchTreeView(orgId: string, projectId: string): Pr
     const s = stepFor(key);
     if (s && s.status === "completed") branchOutputs[key] = s.outputJson;
   }
-  // 核对视图单独兜底：它出错不连累条款卡片。剔除按本项目所有调研树读（D11）
+  // 核对视图单独兜底：它出错不连累条款卡片。剔除按本项目所有调研树读（D11），按内容指纹认显示的这几条
   let verify: ResearchVerifyView;
   try {
-    const info = exclusionInfoOf(await loadProjectExclusionRows(orgId, projectId));
-    const userNames = await loadUserNames([...info.values()].map((e) => e.userId).filter((x): x is string => Boolean(x)));
     const verifyStep = stepFor(RESEARCH_STEP_IDS.verify);
-    const verifyFromEarlier = isInherited(RESEARCH_STEP_IDS.verify);
+    const keys = recordKeysOf([verifyStep && verifyStep.status === "completed" ? verifyStep.outputJson : null, ...BRANCH_STEP_IDS.map((k) => branchOutputs[k])]);
+    const info = exclusionInfoOf(await loadProjectExclusionRows(orgId, projectId), keys.values());
+    const userNames = await loadUserNames([...info.values()].map((e) => e.userId).filter((x): x is string => Boolean(x)));
+    // 核对的结果比显示的这棵树早（沿用来的）：没进核对的记录是重新查以后新查到的
+    const verifySource = shown.sourceOf(RESEARCH_STEP_IDS.verify);
+    const verifyFromEarlier = verifySource !== null && verifySource !== (shown.fellBack ? baseJobId : job.id);
     verify = verifyViewFor(job.status, verifyStep, branchOutputs, { info, userNames }, verifyStep ? "current" : planned ? "legacy" : "none", verifyFromEarlier ? NOT_CHECKED_ZH.newAfterRerun : undefined);
   } catch {
     verify = { state: "stopped", messageZh: "核对结果暂时读不出来，请稍后再试", records: [] };
