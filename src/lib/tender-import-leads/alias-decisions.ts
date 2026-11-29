@@ -27,16 +27,18 @@ export type AliasAuditRow = { id: string; action: string; targetId: string | nul
 
 /**
  * CHAIN-3c：一组裁决 / 撤回审计行 → 每对的有效裁决。
- * 被撤回行的 afterData.revokedAuditId 指向的裁决行无效；剩下的里取每对最新的一条（正常情况下每对最多一条：裁决与撤回同一把锁）。
+ * 被撤回行的 afterData.revokedAuditId 指向的裁决行无效（CHAIN-3e：只认与裁决行同一审计目标的撤回行——项目面板按对读，
+ * 本来只读得到同一对的撤回行；组织页一次读全组织，指向别的对的坏撤回行不算）；剩下的里取每对最新的一条（正常情况下每对最多一条：裁决与撤回同一把锁）。
  * 不靠撤回行与裁决行的时间先后（应用进程取时间，多实例时钟有偏差）。
  */
 export function effectiveDecisions(rows: readonly AliasAuditRow[], pairKeyOfTarget: ReadonlyMap<string, string>): EffectiveDecision[] {
+  const revokedKey = (targetId: string, auditId: string) => `${targetId}\u0000${auditId}`;
   const revoked = new Set<string>();
   for (const r of rows) {
-    if (r.action !== IMPORT_LEAD_ALIAS_REVOKE_AUDIT_ACTION) continue;
+    if (r.action !== IMPORT_LEAD_ALIAS_REVOKE_AUDIT_ACTION || !r.targetId) continue;
     try {
       const a = JSON.parse(r.afterData ?? "") as { revokedAuditId?: unknown };
-      if (typeof a.revokedAuditId === "string") revoked.add(a.revokedAuditId);
+      if (typeof a.revokedAuditId === "string") revoked.add(revokedKey(r.targetId, a.revokedAuditId));
     } catch {
       /* 形状不对的撤回行不算 */
     }
@@ -44,7 +46,7 @@ export function effectiveDecisions(rows: readonly AliasAuditRow[], pairKeyOfTarg
   const sorted = [...rows].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
   const out = new Map<string, EffectiveDecision>();
   for (const r of sorted) {
-    if (r.action !== IMPORT_LEAD_ALIAS_AUDIT_ACTION || revoked.has(r.id)) continue;
+    if (r.action !== IMPORT_LEAD_ALIAS_AUDIT_ACTION || revoked.has(revokedKey(r.targetId ?? "", r.id))) continue;
     const pairKey = r.targetId ? pairKeyOfTarget.get(r.targetId) : undefined;
     if (!pairKey || out.has(pairKey)) continue;
     const d = parseDecision(r.afterData, pairKey);

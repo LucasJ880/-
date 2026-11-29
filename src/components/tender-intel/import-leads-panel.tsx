@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { apiFetch } from "@/lib/api-fetch";
-import { IMPORT_LEAD_REVOKE_REASON_MAX, IMPORT_LEADS_TEXT, ORG_ALIAS_PAGE_PATH, ORG_ALIAS_TEXT, importResultZh, slotSummaryZh, rejectedPairsSummaryZh, decidedCountsZh, type DecidedPairView, type ExporterSummary, type ImportLeadsView, type PendingSuggestionView } from "@/lib/tender-import-leads/aggregate-pure";
+import { IMPORT_LEAD_REVOKE_REASON_MAX, IMPORT_LEADS_TEXT, ORG_ALIAS_TEXT, orgAliasPageHref, importResultZh, slotSummaryZh, rejectedPairsSummaryZh, decidedCountsZh, type DecidedPairView, type ExporterSummary, type ImportLeadsView, type PendingSuggestionView } from "@/lib/tender-import-leads/aggregate-pure";
 import { IMPORT_HEADER_NAMES_ZH } from "@/lib/tender-import-leads/parse";
 import type { ImportResult } from "@/lib/tender-import-leads/service";
 
@@ -205,7 +205,7 @@ function winnersNextStep(view: ImportLeadsView): string | null {
   return null;
 }
 
-export function ImportLeadsPanel({ projectId, view, onView, onClose }: { projectId: string; view: ImportLeadsView; onView: (v: ImportLeadsView) => void; onClose: () => void }) {
+export function ImportLeadsPanel({ projectId, orgId, view, onView, onClose }: { projectId: string; /** CHAIN-3e：项目所属组织（组织页链接带上它） */ orgId?: string | null; view: ImportLeadsView; onView: (v: ImportLeadsView) => void; onClose: () => void }) {
   const base = `/api/projects/${encodeURIComponent(projectId)}/tender-intel/import-leads`;
   const ref = useRef<HTMLElement | null>(null);
   const [text, setText] = useState("");
@@ -313,7 +313,7 @@ export function ImportLeadsPanel({ projectId, view, onView, onClose }: { project
         <div className="flex items-center gap-3">
           {/* CHAIN-3e：组织管理员可以去组织页看与撤回本组织全部裁决（本项目没有涉及的那几对也在那里） */}
           {view.canDecideAliases ? (
-            <Link href={ORG_ALIAS_PAGE_PATH} className="text-xs text-accent underline-offset-2 hover:underline" data-testid="il-org-aliases-link">
+            <Link href={orgAliasPageHref(orgId)} className="text-xs text-accent underline-offset-2 hover:underline" data-testid="il-org-aliases-link">
               {ORG_ALIAS_TEXT.panelLink}
             </Link>
           ) : null}
@@ -411,6 +411,12 @@ export function ImportLeadsPanel({ projectId, view, onView, onClose }: { project
           <p className="font-medium text-foreground">
             {IMPORT_LEADS_UI.decidedTitle}
             <span className="ml-2 font-normal text-muted">{decidedCountsZh(view.decidedPairs)}</span>
+            {/* CHAIN-3e：已裁决的一节标题行也给组织管理员同一个链接 */}
+            {view.canDecideAliases ? (
+              <Link href={orgAliasPageHref(orgId)} className="ml-2 font-normal text-accent underline-offset-2 hover:underline" data-testid="il-org-aliases-link-decided">
+                {ORG_ALIAS_TEXT.panelLink}
+              </Link>
+            ) : null}
           </p>
           <ul className="mt-1 divide-y divide-border/50">
             {view.decidedPairs.map((d) => (

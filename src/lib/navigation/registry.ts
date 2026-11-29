@@ -784,7 +784,6 @@ export const NAVIGATION_REGISTRY: NavigationItem[] = [
       "/projects/intelligence/supply-chain",
       "/projects/intelligence/monitor",
       "/projects/intelligence/records",
-      "/projects/intelligence/import-lead-aliases",
     ],
     displayOrder: 10,
   },

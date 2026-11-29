@@ -299,18 +299,48 @@ export const ORG_ALIAS_PAGE_SIZE = 50;
 export const ORG_ALIAS_KEYWORD_MAX = 100;
 export const ORG_ALIAS_PAGE_PATH = "/projects/intelligence/import-lead-aliases";
 
+/** 组织页的地址：带上项目所属组织（一人管理多个组织时不会看成别的组织） */
+export function orgAliasPageHref(orgId: string | null | undefined): string {
+  return orgId ? `${ORG_ALIAS_PAGE_PATH}?orgId=${encodeURIComponent(orgId)}` : ORG_ALIAS_PAGE_PATH;
+}
+
+/** 一对的说法：「进口商「X」和中标者「Y」」；裁决记录里没有名称时用规整后的两个名称（看不出谁是进口商） */
+export function orgPairPhraseZh(d: { pairKey: string; importerName: string; winnerName: string }): string {
+  if (d.winnerName) return `进口商「${d.importerName}」和中标者「${d.winnerName}」`;
+  const [a, b] = d.pairKey.split(" ⇄ ");
+  return b !== undefined ? `「${a}」和「${b}」（规整后的名称）` : `「${d.pairKey}」`;
+}
+
+const ORG_ALIAS_REDECIDE = "请到相关项目的「情报」页，点「导入 / 查看进口线索」，在「要确认是不是同一家」里重新判断（这家进口商在那个项目里已和别的中标者对上的，不会再提示）。";
+
 export const ORG_ALIAS_TEXT = {
-  title: "进口线索：是不是同一家（本组织全部裁决）",
+  /** 情报中心外框的标题（不带组织名） */
+  shellTitle: "进口线索：是不是同一家（组织全部裁决）",
+  /** 页面第一行：带组织名 */
+  heading: (orgName: string) => `${orgName}：进口线索的「是不是同一家」裁决`,
   intro: "这里列出本组织现在有效的全部「是不是同一家」裁决（确认和否决都在内，对本组织所有项目生效）。撤回后，各项目里有这两个名称的记录时会重新提示组织管理员确认。",
-  empty: "本组织还没有「是不是同一家」的裁决。",
-  emptyFiltered: "没有符合筛选条件的裁决。",
+  empty: "本组织还没有「是不是同一家」的裁决。组织管理员在项目「情报」页的进口线索里确认或否决一对后，会出现在这里。",
+  emptyFiltered: "没有符合筛选条件的裁决。可以换个名称，或点「清除筛选」看全部。",
+  filteredCount: (n: number) => `筛选出 ${n} 对`,
   notEnabled: "本组织没有开启进口线索。",
+  notEnabledHint: "如需使用，请联系平台管理员开启。",
   notOrgAdmin: "只有组织管理员能查看和撤回本组织的全部「是不是同一家」裁决。",
+  notOrgAdminHint: "要撤回某一对，请联系组织管理员。",
   unreadable: "裁决暂时读不出来，请稍后刷新。",
+  retry: "重试",
+  reading: "正在读取…",
   orgNotFound: "没有找到这个组织，或你不是它的成员。",
+  ambiguousOrg: "你属于多个组织，请先在组织切换器中选择当前组织。",
+  noOrg: "没有找到你所在的组织。",
+  clearFilter: "清除筛选",
   /** 项目进口线索面板里给组织管理员的链接 */
-  panelLink: "本组织全部裁决",
-  decidedIn: (projectName: string) => `在项目「${projectName}」里裁决`,
+  panelLink: "本组织全部「是不是同一家」裁决 →",
+  decidedIn: (projectName: string) => `在项目「${projectName}」里裁决（去「情报」页看进口线索）`,
+  revokeRejectedPlaceholder: "如：核对后发现其实是同一家（英文名写法不同）",
+  confirmRevokeConfirmed: (pair: string) => `撤回${pair}是同一家的确认？撤回后这一对从本页移除，回到待确认，靠它对上的进口记录会移出出口商汇总（已加入供应商库的供应商和关联不变）：${ORG_ALIAS_REDECIDE}`,
+  confirmRevokeRejected: (pair: string) => `撤回${pair}不是同一家的否决？撤回后这一对从本页移除，回到待确认：${ORG_ALIAS_REDECIDE}撤回否决时，否决期间被跳过的记录要在原项目里重新导入原表。`,
+  revokedConfirmed: (pair: string) => `已撤回${pair}的确认，这一对已从本页移除、回到待确认；靠它对上的记录已移出出口商汇总（已加入供应商库的不受影响）。要重新判断，请到相关项目的「情报」页，点「导入 / 查看进口线索」。`,
+  revokedRejected: (pair: string) => `已撤回${pair}的否决，这一对已从本页移除、回到待确认。要重新判断，请到相关项目的「情报」页，点「导入 / 查看进口线索」；否决期间被跳过的记录要在原项目里重新导入原表（已导入的不会重复）。`,
 } as const;
 
 /** 组织页的一对（名称是裁决时记下的写法；没有名称时 importerName 是这一对的键、winnerName 为空） */
@@ -324,7 +354,7 @@ export type OrgDecidedPairView = {
   deciderName: string;
   /** YYYY-MM-DD（UTC） */
   decidedOn: string;
-  /** 裁决时所在的项目（本组织现有项目才有） */
+  /** 裁决时所在的项目（本组织现有、且查看人按项目可见性规则看得到的项目才有） */
   decidedInProject: { id: string; name: string } | null;
 };
 
@@ -342,6 +372,9 @@ export type OrgDecisionsPage = {
   hasMore: boolean;
 };
 
+/** 读接口的响应：这一页 + 组织名称 */
+export type OrgDecisionsResponse = OrgDecisionsPage & { orgName: string };
+
 /** 裁决日期：裁决里记的日期读得出就用它，否则用审计行写入日期（UTC） */
 export function decidedOnOf(d: { decidedAt: string; recordedAt: string }): string {
   return /^\d{4}-\d{2}-\d{2}/.test(d.decidedAt) ? d.decidedAt.slice(0, 10) : d.recordedAt.slice(0, 10);
@@ -353,13 +386,18 @@ export function orgAliasPageOf(raw: unknown): number {
   return Number.isFinite(n) && n >= 1 ? Math.floor(n) : 1;
 }
 
+/** 规整后的关键字（先截到 100 字）；只有标点或空白时为空串 = 不筛 */
+export function orgAliasKeywordOf(raw: string | null | undefined): string {
+  return normalizeCompanyName((raw ?? "").slice(0, ORG_ALIAS_KEYWORD_MAX));
+}
+
 /**
  * 组织页的筛选、排序与分页（纯函数）：按日期从新到旧，同日按写入时间从新到旧，再按审计行 id；
  * 结论与关键字（任一名称规整后包含规整后的关键字）筛选；每页 50 对；确认 / 否决各几对不受筛选影响。
  */
 export function pageOrgDecisions(items: readonly (OrgDecidedPairView & { recordedAt: string })[], filter: OrgDecisionFilter = {}): OrgDecisionsPage {
   const decision = filter.decision === "CONFIRMED" || filter.decision === "REJECTED" ? filter.decision : "ALL";
-  const keyword = normalizeCompanyName((filter.keyword ?? "").slice(0, ORG_ALIAS_KEYWORD_MAX));
+  const keyword = orgAliasKeywordOf(filter.keyword);
   const page = orgAliasPageOf(filter.page);
   const sorted = [...items].sort((a, b) => (a.decidedOn !== b.decidedOn ? (a.decidedOn < b.decidedOn ? 1 : -1) : a.recordedAt !== b.recordedAt ? (a.recordedAt < b.recordedAt ? 1 : -1) : a.decisionId < b.decisionId ? 1 : a.decisionId > b.decisionId ? -1 : 0));
   const filtered = sorted.filter((d) => (decision === "ALL" || d.decision === decision) && (!keyword || normalizeCompanyName(d.importerName).includes(keyword) || normalizeCompanyName(d.winnerName).includes(keyword)));
@@ -385,8 +423,7 @@ export function orgDecisionTotalsZh(p: Pick<OrgDecisionsPage, "confirmedCount" |
   return parts ? `本组织：${parts}` : "";
 }
 
-/** 组织页的一对那一句：「「进口商」和中标者「中标者」：结论（裁决人：名字，日期）」；没有名称时「「这一对的键」：结论（…）」 */
-export function orgDecisionLineZh(d: Pick<OrgDecidedPairView, "importerName" | "winnerName" | "decision" | "deciderName" | "decidedOn">): string {
-  const who = d.winnerName ? `「${d.importerName}」和中标者「${d.winnerName}」` : `「${d.importerName}」`;
-  return `${who}：${d.decision === "CONFIRMED" ? "已确认是同一家" : "已标为不是同一家"}（裁决人：${d.deciderName}，${d.decidedOn}）`;
+/** 组织页的一对那一句：「进口商「X」和中标者「Y」：结论（裁决人：名字，日期）」 */
+export function orgDecisionLineZh(d: Pick<OrgDecidedPairView, "pairKey" | "importerName" | "winnerName" | "decision" | "deciderName" | "decidedOn">): string {
+  return `${orgPairPhraseZh(d)}：${d.decision === "CONFIRMED" ? "已确认是同一家" : "已标为不是同一家"}（裁决人：${d.deciderName}，${d.decidedOn}）`;
 }

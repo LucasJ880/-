@@ -13,6 +13,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
+import type { AuthUser } from "@/lib/auth";
+import { buildProjectVisibilityWhere } from "@/lib/projects/visibility";
 import { logAudit } from "@/lib/audit/logger";
 import { isT4AwardSchemaReady } from "@/lib/tender-intel/award-flags";
 import { listOthersAwardsForBuyer } from "@/lib/tender-intel/sourcing-suggestions";
@@ -40,7 +42,7 @@ import {
   pageOrgDecisions,
   type OrgDecidedPairView,
   type OrgDecisionFilter,
-  type OrgDecisionsPage,
+  type OrgDecisionsResponse,
 } from "./aggregate-pure";
 
 export const IMPORT_LEAD_PLATFORM = "TRADE_DATA";
@@ -516,8 +518,9 @@ function orgPairNames(d: Pick<AliasDecision, "pairKey" | "nameA" | "nameB">): { 
 /**
  * 本组织现在有效的全部裁决（调用方已确认是组织管理员）：读本组织两种 action 的全部审计行（不取前 N 条），
  * 由裁决行本身认出每一对（`aliasTargetsFromRows`），排除被撤回的，再筛选、排序、分页。不读任何项目的进口记录。
+ * 「在哪个项目里裁决」只给查看人按项目可见性规则看得到的本组织项目（`buildProjectVisibilityWhere`：待分派的项目只有平台超级管理员看得到）。
  */
-export async function listOrgImportLeadAliases(input: { orgId: string } & OrgDecisionFilter): Promise<OrgDecisionsPage> {
+export async function listOrgImportLeadAliases(input: { orgId: string; viewer: AuthUser } & OrgDecisionFilter): Promise<OrgDecisionsResponse> {
   const rows = await db.auditLog.findMany({
     where: { orgId: input.orgId, targetType: IMPORT_LEAD_ALIAS_TARGET, action: { in: [IMPORT_LEAD_ALIAS_AUDIT_ACTION, IMPORT_LEAD_ALIAS_REVOKE_AUDIT_ACTION] } },
     select: { id: true, action: true, targetId: true, afterData: true, projectId: true, createdAt: true },
@@ -525,9 +528,11 @@ export async function listOrgImportLeadAliases(input: { orgId: string } & OrgDec
   const decisions = effectiveDecisions(rows, aliasTargetsFromRows(rows, aliasTargetId));
   const projectOfRow = new Map(rows.map((r) => [r.id, r.projectId]));
   const projectIds = [...new Set(decisions.map((d) => projectOfRow.get(d.auditId)).filter((x): x is string => !!x))];
-  const [names, projects] = await Promise.all([
+  const visibility = projectIds.length ? await buildProjectVisibilityWhere(input.viewer) : null;
+  const [names, projects, org] = await Promise.all([
     loadDeciderNames(input.orgId, decisions.map((d) => d.decidedBy)),
-    projectIds.length ? db.project.findMany({ where: { orgId: input.orgId, id: { in: projectIds } }, select: { id: true, name: true } }) : Promise.resolve([]),
+    projectIds.length ? db.project.findMany({ where: { AND: [{ orgId: input.orgId, id: { in: projectIds } }, ...(visibility ? [visibility] : [])] }, select: { id: true, name: true } }) : Promise.resolve([]),
+    db.organization.findUnique({ where: { id: input.orgId }, select: { name: true } }),
   ]);
   const projectById = new Map(projects.map((p) => [p.id, { id: p.id, name: p.name }]));
   const items: (OrgDecidedPairView & { recordedAt: string })[] = decisions.map((d) => {
@@ -543,7 +548,7 @@ export async function listOrgImportLeadAliases(input: { orgId: string } & OrgDec
       recordedAt: d.recordedAt,
     };
   });
-  return pageOrgDecisions(items, input);
+  return { ...pageOrgDecisions(items, input), orgName: org?.name ?? "" };
 }
 
 /**

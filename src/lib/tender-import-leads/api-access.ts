@@ -9,7 +9,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireProjectReadAccess, requireProjectWriteAccess, type ProjectAccessContext } from "@/lib/projects/access";
 import { requireAuth } from "@/lib/auth/guards";
-import { getOrgMembership } from "@/lib/auth";
+import { getOrgMembership, type AuthUser } from "@/lib/auth";
 import { hasOrgRole, isSuperAdmin } from "@/lib/rbac/roles";
 import { isImportLeadsEnabledForOrg } from "./flags";
 import { IMPORT_LEADS_TEXT, ORG_ALIAS_TEXT } from "./aggregate-pure";
@@ -50,7 +50,7 @@ export async function requireImportLeadsAliasDecide(request: NextRequest, projec
 }
 
 /** CHAIN-3e：组织级的全部裁决页（读与撤回同一判定） */
-export async function requireImportLeadsOrgAdmin(request: NextRequest, orgId: string): Promise<{ userId: string; orgId: string } | NextResponse> {
+export async function requireImportLeadsOrgAdmin(request: NextRequest, orgId: string): Promise<{ user: AuthUser; userId: string; orgId: string; isSuperAdmin: boolean } | NextResponse> {
   const auth = await requireAuth(request);
   if (auth instanceof NextResponse) {
     auth.headers.set("Cache-Control", NO_STORE["Cache-Control"]);
@@ -65,7 +65,7 @@ export async function requireImportLeadsOrgAdmin(request: NextRequest, orgId: st
   }
   if (!isImportLeadsEnabledForOrg(orgId)) return NextResponse.json({ error: ORG_ALIAS_TEXT.notEnabled, code: "NOT_ENABLED" }, { status: 404, headers: NO_STORE });
   if (!isOrgAdminFor({ user, orgRole })) return NextResponse.json({ error: ORG_ALIAS_TEXT.notOrgAdmin, code: "NOT_ORG_ADMIN" }, { status: 403, headers: NO_STORE });
-  return { userId: user.id, orgId };
+  return { user, userId: user.id, orgId, isSuperAdmin: isSuperAdmin(user.role) };
 }
 
 /** 读请求体（文字上限略高于导入上限，超出的照导入上限的说法回） */
