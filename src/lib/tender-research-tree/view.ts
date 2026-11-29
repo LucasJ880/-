@@ -34,6 +34,9 @@ import { priceRangesOf, type PriceRange } from "./range";
 import { MANUAL_VERIFY_ZH, VERIFY_STATUS_ZH, awardKeysOf, finalVerdicts, verifySummaryZh, type RereadCheck, type VerifyItem, type VerifyStatus } from "./verify";
 import type { AwardComparability, BranchStatus, ClauseFindingsV1, IntakeKind, RecordFieldKey, ResearchAwardRecordV1, ResearchHandoffV1, ScopeBasisTag } from "./types";
 import { SCOPE_BASIS_ZH } from "./awards";
+// TREE-7：往期同标与补查两支的「起草资料申请」（只加不改：每支多一项 recordsRequest）
+import { withRecordsRequests } from "./records-request-draft";
+import type { ResearchRecordsRequestView } from "./records-request";
 
 export type ResearchClausesView =
   | { state: "pending" }
@@ -151,6 +154,9 @@ export type ResearchTrunkSummaryView = {
   usage: { searches: number; reads: number; modelCalls: number };
 };
 
+/** 每支一行；TREE-7 加起草资料申请的信息（往期同标与补查两支有触发记录、采购记录申请已启用时才有，否则为 null） */
+export type ResearchBranchView = BranchRowView & { recordsRequest?: ResearchRecordsRequestView | null };
+
 export type ResearchTreeView = {
   job: {
     id: string;
@@ -165,8 +171,8 @@ export type ResearchTreeView = {
   } | null;
   clauses: ResearchClausesView | null;
   verify: ResearchVerifyView | null;
-  /** TREE-5：五支与核对一行一行（没有树为 []） */
-  branches: BranchRowView[];
+  /** TREE-5：五支与核对一行一行（没有树为 []）；TREE-7：每行加 recordsRequest */
+  branches: ResearchBranchView[];
   summary: ResearchTrunkSummaryView | null;
 };
 
@@ -665,6 +671,8 @@ export async function loadResearchTreeView(orgId: string, projectId: string): Pr
   const rerunBranch = rerunBranchOf(job.metadata);
   const shown = await loadShownSteps(orgId, projectId, job);
   const { stepFor, isInherited, planned } = shown;
+  // TREE-7：这一支的结果是哪一棵查的（本树 / 停在中途退回的上一次 / 沿用的那一棵）——起草资料申请按它去重
+  const sourceJobOf = (key: string): string => shown.sourceOf(key) ?? job.id;
 
   const clauses = clausesViewFor(job.status, stepFor(RESEARCH_STEP_IDS.clauses));
   const branchOutputs: Record<string, unknown> = {};
@@ -693,7 +701,7 @@ export async function loadResearchTreeView(orgId: string, projectId: string): Pr
   }
 
   // 每支一行与树干结论：交接单形状不对时不连累条款与核对视图
-  let branches: BranchRowView[] = [];
+  let branches: ResearchBranchView[] = [];
   let summary: ResearchTrunkSummaryView | null = null;
   const treeStopped = shown.fellBack || (!open && TREE_STOPPED_STATUSES.has(job.status));
   const usage =
@@ -739,6 +747,14 @@ export async function loadResearchTreeView(orgId: string, projectId: string): Pr
       unchasedLeads: unchasedLeadsOf(handoffs).map((l) => ({ kind: l.kind, labelZh: leadLabelZh(l.kind) })),
       usage: usageTotal(branches),
     };
+    // TREE-7：起草资料申请（采购记录申请没启用时不读它的表；读不出来起草信息都按 null，不连累这一段）
+    branches = await withRecordsRequests(branches, {
+      orgId,
+      projectId,
+      branchOutputs,
+      verdicts: new Map(verify.records.map((r) => [r.recordId, { status: r.status, excluded: r.excluded }])),
+      sourceJobOf,
+    });
   } catch {
     branches = [];
     summary = null;
