@@ -1,0 +1,437 @@
+/**
+ * TREE-6 一键送页：真实 DB（隔离库）。文件存储、搜索、模型、网络都是假的；读页层是 TREE-1 的真实实现 + 假网络。
+ * 粘贴 / 截图 / PDF 三种方式提交 → 审计行不含正文、不填项目号列 → 建了整棵树或重查树（发起方式 human_page_intake）→ 跑完后
+ * 读取接口列出补页、记录是「人工提供，未复读」、整个响应里没有正文；有在查的树 409 什么都不存；撤回与重算；上限；守卫与开关；
+ * 存文件出错与没配文件存储；整库只多审计行与 Job。
+ *
+ * 运行（隔离库）：
+ *   DATABASE_URL=… DIRECT_URL=… NODE_ENV=test DATABASE_ENVIRONMENT=isolated JWT_SECRET=… \
+ *   npx tsx src/lib/tender-research-tree/__tests__/research-intake-db.isolated.test.ts
+ * 无隔离库时自动跳过。全部数据为 fixture；不发任何外部请求、不调真实模型、不连真实文件存储。
+ */
+
+import { assertSafeTestDatabase } from "@/lib/testing/assert-safe-test-database";
+
+function skip(reason: string): never {
+  console.log(`⏭  跳过 TREE-6 一键送页 DB（${reason}）`);
+  process.exit(0);
+}
+if (!process.env.DATABASE_URL?.trim()) skip("未提供 DATABASE_URL");
+if (process.env.NODE_ENV !== "test") skip("需 NODE_ENV=test");
+if ((process.env.DATABASE_ENVIRONMENT || "").toLowerCase() !== "isolated") skip("需 DATABASE_ENVIRONMENT=isolated");
+assertSafeTestDatabase({ scriptName: "TREE-6 research page intake DB test" });
+
+let pass = 0;
+let fail = 0;
+function ok(cond: boolean, name: string, detail?: unknown) {
+  if (cond) {
+    pass++;
+    console.log(`  ✓ ${name}`);
+  } else {
+    fail++;
+    console.error(`  ✗ ${name}`, detail !== undefined ? JSON.stringify(detail).slice(0, 2000) : "");
+  }
+}
+
+/** 粘贴的一页（登录墙后面的会员页）：值所在的句子之外另有一句只在正文里的话，用来查「哪里都没有正文」 */
+const PASTE_SECRET = "PASTE-SECRET-SENTENCE only the members area shows this line";
+const PASTE_TEXT =
+  "INTAKE-MARK-PASTE Award notice RFT-2023-044. The City of Example awarded the contract to Acme Bins Ltd for 10,000 bins. Total value $230,000 including delivery. " +
+  "Please keep this information within your organization. ".repeat(6) +
+  PASTE_SECRET;
+const SHOT_TEXT = "INTAKE-MARK-SHOT 中标方 Delta Supply Inc，合同额 $96,000，数量 4,000 个，2021 年，含运费。SHOT-SECRET-LINE 图里另有一行备注";
+const PDF_LINE_1 = "INTAKE-MARK-PDF Award summary page one";
+const PDF_LINE_2 = "Contract awarded to Gamma Ltd value 120000";
+
+const MARKS: Array<{ mark: string; facts: Array<{ factType: string; value: string; excerpt: string; group?: string }> }> = [
+  {
+    mark: "INTAKE-MARK-PASTE",
+    facts: [
+      { factType: "winner", value: "Acme Bins Ltd", excerpt: "awarded the contract to Acme Bins Ltd for 10,000 bins.", group: "a1" },
+      { factType: "award_amount", value: "$230,000", excerpt: "Total value $230,000 including delivery.", group: "a1" },
+      { factType: "quantity", value: "10,000", excerpt: "awarded the contract to Acme Bins Ltd for 10,000 bins.", group: "a1" },
+    ],
+  },
+  {
+    mark: "INTAKE-MARK-SHOT",
+    facts: [
+      { factType: "winner", value: "Delta Supply Inc", excerpt: "中标方 Delta Supply Inc，合同额 $96,000，数量 4,000 个", group: "s1" },
+      { factType: "award_amount", value: "$96,000", excerpt: "中标方 Delta Supply Inc，合同额 $96,000，数量 4,000 个", group: "s1" },
+    ],
+  },
+];
+
+type Call = { status: number; body: Record<string, unknown>; text: string };
+
+async function main() {
+  const { NextRequest } = await import("next/server");
+  const { db } = await import("@/lib/db");
+  const { createSession } = await import("@/lib/auth/session");
+  const { seedWorkforceFixture, cleanupWorkforceFixture } = await import("@/lib/workforce-runtime/__tests__/helpers");
+  const { processWorkforceJobSlice } = await import("@/lib/workforce-runtime/processor");
+  const { WORKFORCE_ACTIVE_STATUSES } = await import("@/lib/workforce-runtime/constants");
+  const { createResearchReadSessionWithDeps } = await import("@/lib/web-reader/read-page");
+  const { loadResearchJobRow, loadOrgSettingsJson, loadTreeHistory, writeWebReadAudit } = await import("@/lib/web-reader/db-deps");
+  const { readPublicPage } = await import("@/lib/web-reader");
+  const { makeWorld } = await import("@/lib/web-reader/__tests__/fake-world");
+  const { __setResearchTreeDepsForTest } = await import("../deps");
+  const { __setIntakeFileStoreForTest, writeIntakeAudit, INTAKE_AUDIT_ACTION, INTAKE_WITHDRAW_AUDIT_ACTION, sha256Hex } = await import("../intake-store");
+  const { buildPdf } = await import("@/lib/tender-auto-analysis/__tests__/fixtures/nul-pdf");
+  const intakeRoute = await import("@/app/api/projects/[id]/research-tree/intake/route");
+  const treeRoute = await import("@/app/api/projects/[id]/research-tree/route");
+
+  console.log("TREE-6 research page intake — isolated DB");
+  const fx = await seedWorkforceFixture("ri");
+  const ORG = fx.orgId;
+  const WRITER = await db.user.findUniqueOrThrow({ where: { id: fx.approverUserId } }); // org_admin
+  const READER = await db.user.findUniqueOrThrow({ where: { id: fx.ownerUserId } }); // 组织成员 + 项目成员（只读）
+  await db.user.update({ where: { id: WRITER.id }, data: { name: "王经理" } });
+  process.env.WORKFORCE_RUNTIME_USER_ALLOWLIST = `${process.env.WORKFORCE_RUNTIME_USER_ALLOWLIST},${WRITER.id}`;
+  const on = () => {
+    process.env.TENDER_RESEARCH_TREE_ENABLED = "1";
+    process.env.TENDER_RESEARCH_TREE_ORG_ALLOWLIST = ORG;
+  };
+  on();
+  process.env.TENDER_EXTERNAL_INTEL_ENABLED = "1";
+  process.env.TAVILY_API_KEY = "test-key-not-real";
+
+  // 假的私有文件存储（内存）
+  const files = new Map<string, { body: Buffer; contentType: string }>();
+  const memoryStore = {
+    configured: () => true,
+    put: async (p: string, body: Buffer, contentType: string) => void files.set(p, { body: Buffer.from(body), contentType }),
+    read: async (p: string) => files.get(p)?.body ?? null,
+    remove: async (p: string) => void files.delete(p),
+  };
+  __setIntakeFileStoreForTest(memoryStore);
+
+  const world = makeWorld();
+  const modelPrompts: string[] = [];
+  __setResearchTreeDepsForTest({
+    openData: async () => ({ ok: true, rows: [], note: null }),
+    search: async () => ({ status: "EMPTY", httpStatus: 200, hits: [] }),
+    invokerFor: () => async (req) => {
+      const latest = req.userPrompt.split("【本轮结果】")[1] ?? "";
+      modelPrompts.push(latest);
+      const m = MARKS.find((x) => latest.includes(x.mark));
+      const decision = m ? { facts: m.facts, next: { action: "finish" } } : { next: { action: "finish" } };
+      return { content: JSON.stringify(decision), model: "fake-model", elapsedMs: 1 };
+    },
+    verifierInvokerFor: () => ({
+      choice: { model: "fake-verifier", switched: true, noteZh: null },
+      invoker: async (req) => {
+        const ids = [...req.userPrompt.matchAll(/^\[(K[0-9a-f]{8})\]/gm)].map((x) => x[1]);
+        return { content: JSON.stringify({ items: ids.map((id) => ({ id, verdict: "supports" })) }), model: "fake-verifier", elapsedMs: 1 };
+      },
+    }),
+    openReadSession: (input) =>
+      createResearchReadSessionWithDeps(input, {
+        loadJob: loadResearchJobRow,
+        loadOrgSettings: loadOrgSettingsJson,
+        loadTreeHistory,
+        reader: { net: world.net, clock: world.clock, audit: writeWebReadAudit },
+      }),
+    readPage: (url, c) => readPublicPage(url, c),
+  });
+
+  const projectIds: string[] = [];
+  let seq = 0;
+  async function mkProject(workDomain = "tender") {
+    seq += 1;
+    const p = await db.project.create({
+      data: { name: `Fixture Intake ${fx.tag}-${seq}`, orgId: ORG, ownerId: WRITER.id, workDomain, intakeStatus: "dispatched", clientOrganization: "City of Example" },
+      select: { id: true },
+    });
+    projectIds.push(p.id);
+    await db.projectMember.create({ data: { projectId: p.id, userId: READER.id, role: "viewer", status: "active" } }).catch(() => undefined);
+    return p.id;
+  }
+  const cookieFor = async (u: { id: string; email: string; role: string }) => `qy_session=${await createSession({ sub: u.id, email: u.email, role: u.role })}`;
+  async function asCall(res: Response): Promise<Call> {
+    const text = await res.text();
+    let body: Record<string, unknown> = {};
+    try {
+      body = JSON.parse(text);
+    } catch {
+      /* 非 JSON */
+    }
+    return { status: res.status, body, text };
+  }
+  async function postJson(user: { id: string; email: string; role: string }, projectId: string, body: unknown): Promise<Call> {
+    const req = new NextRequest(`http://localhost/api/projects/${projectId}/research-tree/intake`, {
+      method: "POST",
+      headers: { cookie: await cookieFor(user), "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return asCall(await intakeRoute.POST(req, { params: Promise.resolve({ id: projectId }) }));
+  }
+  async function postForm(user: { id: string; email: string; role: string }, projectId: string, fields: Record<string, string | Blob>): Promise<Call> {
+    const form = new FormData();
+    for (const [k, v] of Object.entries(fields)) {
+      if (typeof v === "string") form.set(k, v);
+      else form.set(k, v, k === "file" ? "upload.bin" : undefined);
+    }
+    const req = new NextRequest(`http://localhost/api/projects/${projectId}/research-tree/intake`, { method: "POST", headers: { cookie: await cookieFor(user) }, body: form });
+    return asCall(await intakeRoute.POST(req, { params: Promise.resolve({ id: projectId }) }));
+  }
+  async function view(user: { id: string; email: string; role: string }, projectId: string): Promise<Call> {
+    const req = new NextRequest(`http://localhost/api/projects/${projectId}/research-tree`, { method: "GET", headers: { cookie: await cookieFor(user) } });
+    return asCall(await treeRoute.GET(req, { params: Promise.resolve({ id: projectId }) }));
+  }
+  async function runToEnd(jobId: string, maxSlices = 40) {
+    for (let i = 0; i < maxSlices; i++) {
+      const row = await db.agentRun.findUniqueOrThrow({ where: { id: jobId }, select: { status: true } });
+      if (!(["queued", ...WORKFORCE_ACTIVE_STATUSES] as string[]).includes(row.status)) return row.status;
+      await db.agentRun.update({ where: { id: jobId }, data: { nextAttemptAt: new Date(Date.now() - 1_000), leaseExpiresAt: null } });
+      await processWorkforceJobSlice(jobId, { executionBudget: { deadlineAt: Date.now() + 240_000, tickBudgetMs: 240_000 } });
+    }
+    return (await db.agentRun.findUniqueOrThrow({ where: { id: jobId }, select: { status: true } })).status;
+  }
+  const researchJobs = (projectId: string) =>
+    db.agentRun.findMany({
+      where: { orgId: ORG, AND: [{ metadata: { path: ["researchTree"], equals: true } }, { metadata: { path: ["researchProjectId"], equals: projectId } }] },
+      select: { id: true, status: true, metadata: true },
+      orderBy: { createdAt: "asc" },
+    });
+  const intakeAudits = (projectId: string) =>
+    db.auditLog.findMany({
+      where: { orgId: ORG, targetId: projectId, action: { in: [INTAKE_AUDIT_ACTION, INTAKE_WITHDRAW_AUDIT_ACTION] } },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    });
+  const filesOf = (projectId: string) => [...files.keys()].filter((k) => k.startsWith(`projects/${projectId}/research-intake/`));
+  const paste = (branchKey = "research_prior_awards", text = PASTE_TEXT, url = "https://portal.example-city.ca/award?id=77&sessionid=abc#top") => ({ branchKey, url, title: "Award RFT-2023-044", text });
+  const PNG = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4])], { type: "image/png" });
+  const allResponses: string[] = [];
+  const track = (c: Call) => (allResponses.push(c.text), c);
+
+  const docsBefore = await db.projectDocument.count();
+  const notesBefore = await db.notification.count();
+  const pendingBefore = await db.pendingAction.count();
+
+  try {
+    /* ── 守卫与开关 ── */
+    console.log("\n[守卫、开关与支]");
+    const p1 = await mkProject();
+    const ro = track(await postJson(READER, p1, paste()));
+    ok(ro.status === 403 && (await intakeAudits(p1)).length === 0 && filesOf(p1).length === 0 && (await researchJobs(p1)).length === 0, "只有读权限的成员提交：守卫的 403，什么都不存", ro);
+    delete process.env.TENDER_RESEARCH_TREE_ENABLED;
+    const off = track(await postJson(WRITER, p1, paste()));
+    ok(off.status === 404 && (await intakeAudits(p1)).length === 0 && filesOf(p1).length === 0, "开关关着：404，什么都不存", off);
+    on();
+    const cl = track(await postJson(WRITER, p1, paste("research_clauses")));
+    ok(cl.status === 400 && cl.body.error === "这一支不收补页" && (await intakeAudits(p1)).length === 0, "条款一支：400「这一支不收补页」，不存", cl);
+    const pSales = await mkProject("sales");
+    const sales = track(await postJson(WRITER, pSales, paste()));
+    ok(sales.status === 409 && (await intakeAudits(pSales)).length === 0, "不是招投标项目：409", sales);
+    const short = track(await postJson(WRITER, p1, paste("research_prior_awards", "太短")));
+    ok(short.status === 400 && /太短/.test(String(short.body.error)), "正文太短：400 写明哪一项", short);
+    const badUrl = track(await postJson(WRITER, p1, paste("research_prior_awards", PASTE_TEXT, "javascript:alert(1)")));
+    ok(badUrl.status === 400 && (await intakeAudits(p1)).length === 0, "网址不是 http / https：400", badUrl);
+
+    /* ── 粘贴一页：还没有树 → 整棵树 ── */
+    console.log("\n[粘贴一页：存放、审计、整棵树]");
+    const s1 = track(await postJson(WRITER, p1, paste()));
+    const intake1 = String(s1.body.intakeId);
+    ok(s1.status === 200 && s1.body.saved === true && s1.body.started === true && typeof s1.body.jobId === "string" && /开始重算/.test(String(s1.body.messageZh)), "粘贴：saved true、started true，接口给中文句", s1.body);
+    const jobs1 = await researchJobs(p1);
+    const meta1 = jobs1[0]!.metadata as Record<string, unknown>;
+    ok(jobs1.length === 1 && meta1.researchTrigger === "human_page_intake" && meta1.researchBaseJobId === undefined && meta1.requestId === `page_intake:${intake1}`, "还没有树：建整棵树，发起方式 human_page_intake", meta1);
+    const a1 = (await intakeAudits(p1))[0]!;
+    const after1 = JSON.parse(String(a1.afterData)) as Record<string, unknown>;
+    ok(
+      a1.action === INTAKE_AUDIT_ACTION && a1.projectId === null && a1.targetType === "research_project" && a1.targetId === p1 && a1.userId === WRITER.id,
+      "审计一行 research.page_intake：记在提交人名下、targetId 是项目号、不填项目号列",
+      { projectId: a1.projectId, targetType: a1.targetType },
+    );
+    ok(
+      after1.chars === PASTE_TEXT.length &&
+        after1.sha256 === sha256Hex(PASTE_TEXT) &&
+        after1.url === "https://portal.example-city.ca/award?id=77" &&
+        after1.urlCleaned === true &&
+        after1.kind === "paste" &&
+        after1.branchKey === "research_prior_awards",
+      "审计行有字数、哈希、清洗过的网址（会话号去掉）与方式",
+      after1,
+    );
+    const auditText = JSON.stringify(a1);
+    ok(!auditText.includes("PASTE-SECRET") && !auditText.includes("Acme Bins Ltd") && !auditText.includes("including delivery"), "审计行里找不到正文里的任何一句", after1);
+    ok(
+      JSON.stringify(Object.keys(after1).sort()) === JSON.stringify(["branchKey", "chars", "contentPath", "fileName", "filePath", "intakeId", "kind", "pages", "sha256", "title", "url", "urlCleaned", "v"]),
+      "审计行只有约定的几项",
+      Object.keys(after1),
+    );
+    const stored = files.get(`projects/${p1}/research-intake/${intake1}/content.json`);
+    ok(stored !== undefined && JSON.parse(stored.body.toString("utf8")).text === PASTE_TEXT && filesOf(p1).length === 1, "正文只进私有文件存储（本项目目录下一个 JSON）");
+    ok(!s1.text.includes("PASTE-SECRET"), "接口响应里没有正文");
+
+    /* ── 有在查的树：409，什么都不存 ── */
+    console.log("\n[有在查的树]");
+    const busy = track(await postJson(WRITER, p1, paste("research_similar")));
+    ok(busy.status === 409 && busy.body.error === "调研树还在查，等这一棵查完再补" && (await intakeAudits(p1)).length === 1 && filesOf(p1).length === 1 && (await researchJobs(p1)).length === 1, "同项目的调研树还在运行：409，没有新的审计行、文件与 Job", busy);
+    const wBusy = track(await postJson(WRITER, p1, { action: "withdraw", intakeId: intake1 }));
+    ok(wBusy.status === 409 && (await intakeAudits(p1)).length === 1, "有在查的树时撤回：409，不撤", wBusy);
+
+    ok((await runToEnd(String(s1.body.jobId))) === "completed", "整棵树跑完");
+    const priorCalls = modelPrompts.filter((x) => x.includes("INTAKE-MARK-PASTE"));
+    ok(priorCalls.length === 1, "补页只交给了往期同标这一支、只交一次", priorCalls.length);
+    const v1 = track(await view(WRITER, p1));
+    const row1 = (v1.body.branches as Array<Record<string, unknown>>).find((b) => b.key === "research_prior_awards")!;
+    const intakes1 = row1.intakes as Array<Record<string, unknown>>;
+    ok(intakes1.length === 1 && intakes1[0]!.kind === "paste" && intakes1[0]!.byZh === "王经理" && intakes1[0]!.chars === PASTE_TEXT.length && intakes1[0]!.urlCleaned === true && intakes1[0]!.withdrawn === false, "读取接口：往期同标列出这一页补页（方式、提交人、字数、网址清洗过）", intakes1);
+    const recs1 = (v1.body.verify as { records: Array<Record<string, unknown>> }).records;
+    const man1 = recs1.find((r) => r.source === "manual");
+    ok(man1 !== undefined && man1.status === "manual_unverified" && (man1.manual as Record<string, unknown>).byZh === "王经理", "这一支重算出一条「人工提供，未复读」的记录", man1);
+    ok(!v1.text.includes("PASTE-SECRET"), "读取接口的整个响应里没有正文");
+    const roView = track(await view(READER, p1));
+    ok(roView.status === 200 && ((roView.body.branches as Array<Record<string, unknown>>).find((b) => b.key === "research_prior_awards")!.intakes as unknown[]).length === 1, "只能看的人也看得到补页列表（项目读权限）");
+
+    /* ── 截图：抄录 ── */
+    console.log("\n[截图]");
+    const shotShort = track(await postForm(WRITER, p1, { branchKey: "research_prior_awards", kind: "screenshot", file: PNG, transcription: "合同额 96000" }));
+    ok(shotShort.status === 400 && /抄下图里的要点/.test(String(shotShort.body.error)) && (await intakeAudits(p1)).length === 1 && filesOf(p1).length === 1, "截图的抄录不到 20 字：400 写明要抄下要点，不存", shotShort);
+    const fake = new Blob([new TextEncoder().encode("<svg onload=alert(1)>")], { type: "image/png" });
+    const shotFake = track(await postForm(WRITER, p1, { branchKey: "research_prior_awards", kind: "screenshot", file: fake, transcription: SHOT_TEXT }));
+    ok(shotFake.status === 400 && filesOf(p1).length === 1, "文件头不是图片（改了类型的 SVG）：400，不存", shotFake);
+    const shot = track(await postForm(WRITER, p1, { branchKey: "research_prior_awards", kind: "screenshot", file: PNG, transcription: SHOT_TEXT, url: "" }));
+    const intake2 = String(shot.body.intakeId);
+    ok(shot.status === 200 && shot.body.saved === true && shot.body.started === true, "截图加抄录：收下并开始重算", shot.body);
+    const jobs2 = await researchJobs(p1);
+    const meta2 = jobs2[jobs2.length - 1]!.metadata as Record<string, unknown>;
+    ok(jobs2.length === 2 && meta2.researchTrigger === "human_page_intake" && meta2.researchBaseJobId === String(s1.body.jobId) && meta2.researchRerunBranch === "research_prior_awards", "有树：在最新一棵上重新查这一支，发起方式是 human_page_intake，不是 human_rerun", meta2);
+    ok(files.has(`projects/${p1}/research-intake/${intake2}/original.png`) && files.get(`projects/${p1}/research-intake/${intake2}/original.png`)!.contentType === "image/png", "原图存进私有文件存储");
+    const after2 = JSON.parse(String((await intakeAudits(p1))[1]!.afterData)) as Record<string, unknown>;
+    ok(after2.kind === "screenshot" && after2.url === null && after2.filePath === `projects/${p1}/research-intake/${intake2}/original.png` && !JSON.stringify(after2).includes("Delta"), "截图的审计行：没有网址、有原文件路径、没有抄录", after2);
+    ok((await runToEnd(String(shot.body.jobId))) === "completed", "重查树跑完");
+    const v2 = track(await view(WRITER, p1));
+    const in2 = ((v2.body.branches as Array<Record<string, unknown>>).find((b) => b.key === "research_prior_awards")!.intakes as Array<Record<string, unknown>>);
+    const shotView = in2.find((x) => x.intakeId === intake2)!;
+    ok(in2.length === 2 && shotView.kind === "screenshot" && shotView.fileUrl === `/api/files/projects/${p1}/research-intake/${intake2}/original.png`, "补了一页粘贴、一页截图：往期同标两页补页，截图那页有原文件地址", in2);
+    const recs2 = (v2.body.verify as { records: Array<Record<string, unknown>> }).records;
+    const shotRec = recs2.find((r) => (r.manual as Record<string, unknown> | null)?.intakeId === intake2);
+    ok(
+      shotRec !== undefined && (shotRec.manual as Record<string, unknown>).screenshot === true && (shotRec.manual as Record<string, unknown>).fileUrl === shotView.fileUrl && shotRec.status === "manual_unverified",
+      "截图来的记录：标截图、给原图地址、「人工提供，未复读」",
+      shotRec,
+    );
+    ok(recs2.some((r) => (r.manual as Record<string, unknown> | null)?.intakeId === intake1), "重查树里粘贴那一页也照样读到（同一支的有效补页都读）");
+    ok(!v2.text.includes("PASTE-SECRET") && !v2.text.includes("SHOT-SECRET"), "整个响应里没有正文与抄录（只有 ≤200 字的摘录）");
+
+    /* ── PDF ── */
+    console.log("\n[PDF]");
+    const scanned = buildPdf(["", ""]);
+    const pdfScan = track(await postForm(WRITER, p1, { branchKey: "research_similar", kind: "pdf", file: new Blob([new Uint8Array(scanned)], { type: "application/pdf" }) }));
+    ok(pdfScan.status === 400 && pdfScan.body.error === "这份 PDF 没有文字层，请改用截图并抄下要点" && (await intakeAudits(p1)).length === 2, "扫描件 PDF：400，不存", pdfScan);
+    const twoPages = buildPdf([`BT /F1 12 Tf 72 720 Td (${PDF_LINE_1}) Tj ET`, `BT /F1 12 Tf 72 720 Td (${PDF_LINE_2}) Tj ET`]);
+    const pdf = track(await postForm(WRITER, p1, { branchKey: "research_similar", kind: "pdf", file: new Blob([new Uint8Array(twoPages)], { type: "application/pdf" }), url: "https://buyandsell.gc.ca/x" }));
+    const intake3 = String(pdf.body.intakeId);
+    ok(pdf.status === 200 && pdf.body.saved === true, "有文字的 PDF：收下", pdf.body);
+    const pdfText = JSON.parse(files.get(`projects/${p1}/research-intake/${intake3}/content.json`)!.body.toString("utf8")).text as string;
+    ok(/〔第 1 页〕[\s\S]*INTAKE-MARK-PDF[\s\S]*〔第 2 页〕[\s\S]*Gamma Ltd/.test(pdfText), "存下的正文按「〔第 1 页〕」「〔第 2 页〕」分页", pdfText.slice(0, 200));
+    const after3 = JSON.parse(String((await intakeAudits(p1))[2]!.afterData)) as Record<string, unknown>;
+    ok(after3.kind === "pdf" && after3.pages === 2 && after3.fileName === "upload.bin", "PDF 的审计行有页数与清洗过的原文件名", after3);
+    ok((await runToEnd(String(pdf.body.jobId))) === "completed", "重查树跑完");
+
+    /* ── 上限 ── */
+    console.log("\n[上限]");
+    for (let i = 0; i < 5; i++) {
+      await writeIntakeAudit(db, {
+        orgId: ORG,
+        userId: WRITER.id,
+        projectId: p1,
+        data: {
+          v: 1,
+          intakeId: `ri_cap${i}0000000000`,
+          branchKey: "research_wave2_relaxed",
+          kind: "paste",
+          url: "https://x.example.ca/a",
+          urlCleaned: false,
+          title: null,
+          chars: 30,
+          sha256: "0".repeat(64),
+          contentPath: `projects/${p1}/research-intake/ri_cap${i}0000000000/content.json`,
+          filePath: null,
+          fileName: null,
+          pages: null,
+        },
+      });
+    }
+    const before6 = { a: (await intakeAudits(p1)).length, f: filesOf(p1).length, j: (await researchJobs(p1)).length };
+    const sixth = track(await postJson(WRITER, p1, paste("research_wave2_relaxed")));
+    ok(sixth.status === 400 && sixth.body.error === "这一支最多补 5 页，请先撤回一页" && (await intakeAudits(p1)).length === before6.a && filesOf(p1).length === before6.f && (await researchJobs(p1)).length === before6.j, "一支已有 5 页有效补页时再提交：400，不存", sixth);
+
+    /* ── 撤回 ── */
+    console.log("\n[撤回]");
+    const ghost = track(await postJson(WRITER, p1, { action: "withdraw", intakeId: "ri_nosuch000000000" }));
+    ok(ghost.status === 404 && ghost.body.error === "没有这一页补页", "撤回一页不存在的补页：404", ghost);
+    const pOther = await mkProject();
+    const cross = track(await postJson(WRITER, pOther, { action: "withdraw", intakeId: intake1 }));
+    ok(cross.status === 404 && (await intakeAudits(p1)).filter((a) => a.action === INTAKE_WITHDRAW_AUDIT_ACTION).length === 0, "拿别的项目的补页号来撤回：404", cross);
+    const roW = track(await postJson(READER, p1, { action: "withdraw", intakeId: intake1 }));
+    ok(roW.status === 403, "只能看的人撤回：403");
+    const promptsBefore = modelPrompts.length;
+    const w = track(await postJson(WRITER, p1, { action: "withdraw", intakeId: intake1 }));
+    ok(w.status === 200 && w.body.withdrawn === true && w.body.changed === true && w.body.started === true, "撤回往期同标的那页粘贴：收下并开始重算", w.body);
+    const wRow = (await intakeAudits(p1)).find((a) => a.action === INTAKE_WITHDRAW_AUDIT_ACTION)!;
+    ok(wRow && wRow.projectId === null && JSON.parse(String(wRow.afterData)).intakeId === intake1, "多一行撤回审计（不填项目号列）");
+    const jobsW = await researchJobs(p1);
+    const metaW = jobsW[jobsW.length - 1]!.metadata as Record<string, unknown>;
+    ok(metaW.researchTrigger === "human_page_intake" && metaW.researchRerunBranch === "research_prior_awards", "撤回后为这一支建一棵重查树（发起方式 human_page_intake）", metaW);
+    ok((await runToEnd(jobsW[jobsW.length - 1]!.id)) === "completed", "重查树跑完");
+    const newPrompts = modelPrompts.slice(promptsBefore);
+    ok(!newPrompts.some((x) => x.includes("INTAKE-MARK-PASTE")) && newPrompts.some((x) => x.includes("INTAKE-MARK-SHOT")), "新树里这一支不再读撤回的那一页（另一页照读）");
+    const vW = track(await view(WRITER, p1));
+    const inW = ((vW.body.branches as Array<Record<string, unknown>>).find((b) => b.key === "research_prior_awards")!.intakes as Array<Record<string, unknown>>);
+    ok(inW.find((x) => x.intakeId === intake1)?.withdrawn === true && inW.find((x) => x.intakeId === intake2)?.withdrawn === false, "补页列表里撤回的那页标已撤回", inW);
+    const again = track(await postJson(WRITER, p1, { action: "withdraw", intakeId: intake1 }));
+    ok(again.status === 200 && again.body.changed === false && (await intakeAudits(p1)).filter((a) => a.action === INTAKE_WITHDRAW_AUDIT_ACTION).length === 1, "再撤回一次：不再写、不再重算", again.body);
+
+    /* ── 存好了而发起失败 ── */
+    console.log("\n[存好了而发起失败、存文件出错、没配文件存储]");
+    const p2 = await mkProject();
+    const savedAllow = process.env.WORKFORCE_RUNTIME_USER_ALLOWLIST;
+    process.env.WORKFORCE_RUNTIME_USER_ALLOWLIST = "nobody";
+    let notStarted: Call;
+    try {
+      notStarted = track(await postJson(WRITER, p2, paste("research_similar")));
+    } finally {
+      process.env.WORKFORCE_RUNTIME_USER_ALLOWLIST = savedAllow;
+    }
+    ok(
+      notStarted.status === 200 && notStarted.body.saved === true && notStarted.body.started === false && /重算没开始：.+；可以点「重新查」/.test(String(notStarted.body.messageZh)) && (await intakeAudits(p2)).length === 1,
+      "运行时不让建：这一页已收下，写明重算没开始的原因与「重新查」",
+      notStarted.body,
+    );
+    __setIntakeFileStoreForTest({ ...memoryStore, put: async () => Promise.reject(new Error(`disk full while writing ${PASTE_TEXT}`)) });
+    const broken = track(await postJson(WRITER, p2, paste("research_wave2_full")));
+    ok(broken.status === 500 && broken.body.error === "这一页没有存下来，请稍后重试" && !broken.text.includes("PASTE-SECRET") && !broken.text.includes("disk full") && (await intakeAudits(p2)).length === 1, "存文件出错：固定的中文句，响应里没有正文与原始错误，不写审计", broken);
+    __setIntakeFileStoreForTest({ ...memoryStore, configured: () => false });
+    const noStore = track(await postJson(WRITER, p2, paste("research_wave2_full")));
+    ok(noStore.status === 503 && noStore.body.error === "这个环境没有配置文件存储，暂时不能补页", "没配文件存储：503", noStore);
+    __setIntakeFileStoreForTest(memoryStore);
+
+    /* ── 整库只多审计行与 Job ── */
+    console.log("\n[整库只多审计行与 Job]");
+    ok((await db.projectDocument.count()) === docsBefore, "没有建任何项目文件（补页不进标书包）");
+    ok((await db.notification.count()) === notesBefore && (await db.pendingAction.count()) === pendingBefore, "没有通知、没有待批卡");
+    const other = await db.auditLog.findMany({ where: { orgId: ORG, targetId: { in: projectIds } }, select: { action: true } });
+    ok(other.every((a) => a.action === INTAKE_AUDIT_ACTION || a.action === INTAKE_WITHDRAW_AUDIT_ACTION), "以项目为目标的审计行只有补页与撤回两种", [...new Set(other.map((a) => a.action))]);
+    ok(allResponses.every((t) => !t.includes("PASTE-SECRET") && !t.includes("SHOT-SECRET")), "所有接口响应里都没有正文与抄录");
+  } finally {
+    __setResearchTreeDepsForTest(null);
+    __setIntakeFileStoreForTest(null);
+    await db.agentRun.deleteMany({ where: { orgId: ORG } }).catch(() => undefined);
+    await db.auditLog.deleteMany({ where: { orgId: ORG } }).catch(() => undefined);
+    await db.bidIntelligenceRoom.deleteMany({ where: { projectId: { in: projectIds } } }).catch(() => undefined);
+    await db.projectMember.deleteMany({ where: { projectId: { in: projectIds } } }).catch(() => undefined);
+    await db.project.deleteMany({ where: { id: { in: projectIds } } }).catch(() => undefined);
+    await cleanupWorkforceFixture(fx);
+  }
+
+  console.log(`\n结果: ${pass} 通过, ${fail} 失败`);
+  process.exit(fail > 0 ? 1 : 0);
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

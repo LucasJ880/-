@@ -431,6 +431,7 @@ console.log("\n[工具登记与守卫]");
   const hits: string[] = [];
   const starters: string[] = [];
   const autoStarters: string[] = [];
+  const intakeUsers: string[] = [];
   const walk = (dir: string) => {
     for (const name of readdirSync(dir)) {
       const p = join(dir, name);
@@ -444,6 +445,8 @@ console.log("\n[工具登记与守卫]");
         if (/\[?\s*["'`]?researchTree["'`]?\s*\]?\s*[:=]\s*true/.test(src)) hits.push(relative(process.cwd(), p));
         if (/\bstartResearchTree\b/.test(src)) starters.push(relative(process.cwd(), p));
         if (/\bmaybeAutoStartResearchTree\b/.test(src)) autoStarters.push(relative(process.cwd(), p));
+        // TREE-6 补页的那个文件（提交后重算）：按导出名与导入路径都认
+        if (/\b(?:submitResearchIntake|withdrawResearchIntake)\b|tender-research-tree\/intake["'`]|from\s+["'`]\.\/intake["'`]/.test(src)) intakeUsers.push(relative(process.cwd(), p));
       }
     }
   };
@@ -459,9 +462,20 @@ console.log("\n[工具登记与守卫]");
   // 发起服务只许人发起的入口引用（定时任务、cron 路由都不许）
   ok(
     JSON.stringify(starters.sort()) ===
-      JSON.stringify(["src/app/api/projects/[id]/research-tree/route.ts", "src/lib/tender-research-tree/auto-start.ts", "src/lib/tender-research-tree/start.ts"]),
-    "发起服务只被「开始调研」接口与批准后自动起一次引用（定时任务不发起）",
+      JSON.stringify([
+        "src/app/api/projects/[id]/research-tree/route.ts",
+        "src/lib/tender-research-tree/auto-start.ts",
+        "src/lib/tender-research-tree/intake.ts",
+        "src/lib/tender-research-tree/start.ts",
+      ]),
+    "发起服务只被「开始调研」接口、批准后自动起一次与补页（TREE-6）引用（定时任务不发起）",
     starters,
+  );
+  // TREE-6：补页的那个文件只许补页接口引用（补页后重算也是人发起）
+  ok(
+    JSON.stringify(intakeUsers.sort()) === JSON.stringify(["src/app/api/projects/[id]/research-tree/intake/route.ts", "src/lib/tender-research-tree/intake.ts"]),
+    "补页的那个文件只被补页接口引用",
+    intakeUsers,
   );
   // 自动起一次也只许批准分析的接口调（它以点批准的人的名义起树；定时任务、cron 路由都不许）
   ok(

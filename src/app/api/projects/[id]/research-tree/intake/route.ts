@@ -1,0 +1,154 @@
+import { NextRequest, NextResponse } from "next/server";
+import { requireProjectWriteAccess } from "@/lib/projects/access";
+import { isResearchTreeEnabledForOrg } from "@/lib/tender-research-tree/flags";
+import { submitResearchIntake, withdrawResearchIntake, type IntakeSubmission } from "@/lib/tender-research-tree/intake";
+import {
+  INTAKE_LIMITS,
+  INTAKE_TEXT_ZH,
+  cleanIntakeFileName,
+  cleanIntakeTitle,
+  isIntakeBranchKey,
+  optionalIntakeUrl,
+  pdfIntakeText,
+  validateIntakeFile,
+  validatePasteIntake,
+  validateTranscription,
+} from "@/lib/tender-research-tree/intake-pure";
+
+/**
+ * TREE-6 一键送页 — 人把看到的一页送进调研树的某一支（design D1–D11）
+ *
+ * POST /api/projects/[id]/research-tree/intake
+ *   JSON（粘贴 / 书签小工具带来的）: { branchKey, url, title?, text, via?: "bookmarklet" }
+ *   表单上传（截图 / PDF）: branchKey, kind: "screenshot" | "pdf", file, url?, title?, transcription（截图必填）
+ *   → { intakeId, saved: true, started, jobId, messageZh }
+ *   JSON { action: "withdraw", intakeId } → { intakeId, withdrawn: true, changed, started, jobId, messageZh }
+ *
+ * 第一步、不带条件地校验项目写权限（失败原样返回）；项目没有组织或开关对该组织关着 → 404，不存任何东西；不是招投标项目 → 409；
+ * 条款一支与不认识的支 → 400「这一支不收补页」；有在查的树 → 409「调研树还在查，等这一棵查完再补」，不存任何东西。
+ * 截图不识别、不交给任何模型（抄录就是正文）；PDF 用既有的 unpdf 取前 50 页的文字层，扫描件 400 不存。系统不请求补页的网址。
+ * 正文只在请求体里；出错只回固定的中文句（不带原始错误文本）；本文件不打印任何东西。
+ */
+
+export const maxDuration = 60;
+
+const NOT_FOUND = { error: "未找到" } as const;
+
+/** 请求体的上限：JSON（正文最多 5 万字，UTF-8 下按 4 字节算再留余量）；表单（PDF 最多 10 MB，留 1 MB 给别的字段） */
+const JSON_MAX_BYTES = INTAKE_LIMITS.TEXT_MAX * 4 + 64 * 1024;
+const FORM_MAX_BYTES = INTAKE_LIMITS.PDF_MAX_BYTES + 1024 * 1024;
+
+const bad = (error: string, status = 400) => NextResponse.json({ error }, { status });
+
+function declaredLength(request: NextRequest): number | null {
+  const raw = request.headers.get("content-length");
+  if (!raw) return null;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+/** 表单上传：截图（文件头校验、≤6 MB、抄录 20 ～ 5 000 字）或 PDF（文件头校验、≤10 MB、取文字层） */
+async function formSubmission(request: NextRequest): Promise<{ ok: true; sub: IntakeSubmission } | { ok: false; res: NextResponse }> {
+  const len = declaredLength(request);
+  if (len !== null && len > FORM_MAX_BYTES) return { ok: false, res: bad(INTAKE_TEXT_ZH.bodyTooBig) };
+  let form: FormData;
+  try {
+    form = await request.formData();
+  } catch {
+    return { ok: false, res: bad(INTAKE_TEXT_ZH.badBody) };
+  }
+  const branchKey = form.get("branchKey");
+  if (!isIntakeBranchKey(branchKey)) return { ok: false, res: bad(INTAKE_TEXT_ZH.branchNotAccepted) };
+  const kind = form.get("kind");
+  if (kind !== "screenshot" && kind !== "pdf") return { ok: false, res: bad(INTAKE_TEXT_ZH.kindInvalid) };
+  const file = form.get("file");
+  if (!file || typeof file === "string") return { ok: false, res: bad(INTAKE_TEXT_ZH.fileMissing) };
+  const max = kind === "screenshot" ? INTAKE_LIMITS.IMAGE_MAX_BYTES : INTAKE_LIMITS.PDF_MAX_BYTES;
+  if (file.size > max) return { ok: false, res: bad(kind === "screenshot" ? INTAKE_TEXT_ZH.imageTooBig : INTAKE_TEXT_ZH.pdfTooBig) };
+  const bytes = Buffer.from(await file.arrayBuffer());
+  const checked = validateIntakeFile(kind, bytes);
+  if (!checked.ok) return { ok: false, res: bad(checked.reasonZh) };
+  const url = optionalIntakeUrl(form.get("url"));
+  if (!url.ok) return { ok: false, res: bad(url.reasonZh) };
+  const title = cleanIntakeTitle(form.get("title"));
+  const fileName = cleanIntakeFileName("name" in file && typeof file.name === "string" ? file.name : null);
+  const base = { branchKey, url: url.url, urlCleaned: url.urlCleaned, title, file: { bytes, ext: checked.ext, name: fileName } };
+  if (kind === "screenshot") {
+    // 截图不识别、不交给任何模型：抄录就是这一页的正文
+    const t = validateTranscription(form.get("transcription"));
+    if (!t.ok) return { ok: false, res: bad(t.reasonZh) };
+    return { ok: true, sub: { ...base, kind: "screenshot", text: t.text, pages: null } };
+  }
+  // PDF：与一键分析上传招标文件同一个取文字层的函数（unpdf）
+  let pages: Array<{ pageNumber: number; contentText: string }>;
+  try {
+    const { extractPdfPagesFromBuffer } = await import("@/lib/tender-auto-analysis/page-parse");
+    pages = (await extractPdfPagesFromBuffer(bytes)).pages;
+  } catch {
+    return { ok: false, res: bad(INTAKE_TEXT_ZH.pdfUnreadable) };
+  }
+  const t = pdfIntakeText(pages);
+  if (!t) return { ok: false, res: bad(INTAKE_TEXT_ZH.pdfNoText) };
+  if (t.text.length < INTAKE_LIMITS.TEXT_MIN) return { ok: false, res: bad(INTAKE_TEXT_ZH.pdfNoText) };
+  return { ok: true, sub: { ...base, kind: "pdf", text: t.text, pages: t.pagesRead } };
+}
+
+export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const access = await requireProjectWriteAccess(request, id);
+  if (access instanceof NextResponse) return access;
+
+  const orgId = access.project.orgId;
+  if (!orgId || !isResearchTreeEnabledForOrg(orgId)) {
+    return NextResponse.json(NOT_FOUND, { status: 404 });
+  }
+  if (access.project.workDomain !== "tender") {
+    return bad("只有招投标项目能补页", 409);
+  }
+  const actor = { orgId, projectId: access.project.id, userId: access.user.id, role: access.user.role };
+
+  try {
+    const contentType = (request.headers.get("content-type") ?? "").toLowerCase();
+    if (contentType.startsWith("multipart/form-data")) {
+      const f = await formSubmission(request);
+      if (!f.ok) return f.res;
+      const r = await submitResearchIntake(actor, f.sub);
+      return NextResponse.json(r.body, { status: r.status });
+    }
+
+    const len = declaredLength(request);
+    if (len !== null && len > JSON_MAX_BYTES) return bad(INTAKE_TEXT_ZH.bodyTooBig);
+    const raw = await request.text().catch(() => "");
+    if (raw.length > JSON_MAX_BYTES) return bad(INTAKE_TEXT_ZH.bodyTooBig);
+    let body: Record<string, unknown>;
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return bad(INTAKE_TEXT_ZH.badBody);
+      body = parsed as Record<string, unknown>;
+    } catch {
+      return bad(INTAKE_TEXT_ZH.badBody);
+    }
+
+    if (body.action === "withdraw") {
+      const r = await withdrawResearchIntake(actor, body.intakeId);
+      return NextResponse.json(r.body, { status: r.status });
+    }
+    if (body.action !== undefined) return bad("不支持的操作");
+
+    const p = validatePasteIntake({ branchKey: body.branchKey, url: body.url, title: body.title, text: body.text, via: body.via });
+    if (!p.ok) return bad(p.reasonZh);
+    const r = await submitResearchIntake(actor, {
+      branchKey: p.branchKey,
+      kind: p.kind,
+      url: p.url,
+      urlCleaned: p.urlCleaned,
+      title: p.title,
+      text: p.text,
+      file: null,
+      pages: null,
+    });
+    return NextResponse.json(r.body, { status: r.status });
+  } catch {
+    return bad(INTAKE_TEXT_ZH.saveFailed, 500);
+  }
+}
