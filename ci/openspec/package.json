@@ -1,0 +1,8 @@
+{
+  "name": "qingyan-ci-openspec",
+  "private": true,
+  "description": "CHAIN-4d：CI 主规格严格校验用的 OpenSpec（版本与 CLAUDE.md 一致；整棵依赖树锁在同目录的 package-lock.json，CI 用 npm ci --ignore-scripts 安装）",
+  "dependencies": {
+    "@fission-ai/openspec": "1.15.0"
+  }
+}
