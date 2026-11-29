@@ -9,6 +9,7 @@ import { computePriceGap } from "@/lib/projects/price-gap";
 import { buildProjectRfqSheet } from "@/lib/tender-rfq/sheet-download-service";
 import { rfqSheetRecordTitle } from "@/lib/tender-rfq/sheet-download";
 import { redactLegacyMemo } from "@/lib/tender-intel/memo-pricing";
+import { isResearchTreeEnabledForOrg } from "@/lib/tender-research-tree/flags";
 
 /**
  * RFQ-PDF-1：发给供应商的文件只有 supplier_rfq（供应商询价单）一种，内容与检查全在 tender-rfq
@@ -305,16 +306,29 @@ export async function generateProjectDocument(input: {
       strategicRfis?: Array<{ questionZh?: unknown; whyZh?: unknown }>;
       legacyRfisRemoved?: number;
     } | null;
-    // TREE-8：调研树查不到往期中标方或金额时的那一条（开关对该组织关 / 没有调研树 / 不触发 / 过了提问截止日 → null，
-    // 导出与没有本功能时一致）。英文是固定模板，不送去翻译；这一条不写进任何表
-    const { researchBuyerQuestionForRfi } = await import("@/lib/tender-research-tree/buyer-question-read");
-    const researchQuestion = await researchBuyerQuestionForRfi(input.orgId, project.id);
+    // TREE-8 直接问采购方：调研树查不到往期中标方或金额时的那一条。开关对该组织开着才读（关着不加载读取模块）；读取出错
+    // 当没有（warn 只写错误类名）。没有这一条时下面三步与原来逐字一致
+    let researchQuestion: { questionZh: string; whyZh: string; questionEn: string } | null = null;
+    if (input.orgId && isResearchTreeEnabledForOrg(input.orgId)) {
+      try {
+        const { researchBuyerQuestionForRfi } = await import("@/lib/tender-research-tree/buyer-question-read");
+        researchQuestion = await researchBuyerQuestionForRfi(input.orgId, project.id);
+      } catch (e) {
+        console.warn(`[generate-docs] 读调研树没有成功，RFI 问题清单不加那一条（${e instanceof Error ? e.name : typeof e}）`);
+        researchQuestion = null;
+      }
+    }
     const items = buildRfiItems({
       memoRfis: memo?.strategicRfis ?? null,
       synthesisClarifications: syn?.clarifications ?? null,
-      researchQuestions: researchQuestion ? [researchQuestion] : null,
+      // TREE-8：有那一条时备忘录与分析最多 19 条，给它留一个位置
+      ...(researchQuestion ? { max: 19 } : {}),
     });
     await translateRfiToEn(items, { timeoutMs: 60_000 });
+    // TREE-8：那一条在翻译之后才追加（永远不送去翻译），排在最后
+    if (researchQuestion) {
+      items.push({ n: items.length + 1, questionZh: researchQuestion.questionZh, whyZh: researchQuestion.whyZh, source: "research", questionEn: researchQuestion.questionEn });
+    }
     const cf = (rsj.criticalFacts ?? {}) as Record<string, { status?: string; text?: string | null }>;
     const known = (k: string) => (cf[k]?.status === "KNOWN" && cf[k]?.text ? String(cf[k]!.text) : null);
     htmlOverride = renderRfiHtml({

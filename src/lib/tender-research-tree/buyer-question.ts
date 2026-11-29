@@ -1,8 +1,8 @@
 /**
  * 直接问采购方（TREE-8；纯函数，不读库、不调模型、不发任何东西）。设计见 openspec/changes/research-buyer-question/design.md。
  *
- * 往期同标一支不在查、而它能用的记录（没被人工剔除、核对不是「被拒」）没有一条既有中标方又有合同额 →
- * 往 RFI 问题清单里加一条待确认的问题，并给一段可以复制的英文邮件草稿（收件人留空，由人按标书规定的提问方式发出）。
+ * 往期同标一支交回了结果、而它查到了的记录（核对是已核实 / 单一来源 / 公司名待确认 / 口径不明 / 矛盾）里没有一条既有中标方
+ * 又有合同额 → 往 RFI 问题清单里加一条待确认的问题，并给一段可以复制的英文邮件草稿（收件人留空，由人按标书规定的提问方式发出）。
  * 同类项目各支（初查、补查、放宽条件）找的是别家的合同，不参与判断。
  * 过了提问截止日（多伦多日期，今天晚于截止日）不再出现；认不出截止日照常出现并提示核对。
  * 这一条不存（现算）：同一份调研结果、同一天，算出来的一定一样。问题与邮件都是固定模板。
@@ -13,7 +13,8 @@ import { torontoDateStr } from "@/lib/time/core";
 /* ───────────────────────────── 固定模板 ───────────────────────────── */
 
 export const BUYER_QUESTION_ZH = "上一期同类合同的中标方、合同额与合同期是否可以提供？";
-export const BUYER_QUESTION_REASON_ZH = "调研树没查到往期同标的中标方或合同额";
+/** RFI 问题清单「为什么问」一栏（中性句，不提调研树） */
+export const BUYER_QUESTION_RFI_WHY_ZH = "往期同类合同的中标方与合同额没有查到公开记录";
 export const BUYER_QUESTION_EN =
   "Could you please advise the name of the successful supplier, the total contract value and the contract period of the previous contract for the same or a similar requirement?";
 
@@ -25,8 +26,10 @@ const EMAIL_QUESTIONS: readonly string[] = Object.freeze([
   "3. The contract period.",
 ]);
 
-/** 招标编号与项目名的长度上限（去掉换行与控制字符之后） */
+/** 项目名的长度上限（去掉换行与控制字符之后） */
 export const BUYER_QUESTION_TEXT_MAX = 200;
+/** 招标编号的长度上限 */
+export const TENDER_NUMBER_MAX = 64;
 
 /** 往期同标一支的步骤号（与 fork-rules.ts 的 RESEARCH_STEP_IDS 一致；这里不引它，免得纯函数文件带上分支定义） */
 export const BUYER_QUESTION_BRANCH_KEYS = Object.freeze({ priorAwards: "research_prior_awards" });
@@ -45,17 +48,27 @@ export type BuyerQuestionRecordInput = {
   status: string;
 };
 
+/**
+ * 往期同标一行「交回了结果」的状态（有交接单）：查到 / 没查到 / 被挡 / 到上限 / 未接通。没有交接单的（在查、没跑、没跑完就停下）
+ * 与未开启、无需追查都不算
+ */
+export const PRIOR_ANSWERED_ROW_STATUSES: ReadonlySet<string> = new Set(["found", "none", "blocked", "limit", "unavailable"]);
+
+/** 算「查到了」的核对状态；未能核对、未核对、被拒、人工剔除都当没查到（宁可多问） */
+export const COUNTED_VERIFY_STATUSES: ReadonlySet<string> = new Set(["verified", "single_source", "name_pending", "basis_unclear", "contradicted"]);
+
 const filled = (v: unknown) => typeof v === "string" && v.trim().length > 0;
 
 /**
- * 触发吗（design D1）：往期同标一支没有、在查或未开启 → 不触发；它的记录里有一条没被剔除、不是「被拒」、既有中标方又有
- * 合同额的 → 不触发；其余触发（停下了、到上限、被挡、没查到、只有中标方或只有金额，都问）。别的支的记录不看。
+ * 触发吗（design D1）：往期同标一支没有交回结果（没有这一行、在查、没跑完就停下）、未开启 → 不触发；它的记录里有一条
+ * 算查到了的（没被剔除、核对是已核实 / 单一来源 / 公司名待确认 / 口径不明 / 矛盾）、既有中标方又有合同额 → 不触发；
+ * 其余触发（没查到、被挡、到上限、未接通、只有中标方或只有金额、没过核对，都问）。别的支的记录不看。
  */
 export function buyerQuestionTriggered(input: { prior: BuyerQuestionRowInput; records: ReadonlyArray<BuyerQuestionRecordInput> }): boolean {
   const prior = input.prior;
-  if (!prior || prior.status === "pending" || prior.status === "flag_off") return false;
+  if (!prior || !PRIOR_ANSWERED_ROW_STATUSES.has(prior.status)) return false;
   const answered = input.records.some(
-    (r) => r.branchKey === BUYER_QUESTION_BRANCH_KEYS.priorAwards && !r.excluded && r.status !== "rejected" && filled(r.winner) && filled(r.amount),
+    (r) => r.branchKey === BUYER_QUESTION_BRANCH_KEYS.priorAwards && !r.excluded && COUNTED_VERIFY_STATUSES.has(r.status) && filled(r.winner) && filled(r.amount),
   );
   return !answered;
 }
@@ -112,7 +125,7 @@ export function questionDeadlinePassed(deadline: QuestionDeadline, now: Date): b
 
 /* ───────────────────────────── 问题与邮件（D3） ───────────────────────────── */
 
-/** 外来文字按纯文本拼进邮件：去掉换行、控制字符与格式字符（零宽、方向控制），连续空白并成一个，≤200 字；空 → null */
+/** 外来文字按纯文本拼进邮件：去掉换行、控制字符与格式字符（零宽、方向控制），连续空白并成一个，≤max 字；空 → null */
 export function plainLineOf(v: unknown, max = BUYER_QUESTION_TEXT_MAX): string | null {
   if (typeof v !== "string") return null;
   const s = v
@@ -125,41 +138,63 @@ export function plainLineOf(v: unknown, max = BUYER_QUESTION_TEXT_MAX): string |
   return cut ? cut : null;
 }
 
-/**
- * 邮件里的招标编号：项目的招标编号优先；没填时用分析出的招标编号，但那句话含中文就不用（分析的关键事实常是一句中文，
- * 放进英文主题里不像样，宁可不写编号）
- */
-export function tenderNumberOf(projectSolicitationNumber: string | null | undefined, analysisTenderNumber: string | null | undefined): string | null {
-  const own = plainLineOf(projectSolicitationNumber);
-  if (own) return own;
-  const fromAnalysis = plainLineOf(analysisTenderNumber);
-  return fromAnalysis && !hasChinese(fromAnalysis) ? fromAnalysis : null;
+const ID_CHARS = /^[A-Za-z0-9 ._/#-]+$/;
+
+/** 像编号的短串（整串）：≤64 字、含数字、只由字母数字空格与 .-_/# 组成；不是 → null */
+export function idLikeOf(v: unknown): string | null {
+  const s = plainLineOf(v, 1000);
+  if (!s || s.length > TENDER_NUMBER_MAX || !/\d/.test(s) || !ID_CHARS.test(s)) return null;
+  return s;
 }
 
-/** 含中文（汉字或中文标点） */
+/**
+ * 分析那句话里第一个像编号的片段：按空白与不在 .-_/# 里的符号切开，每段去掉首尾的 . - _ /（句号常贴在编号后面），
+ * 第一段含数字、≤64 字的就是
+ */
+export function firstIdFragmentIn(text: unknown): string | null {
+  const s = plainLineOf(text, 2000);
+  if (!s) return null;
+  for (const m of s.matchAll(/[A-Za-z0-9._/#-]+/g)) {
+    const id = idLikeOf(m[0].replace(/^[._/-]+|[._/-]+$/g, ""));
+    if (id) return id;
+  }
+  return null;
+}
+
+/**
+ * 邮件里的招标编号：项目的招标编号（整串像编号才用）优先；其次分析出的招标编号那句话里第一个像编号的片段；都不合格 → 不写编号
+ */
+export function tenderNumberOf(projectSolicitationNumber: string | null | undefined, analysisTenderNumber: string | null | undefined): string | null {
+  return idLikeOf(projectSolicitationNumber) ?? firstIdFragmentIn(analysisTenderNumber);
+}
+
+/** 含中文（汉字、中文标点 U+3000–303F、全角字符 U+FF00–FFEF） */
 export function hasChinese(s: string): boolean {
-  return /[\p{Script=Han}　-〿]/u.test(s);
+  return /[\p{Script=Han}\u3000-\u303f\uff00-\uffef]/u.test(s);
 }
 
 export type BuyerEmailDraft = { subject: string; body: string };
 
 /**
- * 英文邮件草稿（固定模板）：收件人留空；主题「Clarification request – 〈招标编号〉」（没有编号就是「Clarification request」）；
- * 正文写明招标编号（项目名不含中文时带项目名），列出三问，以「Thank you.」结尾。只拼招标编号与项目名，不含任何金额。
+ * 英文邮件草稿（固定模板）：收件人留空；主题「Clarification request – 〈招标编号〉」（编号不像编号或没有 → 「Clarification request」）；
+ * 正文写明招标编号（项目名不含中文时带项目名），列出三问，以「Thank you.」与「Kind regards,」结尾（落款由人补）。
+ * 只拼招标编号与项目名，不含任何金额。
  */
 export function buyerEmailDraftOf(input: { tenderNumber: string | null | undefined; projectName: string | null | undefined }): BuyerEmailDraft {
-  const num = plainLineOf(input.tenderNumber);
+  const num = idLikeOf(input.tenderNumber);
   const rawName = plainLineOf(input.projectName);
   const name = rawName && !hasChinese(rawName) ? rawName : null;
   const ref = [num ? `solicitation ${num}` : "this solicitation", name ? `(${name})` : null].filter(Boolean).join(" ");
   const body = [
     "Dear Contracting Authority,",
     "",
-    `With reference to ${ref}, could you please advise the following about the previous contract for the same or a similar requirement:`,
+    `With reference to ${ref}, could you please provide the following information regarding the previous contract for the same or a similar requirement:`,
     "",
     ...EMAIL_QUESTIONS,
     "",
     "Thank you.",
+    "",
+    "Kind regards,",
   ].join("\n");
   return { subject: num ? `${EMAIL_SUBJECT} – ${num}` : EMAIL_SUBJECT, body };
 }
@@ -170,6 +205,8 @@ export type ResearchBuyerQuestionView = {
   questionEn: string;
   emailSubject: string;
   emailBody: string;
+  /** 邮件里用的招标编号；认不出为 null（卡片提示发出前补上） */
+  tenderNumber: string | null;
   deadline: QuestionDeadline;
 };
 
@@ -188,12 +225,13 @@ export function buyerQuestionViewOf(input: {
     questionEn: BUYER_QUESTION_EN,
     emailSubject: email.subject,
     emailBody: email.body,
+    tenderNumber: idLikeOf(input.tenderNumber),
     deadline: { date: input.deadline.date, source: input.deadline.source },
   };
 }
 
-/** RFI 问题清单里的那一条（design D4）：英文用模板，不送去翻译 */
+/** RFI 问题清单里的那一条（design D4）：中文问题、中性的「为什么问」、模板英文（在翻译之后追加，不送去翻译） */
 export function buyerQuestionRfiInputOf(view: ResearchBuyerQuestionView | null | undefined): { questionZh: string; whyZh: string; questionEn: string } | null {
   if (!view) return null;
-  return { questionZh: view.questionZh, whyZh: BUYER_QUESTION_REASON_ZH, questionEn: view.questionEn };
+  return { questionZh: BUYER_QUESTION_ZH, whyZh: BUYER_QUESTION_RFI_WHY_ZH, questionEn: BUYER_QUESTION_EN };
 }

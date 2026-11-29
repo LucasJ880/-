@@ -24,8 +24,8 @@ import { JURISDICTIONS, JURISDICTION_LABELS, type Jurisdiction } from "@/lib/pro
 import type { AwardComparability, ScopeBasisTag } from "@/lib/tender-research-tree/types";
 import { INTAKE_LIMITS, INTAKE_TEXT_ZH, intakeDateZh, isIntakeFileUrl } from "@/lib/tender-research-tree/intake-pure";
 import { ResearchIntakeDialog } from "./research-intake-dialog";
-// TREE-8 直接问采购方：往期同标一支展开后的那一块（读取接口给了才显示）
-import { BuyerQuestionBox } from "@/components/tender-intel/research-buyer-question";
+// TREE-8 直接问采购方：卡片网格下方的通栏一块与往期同标那一行旁的「· 可问采购方」（读取接口给了才显示）
+import { BUYER_QUESTION_TEXT, BuyerQuestionBox } from "@/components/tender-intel/research-buyer-question";
 import type { ResearchBranchRowView } from "@/lib/tender-research-tree/view";
 
 export const RESEARCH_TREE_TEXT = {
@@ -485,6 +485,8 @@ function BranchRow({
             <span className={row.status === "pending" ? "text-accent" : "text-muted"}>{row.statusZh}</span>
             {/* TREE-7：折叠着也看得到能申请公开 / 已起草 */}
             {recordsRequestMarkOf(row.recordsRequest, canManage) ? <span className="text-[10px] text-accent">{recordsRequestMarkOf(row.recordsRequest, canManage)}</span> : null}
+            {/* TREE-8：往期同标一行带这一条时，状态旁提示（问法在卡片下方通栏） */}
+            {buyerQuestion ? <span className="text-[10px] text-accent">{BUYER_QUESTION_TEXT.rowTag}</span> : null}
           </span>
         </summary>
         <div className="space-y-1 border-t border-border/50 px-2 py-1.5">
@@ -516,8 +518,6 @@ function BranchRow({
           ) : row.status !== "pending" && row.status !== "not_needed" && row.status !== "flag_off" ? (
             <p className="text-[11px] text-muted">{RESEARCH_TREE_TEXT.noRecordsInBranch}</p>
           ) : null}
-          {/* TREE-8 直接问采购方：问题、英文邮件草稿、复制按钮与说明（只能看的人也能复制） */}
-          {buyerQuestion ? <BuyerQuestionBox question={buyerQuestion} /> : null}
           {/* 人工补页（TREE-6）：这一支的补页列表 */}
           {row.acceptsIntake && (row.intakes ?? []).length > 0 ? (
             <div data-testid="research-intake-list">
@@ -708,6 +708,8 @@ export function ResearchTreePanel({
   const usage = usageLineZh(s?.usage, Boolean(job.rerun));
   const rerunLabel = job.rerun ? view.branches.find((b) => b.key === job.rerun!.branchKey)?.labelZh ?? null : null;
   const verifyStopped = view.verify?.state === "stopped" ? view.verify.messageZh : null;
+  // TREE-8：往期同标一行带的「直接问采购方」（放在网格下方通栏，与分支列和「重新查」分开）
+  const buyerQuestion = view.branches.find((b) => b.key === "research_prior_awards")?.buyerQuestion ?? null;
   return (
     <div className="mt-2 space-y-3">
       <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
@@ -790,6 +792,8 @@ export function ResearchTreePanel({
           ) : null}
         </div>
       </div>
+      {/* TREE-8 直接问采购方：问题、英文问题、邮件草稿、复制按钮与说明（只能看的人也能复制） */}
+      {buyerQuestion ? <BuyerQuestionBox question={buyerQuestion} /> : null}
       {usage ? <p className="text-[11px] text-muted">{usage}</p> : null}
       {!canManage ? (
         <p className="text-[11px] text-muted">

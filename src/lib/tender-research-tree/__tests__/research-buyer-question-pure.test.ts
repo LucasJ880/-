@@ -1,22 +1,28 @@
 /**
- * TREE-8 直接问采购方：纯函数（触发真值表（只看往期同标一支）、提问截止日与多伦多日期（UTC 零点当作只填了日期）、问题与邮件模板、RFI 问题清单的第三种来源与去重、
- * 翻译只送没有英文的项）。无 DB、无网络、不调真实模型：
+ * TREE-8 直接问采购方：纯函数（触发真值表（只看往期同标一支、要有交回的结果、只有过了核对的几种才算查到）、提问截止日与多伦多日期
+ * （UTC 零点当作只填了日期）、问题与邮件模板（编号只收像编号的短串、含中文含全角）、RFI 导出的函数与 TREE-5 逐字一致、来源列写法）。
+ * 无 DB、无网络、不调真实模型：
  *   npx tsx src/lib/tender-research-tree/__tests__/research-buyer-question-pure.test.ts
  */
 
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   BUYER_QUESTION_BRANCH_KEYS,
   BUYER_QUESTION_EN,
-  BUYER_QUESTION_REASON_ZH,
+  BUYER_QUESTION_RFI_WHY_ZH,
   BUYER_QUESTION_ZH,
+  COUNTED_VERIFY_STATUSES,
+  PRIOR_ANSWERED_ROW_STATUSES,
   buyerEmailDraftOf,
   buyerQuestionRfiInputOf,
   buyerQuestionTriggered,
   buyerQuestionViewOf,
+  firstIdFragmentIn,
   firstYmdIn,
   hasChinese,
+  idLikeOf,
   plainLineOf,
   questionDeadlineOf,
   questionDeadlinePassed,
@@ -24,7 +30,7 @@ import {
   type BuyerQuestionRecordInput,
 } from "../buyer-question";
 import { RESEARCH_STEP_IDS } from "../fork-rules";
-import { RFI_SOURCE_ZH, buildRfiItems, renderRfiHtml, translateRfiToEn } from "@/lib/projects/generate/rfi-export";
+import { buildRfiItems, renderRfiHtml, translateRfiToEn } from "@/lib/projects/generate/rfi-export";
 import type { LlmInvoker } from "@/lib/tender-understanding/llm";
 
 let pass = 0;
@@ -61,24 +67,30 @@ async function main() {
   ok(trig([rec({ winner: null })]) === true, "只有金额、没有中标方：问");
   ok(trig([rec({ winner: null }), rec({ amount: null })]) === true, "一条只有中标方、另一条只有金额（凑不成一笔）：问");
   ok(trig([rec()]) === false, "一条两者都有：不问");
-  ok(trig([rec({ excluded: true, status: "excluded" })]) === true, "两者都有但被人工剔除：问");
+  ok(trig([rec({ excluded: true, status: "excluded" })]) === true && trig([rec({ excluded: true, status: "verified" })]) === true, "两者都有但被人工剔除（核对状态写的什么都一样）：问");
   ok(trig([rec({ status: "rejected" })]) === true, "两者都有但核对被拒：问");
   ok(trig([rec({ status: "rejected" }), rec({ excluded: true })]) === true, "被拒的与被剔除的都不算");
-  for (const s of ["single_source", "contradicted", "name_pending", "basis_unclear", "unverifiable", "not_checked"]) {
-    ok(trig([rec({ status: s })]) === false, `两者都有、核对是「${s}」（没被拒）：照样算查到，不问`);
+  for (const s of ["verified", "single_source", "name_pending", "basis_unclear", "contradicted"]) {
+    ok(trig([rec({ status: s })]) === false, `两者都有、核对是「${s}」：算查到了，不问`);
   }
+  for (const s of ["unverifiable", "not_checked", "rejected", "excluded", "weird_status"]) {
+    ok(trig([rec({ status: s })]) === true, `两者都有、核对是「${s}」：没过核对，当没查到，问（宁可多问）`);
+  }
+  ok(
+    JSON.stringify([...COUNTED_VERIFY_STATUSES].sort()) === JSON.stringify(["basis_unclear", "contradicted", "name_pending", "single_source", "verified"]),
+    "算查到了的核对状态只有这五种",
+  );
+  ok(trig([rec({ status: "not_checked" }), rec({ status: "single_source", amount: null })]) === true, "一条没过核对（两者都有）、一条过了但没有金额：问");
   ok(trig([rec({ amount: null }), rec({ branchKey: FULL })]) === true, "往期同标没有两者都有的、补查一支有一条两者都有：仍然问（补查找的是别家的同类合同）");
   ok(trig([rec({ branchKey: RESEARCH_STEP_IDS.similar }), rec({ branchKey: RESEARCH_STEP_IDS.wave2Relaxed }), rec({ branchKey: FULL })]) === true, "同类项目三支（初查 / 补查 / 放宽）里都有：都不算，问");
   ok(trig([rec({ branchKey: FULL }), rec()]) === false, "往期同标里有一条两者都有：不问（补查有没有都一样）");
   ok(trig([rec({ winner: "   ", amount: "230000.00" })]) === true && trig([rec({ amount: " " })]) === true, "空白的中标方或金额按没有算");
   ok(trig([], "pending") === false, "往期同标还在查：不问");
-  ok(trig([], "flag_off") === false, "往期同标未开启：不问");
+  ok(trig([], "stopped") === false, "往期同标没有交回结果（没跑、没跑完就停下）：不问");
+  ok(trig([], "flag_off") === false && trig([], "not_needed") === false, "往期同标未开启 / 无需追查：不问");
   ok(trig([], null) === false, "这棵树里没有往期同标一行（还没跑到 / 没有树）：不问");
-  for (const s of ["none", "blocked", "limit", "unavailable", "stopped", "found"]) ok(trig([], s) === true, `往期同标「${s}」、没有能用的记录：问`);
-  ok(
-    buyerQuestionTriggered({ prior: row(PRIOR, "none"), records: [] }) === true && buyerQuestionTriggered({ prior: row(PRIOR, "stopped"), records: [] }) === true,
-    "往期同标查完或停下就算不在查（不再等补查查完）",
-  );
+  for (const s of ["none", "blocked", "limit", "unavailable", "found"]) ok(trig([], s) === true, `往期同标交回了「${s}」、没有能用的记录：问`);
+  ok(JSON.stringify([...PRIOR_ANSWERED_ROW_STATUSES].sort()) === JSON.stringify(["blocked", "found", "limit", "none", "unavailable"]), "「交回了结果」只认有交接单的五种状态");
 
   /* ── 提问截止日（D2） ── */
   console.log("\n[提问截止日]");
@@ -126,7 +138,8 @@ async function main() {
   const zhName = buyerEmailDraftOf({ tenderNumber: "24062-27-057", projectName: "垃圾桶采购 Waste Bins 2026" });
   ok(zhName.subject === "Clarification request – 24062-27-057", "主题带招标编号", zhName.subject);
   ok(!hasChinese(zhName.body) && !zhName.body.includes("Waste Bins") && zhName.body.includes("solicitation 24062-27-057,"), "项目名含中文：正文不带项目名，只带编号", zhName.body);
-  ok(zhName.body.startsWith("Dear Contracting Authority,\n") && zhName.body.endsWith("\nThank you."), "正文以「Dear Contracting Authority,」开头、「Thank you.」结尾");
+  ok(zhName.body.startsWith("Dear Contracting Authority,\n") && zhName.body.endsWith("\nThank you.\n\nKind regards,"), "正文以「Dear Contracting Authority,」开头、「Thank you.」与「Kind regards,」结尾（落款由人补）");
+  ok(zhName.body.includes("could you please provide the following information regarding the previous contract for the same or a similar requirement:"), "正文写「provide the following information regarding」", zhName.body);
   ok(["1. The name of the successful supplier;", "2. The total contract value;", "3. The contract period."].every((q) => zhName.body.includes(`\n${q}\n`) || zhName.body.includes(`\n${q}`)), "正文列出三问", zhName.body);
   const enName = buyerEmailDraftOf({ tenderNumber: "24062-27-057", projectName: "Waste Bins Supply" });
   ok(enName.body.includes("solicitation 24062-27-057 (Waste Bins Supply),"), "项目名是英文：正文带项目名", enName.body);
@@ -134,16 +147,24 @@ async function main() {
   ok(noNum.subject === "Clarification request" && noNum.body.includes("With reference to this solicitation,"), "没有编号：主题「Clarification request」", noNum);
   ok(buyerEmailDraftOf({ tenderNumber: "  ", projectName: "Waste Bins" }).subject === "Clarification request", "编号是空白：按没有算");
   const dirty = buyerEmailDraftOf({ tenderNumber: "2406\n2-27\u0007-057\u200b", projectName: "Bins\r\nSubject: hacked\u202e" });
-  ok(!/[\n\r\u0007\u200b\u202e]/.test(dirty.subject) && dirty.subject === "Clarification request – 2406 2-27 -057", "编号里的换行、控制字符、零宽字符都去掉，主题只有一行", dirty.subject);
+  ok(!/[\n\r\u0007\u200b\u202e]/.test(dirty.subject) && dirty.subject === "Clarification request – 2406 2-27 -057", "编号里的换行、控制字符、零宽字符都去掉，主题只有一行（去掉后仍像编号）", dirty.subject);
   ok(dirty.body.split("\n").length === noNum.body.split("\n").length && dirty.body.includes("(Bins Subject: hacked)"), "项目名里的换行去掉：正文行数不变（不能插出新的一行）", dirty.body);
-  const long = buyerEmailDraftOf({ tenderNumber: "N".repeat(300), projectName: "P".repeat(300) });
-  ok(long.subject === `Clarification request – ${"N".repeat(200)}` && long.body.includes(`(${"P".repeat(200)})`) && !long.body.includes("P".repeat(201)), "编号与项目名各 ≤200 字");
+  const long = buyerEmailDraftOf({ tenderNumber: "N1".repeat(40), projectName: "P".repeat(300) });
+  ok(long.subject === "Clarification request" && long.body.includes(`(${"P".repeat(200)})`) && !long.body.includes("P".repeat(201)), "编号超过 64 字：不写编号；项目名 ≤200 字", long.subject);
   ok(plainLineOf("😀".repeat(201))?.length === 400 && plainLineOf(12) === null && plainLineOf("\n\t ") === null, "按字符截（不劈开表情）；不是文字或全是空白 → 没有");
   ok(!/\$|\d{3},\d{3}|margin|estimate|price/i.test(enName.body), "邮件里没有金额、估值、毛利或报价的字样");
   ok(tenderNumberOf("RFT-2026-01", "24062-27-057") === "RFT-2026-01", "招标编号：项目字段优先");
   ok(tenderNumberOf(null, "24062-27-057") === "24062-27-057" && tenderNumberOf("", "HRM-2026-0395") === "HRM-2026-0395", "没填项目字段：用分析出的编号");
-  ok(tenderNumberOf(null, "招标编号为 24062-27-057") === null, "分析出的那句话含中文：不用（宁可不写编号）");
-  ok(hasChinese("招标") && hasChinese("（。") && !hasChinese("Bins (2026)") && !hasChinese("Café Ünïcode"), "含中文的判断：汉字与中文标点");
+  ok(tenderNumberOf(null, "招标编号为 24062-27-057") === "24062-27-057", "分析那句话是中文：取里面第一个像编号的片段");
+  ok(tenderNumberOf(null, "RFQ Number: HRM-2026-0395.") === "HRM-2026-0395" && tenderNumberOf(null, "The solicitation number is 24062-27-057.") === "24062-27-057", "英文的那句话：取第一个像编号的片段（句号不算）");
+  ok(tenderNumberOf("Bins（第二批）", "No. 2026/04#7") === "2026/04#7", "项目字段不像编号（含全角括号、没有数字）：退到分析那句话");
+  ok(tenderNumberOf("见标书封面", "编号见附件") === null && tenderNumberOf(null, null) === null, "两个来源都不合格：不写编号");
+  ok(idLikeOf("RFT 2026 01") === "RFT 2026 01" && idLikeOf("24062-27-057") === "24062-27-057" && idLikeOf("A.B_C/D#1-2") === "A.B_C/D#1-2", "像编号：字母数字空格与 .-_/#，含数字");
+  ok(idLikeOf("RFT-ABC") === null && idLikeOf("24062:27") === null && idLikeOf("２４０６２") === null && idLikeOf("2".repeat(65)) === null && idLikeOf("2".repeat(64)) === "2".repeat(64), "不像编号：没有数字、有别的符号、全角数字、超过 64 字");
+  ok(firstIdFragmentIn("ref: (2026)") === "2026" && firstIdFragmentIn("没有编号") === null && firstIdFragmentIn(null) === null, "片段按别的符号切开");
+  ok(buyerEmailDraftOf({ tenderNumber: "Solicitation <24062>", projectName: null }).subject === "Clarification request", "编号里有别的符号：邮件里不写编号");
+  ok(hasChinese("招标") && hasChinese("（。") && hasChinese("Bins（2026）") && hasChinese("ＲＦＴ") && !hasChinese("Bins (2026)") && !hasChinese("Café Ünïcode"), "含中文的判断：汉字、中文标点与全角字符");
+  ok(!buyerEmailDraftOf({ tenderNumber: "X-1", projectName: "Bins（2026）" }).body.includes("Bins"), "项目名含全角括号：正文不带项目名");
 
   /* ── 读取接口里的那一条 ── */
   console.log("\n[这一条]");
@@ -154,6 +175,7 @@ async function main() {
       v.questionEn === BUYER_QUESTION_EN &&
       v.emailSubject === "Clarification request – 24062-27-057" &&
       v.emailBody === enName.body &&
+      v.tenderNumber === "24062-27-057" &&
       v.deadline.date === "2026-11-29" &&
       v.deadline.source === "project",
     "触发且没过截止日：问题、英文问题、邮件主题与正文、截止日与来源",
@@ -162,66 +184,50 @@ async function main() {
   ok(buyerQuestionViewOf({ triggered: false, deadline: today, now: NOW, tenderNumber: null, projectName: null }) === null, "不触发：没有");
   ok(buyerQuestionViewOf({ triggered: true, deadline: yesterday, now: NOW, tenderNumber: null, projectName: null }) === null, "过了截止日：没有");
   const vu = buyerQuestionViewOf({ triggered: true, deadline: unknown, now: NOW, tenderNumber: null, projectName: null });
-  ok(vu !== null && vu.deadline.date === null && vu.deadline.source === null, "认不出截止日：照常有，截止日为空", vu);
+  ok(vu !== null && vu.deadline.date === null && vu.deadline.source === null && vu.tenderNumber === null && vu.emailSubject === "Clarification request", "认不出截止日与编号：照常有，截止日与编号为空", vu);
   const a = buyerQuestionViewOf({ triggered: true, deadline: today, now: NOW, tenderNumber: "X-1", projectName: "Bins" });
   const b = buyerQuestionViewOf({ triggered: true, deadline: today, now: NOW, tenderNumber: "X-1", projectName: "Bins" });
   ok(JSON.stringify(a) === JSON.stringify(b), "同样的输入、同一天：算出来一样（现算不存）");
   const rfiIn = buyerQuestionRfiInputOf(v);
-  ok(rfiIn?.questionZh === BUYER_QUESTION_ZH && rfiIn.whyZh === BUYER_QUESTION_REASON_ZH && rfiIn.questionEn === BUYER_QUESTION_EN && buyerQuestionRfiInputOf(null) === null, "RFI 清单那一条：中文、理由、模板英文；没有这一条为 null");
+  ok(rfiIn?.questionZh === BUYER_QUESTION_ZH && rfiIn.whyZh === BUYER_QUESTION_RFI_WHY_ZH && rfiIn.questionEn === BUYER_QUESTION_EN && buyerQuestionRfiInputOf(null) === null, "RFI 清单那一条：中文、中性的为什么问、模板英文；没有这一条为 null");
+  ok(BUYER_QUESTION_RFI_WHY_ZH === "往期同类合同的中标方与合同额没有查到公开记录" && !BUYER_QUESTION_RFI_WHY_ZH.includes("调研树"), "「为什么问」是中性句，不提调研树");
 
-  /* ── RFI 问题清单（D4） ── */
-  console.log("\n[RFI 问题清单里的那一条]");
+  /* ── RFI 问题清单（D4）：建清单与翻译与 TREE-5 逐字一致，这一条在翻译之后追加 ── */
+  console.log("\n[RFI 导出的函数与 TREE-5 一致]");
+  const rfiSrc = readFileSync(join(process.cwd(), "src/lib/projects/generate/rfi-export.ts"), "utf8");
+  const sha = (t: string) => createHash("sha256").update(t).digest("hex");
+  // tree5-fix 上 rfi-export.ts 的两段（顶部说明与引用；RfiItem 到翻译函数结束）的 sha256：逐字恢复成原样
+  ok(sha(rfiSrc.slice(0, rfiSrc.indexOf("export type RfiSource"))) === "1690ca5091a97cda7bafe7ddaaf625893dd5dcb482a7faef232ec1b8deebf857", "顶部说明与引用与 TREE-5 逐字一致");
+  ok(sha(rfiSrc.slice(rfiSrc.indexOf("export type RfiItem"), rfiSrc.indexOf("const esc ="))) === "01a01bb61746d2f237a05646544303c835eb59e741a226e35063b3ac8d760b5f", "buildRfiItems 与 translateRfiToEn（含去重、提示词、英文校验）与 TREE-5 逐字一致");
+  ok(/export type RfiSource = "memo" \| "analysis" \| "research";/.test(rfiSrc) && !rfiSrc.includes("researchQuestions"), "只多一个来源类型；建清单不收调研树那一条");
   const clars = [
     { questionZh: "提问截止日期是什么？", reasonZh: "文件未给", priority: "MEDIUM" },
     { questionZh: "境外云托管是否可接受？", reasonZh: "PIIDPA", priority: "BLOCKING" },
   ];
-  const items = buildRfiItems({ memoRfis: null, synthesisClarifications: clars, researchQuestions: [rfiIn!] });
-  const last = items[items.length - 1]!;
-  ok(
-    items.length === 3 && last.source === "research" && last.n === 3 && last.questionZh === BUYER_QUESTION_ZH && last.questionEn === BUYER_QUESTION_EN && last.whyZh === BUYER_QUESTION_REASON_ZH,
-    "第三种来源排在分析之后、连续编号、英文是模板",
-    items,
-  );
-  ok(items.slice(0, 2).every((i) => i.source === "analysis" && i.questionEn === null), "前两种来源的英文照旧是空的（等翻译）");
-  const memoFirst = buildRfiItems({ memoRfis: [{ questionZh: "保险要求是否适用？" }], synthesisClarifications: clars, researchQuestions: [rfiIn!] });
-  ok(memoFirst.map((i) => i.source).join(",") === "memo,analysis,analysis,research", "备忘录 → 分析 → 调研树", memoFirst.map((i) => i.source));
-  const dup = buildRfiItems({ memoRfis: null, synthesisClarifications: [{ questionZh: "上一期同类合同的中标方、合同额与合同期，是否可以提供", priority: "HIGH" }], researchQuestions: [rfiIn!] });
-  ok(dup.length === 1 && dup[0]!.source === "analysis", "分析里已经有同一问（标点不同）：不重复，留分析那一条", dup);
-  const capped = buildRfiItems({ memoRfis: Array.from({ length: 20 }, (_, i) => ({ questionZh: `问题 ${i}？` })), synthesisClarifications: null, researchQuestions: [rfiIn!] });
-  ok(capped.length === 20 && capped.every((i) => i.source === "memo"), "同样受 20 条上限（排在最后的先被截掉）");
-  ok(buildRfiItems({ memoRfis: null, synthesisClarifications: clars }).every((i) => i.source === "analysis") && buildRfiItems({ memoRfis: null, synthesisClarifications: clars, researchQuestions: null }).length === 2, "没有调研树那一条：与今天一致");
+  const items = buildRfiItems({ memoRfis: [{ questionZh: "保险要求是否适用？" }], synthesisClarifications: clars });
+  ok(items.map((i) => `${i.n}:${i.source}:${i.questionZh}`).join("|") === "1:memo:保险要求是否适用？|2:analysis:境外云托管是否可接受？|3:analysis:提问截止日期是什么？", "建清单的行为照旧（备忘录 → 分析按优先级）", items);
+  ok(buildRfiItems({ memoRfis: Array.from({ length: 25 }, (_, i) => ({ questionZh: `问题 ${i}？` })), synthesisClarifications: null, max: 19 }).length === 19, "max: 19 照旧生效（导出给调研树那一条留一个位置）");
 
-  console.log("\n[翻译只送没有英文的]");
+  console.log("\n[翻译请求里没有调研树那一条]");
+  // 照 generate-docs 的顺序：建清单（留一个位置）→ 翻译 → 再追加那一条
   const prompts: string[] = [];
   const fake: LlmInvoker = async (req) => {
     prompts.push(req.userPrompt);
     const p = JSON.parse(req.userPrompt) as { items: { i: number; zh: string }[] };
     return { content: JSON.stringify({ items: p.items.map((it) => ({ i: it.i, en: `Please confirm question about ${it.zh.length} characters.` })) }), model: "fake", elapsedMs: 1 };
   };
-  const t1 = await translateRfiToEn(items, { invoker: fake });
+  const list = buildRfiItems({ memoRfis: null, synthesisClarifications: clars, max: 19 });
+  const t1 = await translateRfiToEn(list, { invoker: fake });
+  list.push({ n: list.length + 1, questionZh: rfiIn!.questionZh, whyZh: rfiIn!.whyZh, source: "research", questionEn: rfiIn!.questionEn });
   const sent = JSON.parse(prompts[0] ?? "{}") as { items?: Array<{ i: number; zh: string }> };
-  ok(prompts.length === 1 && sent.items?.length === 2 && sent.items.map((x) => x.zh).join("|") === "境外云托管是否可接受？|提问截止日期是什么？", "翻译请求里只有那两条分析的问题", sent);
-  ok(!prompts[0]!.includes(BUYER_QUESTION_ZH), "调研树那一条不送去翻译");
-  ok(t1.translated === 2 && t1.failed === 0 && items[0]!.questionEn?.startsWith("Please confirm") === true && items[1]!.questionEn?.startsWith("Please confirm") === true, "译文回写到对的那两条", items.map((i) => i.questionEn));
-  ok(items[2]!.questionEn === BUYER_QUESTION_EN, "调研树那一条的英文不被改");
-  prompts.length = 0;
-  const t2 = await translateRfiToEn(items, { invoker: fake });
-  ok(prompts.length === 0 && t2.llmCalls === 0 && t2.translated === 0 && t2.failed === 0, "全都有英文：不请求模型", t2);
-  const onlyResearch = buildRfiItems({ memoRfis: null, synthesisClarifications: null, researchQuestions: [rfiIn!] });
-  const t3 = await translateRfiToEn(onlyResearch, { invoker: fake });
-  ok(prompts.length === 0 && t3.llmCalls === 0 && onlyResearch[0]!.questionEn === BUYER_QUESTION_EN, "清单里只有调研树那一条：不请求模型");
-  const bad: LlmInvoker = async () => {
-    throw new Error("boom");
-  };
-  const mixed = buildRfiItems({ memoRfis: null, synthesisClarifications: clars, researchQuestions: [rfiIn!] });
-  const t4 = await translateRfiToEn(mixed, { invoker: bad });
-  ok(t4.translated === 0 && t4.failed === 2 && mixed[2]!.questionEn === BUYER_QUESTION_EN, "模型坏了：只算送去的两条失败，调研树那一条的英文还在", t4);
+  ok(prompts.length === 1 && sent.items?.length === 2 && !prompts[0]!.includes(BUYER_QUESTION_ZH) && !prompts[0]!.includes(BUYER_QUESTION_EN), "翻译请求里只有分析的两条，没有调研树那一条", sent);
+  ok(t1.translated === 2 && list[2]!.n === 3 && list[2]!.source === "research" && list[2]!.questionEn === BUYER_QUESTION_EN, "那一条追加在最后、连续编号、英文是模板", list);
 
   console.log("\n[来源列]");
-  const html = renderRfiHtml({ projectName: "Bins", tenderNumber: "X-1", buyer: null, questionDeadline: null, closing: null, submitChannel: null, items: memoFirst.map((i) => ({ ...i })), generatedAt: "2026-11-29 12:00" });
-  ok(RFI_SOURCE_ZH.research === "调研树（待确认）" && html.includes('<td class="src">调研树（待确认）</td>'), "调研树那一条的来源写「调研树（待确认）」");
+  const html = renderRfiHtml({ projectName: "Bins", tenderNumber: "X-1", buyer: null, questionDeadline: null, closing: null, submitChannel: null, items: [...items, { n: 4, questionZh: BUYER_QUESTION_ZH, whyZh: BUYER_QUESTION_RFI_WHY_ZH, source: "research", questionEn: BUYER_QUESTION_EN }], generatedAt: "2026-11-29 12:00" });
+  ok(html.includes('<td class="src">调研树（固定模板，请确认要不要问）</td>'), "调研树那一条的来源写「调研树（固定模板，请确认要不要问）」");
   ok(html.includes('<td class="src">策略备忘录</td>') && (html.match(/<td class="src">文件分析<\/td>/g) ?? []).length === 2, "备忘录与分析的来源写法照旧");
-  ok(html.includes(BUYER_QUESTION_EN) && html.includes(`为什么问：${BUYER_QUESTION_REASON_ZH}`), "英文列是模板、中文列写为什么问");
+  ok(html.includes(BUYER_QUESTION_EN) && html.includes(`为什么问：${BUYER_QUESTION_RFI_WHY_ZH}`), "英文列是模板、「为什么问」是中性句");
 
   /* ── 不调模型、不发东西（源码断言） ── */
   console.log("\n[不调模型、不发东西]");
@@ -242,7 +248,17 @@ async function main() {
     warns,
   );
   const gd = code("src/lib/projects/generate/generate-docs.ts");
-  ok(gd.includes("researchQuestions: researchQuestion ? [researchQuestion] : null") && gd.indexOf("researchBuyerQuestionForRfi(") < gd.indexOf("buildRfiItems(") && gd.indexOf("buildRfiItems(") < gd.indexOf("translateRfiToEn("), "导出：先取调研树那一条，再建清单、再翻译");
+  ok(
+    /if \(input\.orgId && isResearchTreeEnabledForOrg\(input\.orgId\)\) \{\s*try \{\s*const \{ researchBuyerQuestionForRfi \} = await import\("@\/lib\/tender-research-tree\/buyer-question-read"\);/.test(gd),
+    "导出：先判开关，开着才在 try 里动态引读取模块",
+  );
+  const iRead = gd.indexOf("researchBuyerQuestionForRfi(input.orgId");
+  const iBuild = gd.indexOf("buildRfiItems(");
+  const iTr = gd.indexOf("translateRfiToEn(items");
+  const iPush = gd.indexOf('items.push({ n: items.length + 1, questionZh: researchQuestion.questionZh, whyZh: researchQuestion.whyZh, source: "research", questionEn: researchQuestion.questionEn })');
+  ok(iRead > 0 && iRead < iBuild && iBuild < iTr && iTr < iPush && gd.includes("...(researchQuestion ? { max: 19 } : {}),"), "导出：取那一条 → 建清单（有那一条时 max 19）→ 翻译 → 追加那一条（永远不进翻译）");
+  const gdWarn = /\[generate-docs\] 读调研树没有成功[^`]*`/.exec(gd)?.[0] ?? "";
+  ok(gdWarn.includes("e.name") && !/\.message|\.stack|project\.|orgId/.test(gdWarn), "导出出错那一行只写错误类名", gdWarn);
 
   console.log(`\n结果: ${pass} 通过, ${fail} 失败`);
   if (fail > 0) process.exit(1);

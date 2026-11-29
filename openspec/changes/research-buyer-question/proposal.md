@@ -8,11 +8,11 @@ TASKFLOW：TREE-8（Phase F（续）— 情报调研树）。任务书 `docs/QIN
 
 ## What Changes
 
-- 新增触发判断（纯函数）：往期同标一支查完（不在查）、而且它没被剔除、没被拒的记录里没有一条「既有中标方又有合同额」的 → 出现这一条问题（第二波的补查与放宽条件找的是同类项目、别家的合同，不算）。
-- 新增提问截止日的判断（纯函数，多伦多日期）：项目的提问截止日（项目字段；只填了日期、存成 UTC 零点的按那个日期算；没填时取分析出的提问截止日里能认出的 `YYYY-MM-DD`）已过（今天晚于那一天）→ 这一条不出现；认不出截止日 → 照常出现并写「没认出提问截止日，请按标书核对」。
-- 新增问题与邮件草稿（固定模板，不调模型）：中文问题「上一期同类合同的中标方、合同额与合同期是否可以提供？」与英文问题；英文邮件草稿（主题与正文，带招标编号；项目名是英文时带项目名），收件人留空。
-- 改 RFI 问题清单导出（`rfi-export.ts` 与 `generate-docs.ts` 的 owner_clarification）：触发且没过截止日时加一条来源为「调研树（待确认）」的问题，英文用模板、不送去翻译；开关关或不触发时导出与今天一致。
-- 改读取接口与卡片：往期同标一支的视图带上这条问题、邮件草稿与截止日；卡片显示「直接问采购方」：问题、英文邮件草稿与「复制」按钮，并写明两点——提问有截止日，过了就不显示这一条；采购方的答复通常以补遗形式发给所有投标人。
+- 新增触发判断（纯函数）：往期同标一支交回了结果、而且它「查到了」的记录（核对是已核实 / 单一来源 / 公司名待确认 / 口径不明 / 矛盾；未能核对、未核对、被拒、剔除的都当没查到）里没有一条「既有中标方又有合同额」的 → 出现这一条问题（第二波的补查与放宽条件找的是同类项目、别家的合同，不算；往期同标没交回结果不问）。
+- 新增提问截止日的判断（纯函数，多伦多日期）：项目的提问截止日（项目字段；只填了日期、存成 UTC 零点的按那个日期算；没填时取分析出的提问截止日里能认出的 `YYYY-MM-DD`）已过（今天晚于那一天）→ 这一条不出现；认不出截止日 → 照常出现并写「没认出截止日，这一条会一直显示，请按标书核对」。
+- 新增问题与邮件草稿（固定模板，不调模型）：中文问题「上一期同类合同的中标方、合同额与合同期是否可以提供？」与英文问题；英文邮件草稿（主题与正文，带像编号的招标编号；项目名不含中文时带项目名；以「Thank you.」「Kind regards,」结尾），收件人留空。
+- RFI 问题清单导出（`generate-docs.ts` 的 owner_clarification；`rfi-export.ts` 只多一个来源类型与来源列写法，建清单与翻译不改）：开关开着且触发、没过截止日时，备忘录与分析最多 19 条，翻译之后在最后追加这一条（来源写「调研树（固定模板，请确认要不要问）」，英文用模板、不送去翻译）；开关关或不触发时导出与今天逐字一致。对任务书 Impact「导出不改」的解释见 design D4（待 Evan 确认）。
+- 改读取接口与卡片：往期同标一支的视图带上这条问题、邮件草稿、招标编号与截止日；往期同标那一行旁写「· 可问采购方」，卡片网格下方通栏显示「直接问采购方（往期同标）」：问题、英文问题与「复制英文问题」、英文邮件草稿与「复制邮件」，并写明——提问有截止日，过了就不显示这一条；采购方的答复通常以补遗形式发给所有投标人；这一条不在分析的澄清问题与 AI 推荐里。
 
 ## Out of scope
 
@@ -33,7 +33,7 @@ TASKFLOW：TREE-8（Phase F（续）— 情报调研树）。任务书 `docs/QIN
 
 ## Impact
 
-- 新增：`src/lib/tender-research-tree/buyer-question.ts`（触发、截止日、模板）与测试 `research-buyer-question-pure.test.ts`、`research-buyer-question-db.isolated.test.ts`，注册进 `scripts/test-all.sh`（纯函数另进 `scripts/test-ci-unit.sh`）。
-- 修改：`src/lib/projects/generate/rfi-export.ts`（来源加 `research`；翻译只送没有英文的项；表格里的来源写法）、`src/lib/projects/generate/generate-docs.ts`（owner_clarification 取调研树的那一条）、`src/lib/tender-research-tree/view.ts`、`src/components/tender-intel/research-tree-card.tsx` 及其测试。
+- 新增：`src/lib/tender-research-tree/buyer-question.ts`（触发、截止日、模板）、`buyer-question-read.ts`（只读取数）、`src/components/tender-intel/research-buyer-question.tsx`（卡片那一块）与测试 `research-buyer-question-pure.test.ts`、`research-buyer-question-db.isolated.test.ts`，注册进 `scripts/test-all.sh` 与 `scripts/test-ci-unit.sh`。
+- 修改：`src/lib/projects/generate/rfi-export.ts`（只多来源类型 `research` 与来源列写法）、`src/lib/projects/generate/generate-docs.ts`（owner_clarification 取调研树的那一条）、`src/lib/tender-research-tree/view.ts`、`src/components/tender-intel/research-tree-card.tsx` 及其测试。
 - 文档：`docs/QINGYAN_TREE-8_REPORT.md`、TASKFLOW TREE-8 → `[~]`、`docs/QINGYAN_TREE_HANDOFF.md`。
 - 归档顺序：新能力，不依赖别的 change 的归档；排在 TREE-5 之后合并。

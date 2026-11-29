@@ -568,6 +568,7 @@ npx tsx src/lib/tender-research-tree/__tests__/research-records-request-pure.tes
 NODE_ENV=test npx tsx src/lib/tender-research-tree/__tests__/research-records-request-db.isolated.test.ts
 # 情报调研树（TREE-8 直接问采购方）
 npx tsx src/lib/tender-research-tree/__tests__/research-buyer-question-pure.test.ts
+NODE_ENV=test npx tsx src/lib/tender-research-tree/__tests__/research-buyer-question-db.isolated.test.ts
 npx tsx src/lib/tender-rfq/__tests__/tracker-pure.test.tsx
 NODE_ENV=test npx tsx src/lib/tender-rfq/__tests__/tracker-db.isolated.test.ts
 npx tsx src/lib/tender-rfq/__tests__/settings-form.test.tsx

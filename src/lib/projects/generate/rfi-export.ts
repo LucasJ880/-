@@ -1,10 +1,8 @@
 /**
  * RFI 问题清单导出（Lane 2）：把备忘录策略 RFI + 分析器澄清问题合成一份
  * 可直接提交给业主的中英对照问题单。
- *  - 来源两处（memo.strategicRfis / analystSynthesis.clarifications），去重后编号；
- *    TREE-8 加第三处 research：调研树查不到往期中标方或金额时的那一条（排在最后，英文是固定模板，来源列写「调研树（待确认）」）；
- *  - AI 只做中→英翻译（数字/代号逐字），不新增问题；只送还没有英文的项（全都有英文时不请求模型）；
- *    翻译失败该条 EN 留空并标注待人工补译；
+ *  - 来源只有两处（memo.strategicRfis / analystSynthesis.clarifications），去重后编号；
+ *  - AI 只做中→英翻译（数字/代号逐字），不新增问题；翻译失败该条 EN 留空并标注待人工补译；
  *  - 渲染为 HTML（走 persistGeneratedHtml → Chromium PDF，中文完好）。
  */
 
@@ -16,7 +14,7 @@ import {
 } from "@/lib/tender-understanding/llm";
 import { legacyRfiWithheldNoteZh } from "@/lib/tender-intel/memo-pricing";
 
-export type RfiSource = "memo" | "analysis" | "research";
+export type RfiSource = "memo" | "analysis" | "research"; // TREE-8 加 research：直接问采购方的那一条（generate-docs 在翻译之后追加）
 
 export type RfiItem = {
   n: number;
@@ -35,13 +33,11 @@ const norm = (s: string) =>
 export function buildRfiItems(input: {
   memoRfis: Array<{ questionZh?: unknown; whyZh?: unknown }> | null | undefined;
   synthesisClarifications: Array<{ questionZh?: unknown; reasonZh?: unknown; priority?: unknown }> | null | undefined;
-  /** TREE-8：调研树的那一条（英文已是固定模板，不送去翻译） */
-  researchQuestions?: Array<{ questionZh?: unknown; whyZh?: unknown; questionEn?: unknown }> | null;
   max?: number;
 }): RfiItem[] {
   const out: RfiItem[] = [];
   const seen = new Set<string>();
-  const push = (q: unknown, why: unknown, source: RfiSource, en: unknown = null) => {
+  const push = (q: unknown, why: unknown, source: RfiSource) => {
     const question = typeof q === "string" ? q.trim() : "";
     if (!question) return;
     const key = norm(question);
@@ -52,7 +48,7 @@ export function buildRfiItems(input: {
       questionZh: question.slice(0, 400),
       whyZh: typeof why === "string" && why.trim() ? why.trim().slice(0, 300) : null,
       source,
-      questionEn: typeof en === "string" && en.trim() ? en.trim().slice(0, 600) : null,
+      questionEn: null,
     });
   };
   // 备忘录策略 RFI 优先（面向评分/竞争的关键问题），其后分析器澄清（BLOCKING/HIGH 在前）
@@ -62,8 +58,6 @@ export function buildRfiItems(input: {
     return rank(a?.priority) - rank(b?.priority);
   });
   for (const c of clars) push(c?.questionZh, c?.reasonZh, "analysis");
-  // TREE-8：调研树的那一条排在最后（同样去重、编号、受条数上限）
-  for (const r of input.researchQuestions ?? []) push(r?.questionZh, r?.whyZh, "research", r?.questionEn);
   return out.slice(0, input.max ?? 20);
 }
 
@@ -88,9 +82,7 @@ export async function translateRfiToEn(
   items: RfiItem[],
   opts: { invoker?: LlmInvoker; timeoutMs?: number } = {},
 ): Promise<{ translated: number; failed: number; llmCalls: number }> {
-  // TREE-8：只送还没有英文的项（调研树那一条的英文是模板）；下标映射回原清单。原来两种来源送进来时英文都是空的，行为不变
-  const pending = items.filter((it) => !it.questionEn);
-  if (pending.length === 0) return { translated: 0, failed: 0, llmCalls: 0 };
+  if (items.length === 0) return { translated: 0, failed: 0, llmCalls: 0 };
   try {
     const invoker = opts.invoker ?? createUnifiedRuntimeInvoker();
     const res = await callStructured(
@@ -99,35 +91,28 @@ export async function translateRfiToEn(
         promptName: "tender-rfi-translate-en",
         promptVersion: "1",
         systemPrompt: EN_SYSTEM_PROMPT,
-        userPrompt: JSON.stringify({ items: pending.map((it, i) => ({ i, zh: it.questionZh })) }),
+        userPrompt: JSON.stringify({ items: items.map((it, i) => ({ i, zh: it.questionZh })) }),
         maxTokens: 8_000,
         timeoutMs: opts.timeoutMs ?? 60_000,
       },
       enSchema,
     );
-    if (!res.ok) return { translated: 0, failed: pending.length, llmCalls: res.logs.length };
+    if (!res.ok) return { translated: 0, failed: items.length, llmCalls: res.logs.length };
     let translated = 0;
     const seen = new Set<number>();
     for (const it of res.value.items) {
-      if (it.i < 0 || it.i >= pending.length || seen.has(it.i)) continue;
+      if (it.i < 0 || it.i >= items.length || seen.has(it.i)) continue;
       seen.add(it.i);
       const en = it.en.trim().slice(0, 600);
       if (!looksEnglish(en)) continue;
-      pending[it.i]!.questionEn = en;
+      items[it.i]!.questionEn = en;
       translated += 1;
     }
-    return { translated, failed: pending.length - translated, llmCalls: res.logs.length };
+    return { translated, failed: items.length - translated, llmCalls: res.logs.length };
   } catch {
-    return { translated: 0, failed: pending.length, llmCalls: 1 };
+    return { translated: 0, failed: items.length, llmCalls: 1 };
   }
 }
-
-/** 来源列的写法（TREE-8 加「调研树（待确认）」） */
-export const RFI_SOURCE_ZH: Readonly<Record<RfiSource, string>> = Object.freeze({
-  memo: "策略备忘录",
-  analysis: "文件分析",
-  research: "调研树（待确认）",
-});
 
 const esc = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -151,7 +136,7 @@ export function renderRfiHtml(input: {
 <td class="n">${it.n}</td>
 <td class="en">${it.questionEn ? esc(it.questionEn) : '<span class="pending">(EN translation pending — 请人工补译)</span>'}</td>
 <td class="zh">${esc(it.questionZh)}${it.whyZh ? `<div class="why">为什么问：${esc(it.whyZh)}</div>` : ""}</td>
-<td class="src">${RFI_SOURCE_ZH[it.source] ?? RFI_SOURCE_ZH.analysis}</td>
+<td class="src">${it.source === "memo" ? "策略备忘录" : it.source === "research" ? "调研树（固定模板，请确认要不要问）" : "文件分析"}</td>
 </tr>`,
     )
     .join("\n");
