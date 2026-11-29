@@ -13,7 +13,9 @@ import { isT4AwardSchemaReady } from "@/lib/tender-intel/award-flags";
 import { listOthersAwardsForBuyer } from "@/lib/tender-intel/sourcing-suggestions";
 import { buildAwardColumn, buildMarketColumn } from "@/lib/tender-intel/sourcing-suggestions-pure";
 import { PRICING_INPUTS_KEY, readPricingBenchmark } from "@/lib/tender-pricing/project-context";
-import { MARGIN_ADVICE_MAX_EVIDENCE, awardEvidence, benchmarkEvidence, competitorEvidence, marketEvidence, type MarginEvidenceItem } from "./contract";
+import { MARGIN_ADVICE_MAX_EVIDENCE, awardEvidence, benchmarkEvidence, competitorEvidence, marketEvidence, mentionsNames, type MarginEvidenceItem } from "./contract";
+
+type Names = ReadonlyArray<string | null | undefined>;
 
 const MAX_AWARD_GROUPS = 3;
 
@@ -21,13 +23,14 @@ function warn(what: string, err: unknown) {
   console.warn(`[bid-page-v2/margin-advice] 读${what}出错，当作没有`, err instanceof Error ? err.message : err);
 }
 
-async function awardItems(orgId: string, buyer: string | null, awardsReady: boolean): Promise<MarginEvidenceItem[]> {
+async function awardItems(orgId: string, buyer: string | null, awardsReady: boolean, names: Names): Promise<MarginEvidenceItem[]> {
   if (!awardsReady || !buyer?.trim()) return [];
   try {
     const [{ rows, orgName }, { deriveAwardIntelligence }] = await Promise.all([listOthersAwardsForBuyer(orgId, buyer), import("@/lib/tender-intel/award-intelligence")]);
     const groups = deriveAwardIntelligence(rows, { ownWinnerNames: [orgName] }).comparablePricing.groups;
     const col = buildAwardColumn({ schemaReady: true, projectBuyer: buyer, groups });
-    return col.status === "ok" ? col.groups.slice(0, MAX_AWARD_GROUPS).map(awardEvidence) : [];
+    // 口径是授标原文的范围，可能带采购方 / 项目名称：带了就不写口径（这些文字会交给模型）
+    return col.status === "ok" ? col.groups.slice(0, MAX_AWARD_GROUPS).map((g) => awardEvidence({ ...g, scope: g.scope && !mentionsNames(g.scope, names) ? g.scope : null })) : [];
   } catch (err) {
     warn("授标记录", err);
     return [];
@@ -42,6 +45,17 @@ async function roomSummary(orgId: string, projectId: string): Promise<Record<str
     warn("调查室", err);
     return null;
   }
+}
+
+/** 市场参考价的来源网址：按原始记录（品名 + 价格原文）找到它的 sourceIndex，再取 sources[i].url */
+function marketSourceUrl(marketPricing: unknown, item: { productName: string; priceRaw: string }): string | null {
+  const m = marketPricing as { benchmarks?: unknown; sources?: unknown } | null;
+  const list = Array.isArray(m?.benchmarks) ? (m!.benchmarks as Array<Record<string, unknown>>) : [];
+  const raw = list.find((b) => b && typeof b === "object" && String(b.productName ?? "").trim() === item.productName && String(b.priceRaw ?? "").trim() === item.priceRaw);
+  const idx = raw ? Number(raw.sourceIndex) : NaN;
+  const sources = Array.isArray(m?.sources) ? (m!.sources as Array<Record<string, unknown>>) : [];
+  const url = Number.isInteger(idx) && idx >= 0 && idx < sources.length ? sources[idx]?.url : null;
+  return typeof url === "string" ? url : null;
 }
 
 function summaryItems(sj: Record<string, unknown> | null): MarginEvidenceItem[] {
@@ -66,14 +80,14 @@ function summaryItems(sj: Record<string, unknown> | null): MarginEvidenceItem[] 
   }
   try {
     const col = buildMarketColumn(sj.marketPricing);
-    if (col.status === "ok") out.push(...col.items.map(marketEvidence));
+    if (col.status === "ok") out.push(...col.items.map((item) => marketEvidence({ ...item, url: marketSourceUrl(sj.marketPricing, item) })));
   } catch (err) {
     warn("市场参考价", err);
   }
   return out;
 }
 
-export async function loadMarketEvidence(input: { orgId: string; projectId: string; buyer: string | null; awardsReady?: boolean }): Promise<MarginEvidenceItem[]> {
-  const [awards, sj] = await Promise.all([awardItems(input.orgId, input.buyer, input.awardsReady ?? isT4AwardSchemaReady()), roomSummary(input.orgId, input.projectId)]);
+export async function loadMarketEvidence(input: { orgId: string; projectId: string; buyer: string | null; names?: Names; awardsReady?: boolean }): Promise<MarginEvidenceItem[]> {
+  const [awards, sj] = await Promise.all([awardItems(input.orgId, input.buyer, input.awardsReady ?? isT4AwardSchemaReady(), input.names ?? []), roomSummary(input.orgId, input.projectId)]);
   return [...awards, ...summaryItems(sj)].slice(0, MARGIN_ADVICE_MAX_EVIDENCE);
 }

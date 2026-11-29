@@ -45,8 +45,7 @@ async function main() {
   const { createOrObserveAwardRecord } = await import("@/lib/tender-intel/awards");
   const { transitionQuote, createEngineQuote, QuoteEngineError } = await import("@/lib/quote-engine/service");
   const { getMarginAdvice, adoptMarginAdvice } = await import("@/lib/bid-page-v2/margin-advice/service");
-  const { MARGIN_ADVICE_TEXT } = await import("@/lib/bid-page-v2/margin-advice/contract");
-  const { QUOTE_CHANGED_ZH } = await import("@/lib/bid-page-v2/quote-line/service");
+  const { MARGIN_ADVICE_TEXT, notRunSummary } = await import("@/lib/bid-page-v2/margin-advice/contract");
   const listRoute = await import("@/app/api/projects/[id]/bid-page/quotes/route");
   const lumpRoute = await import("@/app/api/projects/[id]/bid-page/quotes/[quoteId]/lump/route");
   const lineRoute = await import("@/app/api/projects/[id]/bid-page/quotes/[quoteId]/line/route");
@@ -238,7 +237,7 @@ async function main() {
       const summaryJson = {
         vendorPriceBenchmark: { vendor: "Fixture Incumbent", federalTotal: 3, sampleSize: 3, min: 200000, max: 300000, median: 250000 },
         pricingInputs: { competitorPriceCad: 260000 },
-        marketPricing: { status: "ran", benchmarks: [{ productName: "Roller blind", vendor: "ShopA", priceRaw: "$45.00 / m²", currency: "USD", unit: "m²" }, { productName: "Blackout blind", vendor: null, priceRaw: "CAD 60", currency: "CAD", unit: "each" }] },
+        marketPricing: { status: "ran", benchmarks: [{ productName: "Roller blind", vendor: "ShopA", priceRaw: "$45.00 / m²", currency: "USD", unit: "m²", sourceIndex: 1 }, { productName: "Blackout blind", vendor: null, priceRaw: "CAD 60", currency: "CAD", unit: "each", sourceIndex: 0 }], sources: [{ title: "B", url: "https://b.example/blackout", snippet: "" }, { title: "A", url: "https://a.example/roller", snippet: "" }] },
       };
       await db.bidIntelligenceRoom.create({ data: { orgId: ORG, projectId: P4, summaryJson } });
       const roomBefore = JSON.stringify((await db.bidIntelligenceRoom.findUnique({ where: { projectId: P4 } }))?.summaryJson);
@@ -246,7 +245,9 @@ async function main() {
       const r = await svcAdvice(P4, Q4, v4.quote.updatedAt, { env: NO_SEARCH_ENV, complete: fakeModel(modelJson({ confidence: "MEDIUM" })).complete, precheck: allow });
       const kinds = r.advice.evidence.map((e) => e.kind);
       ok(kinds.filter((k) => k === "award").length === 1 && kinds.filter((k) => k === "benchmark").length === 1 && kinds.filter((k) => k === "competitor").length === 1 && kinds.filter((k) => k === "market").length === 2 && r.advice.evidence.every((e) => e.textZh.length > 0), "四类都有：授标 1、价格带 1、对手价 1、市场价 2，各写口径", r.advice.evidence);
-      ok(r.advice.countedEvidence === 3 && r.advice.confidence === "MEDIUM" && r.advice.noEvidenceNoteZh === null && r.advice.search.noteZh === "这次没检索：外部情报检索没开", "计入 3 条（对手价 + 2 条市场价），没检索也不固定为低，写明这次没检索", r.advice);
+      ok(r.advice.countedEvidence === 3 && r.advice.confidence === "MEDIUM" && r.advice.noEvidenceNoteZh === null && r.advice.search.noteZh === notRunSummary("gate_off").noteZh, "计入 3 条（对手价 + 2 条市场价），没检索也不固定为低，写明这次没检索", r.advice);
+      const mk = r.advice.evidence.filter((e) => e.kind === "market").map((e) => e.url);
+      ok(JSON.stringify(mk) === JSON.stringify(["https://a.example/roller", "https://b.example/blackout"]), "市场参考价按来源序号带上来源网址", mk);
       ok(JSON.stringify((await db.bidIntelligenceRoom.findUnique({ where: { projectId: P4 } }))?.summaryJson) === roomBefore && (await db.awardRecord.count({ where: { orgId: ORG } })) === awardsBefore, "读依据前后：调查室与授标记录都没变");
 
       const P5 = await mkProject({ buyer: `Another Buyer ${stamp}` });
@@ -257,7 +258,7 @@ async function main() {
       await db.bidIntelligenceRoom.create({ data: { orgId: ORG, projectId: P5, summaryJson: { vendorPriceBenchmark: { vendor: "X", sampleSize: 3, min: 1, max: 3, median: 250000 }, pricingInputs: { competitorPriceCad: 250000 } } } });
       const r5 = await svcAdvice(P5, Q5, v5.quote.updatedAt, { env: NO_SEARCH_ENV, complete: fakeModel(modelJson({ confidence: "HIGH" })).complete, precheck: allow });
       ok(!r5.advice.evidence.some((e) => e.kind === "award") && !r5.advice.evidence.some((e) => e.kind === "competitor") && r5.advice.evidence.some((e) => e.kind === "benchmark"), "授标只有 2 个：不列；对手价等于价格带中位数：不单列", r5.advice.evidence);
-      ok(r5.advice.confidence === "LOW" && r5.advice.noEvidenceNoteZh === MARGIN_ADVICE_TEXT.noEvidence && r5.advice.search.noteZh === "这次没检索：外部情报检索没开", "只剩价格带（不计入）、没检索：把握程度「低」并写固定的那句", r5.advice);
+      ok(r5.advice.confidence === "LOW" && r5.advice.noEvidenceNoteZh === `${MARGIN_ADVICE_TEXT.noEvidence}；${MARGIN_ADVICE_TEXT.referenceOnly}` && r5.advice.search.noteZh === notRunSummary("gate_off").noteZh, "只剩价格带（不计入）、没检索：把握程度「低」并写固定的那句", r5.advice);
     }
 
     // —— 5. 检索情况与没配置检索（spec「检索的情况照实写」）——
@@ -284,7 +285,7 @@ async function main() {
       const empty = await svcAdvice(Pl, QL, lv.quote.updatedAt, { env: SEARCH_ENV, fetchImpl: emptyS.fetchImpl, complete: fakeModel(modelJson()).complete, precheck: allow });
       ok(empty.advice.search.status === "EMPTY" && empty.advice.search.noteZh === "查了没找到", "都没结果：写「没找到」", empty.advice.search);
       const noKey = await svcAdvice(Pl, QL, lv.quote.updatedAt, { env: { TENDER_EXTERNAL_INTEL_ENABLED: "1" } as unknown as NodeJS.ProcessEnv, complete: fakeModel(modelJson({ confidence: "HIGH" })).complete, precheck: allow });
-      ok(noKey.advice.marginPct === 12 && noKey.advice.confidence === "LOW" && noKey.advice.noEvidenceNoteZh === MARGIN_ADVICE_TEXT.noEvidence && noKey.advice.search.noteZh === "这次没检索：没配置检索", "断开检索配置、库里没有计入的依据：200，有建议值，把握程度「低」并写那句固定的话", noKey.advice);
+      ok(noKey.advice.marginPct === 12 && noKey.advice.confidence === "LOW" && !!noKey.advice.noEvidenceNoteZh?.startsWith(MARGIN_ADVICE_TEXT.noEvidence) && noKey.advice.search.noteZh === notRunSummary("no_key").noteZh, "断开检索配置、库里没有计入的依据：200，有建议值，把握程度「低」并写那句固定的话", noKey.advice);
 
       // —— 6. 模型失败不写库（spec「模型失败时怎么写」）；取建议不写库（spec「建议不存库，不采用就不变」）——
       const before = JSON.stringify([await quoteRow(QL), await auditCount(Pl)]);
@@ -312,7 +313,7 @@ async function main() {
       ok((await auditCount(P7)) === auditsBefore + 1 && a?.action === "quote_updated" && JSON.stringify(Object.keys(bd).sort()) === JSON.stringify(["sellingPrice", "targetMarginPct"]) && JSON.stringify(Object.keys(ad).sort()) === JSON.stringify(["sellingPrice", "targetMarginPct", "via"]) && bd.targetMarginPct === 20 && bd.sellingPrice === 1125000 && ad.targetMarginPct === 12 && ad.sellingPrice === 1022727.27 && ad.via === "ai_margin_advice", "一条报价更新审计：来自采用 AI 建议，毛利 20 → 12，税前报价前后各一个数，没有别的键", { bd, ad });
 
       const stale = await adopt(P7, Q7, { baseUpdatedAt: v7.quote.updatedAt, marginPct: 15 });
-      ok(stale.status === 409 && stale.body.error === QUOTE_CHANGED_ZH && Number((await quoteRow(Q7))?.pricingRate) === 12, "修改时间不对（别人改过）：409，目标毛利率不变", stale.body);
+      ok(stale.status === 409 && stale.body.error === MARGIN_ADVICE_TEXT.adoptChanged && Number((await quoteRow(Q7))?.pricingRate) === 12, "修改时间不对（别人改过）：409，目标毛利率不变", stale.body);
       const out = await adopt(P7, Q7, { baseUpdatedAt: lv.quote.updatedAt, marginPct: 41 });
       ok(out.status === 400 && out.body.error === MARGIN_ADVICE_TEXT.adoptOutOfRange, "采用 41：400「采用的毛利率要在 5% 到 40% 之间」", out.body);
 
@@ -330,6 +331,63 @@ async function main() {
       const q7 = await quoteRow(Q7);
       const fz = await adopt(P7, Q7, { baseUpdatedAt: q7!.updatedAt.toISOString(), marginPct: 15 });
       ok(fz.status === 409 && Number((await quoteRow(Q7))?.pricingRate) === 12, "已批准的报价：采用 409，目标毛利率不变", fz.body);
+    }
+
+    // —— 7b. 不发通知（spec「不输出与不外发的内容」）、算不出 409、非加元 409、组织不在名单里 404 ——
+    {
+      const notif = () => db.notification.count({ where: { OR: [{ projectId: { in: projectIds } }, { userId: { in: users } }] } });
+      const n0 = await notif();
+      const Pn = await mkProject();
+      const { Q: Qn, view: vn } = await pricedLump(Pn);
+      await svcAdvice(Pn, Qn, vn.quote.updatedAt, { env: NO_SEARCH_ENV, complete: fakeModel(modelJson()).complete, precheck: allow });
+      const ad = await adopt(Pn, Qn, { baseUpdatedAt: vn.quote.updatedAt, marginPct: 15 });
+      ok(ad.status === 200 && (await notif()) === n0, "取建议与采用都不发通知：通知条数不变", { status: ad.status, before: n0, after: await notif() });
+
+      const Pc = await mkProject();
+      const { Q: Qc } = await pricedLump(Pc, 20);
+      await db.quoteCostLine.create({ data: { quoteId: Qc, orgId: ORG, sortOrder: 9000, category: "OTHER", description: "合成按售价比例项", calculationType: "PERCENT_OF_REVENUE", rate: 70, included: true, sourceCurrency: "CAD" } });
+      await db.projectQuote.update({ where: { id: Qc }, data: { pricingRate: 35 } });
+      const qc = await quoteRow(Qc);
+      const m = fakeModel(modelJson());
+      const nc = await engineErr(svcAdvice(Pc, Qc, qc!.updatedAt.toISOString(), { env: SEARCH_ENV, fetchImpl: fakeSearch(() => ({ results: [] })).fetchImpl, complete: m.complete, precheck: allow }));
+      ok(nc?.status === 409 && nc.message === MARGIN_ADVICE_TEXT.notComputed && m.calls() === 0, "取建议时引擎算不出：409「还算不出报价…」，不调模型", nc);
+
+      const Pu = await mkProject();
+      const { Q: Qu } = await pricedLump(Pu);
+      await db.projectQuote.update({ where: { id: Qu }, data: { currency: "USD" } });
+      const qu = await quoteRow(Qu);
+      const usd = await advice(Pu, Qu, { baseUpdatedAt: qu!.updatedAt.toISOString() });
+      ok(usd.status === 409 && String(usd.body.error).includes("币种") && String(usd.body.error).includes("专业模式"), "报价币种在专业模式里改成了美元：409，写明去专业模式", usd.body);
+
+      process.env.TENDER_BID_PAGE_V2_ORG_ALLOWLIST = `someone_else_${stamp}`;
+      const notListed = [await advice(Pn, Qn, { baseUpdatedAt: "x" }), await adopt(Pn, Qn, { baseUpdatedAt: "x", marginPct: 12 })];
+      delete process.env.TENDER_BID_PAGE_V2_ORG_ALLOWLIST;
+      ok(notListed.every((r) => r.status === 404 && r.body.error === "新版标书与报价页未启用"), "开关开着、组织不在名单里：两个接口都 404", notListed.map((r) => r.status));
+    }
+
+    // —— 7c. 完整成功路径：环境里也设上总闸、检索 key、模型 key；注入的检索 2 次、模型 1 次，全局出网与 AI 调用记录都不变 ——
+    {
+      const saved = { g: process.env.TENDER_EXTERNAL_INTEL_ENABLED, t: process.env.TAVILY_API_KEY, o: process.env.OPENAI_API_KEY };
+      process.env.TENDER_EXTERNAL_INTEL_ENABLED = "1";
+      process.env.TAVILY_API_KEY = "fake-key";
+      process.env.OPENAI_API_KEY = "fake-key";
+      const Pl = await mkProject();
+      const cl = await create(Pl, { entryMode: "LINE", businessType: "SUPPLY_ONLY", name: "合成逐行报价（完整路径）" });
+      const QL = String(cl.body.id);
+      const lv0 = json(await lineRoute.GET(await req(`/api/projects/${Pl}/bid-page/quotes/${QL}/line`, OWNER), pq(Pl, QL)));
+      const v0l = (await lv0).body as unknown as LineView;
+      const row = { costLineId: null, description: "遮光卷帘", quantity: 100, uom: "Each", packCount: null, basis: "PER_TENDER_UOM", unitPrice: 750, currency: "CAD", evidenceKind: "ESTIMATE", inquiryItemId: null, supplierId: null, supplierName: null, rowSource: "manual" };
+      const saved1 = (await json(await lineRoute.PUT(await req(`/api/projects/${Pl}/bid-page/quotes/${QL}/line`, OWNER, { method: "PUT", body: { baseUpdatedAt: v0l.quote.updatedAt, state: { ...v0l.state, rows: [row], targetMarginPct: 25 } } }), pq(Pl, QL)))).body as unknown as LineView;
+      const net = netCalls;
+      const ai = aiCalls();
+      const s = fakeSearch(() => ({ results: [{ title: "Blinds", url: "https://shop.example/b", content: "Roller blinds CAD 42 per m²" }] }));
+      const m = fakeModel(modelJson({ sourceIndexes: [0], sourcePrices: [{ index: 0, priceRaw: "CAD 42" }], confidence: "HIGH" }));
+      const ok1 = await svcAdvice(Pl, QL, saved1.quote.updatedAt, { fetchImpl: s.fetchImpl, complete: m.complete, precheck: allow });
+      ok(s.queries.length === 2 && m.calls() === 1 && netCalls === net && aiCalls() === ai && ok1.advice.confidence === "MEDIUM" && ok1.advice.sources.length === 1 && ok1.advice.sources[0].counted, "完整成功路径：注入的检索 2 次、模型 1 次；全局出网 0、AI 调用记录不变；只有检索结果计入时最多「中」", { q: s.queries.length, m: m.calls(), net: netCalls - net, ai: aiCalls() - ai, c: ok1.advice.confidence });
+      for (const [k, v] of [["TENDER_EXTERNAL_INTEL_ENABLED", saved.g], ["TAVILY_API_KEY", saved.t], ["OPENAI_API_KEY", saved.o]] as const) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
     }
 
     // —— 8. 经路由走一次取建议的成功路径前的门：路由层不出网（检索与模型都只在服务里）——

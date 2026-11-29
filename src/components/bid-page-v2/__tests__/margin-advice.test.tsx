@@ -59,21 +59,22 @@ const advice = (over: Partial<MarginAdviceView> = {}): MarginAdviceView => ({
   noEvidenceNoteZh: null,
   rationaleZh: "标准化卷帘，价格透明",
   considerations: ["竞争激烈", "纯供货"],
-  sources: [{ title: "Roller blinds price list", url: "https://shop.example/blinds" }],
-  evidence: [marketEvidence({ productName: "Roller blind", vendor: "ShopA", priceRaw: "$45", currency: "USD", unit: "m²" }), awardEvidence({ scope: "SUPPLY", currency: "CAD", sampleSize: 3, min: 1, median: 2, max: 3 })],
+  scrubbedNoteZh: null,
+  sources: [{ title: "Roller blinds price list", url: "https://shop.example/blinds", counted: true }, { title: "Blinds guide", url: "https://blog.example/guide", counted: false }],
+  evidence: [marketEvidence({ productName: "Roller blind", vendor: "ShopA", priceRaw: "$45", currency: "USD", unit: "m²", url: "https://intel.example/src" }), awardEvidence({ scope: "SUPPLY", currency: "CAD", sampleSize: 3, min: 1, median: 2, max: 3 })],
   countedEvidence: 2,
   search: { status: "OK", noteZh: "查到 3 条结果", ran: 2 },
   ...over,
 });
-const panel = (state: MarginAdviceState, blockZh: string | null = null, dirty = false) => render(<MarginAdvicePanel state={state} blockZh={blockZh} dirty={dirty} onAsk={noop} onAdopt={noop} onDismiss={noop} />);
+const panel = (state: MarginAdviceState, blockZh: string | null = null, dirty = false, adoptedNoticeZh: string | null = null) => render(<MarginAdvicePanel state={state} blockZh={blockZh} dirty={dirty} adoptedNoticeZh={adoptedNoticeZh} onAsk={noop} onAdopt={noop} onDismiss={noop} />);
 
 // —— 1. 按钮与不可点的原因（spec「按钮的位置与可点条件」）——
 {
   const idle = panel({ kind: "idle" });
   ok(has(idle, "margin-advice-ask") && idle.includes(`>${MARGIN_ADVICE_TEXT.button}<`) && !askDisabled(idle) && !has(idle, "margin-advice-block"), "可点：「AI 建议毛利率」，没有原因");
   for (const [name, input, want] of [
-    ["有没保存的修改", { dirty: true, computedOk: true, costTotal: 900000 }, "有没保存的修改，先保存再请 AI 建议"],
-    ["引擎算不出", { dirty: false, computedOk: false, costTotal: null }, "报价算不出来，先改好标红的行"],
+    ["有修改还没保存", { dirty: true, computedOk: true, costTotal: 900000 }, "有修改还没保存：先保存或放弃修改，再请 AI 建议"],
+    ["引擎算不出", { dirty: false, computedOk: false, costTotal: null }, "还算不出报价：先按「还算不出报价」那条提示改好，再请 AI 建议"],
     ["成本合计为 0", { dirty: false, computedOk: true, costTotal: 0 }, "成本合计为 0，先填成本再请 AI 建议"],
   ] as const) {
     const reason = marginAdviceBlockZh(input);
@@ -82,28 +83,36 @@ const panel = (state: MarginAdviceState, blockZh: string | null = null, dirty = 
   }
   ok(marginAdviceBlockZh({ dirty: false, computedOk: true, costTotal: 900000 }) === null, "成本大于 0、算得出、没改：可点");
   const loading = panel({ kind: "loading" });
-  ok(askDisabled(loading) && loading.includes(MARGIN_ADVICE_TEXT.loading) && loading.includes("约半分钟"), "请求中：按钮不可再点，写「正在查市场、算建议…（约半分钟）」");
+  ok(askDisabled(loading) && loading.includes(MARGIN_ADVICE_TEXT.loading) && loading.includes("正在请 AI 建议"), "请求中：按钮不可再点，写「正在请 AI 建议…（一般半分钟左右）」");
+  const adopted = panel({ kind: "idle" }, null, false, "已采用 AI 建议 12%");
+  ok(has(adopted, "margin-advice-adopted") && adopted.includes("已采用 AI 建议 12%"), "刚采用过：按钮旁边也写「已采用 AI 建议 12%」");
 }
 
 // —— 2. 结果面板（spec「返回的内容」「把握程度与没有市场依据」「建议值与区间的范围」）——
 {
   const h = panel({ kind: "result", advice: advice(), adopting: false, adoptErrorZh: null });
-  ok(has(h, "margin-advice-result") && h.includes("品类：大宗通用 · 建议 8%（区间 6% – 10%）· 把握程度：中"), "第一行：品类、建议值、区间、把握程度", h.slice(0, 400));
+  ok(has(h, "margin-advice-result") && h.includes("品类：大宗通用 · 建议目标毛利率 8%（区间 6% – 10%） · 把握程度：中"), "第一行：品类、建议目标毛利率、区间、把握程度", h.slice(0, 600));
+  const same = panel({ kind: "result", advice: advice({ low: 8, high: 8 }), adopting: false, adoptErrorZh: null });
+  ok(same.includes("建议目标毛利率 8% · 把握程度") && !same.includes("区间"), "区间低高相同：不写区间");
   ok(h.includes("标准化卷帘，价格透明") && h.includes("<li>竞争激烈</li>") && h.includes("<li>纯供货</li>"), "理由与考虑因素");
   ok(/<a href="https:\/\/shop\.example\/blinds" target="_blank" rel="noopener noreferrer"[^>]*>Roller blinds price list<\/a>/.test(h), "出处是可点的链接：新窗口打开、rel=noopener noreferrer", h.match(/<a [^>]*>/)?.[0]);
-  ok(h.includes("市场参考价：") && h.includes("历史授标价：") && h.includes(`（${MARGIN_ADVICE_TEXT.notCounted}）`) && (h.match(new RegExp(MARGIN_ADVICE_TEXT.notCounted, "g")) ?? []).length === 1, "依据列表：每条带类别与口径；不计入的（授标）标明「只作参考，不算市场依据」");
-  ok(h.includes("检索：查到 3 条结果"), "检索情况");
+  ok(h.includes("Blinds guide") && h.includes(`（${MARGIN_ADVICE_TEXT.sourceNoPrice}）`) && (h.match(new RegExp(MARGIN_ADVICE_TEXT.sourceNoPrice, "g")) ?? []).length === 1, "没计入的出处照样列出，标「摘要里没有可核对的价格，不计入」");
+  ok(/<a href="https:\/\/intel\.example\/src" target="_blank" rel="noopener noreferrer"[^>]*>来源<\/a>/.test(h), "市场参考价带来源链接");
+  ok(h.includes("项目里已有的价格信息：") && h.includes("市场参考价：") && h.includes("历史授标价：") && h.includes(`（${MARGIN_ADVICE_TEXT.notCounted}）`) && (h.match(new RegExp(MARGIN_ADVICE_TEXT.notCounted, "g")) ?? []).length === 1, "依据列表「项目里已有的价格信息」：每条带类别与口径；不计入的（授标）标明「只作参考，不计入把握程度」");
+  ok(h.includes("网络检索：查到 3 条结果"), "检索情况");
   ok(!has(h, "margin-advice-no-evidence") && !has(h, "margin-advice-clamped"), "有依据、没收窄：不写那两句");
   ok(has(h, "margin-advice-adopt") && h.includes(">采用<") && h.includes(">不采用<") && !btnDisabled(h, "margin-advice-adopt"), "有「采用」「不采用」，采用可点");
 
   const none = panel({ kind: "result", advice: advice({ confidence: "LOW", confidenceZh: "低", noEvidenceNoteZh: MARGIN_ADVICE_TEXT.noEvidence, sources: [], evidence: [], countedEvidence: 0, search: notRunSummary("no_key") }), adopting: false, adoptErrorZh: null });
-  ok(none.includes("把握程度：低") && none.includes("没有查到市场价格依据，仅按成本结构估计") && !has(none, "margin-advice-sources") && none.includes("这次没检索：没配置检索"), "没有依据：「低」、固定句、没有出处，写明这次没检索");
+  ok(none.includes("把握程度：低") && none.includes("没有查到市场价格依据，仅按成本结构估计") && !has(none, "margin-advice-sources") && none.includes("网络检索：这次没检索（没配置检索服务，需管理员配置）"), "没有依据：「低」、固定句、没有出处，写明这次没检索");
+  const scrubbed = panel({ kind: "result", advice: advice({ scrubbedNoteZh: MARGIN_ADVICE_TEXT.scrubbedSome(2) }), adopting: false, adoptErrorZh: null });
+  ok(scrubbed.includes("理由里有 2 句没有依据的价格或「查过」的说法，已去掉"), "理由里去掉了没依据的说法：写明去掉了几句");
   const cl = panel({ kind: "result", advice: advice({ marginPct: 40, low: 30, high: 40, clampedNoteZh: MARGIN_ADVICE_TEXT.clamped }), adopting: false, adoptErrorZh: null });
   ok(cl.includes("已按上下限收窄"), "收窄时写「已按上下限收窄」");
   const js = panel({ kind: "result", advice: advice({ sources: [{ title: "坏链接", url: "javascript:alert(1)" }] }), adopting: false, adoptErrorZh: null });
   ok(!js.includes("javascript:") && !js.includes("坏链接"), "不是 http / https 的出处不渲染");
   const dirty = panel({ kind: "result", advice: advice(), adopting: false, adoptErrorZh: null }, MARGIN_ADVICE_TEXT.dirty, true);
-  ok(btnDisabled(dirty, "margin-advice-adopt") && dirty.includes(MARGIN_ADVICE_TEXT.adoptDirty), "有没保存的修改：「采用」不可点，写「先保存再采用」");
+  ok(btnDisabled(dirty, "margin-advice-adopt") && dirty.includes(MARGIN_ADVICE_TEXT.adoptDirty) && !has(dirty, "margin-advice-block"), "有修改还没保存：「采用」不可点，写明保存或放弃后建议会收起；按钮旁不再重复同一句");
   const err = panel({ kind: "result", advice: advice(), adopting: false, adoptErrorZh: "这份报价刚被别人改过" });
   ok(has(err, "margin-advice-adopt-error") && err.includes("这份报价刚被别人改过"), "采用失败：照接口的话写");
   const e = panel({ kind: "error", messageZh: MARGIN_ADVICE_TEXT.modelDown });
@@ -193,9 +202,9 @@ const lineView = (quoteOver: Partial<LineModeView["quote"]> = {}, caps = { canEd
   const step = stripComments(read("src/components/bid-page-v2/quote-step.tsx"));
   const lumpSrc = stripComments(read("src/components/bid-page-v2/lump-sum-editor.tsx"));
   for (const [name, s] of [["逐行编辑器", step], ["总价编辑器", lumpSrc]] as const) {
-    ok(/<MarginAdvice key=\{`\$\{view\.quote\.id\}:\$\{view\.quote\.updatedAt\}`\}/.test(s) && /onAdopted=\{onMarginAdopted\}/.test(s), `${name}：以「报价 id + 修改时间」为 key 挂按钮，采用后交给 QuoteStep`);
+    ok(/<MarginAdvice key=\{`\$\{view\.quote\.id\}:\$\{view\.quote\.updatedAt\}`\}/.test(s) && /onAdopted=\{onMarginAdopted\} adoptedNoticeZh=\{marginNotice\}/.test(s), `${name}：以「报价 id + 修改时间」为 key 挂按钮，采用后交给 QuoteStep，提示传回按钮旁`);
   }
-  ok((step.match(/actionNotice=\{noticeForQuote\(actionNotice, open\.view\.quote\)\}/g) ?? []).length === 2 && /onMarginAdopted=\{\(r\) => onMarginAdopted\(r, "LINE"\)\}/.test(step) && /onMarginAdopted=\{\(r\) => onMarginAdopted\(r, "LUMP_SUM"\)\}/.test(step), "QuoteStep：两种编辑器都按 noticeForQuote 显示提示、接采用回调");
+  ok(/const stepNotice = open \? noticeForQuote\(actionNotice, open\.view\.quote\) : null;/.test(step) && (step.match(/actionNotice=\{stepNotice\}/g) ?? []).length === 2 && (step.match(/marginNotice=\{stepNotice\?\.updatedAt \? stepNotice\.text : null\}/g) ?? []).length === 2 && /onMarginAdopted=\{\(r\) => onMarginAdopted\(r, "LINE"\)\}/.test(step) && /onMarginAdopted=\{\(r\) => onMarginAdopted\(r, "LUMP_SUM"\)\}/.test(step), "QuoteStep：两种编辑器都按 noticeForQuote 显示提示、采用的那句另在按钮旁显示、接采用回调");
   ok(/setActionNotice\(\{ quoteId: r\.quoteId, text: r\.messageZh, tone: "muted", updatedAt: r\.updatedAt \}\)/.test(step) && /void openQuote\(r\.quoteId, entryMode\)/.test(step), "采用后：记下提示与修改时间，重新读取这份报价");
   ok(!/margin-advice/.test(stripComments(read("src/components/bid-page-v2/quote-actions.tsx"))), "BIDPAGE-6 的主按钮组件没动");
 }

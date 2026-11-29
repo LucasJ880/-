@@ -15,17 +15,19 @@ import {
   buildSearchQueries,
   competitorEvidence,
   goodsKeywords,
-  guardSearchQueries,
   hasPriceFragment,
   marginAdoptRequestSchema,
   marginAdviceRequestSchema,
   marketEvidence,
+  mentionsNames,
   normalizeAdvice,
   notRunSummary,
+  stripNamedKeywords,
   summarizeSearch,
   type MarginEvidenceItem,
   type SearchHit,
 } from "@/lib/bid-page-v2/margin-advice/contract";
+import { guardSearchQueries } from "@/lib/bid-page-v2/margin-advice/outbound";
 import { adviseFromLoaded, type LoadedAdviceInput } from "@/lib/bid-page-v2/margin-advice/service";
 import { adviseMargin, type MarginMarketRaw } from "@/lib/quote-engine/advisors";
 import { QuoteEngineError } from "@/lib/quote-engine/service";
@@ -46,8 +48,8 @@ function ok(cond: boolean, name: string, detail?: unknown) {
 const read = (p: string) => readFileSync(join(process.cwd(), p), "utf-8");
 const SEARCH_ENV = { TENDER_EXTERNAL_INTEL_ENABLED: "1", TAVILY_API_KEY: "fake-key" } as unknown as NodeJS.ProcessEnv;
 
-type Line = { description: string | null; included: boolean; metadata: unknown };
-const asLines = (ws: Array<{ description: string; metadata?: unknown; included?: boolean }>): Line[] => ws.map((w) => ({ description: w.description, included: w.included ?? true, metadata: w.metadata ?? null }));
+type Line = { description: string | null; notes: string | null; included: boolean; metadata: unknown };
+const asLines = (ws: Array<{ description: string; notes?: string | null; metadata?: unknown; included?: boolean }>): Line[] => ws.map((w) => ({ description: w.description, notes: w.notes ?? null, included: w.included ?? true, metadata: w.metadata ?? null }));
 
 /* —— 假检索与假模型（数次数、记下发出去的内容） —— */
 function fakeSearch(make: (query: string) => { status?: number; results?: Array<{ title: string; url: string; content: string }>; throwAbort?: boolean }) {
@@ -62,16 +64,17 @@ function fakeSearch(make: (query: string) => { status?: number; results?: Array<
   }) as unknown as typeof fetch;
   return { fetchImpl, queries };
 }
+type Opts = { systemPrompt?: string; userPrompt?: string; maxTokens?: number; timeoutMs?: number; reasoningEffort?: string };
 function fakeModel(reply: string | (() => never)) {
-  const prompts: Array<{ systemPrompt?: string; userPrompt?: string; maxTokens?: number; timeoutMs?: number }> = [];
-  const complete = async (opts: { systemPrompt?: string; userPrompt?: string; maxTokens?: number; timeoutMs?: number }) => {
+  const prompts: Opts[] = [];
+  const complete = async (opts: Opts) => {
     prompts.push(opts);
     if (typeof reply === "function") return reply();
     return reply;
   };
   return { complete: complete as never, prompts };
 }
-const modelJson = (o: Partial<Record<keyof MarginMarketRaw, unknown>>) => JSON.stringify({ category: "STANDARD", marginPct: 12, low: 10, high: 15, confidence: "MEDIUM", rationaleZh: "按成本结构", considerations: ["竞争"], sourceIndexes: [], ...o });
+const modelJson = (o: Partial<Record<keyof MarginMarketRaw, unknown>>) => JSON.stringify({ category: "STANDARD", marginPct: 12, low: 10, high: 15, confidence: "MEDIUM", rationaleZh: "按成本结构估计。", considerations: ["竞争"], sourceIndexes: [], sourcePrices: [], ...o });
 
 const BUYER = "Toronto District School Board";
 function loaded(over: Partial<LoadedAdviceInput> = {}): LoadedAdviceInput {
@@ -82,23 +85,24 @@ function loaded(over: Partial<LoadedAdviceInput> = {}): LoadedAdviceInput {
     quoteType: "SUPPLY_ONLY",
     entryModeZh: "逐行报价",
     businessTypeZh: "只供货",
-    currentMarginPct: 20,
+    pricingNoteZh: "目标毛利率 20%",
+    revenuePct: 0,
     baseCost: 900000,
     breakdown: [
-      { category: "PROCUREMENT", amount: 800000 },
-      { category: "FREIGHT", amount: 60000 },
-      { category: "DUTY", amount: 40000 },
+      { category: "货品（供应商货值）", amount: 800000 },
+      { category: "运费", amount: 60000 },
+      { category: "关税", amount: 40000 },
     ],
     keywords: ["遮光卷帘", "铝合金轨道"],
     evidence: [],
-    internalNumbers: [800000, 60000, 40000, 900000, 1200000],
+    internalNumbers: [800000, 60000, 40000, 900000, 1200000, 300000, 84000, 1284000],
     names: ["演示学校窗帘标 TDSB", `${BUYER} 卷帘报价`, BUYER],
     ...over,
   };
 }
 const allow = async () => ({ allowed: true });
 
-async function expectEngineError(p: Promise<unknown>, status: number): Promise<QuoteEngineError | null> {
+async function engineErr(p: Promise<unknown>, status: number): Promise<QuoteEngineError | null> {
   try {
     await p;
     return null;
@@ -121,8 +125,12 @@ async function expectEngineError(p: Promise<unknown>, status: number): Promise<Q
     const k = goodsKeywords(many);
     ok(k.length === 8 && k.every((x) => x.length <= 80), "最多 8 条、每条最多 80 个字", k.map((x) => x.length));
     const lump = defaultLumpState();
-    const lumpLines = asLines(lumpStateToWrites({ ...lump, goods: { ...lump.goods, amount: 800000 } }, []).creates);
-    ok(lumpLines.length > 0 && goodsKeywords(lumpLines).length === 0, "总价报价只填货品总数：没有关键词（货品总数一项、大项与预置项不取）", lumpLines.map((l) => l.description));
+    const lumpW = lumpStateToWrites({ ...lump, goods: { ...lump.goods, amount: 800000 } }, []).creates;
+    const lumpLines = asLines(lumpW);
+    ok(lumpLines.length > 0 && goodsKeywords(lumpLines).length === 0, "总价报价只填货品总数、备注没写：没有关键词（大项与预置项不取）", lumpLines.map((l) => l.description));
+    const lumpNoted = asLines(lumpStateToWrites({ ...lump, goods: { ...lump.goods, amount: 800000, notes: "遮光卷帘 3m 宽" } }, []).creates);
+    ok(JSON.stringify(goodsKeywords(lumpNoted)) === JSON.stringify(["遮光卷帘 3m 宽"]), "总价报价只填货品总数、备注写了：取货品一项的备注", goodsKeywords(lumpNoted));
+    ok(JSON.stringify(stripNamedKeywords([`${BUYER} roller blind`, "遮光卷帘"], [BUYER, null])) === JSON.stringify(["遮光卷帘"]) && mentionsNames(`the ${BUYER.toUpperCase()}`, [BUYER]), "含采购方名称的关键词剔掉（不分大小写）");
   }
 
   // —— 2. 检索词与外发闸（spec「检索词的外发闸」）——
@@ -134,38 +142,51 @@ async function expectEngineError(p: Promise<unknown>, status: number): Promise<Q
     ok(g.send.length === 0 && g.blocked.length === 2, "关键词里带成本合计 900000：两条都整条不发", g);
     const g2 = guardSearchQueries(buildSearchQueries([`${BUYER} blind`], 2026), { internalNumbers: [], names: [BUYER] });
     ok(g2.send.length === 0, "关键词里带采购方名称：整条不发", g2);
-    const g3 = guardSearchQueries(["roller blind cost 2026", "roller blind margin 2026", "roller blind wholesale price 2026"], { internalNumbers: [], names: [] });
-    ok(g3.blocked.length === 2 && g3.send.length === 1 && g3.send[0].includes("wholesale price"), "带「cost」「margin」的检索词拦下，「price」放行", g3);
-    const g4 = guardSearchQueries(buildSearchQueries(["roller blind"], 2026), { internalNumbers: [900000, 60000], names: ["演示学校窗帘标", BUYER] });
-    ok(g4.send.length === 2, "干净的货品词照常发出", g4);
+    const g3 = guardSearchQueries(["roller blind cost 2026", "roller blind margin 2026", "roller blind markup 2026", "roller blind GP 2026", "roller blind gross profit 2026", "卷帘 利润 2026", "roller blind wholesale price 2026"], { internalNumbers: [], names: [] });
+    ok(g3.blocked.length === 6 && g3.send.length === 1 && g3.send[0].includes("wholesale price"), "带「cost / margin / markup / GP / gross profit / 利润」的检索词拦下，「price」放行", g3);
+    const g4 = guardSearchQueries(buildSearchQueries(["roller blind 266666", "roller blind 147333"], 2026), { internalNumbers: [266666.67, 147333.2], names: [] });
+    ok(g4.send.length === 0, "毛利额、税额这类引擎金额也算内部数字，整条不发", g4);
+    const g5 = guardSearchQueries(buildSearchQueries(["roller blind"], 2026), { internalNumbers: [900000, 60000], names: ["演示学校窗帘标", BUYER] });
+    ok(g5.send.length === 2, "干净的货品词照常发出", g5);
   }
 
   // —— 3. 检索情况（spec「检索的情况照实写」）——
   {
-    ok(notRunSummary("no_key").noteZh === "这次没检索：没配置检索" && notRunSummary("gate_off").noteZh === "这次没检索：外部情报检索没开" && notRunSummary("blocked").noteZh.includes("外发闸"), "没检索的几种原因各写一句");
-    ok(summarizeSearch([{ status: "SUCCESS", hitCount: 3 }, { status: "EMPTY", hitCount: 0 }]).status === "OK", "有一条有结果 = 查到");
-    ok(summarizeSearch([{ status: "EMPTY", hitCount: 0 }, { status: "EMPTY", hitCount: 0 }]).noteZh === "查了没找到", "都没结果 = 查了没找到");
-    const f = summarizeSearch([{ status: "TIMEOUT", hitCount: 0 }, { status: "EMPTY", hitCount: 0 }]);
-    ok(f.status === "FAILED" && f.noteZh === "检索失败（第 1 条超时；第 2 条没找到）", "一条超时、一条没结果 = 检索失败，写明哪条", f);
-    ok(summarizeSearch([{ status: "RATE_LIMITED", hitCount: 0 }], 1).noteZh.includes("被限流") && summarizeSearch([{ status: "AUTH_ERROR", hitCount: 0 }]).noteZh.includes("key 无效"), "限流、key 无效各写明；被拦下的条数附在后面");
+    ok(notRunSummary("no_key").noteZh === "这次没检索（没配置检索服务，需管理员配置）" && notRunSummary("gate_off").noteZh === "这次没检索（外部情报检索没开，需管理员开启）" && notRunSummary("blocked").noteZh.includes("为保密没发出去"), "没检索的几种原因各写一句，带下一步");
+    ok(summarizeSearch([{ status: "SUCCESS", hitCount: 3 }, { status: "EMPTY", hitCount: 0 }], { uniqueHits: 3 }).noteZh === "查到 3 条结果", "有一条有结果 = 查到");
+    ok(summarizeSearch([{ status: "SUCCESS", hitCount: 2 }, { status: "SUCCESS", hitCount: 2 }], { uniqueHits: 2 }).noteZh === "查到 2 条结果", "条数按去重后交给 AI 的写");
+    ok(summarizeSearch([{ status: "EMPTY", hitCount: 0 }, { status: "EMPTY", hitCount: 0 }], { uniqueHits: 0 }).noteZh === "查了没找到", "都没结果 = 查了没找到");
+    const f = summarizeSearch([{ status: "TIMEOUT", hitCount: 0 }, { status: "EMPTY", hitCount: 0 }], { uniqueHits: 0 });
+    ok(f.status === "FAILED" && f.noteZh === "检索失败（第 1 条检索超时；第 2 条没找到）", "一条超时、一条没结果 = 检索失败，写明哪条", f);
+    const part = summarizeSearch([{ status: "SUCCESS", hitCount: 2 }, { status: "RATE_LIMITED", hitCount: 0 }], { uniqueHits: 2, blockedCount: 1 });
+    ok(part.status === "OK" && part.noteZh === "查到 2 条结果（第 2 条检索服务限流，请稍后再试）；另有 1 条检索词因含内部信息没发出", "一条有结果、一条失败：写查到，也写失败那条与被拦下的条数", part);
+    ok(summarizeSearch([{ status: "AUTH_ERROR", hitCount: 0 }], { uniqueHits: 0 }).noteZh.includes("密钥无效（请找管理员）"), "密钥无效写明找管理员");
   }
 
   // —— 4. 市场依据的文字与计入（spec「项目里已入库的市场依据」）——
   {
     ok(competitorEvidence(250000, 250000) === null, "对手价等于价格带中位数：不单列");
     const c = competitorEvidence(260000, 250000);
-    ok(!!c && c.counted && c.textZh.includes("260,000") && c.textZh.includes("CAD"), "人填的对手价：单列、计入、写 CAD", c);
+    ok(!!c && c.counted && c.textZh === "报价表助手里填的 260,000.00 加元", "人填的对手价：单列、计入，金额写成「…加元」", c);
     ok(competitorEvidence("x", null) === null && competitorEvidence(0, null) === null, "对手价不是正数：不列");
-    const a = awardEvidence({ scope: "SUPPLY", currency: "CAD", sampleSize: 3, min: 100000, median: 200000, max: 300000 });
-    ok(!a.counted && a.textZh.includes("3 个样本") && a.textZh.includes("不一定是同类货品"), "授标分组：只列出、不计入，写样本数与口径", a);
+    const a = awardEvidence({ scope: "Window blinds supply", currency: "CAD", sampleSize: 3, min: 100000, median: 200000, max: 300000 });
+    ok(!a.counted && a.textZh === "同一采购方以往别家中标 3 笔（范围：Window blinds supply）：100,000.00 加元 – 300,000.00 加元，中位 200,000.00 加元（合同总额，不一定是同类货品）", "授标分组：只列出、不计入，写笔数、范围与口径", a.textZh);
+    ok(!awardEvidence({ scope: null, currency: "USD", sampleSize: 4, min: 1, median: 2, max: 3 }).textZh.includes("范围"), "授标口径被拿掉时不写范围");
     ok(benchmarkEvidence({ vendor: null, low: null, high: null, median: null, sampleSize: null, source: null }) === null, "价格带全空：不列");
     const b = benchmarkEvidence({ vendor: "Acme", low: 100, high: 300, median: 200, sampleSize: 5, source: "federal_contracts" });
-    ok(!!b && !b.counted && b.textZh.includes("联邦合同对标"), "价格带：只列出、不计入", b);
-    const m = marketEvidence({ productName: "Roller blind", vendor: "ShopA", priceRaw: "$45.00", currency: "USD", unit: "m²" });
-    ok(m.counted && m.textZh.includes("未换汇") && m.textZh.includes("$45.00"), "市场参考价：计入，来源原文、不换汇", m);
+    ok(!!b && !b.counted && b.textZh.startsWith("联邦合同对标（Acme，5 笔）") && (b.textZh.match(/：/g) ?? []).length === 0, "价格带：只列出、不计入，一行里不再套冒号", b);
+    const m = marketEvidence({ productName: "Roller blind", vendor: "ShopA", priceRaw: "$45.00", currency: "USD", unit: "m²", url: "https://shop.example/a" });
+    ok(m.counted && m.textZh.includes("未换汇") && m.textZh.includes("$45.00") && m.url === "https://shop.example/a", "市场参考价：计入，来源原文、不换汇，带来源网址", m);
+    ok(marketEvidence({ productName: "x", vendor: null, priceRaw: "$1", currency: null, unit: null, url: "javascript:alert(1)" }).url === null, "来源网址不是 http / https 的不带");
   }
 
-  // —— 5. 模型输出的整理（spec「建议值与区间的范围」「把握程度与没有市场依据」「返回的内容」）——
+  // —— 5. 「带价格」的判定（spec「把握程度与没有市场依据」）——
+  {
+    for (const t of ["updated 2026 CAD library for architects", "2026 cad files", "300 cadence", "1 USD = 1.37 CAD", "Model 3 EUR-pallet", "USD 2026 report", "2026元旦促销", "roller blind 2026 guide"]) ok(!hasPriceFragment(t), `不算价格：「${t}」`);
+    for (const t of ["from CAD 45", "$12.50 each", "C$45", "45 CAD per m²", "单价 30 元", "USD 1,200"]) ok(hasPriceFragment(t), `算价格：「${t}」`);
+  }
+
+  // —— 6. 模型输出的整理（spec「建议值与区间的范围」「把握程度与没有市场依据」「返回的内容」）——
   {
     const ctx = { hits: [] as SearchHit[], evidence: [] as MarginEvidenceItem[], search: notRunSummary("no_key") };
     const r1 = normalizeAdvice(JSON.parse(modelJson({ marginPct: 3, low: 2, high: 6 })), ctx);
@@ -178,7 +199,10 @@ async function expectEngineError(p: Promise<unknown>, status: number): Promise<Q
     ok(r4.marginPct === 8 && r4.categoryZh === "大宗通用" && r4.clampedNoteZh === null, "大宗通用给 8：建议值 8，不收窄", r4);
     const r5 = normalizeAdvice(JSON.parse(modelJson({ marginPct: 12.34, low: 16, high: 20 })), ctx);
     ok(r5.marginPct === 12.3 && r5.low === 12.3 && r5.high === 20, "保留一位小数；区间下限高于建议值时改成建议值", r5);
-    ok(normalizeAdvice(JSON.parse(modelJson({ category: "WHATEVER" })), ctx).categoryZh === "没判断出品类", "品类不认识：写「没判断出品类」");
+    const oneHigh = normalizeAdvice(JSON.parse(modelJson({ marginPct: 12, low: null, high: 3 })), ctx);
+    const oneLow = normalizeAdvice(JSON.parse(modelJson({ marginPct: 12, low: 20, high: null })), ctx);
+    ok(oneHigh.low === 12 && oneHigh.high === 12 && oneLow.low === 12 && oneLow.high === 12, "区间只给了一边：不补出模型没给的边界，都是 12–12", [oneHigh.low, oneHigh.high, oneLow.low, oneLow.high]);
+    ok(normalizeAdvice(JSON.parse(modelJson({ category: "WHATEVER" })), ctx).categoryZh === "没判断出", "品类不认识：写「没判断出」");
     let threw = false;
     try {
       normalizeAdvice(JSON.parse(modelJson({ marginPct: "abc" })), ctx);
@@ -190,47 +214,59 @@ async function expectEngineError(p: Promise<unknown>, status: number): Promise<Q
     const priced: SearchHit = { title: "Blinds price list", url: "https://shop.example/blinds", snippet: "Roller blinds from CAD 45 per m²" };
     const noPrice: SearchHit = { title: "Blinds guide", url: "https://blog.example/guide", snippet: "How to choose roller blinds" };
     const jsUrl: SearchHit = { title: "x", url: "javascript:alert(1)", snippet: "$10 each" };
-    const searchOk = summarizeSearch([{ status: "SUCCESS", hitCount: 3 }]);
+    const searchOk = summarizeSearch([{ status: "SUCCESS", hitCount: 3 }], { uniqueHits: 3 });
     const award = awardEvidence({ scope: "SUPPLY", currency: "CAD", sampleSize: 4, min: 1, median: 2, max: 3 });
     const bench = benchmarkEvidence({ vendor: "Acme", low: 1, high: 3, median: 2, sampleSize: 3, source: "federal_contracts" })!;
     const market = marketEvidence({ productName: "Blind", vendor: null, priceRaw: "$40", currency: "USD", unit: null });
 
     const n1 = normalizeAdvice(JSON.parse(modelJson({ confidence: "HIGH" })), { hits: [], evidence: [award, bench], search: notRunSummary("no_key") });
-    ok(n1.confidence === "LOW" && n1.noEvidenceNoteZh === "没有查到市场价格依据，仅按成本结构估计" && n1.sources.length === 0 && n1.countedEvidence === 0, "只有授标分组与价格带、没检索，模型给「高」→「低」+ 固定句", n1);
+    ok(n1.confidence === "LOW" && n1.noEvidenceNoteZh === `${MARGIN_ADVICE_TEXT.noEvidence}；${MARGIN_ADVICE_TEXT.referenceOnly}` && n1.countedEvidence === 0, "只有授标分组与价格带、没检索，模型给「高」→「低」+ 固定句，写明下面的只作参考", n1);
     const n2 = normalizeAdvice(JSON.parse(modelJson({ confidence: "HIGH", sourceIndexes: [0, 1] })), { hits: [noPrice, { ...noPrice, url: "https://b.example" }], evidence: [], search: searchOk });
-    ok(n2.confidence === "LOW" && n2.noEvidenceNoteZh !== null && n2.sources.length === 0, "引用了 2 条摘要不带价格的结果：「低」、固定句、出处清空", n2);
-    const n3 = normalizeAdvice(JSON.parse(modelJson({ confidence: "HIGH", sourceIndexes: [0, 7, -1, 0] })), { hits: [priced, noPrice], evidence: [], search: searchOk });
-    ok(n3.confidence === "MEDIUM" && n3.sources.length === 1 && n3.sources[0].url === priced.url && n3.noEvidenceNoteZh === null, "只有 1 条带价格的检索结果：最多「中」，出处 1 条；越界序号与重复不算", n3);
+    ok(n2.confidence === "LOW" && n2.noEvidenceNoteZh?.startsWith(MARGIN_ADVICE_TEXT.noEvidence) && n2.sources.length === 2 && n2.sources.every((s) => !s.counted) && n2.search.noteZh.endsWith("结果里没有可用的价格"), "引用了 2 条摘要不带价格的结果：「低」、固定句；出处照样列出、标不计入；检索那行写结果里没有可用的价格", n2);
+    const n3 = normalizeAdvice(JSON.parse(modelJson({ confidence: "HIGH", sourceIndexes: [0, 7, -1, 0], sourcePrices: [{ index: 0, priceRaw: "CAD 45" }] })), { hits: [priced, noPrice], evidence: [], search: searchOk });
+    ok(n3.confidence === "MEDIUM" && n3.sources.length === 1 && n3.sources[0].counted && n3.noEvidenceNoteZh === null, "只有 1 条检索结果计入（原文价格逐字在摘要里）：最多「中」；越界序号与重复不算", n3);
+    const n3b = normalizeAdvice(JSON.parse(modelJson({ confidence: "HIGH", sourceIndexes: [0] })), { hits: [priced], evidence: [], search: searchOk });
+    ok(n3b.confidence === "LOW" && n3b.sources.length === 1 && !n3b.sources[0].counted, "摘要带价格、但模型没抄原文价格：不计入 →「低」", n3b);
+    const n3c = normalizeAdvice(JSON.parse(modelJson({ confidence: "HIGH", sourceIndexes: [0], sourcePrices: [{ index: 0, priceRaw: "CAD 99" }] })), { hits: [priced], evidence: [], search: searchOk });
+    ok(n3c.confidence === "LOW" && !n3c.sources[0].counted, "模型抄的原文价格不在摘要里：不计入 →「低」", n3c);
     const n4 = normalizeAdvice(JSON.parse(modelJson({ confidence: "MEDIUM" })), { hits: [], evidence: [market], search: notRunSummary("no_key") });
-    ok(n4.confidence === "MEDIUM" && n4.noEvidenceNoteZh === null && n4.search.noteZh === "这次没检索：没配置检索", "库里有 1 条市场参考价、没检索：取模型的「中」，不写固定句", n4);
-    const n5 = normalizeAdvice(JSON.parse(modelJson({ confidence: "HIGH", sourceIndexes: [0] })), { hits: [priced], evidence: [market], search: searchOk });
+    ok(n4.confidence === "MEDIUM" && n4.noEvidenceNoteZh === null && n4.search.noteZh === "这次没检索（没配置检索服务，需管理员配置）", "库里有 1 条市场参考价、没检索：取模型的「中」，不写固定句", n4);
+    const n5 = normalizeAdvice(JSON.parse(modelJson({ confidence: "HIGH", sourceIndexes: [0], sourcePrices: [{ index: 0, priceRaw: "CAD 45" }] })), { hits: [priced], evidence: [market], search: searchOk });
     ok(n5.confidence === "HIGH", "库里有计入的依据 + 检索结果：取模型的「高」", n5);
     const n6 = normalizeAdvice(JSON.parse(modelJson({ confidence: "SUPER", sourceIndexes: [0] })), { hits: [jsUrl, priced], evidence: [market], search: searchOk });
     ok(n6.confidence === "LOW" && n6.sources.length === 0, "不认识的把握程度 →「低」；javascript: 网址不进出处", n6);
-    ok(hasPriceFragment("from CAD 45") && hasPriceFragment("$12.50") && hasPriceFragment("单价 30 元") && !hasPriceFragment("roller blind 2026 guide"), "「带价格」的判定：币种或货币符号紧挨数字");
+
+    // 理由里没有依据的价格 / 「查过」说法（审查 ⑦ 应改 2）
+    const s1 = normalizeAdvice(JSON.parse(modelJson({ rationaleZh: "我们检索了加拿大卷帘批发市场，市场价约 CAD 35–50/㎡。按成本结构，货品占九成。建议 10%。", considerations: ["市场调研显示价格透明", "纯供货"] })), { hits: [], evidence: [award], search: notRunSummary("no_key") });
+    ok(s1.rationaleZh === "按成本结构，货品占九成。建议 10%。" && JSON.stringify(s1.considerations) === JSON.stringify(["纯供货"]) && s1.scrubbedNoteZh === "理由里有 2 句没有依据的价格或「查过」的说法，已去掉", "没有依据：理由与考虑因素里「检索 / 市场价 / 价格」的句子整句去掉，写明去掉了几句", s1);
+    const s2 = normalizeAdvice(JSON.parse(modelJson({ rationaleZh: "参考市场价，卷帘批发价约 CAD 40/㎡。" })), ctx);
+    ok(s2.rationaleZh === MARGIN_ADVICE_TEXT.scrubbedAll && s2.scrubbedNoteZh === null, "整段都是没依据的说法：换成固定说明", s2);
+    const s3 = normalizeAdvice(JSON.parse(modelJson({ rationaleZh: "外部情报里同类卷帘约 $40。检索结果显示批发价约 CAD 38/㎡。", sourceIndexes: [], confidence: "MEDIUM" })), { hits: [], evidence: [market], search: notRunSummary("no_key") });
+    ok(s3.rationaleZh === "外部情报里同类卷帘约 $40。" && s3.scrubbedNoteZh?.includes("1 句"), "有依据：价格在依据原文里的句子留下，不在的去掉", s3);
     const long = normalizeAdvice(JSON.parse(modelJson({ rationaleZh: "长".repeat(2000), considerations: ["a", "b", "c", "d", "e", 3] })), ctx);
-    ok(long.rationaleZh.length === 1200 && long.considerations.length === 4, "理由截到 1200 字、考虑因素至多 4 条");
+    ok(long.rationaleZh.length === 1200 && long.rationaleZh.endsWith("…") && long.considerations.length === 4, "理由截到 1200 字并加「…」、考虑因素至多 4 条");
   }
 
-  // —— 6. 请求校验与文案 ——
+  // —— 7. 请求校验与文案 ——
   {
     ok(marginAdoptRequestSchema.safeParse({ baseUpdatedAt: "x", marginPct: 4.9 }).success === false && marginAdoptRequestSchema.safeParse({ baseUpdatedAt: "x", marginPct: 40.1 }).success === false && marginAdoptRequestSchema.safeParse({ baseUpdatedAt: "x", marginPct: 12 }).success, "采用的数要在 5–40");
     ok(marginAdviceRequestSchema.safeParse({}).success === false && marginAdviceRequestSchema.safeParse({ baseUpdatedAt: "2026-01-01T00:00:00.000Z" }).success, "取建议要带修改时间");
     ok(adoptedZh(12) === "已采用 AI 建议 12%", "采用后的话");
   }
 
-  // —— 7. 调用次数与不检索的情况（spec「每次点击的调用上限」「不输出与不外发的内容」）——
+  // —— 8. 调用次数与不检索的情况（spec「每次点击的调用上限」「不输出与不外发的内容」）——
   {
     const s = fakeSearch(() => ({ results: [{ title: "A", url: "https://a.example", content: "Roller blinds CAD 40 per m²" }] }));
-    const mdl = fakeModel(modelJson({ sourceIndexes: [0] }));
-    const v = await adviseFromLoaded(loaded(), { env: SEARCH_ENV, fetchImpl: s.fetchImpl, complete: mdl.complete, precheck: allow, now: () => new Date("2026-05-01T00:00:00Z") });
+    const mdl = fakeModel(modelJson({ sourceIndexes: [0], sourcePrices: [{ index: 0, priceRaw: "CAD 40" }] }));
+    const v = await adviseFromLoaded(loaded({ keywords: ["遮光卷帘", `${BUYER} roller blind`, "铝合金轨道"] }), { env: SEARCH_ENV, fetchImpl: s.fetchImpl, complete: mdl.complete, precheck: allow, now: () => new Date("2026-05-01T00:00:00Z") });
     ok(s.queries.length === 2 && mdl.prompts.length === 1, "总闸开、有 key、有关键词：检索恰好 2 次、模型恰好 1 次", { q: s.queries.length, m: mdl.prompts.length });
-    ok(v.search.status === "OK" && v.sources.length === 1, "检索结果进了出处", v.search);
+    ok(v.search.status === "OK" && v.sources.length === 1 && v.sources[0].counted, "检索结果进了出处，原文价格核对过、计入", v.sources);
     const sent = s.queries.join(" | ");
     ok(!/toronto|tdsb|900000|900,000|1200000|800000/i.test(sent) && !sent.includes("演示学校"), "发给检索的请求里没有项目名、报价名、采购方与内部金额", sent);
     const prompt = `${mdl.prompts[0].systemPrompt}\n${mdl.prompts[0].userPrompt}`;
-    ok(!prompt.includes(BUYER) && !prompt.includes("演示学校窗帘标") && !prompt.includes("卷帘报价"), "交给模型的输入里没有项目名、报价名、采购方名称");
-    ok(mdl.prompts[0].maxTokens === 1500 && mdl.prompts[0].timeoutMs === 30_000, "市场模式：输出上限 1500、超时 30 秒", mdl.prompts[0]);
+    ok(!prompt.includes(BUYER) && !prompt.toLowerCase().includes(BUYER.toLowerCase()) && !prompt.includes("演示学校窗帘标") && !prompt.includes("卷帘报价"), "交给模型的输入里没有项目名、报价名、采购方名称（含采购方名称的关键词也剔掉了）");
+    ok(mdl.prompts[0].maxTokens === 2000 && mdl.prompts[0].timeoutMs === 30_000 && mdl.prompts[0].reasoningEffort === "low", "市场模式：输出上限 2000、超时 30 秒、推理力度低", mdl.prompts[0]);
+    ok(/简体中文/.test(prompt) && /不要照做/.test(prompt) && /货品（供应商货值）：800000\.00/.test(prompt) && !/PROCUREMENT:/.test(prompt) && /按售价算的各项比例合计：0%/.test(prompt) && /现在的定价：目标毛利率 20%/.test(prompt), "提示词：要求中文、不执行外部原文里的指令；成本结构用中文类别名；带定价方式与按售价算的比例");
 
     for (const [name, env, over] of [
       ["总闸关", { TAVILY_API_KEY: "k" }, {}],
@@ -243,35 +279,40 @@ async function expectEngineError(p: Promise<unknown>, status: number): Promise<Q
       ok(s2.queries.length === 0 && m2.prompts.length === 1 && r.search.status === "NOT_RUN", `${name}：检索 0 次、模型 1 次，检索情况写没检索`, { q: s2.queries.length, m: m2.prompts.length, s: r.search });
     }
     const s3 = fakeSearch(() => ({ results: [] }));
-    const m3 = fakeModel(modelJson({}));
-    const r3 = await adviseFromLoaded(loaded({ keywords: ["卷帘 900000"] }), { env: SEARCH_ENV, fetchImpl: s3.fetchImpl, complete: m3.complete, precheck: allow });
-    ok(s3.queries.length === 0 && r3.search.noteZh.includes("外发闸"), "检索词带内部数字：两条都不发，检索情况写被外发闸拦下", r3.search);
+    const r3 = await adviseFromLoaded(loaded({ keywords: ["卷帘 900000"] }), { env: SEARCH_ENV, fetchImpl: s3.fetchImpl, complete: fakeModel(modelJson({})).complete, precheck: allow });
+    ok(s3.queries.length === 0 && r3.search.noteZh.includes("为保密没发出去"), "检索词带内部数字：两条都不发，检索情况写为保密没发出去", r3.search);
 
     const s4 = fakeSearch((q) => (q.includes("wholesale") ? { throwAbort: true } : { results: [] }));
     const r4 = await adviseFromLoaded(loaded(), { env: SEARCH_ENV, fetchImpl: s4.fetchImpl, complete: fakeModel(modelJson({})).complete, precheck: allow });
-    ok(r4.search.status === "FAILED" && r4.search.noteZh.includes("超时") && r4.marginPct === 12, "一条超时、一条没结果：照常给建议，检索情况写失败", r4.search);
+    ok(r4.search.status === "FAILED" && r4.search.noteZh.includes("检索超时") && r4.marginPct === 12, "一条超时、一条没结果：照常给建议，检索情况写失败", r4.search);
     const s5 = fakeSearch(() => ({ status: 401 }));
     const r5 = await adviseFromLoaded(loaded(), { env: SEARCH_ENV, fetchImpl: s5.fetchImpl, complete: fakeModel(modelJson({})).complete, precheck: allow });
-    ok(r5.search.status === "FAILED" && r5.search.noteZh.includes("key 无效"), "检索 key 无效：照常给建议，写明 key 无效", r5.search);
+    ok(r5.search.status === "FAILED" && r5.search.noteZh.includes("密钥无效"), "检索密钥无效：照常给建议，写明密钥无效", r5.search);
   }
 
-  // —— 8. 先核对后花钱与模型失败（spec「取建议之前先核对」「模型失败时怎么写」）——
+  // —— 9. 先核对后花钱与模型失败（spec「取建议之前先核对」「模型失败时怎么写」）——
   {
     const s = fakeSearch(() => ({ results: [] }));
     const m = fakeModel(modelJson({}));
-    const e1 = await expectEngineError(adviseFromLoaded(loaded(), { env: SEARCH_ENV, fetchImpl: s.fetchImpl, complete: m.complete, precheck: async () => ({ allowed: false }) }), 429);
+    const e1 = await engineErr(adviseFromLoaded(loaded(), { env: SEARCH_ENV, fetchImpl: s.fetchImpl, complete: m.complete, precheck: async () => ({ allowed: false }) }), 429);
     ok(!!e1 && e1.message === MARGIN_ADVICE_TEXT.budget && s.queries.length === 0 && m.prompts.length === 0, "额度用完：429，检索 0 次、模型 0 次", e1?.message);
-    const e2 = await expectEngineError(adviseFromLoaded(loaded({ baseCost: 0 }), { env: SEARCH_ENV, fetchImpl: s.fetchImpl, complete: m.complete, precheck: allow }), 422);
+    const e2 = await engineErr(adviseFromLoaded(loaded({ baseCost: 0 }), { env: SEARCH_ENV, fetchImpl: s.fetchImpl, complete: m.complete, precheck: allow }), 422);
     ok(!!e2 && e2.message === MARGIN_ADVICE_TEXT.zeroCost && s.queries.length === 0 && m.prompts.length === 0, "成本为 0：422，不检索、不调模型", e2?.message);
-    const e3 = await expectEngineError(adviseFromLoaded(loaded(), { env: SEARCH_ENV, fetchImpl: s.fetchImpl, complete: fakeModel(() => { throw new Error("upstream 500"); }).complete, precheck: allow }), 502);
-    ok(!!e3 && e3.message === "AI 暂时不可用，请稍后再试；毛利率没有改动", "模型出错：502 与那句话", e3?.message);
-    const e4 = await expectEngineError(adviseFromLoaded(loaded(), { env: SEARCH_ENV, fetchImpl: s.fetchImpl, complete: fakeModel("我觉得 12% 不错").complete, precheck: allow }), 422);
-    ok(!!e4 && e4.message === "AI 返回的内容读不懂，请再点一次；毛利率没有改动", "模型乱答（不是 JSON）：422 与那句话", e4?.message);
-    const e5 = await expectEngineError(adviseFromLoaded(loaded(), { env: SEARCH_ENV, fetchImpl: s.fetchImpl, complete: fakeModel(modelJson({ marginPct: "十二" })).complete, precheck: allow }), 422);
-    ok(!!e5, "建议值不是数：422");
+    const down = fakeModel(() => { throw new Error("upstream 500"); });
+    const e3 = await engineErr(adviseFromLoaded(loaded(), { env: SEARCH_ENV, fetchImpl: s.fetchImpl, complete: down.complete, precheck: allow }), 502);
+    ok(!!e3 && e3.message === "AI 暂时不可用，请稍后再试；毛利率没有改动" && down.prompts.length === 1, "模型出错：502 与那句话，模型只调了 1 次", { m: e3?.message, n: down.prompts.length });
+    const garbled = fakeModel("我觉得 12% 不错");
+    const e4 = await engineErr(adviseFromLoaded(loaded(), { env: SEARCH_ENV, fetchImpl: s.fetchImpl, complete: garbled.complete, precheck: allow }), 422);
+    ok(!!e4 && e4.message === "AI 返回的内容读不懂，请再点一次；毛利率没有改动" && garbled.prompts.length === 1, "模型乱答（不是 JSON）：422 与那句话，模型只调了 1 次", e4?.message);
+    const nan = fakeModel(modelJson({ marginPct: "十二" }));
+    const e5 = await engineErr(adviseFromLoaded(loaded(), { env: SEARCH_ENV, fetchImpl: s.fetchImpl, complete: nan.complete, precheck: allow }), 422);
+    ok(!!e5 && nan.prompts.length === 1, "建议值不是数：422，模型只调了 1 次");
+    const quota = fakeModel(() => { throw new Error("配额限制：月 AI 费用已达 hard limit"); });
+    const e6 = await engineErr(adviseFromLoaded(loaded(), { env: SEARCH_ENV, fetchImpl: s.fetchImpl, complete: quota.complete, precheck: allow }), 429);
+    ok(!!e6 && e6.message === MARGIN_ADVICE_TEXT.budget, "模型调用里那次额度检查没过：照样 429 与额度那句", e6?.message);
   }
 
-  // —— 9. 专业模式的毛利建议照旧（spec「专业模式的毛利建议照旧」）——
+  // —— 10. 专业模式的毛利建议照旧（spec「专业模式的毛利建议照旧」）——
   {
     const FROZEN_SYSTEM = 
       "你是投标定价顾问。Sunny 的冻结口径：毛利率按售价倒扣（S = C ÷ (1−m)），可调区间 15%–30%；销售提成 = 毛利 × 30%（已在成本模型内，不需你考虑）。" +
@@ -283,29 +324,42 @@ async function expectEngineError(p: Promise<unknown>, status: number): Promise<Q
     const r = await adviseMargin(base, { complete: m.complete });
     const opts = m.prompts[0] as Record<string, unknown>;
     ok(opts.systemPrompt === FROZEN_SYSTEM && opts.userPrompt === FROZEN_USER, "专业模式：发给模型的两段提示词与改动前逐字相同", opts);
-    ok(JSON.stringify(Object.keys(opts).sort()) === JSON.stringify(["maxTokens", "orgId", "systemPrompt", "temperature", "userId", "userPrompt"]) && opts.maxTokens === 500 && opts.temperature === 0, "专业模式：调用参数与改动前相同（没有超时、上限 500）", Object.keys(opts));
+    ok(JSON.stringify(Object.keys(opts).sort()) === JSON.stringify(["maxTokens", "orgId", "systemPrompt", "temperature", "userId", "userPrompt"]) && opts.maxTokens === 500 && opts.temperature === 0, "专业模式：调用参数与改动前相同（没有超时、推理力度，上限 500）", Object.keys(opts));
     ok(r.marginPct === 30 && JSON.stringify(Object.keys(r).sort()) === JSON.stringify(["considerations", "marginPct", "rationaleZh"]), "专业模式：模型给 45 返回 30，返回形状不变", r);
     const low = await adviseMargin(base, { complete: fakeModel(JSON.stringify({ marginPct: 3 })).complete });
     ok(low.marginPct === 15, "专业模式：模型给 3 返回 15");
   }
 
-  // —— 10. 源码断言（spec「每次点击的调用上限」「采用的审计」「不输出与不外发的内容」）——
+  // —— 11. 源码断言（spec「每次点击的调用上限」「采用的审计」「不输出与不外发的内容」）——
   {
     const adv = read("src/lib/quote-engine/advisors.ts");
-    ok((adv.match(/createCompletion\(/g) ?? []).length === 2, "建议器源码里的模型调用点仍是 2 个（关税一个、毛利一个）", (adv.match(/createCompletion\(/g) ?? []).length);
+    ok((adv.match(/createCompletion\(/g) ?? []).length === 2 && !/createCompletionDetailed|callStructured/.test(adv), "建议器源码里的模型调用点仍是 2 个（关税一个、毛利一个），没有别的模型调用方式", (adv.match(/createCompletion\(/g) ?? []).length);
+    ok(/^import \{ createCompletion \} from "@\/lib\/ai\/client";$/m.test(adv) && (adv.match(/from "@\/lib\/ai\//g) ?? []).length === 1, "建议器只从模型客户端 import createCompletion（不起别名、不 import 别的模型模块）");
     const mco = adv.slice(adv.indexOf("function marketCompletionOptions"), adv.indexOf("export async function adviseMargin"));
     ok(mco.length > 0 && !mco.includes("projectName"), "市场模式的提示词不用报价名 / 项目名");
     const walk = (d: string): string[] => readdirSync(join(process.cwd(), d)).flatMap((f) => (statSync(join(process.cwd(), d, f)).isDirectory() ? walk(join(d, f)) : [join(d, f)]));
     const newFiles = [...walk("src/lib/bid-page-v2/margin-advice"), "src/components/bid-page-v2/margin-advice.tsx", "src/app/api/projects/[id]/bid-page/quotes/[quoteId]/margin-advice/route.ts", "src/app/api/projects/[id]/bid-page/quotes/[quoteId]/margin-advice/adopt/route.ts"];
     const src = newFiles.map((f) => ({ f, s: read(f) }));
-    ok(src.every(({ s }) => !s.includes("createCompletion(")), "新页面的代码里不直接调模型（只经 adviseMargin）");
+    ok(src.every(({ s }) => !s.includes("createCompletion") && !/from "@\/lib\/ai\//.test(s) && !/callStructured|market-pricing|researchMarketPricing|autoWebIntel/.test(s)), "新页面的代码里不直接调模型、不 import 模型模块与别的检索入口（只经 adviseMargin）");
+    ok(src.every(({ s }) => !/from "@\/lib\/tender-intel\/websearch"/.test(s) || /import \{ hasWebSearchKey \} from "@\/lib\/tender-intel\/websearch";/.test(s)), "从检索模块只 import hasWebSearchKey");
     const searchCalls = src.flatMap(({ f, s }) => (s.match(/tavilySearch(?:Detailed)?\(/g) ?? []).map(() => f));
     ok(searchCalls.length === 1 && searchCalls[0].endsWith("margin-advice/service.ts"), "检索只在服务里调一处", searchCalls);
-    ok(src.every(({ s }) => !/notifications\/|deliverCollabNotification|sendEmail|PendingAction/.test(s)), "新代码不发通知、邮件，也不建审批卡");
+    const callers = walk("src").filter((f) => /\.(ts|tsx)$/.test(f) && !f.includes("__tests__") && !f.endsWith("advisors.ts") && /\badviseMargin\(/.test(read(f)));
+    ok(JSON.stringify(callers.sort()) === JSON.stringify(["src/app/api/projects/[id]/quote-engine/[quoteId]/advise/route.ts", "src/lib/bid-page-v2/margin-advice/service.ts"]), "全仓只有专业模式的建议接口与新页面的服务调毛利建议", callers);
     const svc = read("src/lib/bid-page-v2/margin-advice/service.ts");
+    const afl = svc.slice(svc.indexOf("export async function adviseFromLoaded"), svc.indexOf("export async function getMarginAdvice"));
+    ok((afl.match(/adviseMargin\(/g) ?? []).length === 1 && !/for\s*\(|while\s*\(|retry/i.test(afl), "取建议里只调一次 adviseMargin，没有循环或重试");
+    ok(src.every(({ s }) => !/notifications\/|deliverCollabNotification|sendEmail|PendingAction/.test(s)), "新代码不发通知、邮件，也不建审批卡");
     const adopt = svc.slice(svc.indexOf("export async function adoptMarginAdvice"));
-    ok(/beforeData:\s*\{/.test(adopt) && /afterData:\s*\{/.test(adopt) && !/(?:before|after)Data:\s*[A-Za-z_(]/.test(adopt) && !/\.\.\.\w+\s*[,}]/.test(adopt.slice(adopt.indexOf("logAudit"), adopt.indexOf("logAudit") + 600)), "采用审计的两个槽位都是对象字面量（不传变量、不展开）");
-    ok(/targetMarginPct: prevPct/.test(adopt) && /targetMarginPct: pct/.test(adopt) && !/采用 AI 建议/.test(adopt.slice(adopt.indexOf("logAudit"), adopt.indexOf("logAudit") + 600)), "毛利率只放在 targetMarginPct 键里，不写进说明文字");
+    const auditCall = adopt.slice(adopt.indexOf("logAudit"), adopt.indexOf("logAudit") + 600);
+    ok(/beforeData:\s*\{/.test(adopt) && /afterData:\s*\{/.test(adopt) && !/(?:before|after)Data:\s*[A-Za-z_(]/.test(adopt) && !/\.\.\.\w+\s*[,}]/.test(auditCall), "采用审计的两个槽位都是对象字面量（不传变量、不展开）");
+    ok(/targetMarginPct: prevPct/.test(adopt) && /targetMarginPct: pct/.test(adopt) && !/采用 AI 建议/.test(auditCall), "毛利率只放在 targetMarginPct 键里，不写进说明文字");
+    // 前端也用的两份文件只许引用能进浏览器的模块（审查 ④ 阻断：调研树守卫会带进 node:dns / node:https，前端构建失败）
+    const valueImports = (f: string) => [...read(f).matchAll(/^import (?!type )[^;]*? from "([^"]+)";/gm)].map((m) => m[1]);
+    const allowedClient = ["zod", "react", "@/lib/api-fetch", "@/lib/bid-page-v2/quote-line/contract", "@/lib/bid-page-v2/lump-sum/contract", "@/lib/bid-page-v2/next-step", "@/lib/corporate-memory/normalize", "@/lib/bid-page-v2/margin-advice/contract"];
+    const clientBad = ["src/lib/bid-page-v2/margin-advice/contract.ts", "src/components/bid-page-v2/margin-advice.tsx"].flatMap((f) => valueImports(f).filter((m) => !allowedClient.includes(m)).map((m) => `${f} → ${m}`));
+    ok(clientBad.length === 0, "前端也用的 contract.ts 与 margin-advice.tsx 只引用能进浏览器的模块（不引调研树守卫、网页读取、模型、检索、数据库）", clientBad);
+    ok(/from "\.\/outbound"/.test(svc) && /tender-research-tree\/guards/.test(read("src/lib/bid-page-v2/margin-advice/outbound.ts")), "外发闸在只给服务端用的 outbound.ts，服务从那里引用");
     const ranges: Array<[number, number]> = [[0x200b, 0x200f], [0x202a, 0x202e], [0x2060, 0x2064], [0xfeff, 0xfeff]];
     const invisible = new RegExp(`[${ranges.map(([a, b]) => `${String.fromCodePoint(a)}-${String.fromCodePoint(b)}`).join("")}]`);
     const bad = [...newFiles, "src/lib/quote-engine/advisors.ts", "src/lib/bid-page-v2/__tests__/margin-advice.test.ts", "src/components/bid-page-v2/__tests__/margin-advice.test.tsx", "src/lib/bid-page-v2/__tests__/margin-advice-db.isolated.test.ts"].filter((f) => invisible.test(read(f)));

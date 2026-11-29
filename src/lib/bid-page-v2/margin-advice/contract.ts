@@ -2,12 +2,17 @@
  * BIDPAGE-5 AI 毛利建议 — 契约、中文与确定性整理（openspec change quote-margin-advice-market，design D3 / D5）
  *
  * 全是纯函数：请求校验、界面与接口的中文、货品关键词、检索词与外发闸、市场依据的文字、模型输出的整理
- *（夹取 5–40、区间、出处、计入规则、把握程度兜底）。「有没有市场依据」由这里的规则判，不让模型说了算。
+ *（夹取 5–40、区间、出处与原文价格核对、计入规则、把握程度兜底、理由里没依据的价格说法去掉）。
+ * 「有没有市场依据」由这里的规则判，不让模型说了算。
+ *
+ * 这份文件前端也用（margin-advice.tsx）：只许引用能进浏览器的模块。检索词的外发闸要用调研树的守卫（会带进服务端的
+ * 网页读取模块），放在只给服务端用的 outbound.ts（审查 ④ 阻断：前端构建失败）。
  */
 import { z } from "zod";
 import { readBidLineMeta } from "@/lib/bid-page-v2/quote-line/contract";
+import { readLumpMeta } from "@/lib/bid-page-v2/lump-sum/contract";
+import { formatMoneyZh } from "@/lib/bid-page-v2/next-step";
 import { normalizeBuyerName } from "@/lib/corporate-memory/normalize";
-import { internalNumberTokens, outboundBlockReason } from "@/lib/tender-research-tree/guards";
 import type { TavilyCallStatus } from "@/lib/tender-intel/tavily-client";
 import type { MarginMarketRaw } from "@/lib/quote-engine/advisors";
 
@@ -23,9 +28,11 @@ export const MARGIN_ADVICE_MAX_HITS = 8;
 export const MARGIN_ADVICE_SNIPPET_MAX_CHARS = 400;
 export const MARGIN_ADVICE_MAX_EVIDENCE = 10;
 export const MARGIN_ADVICE_QUERY_MAX_CHARS = 200;
+export const MARGIN_ADVICE_RATIONALE_MAX_CHARS = 1200;
+export const MARGIN_ADVICE_CONSIDERATION_MAX_CHARS = 200;
 
 /**
- * 检索词里的英文固定词——发给检索服务的，不是界面文字（BIDPAGE-8 的界面中文守卫不该扫这里）。
+ * 检索词里的英文固定词——发给检索服务的，不是界面文字（BIDPAGE-8 的界面中文守卫要排除这里）。
  * 只与货品关键词、年份拼在一起（spec「检索词的外发闸」）。
  */
 export const MARGIN_ADVICE_SEARCH_TERMS = { wholesale: "wholesale price", supplierCanada: "supplier price Canada" } as const;
@@ -42,11 +49,11 @@ export type MarginAdoptRequest = z.infer<typeof marginAdoptRequestSchema>;
 
 export const MARGIN_ADVICE_TEXT = {
   button: "AI 建议毛利率",
-  loading: "正在查市场、算建议…（约半分钟）",
-  dirty: "有没保存的修改，先保存再请 AI 建议",
-  notComputed: "报价算不出来，先改好标红的行",
+  loading: "正在请 AI 建议…（一般半分钟左右）",
+  dirty: "有修改还没保存：先保存或放弃修改，再请 AI 建议",
+  notComputed: "还算不出报价：先按「还算不出报价」那条提示改好，再请 AI 建议",
   zeroCost: "成本合计为 0，先填成本再请 AI 建议",
-  changed: "报价刚被别人改过，请刷新后再请 AI 建议",
+  changed: "这份报价刚被别人改过（也可能是你在专业模式里改的），请刷新后再请 AI 建议",
   budget: "本月 AI 费用额度已用完，请找组织管理员；毛利率没有改动",
   modelDown: "AI 暂时不可用，请稍后再试；毛利率没有改动",
   unreadable: "AI 返回的内容读不懂，请再点一次；毛利率没有改动",
@@ -54,18 +61,23 @@ export const MARGIN_ADVICE_TEXT = {
   proMode: "这份报价是在专业模式里做的，AI 毛利建议请在专业模式里用",
   legacy: "这份是旧版报价单（外贸标准报价），这里不给 AI 毛利建议",
   noEvidence: "没有查到市场价格依据，仅按成本结构估计",
+  referenceOnly: "下面列的价格信息与链接只作参考，不计入",
   clamped: "已按上下限收窄",
-  noCategory: "没判断出品类",
+  noCategory: "没判断出",
   noRationale: "（AI 没写理由）",
-  notCounted: "只作参考，不算市场依据",
+  scrubbedAll: "AI 的理由里写了没有依据的市场价格或检索结果，已去掉；这条建议只按成本结构估计",
+  scrubbedSome: (n: number) => `理由里有 ${n} 句没有依据的价格或「查过」的说法，已去掉`,
+  notCounted: "只作参考，不计入把握程度",
+  sourceNoPrice: "摘要里没有可核对的价格，不计入",
   adopt: "采用",
   dismiss: "不采用",
-  adoptDirty: "有没保存的修改，先保存再采用",
-  adoptNotComputable: "按这个毛利率算不出报价：按售价算的比例合计到 100% 了",
+  adoptDirty: "有修改还没保存，不能采用；保存或放弃修改后这条建议会收起，要再请一次 AI 建议",
+  adoptChanged: "这份报价刚被别人改过（也可能是你在专业模式里改的），这次没采用：请刷新后再请 AI 建议",
+  adoptNotComputable: "按这个毛利率算不出报价：目标毛利率加上按售价算的各项比例，合计到了 100% 或以上；毛利率没有改动",
   adoptOutOfRange: `采用的毛利率要在 ${MARGIN_ADVICE_MIN_PCT}% 到 ${MARGIN_ADVICE_MAX_PCT}% 之间`,
-  adoptFailed: "没采用上，请稍后再试；毛利率没有改动",
+  adoptFailed: "采用没成功，请稍后再试；毛利率没有改动",
   invalid: "提交的内容格式不对，请刷新后再试",
-  headings: { reason: "理由", considerations: "考虑因素", sources: "出处", evidence: "用到的市场依据", search: "检索" },
+  headings: { reason: "理由", considerations: "考虑因素", sources: "出处", evidence: "项目里已有的价格信息", search: "网络检索" },
 } as const;
 
 export const adoptedZh = (pct: number) => `已采用 AI 建议 ${pct}%`;
@@ -83,28 +95,66 @@ export const MARGIN_CATEGORY_ZH: Record<MarginCategory, string> = { BULK: "大�
 export type MarginConfidence = "HIGH" | "MEDIUM" | "LOW";
 export const MARGIN_CONFIDENCE_ZH: Record<MarginConfidence, string> = { HIGH: "高", MEDIUM: "中", LOW: "低" };
 
+/** 交给模型的成本结构用中文类别名（附录 A；不是界面文字，界面不显示成本结构） */
+export const COST_CATEGORY_ZH: Record<string, string> = {
+  MATERIAL: "材料",
+  PROCUREMENT: "货品（供应商货值）",
+  LOGISTICS: "物流",
+  FREIGHT: "运费",
+  CUSTOMS: "报关费",
+  DUTY: "关税",
+  LABOUR: "人工",
+  EQUIPMENT: "设备",
+  SITE_GENERAL: "场地",
+  ENGINEERING: "深化图",
+  PERMIT: "许可",
+  COMPLIANCE: "检测 / 验收",
+  PROJECT_MANAGEMENT: "项目管理",
+  INSURANCE: "保险",
+  BOND: "保函",
+  FINANCING: "资金使用",
+  WAREHOUSING: "仓储",
+  ADMIN: "管理费",
+  COMMISSION: "销售提成",
+  CONTINGENCY: "预备金",
+  CASH_ALLOWANCE: "现金备用金",
+};
+export const costCategoryZh = (c: string) => COST_CATEGORY_ZH[c] ?? "其它";
+
 /* --------------------------------- 关键词 --------------------------------- */
 
-type CostLineLike = { description: string | null; included: boolean; metadata: unknown };
+type CostLineLike = { description: string | null; notes?: string | null; included: boolean; metadata: unknown };
+
+const cleanKeyword = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim().slice(0, MARGIN_ADVICE_KEYWORD_MAX_CHARS).trim();
 
 /**
- * 货品关键词：只取计入的货品行（成本行身份 role = goods：逐行报价的品名 / 规格行、总价报价的货品明细行）。
- * 货品总数一项、大项、共用费用、预置项不取（design D3）。去重（不分大小写）、最多 8 条、每条最多 80 个字。
+ * 货品关键词：只取计入的货品行（成本行身份 role = goods：逐行报价的品名 / 规格行、总价报价的货品明细行）；
+ * 总价报价只填了货品总数时，取货品一项的备注（人写的「报价行说明」）。大项、共用费用、预置项不取（design D3）。
+ * 去重（不分大小写）、最多 8 条、每条最多 80 个字。
  */
 export function goodsKeywords(lines: readonly CostLineLike[]): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
-  for (const l of lines) {
-    if (!l.included || readBidLineMeta(l.metadata)?.role !== "goods") continue;
-    const text = (l.description ?? "").replace(/\s+/g, " ").trim().slice(0, MARGIN_ADVICE_KEYWORD_MAX_CHARS).trim();
-    if (!text) continue;
+  const push = (text: string) => {
+    if (!text) return;
     const key = text.toLowerCase();
-    if (seen.has(key)) continue;
+    if (seen.has(key) || out.length >= MARGIN_ADVICE_MAX_KEYWORDS) return;
     seen.add(key);
     out.push(text);
-    if (out.length >= MARGIN_ADVICE_MAX_KEYWORDS) break;
-  }
+  };
+  for (const l of lines) if (l.included && readBidLineMeta(l.metadata)?.role === "goods") push(cleanKeyword(l.description));
+  if (out.length === 0) for (const l of lines) if (l.included && readLumpMeta(l.metadata)?.key === "goods_total") push(cleanKeyword(l.notes));
   return out;
+}
+
+const normNames = (names: ReadonlyArray<string | null | undefined>) => names.map((n) => (n ? normalizeBuyerName(n) : "")).filter((n) => n.length >= 3);
+/** 含项目名、报价名、采购方名称的文字（规范化后整段出现）——检索与模型都不给（spec「不输出与不外发的内容」） */
+export function mentionsNames(text: string, names: ReadonlyArray<string | null | undefined>): boolean {
+  const nt = normalizeBuyerName(text);
+  return normNames(names).some((n) => nt.includes(n));
+}
+export function stripNamedKeywords(keywords: readonly string[], names: ReadonlyArray<string | null | undefined>): string[] {
+  return keywords.filter((k) => !mentionsNames(k, names));
 }
 
 /* ------------------------------ 检索词与外发闸 ------------------------------ */
@@ -117,40 +167,19 @@ export function buildSearchQueries(keywords: readonly string[], year: number): s
   return [...new Set([q1, q2])].slice(0, MARGIN_ADVICE_MAX_SEARCHES);
 }
 
-/**
- * 外发闸（design D3）：复用调研树的 `outboundBlockReason`（内部数字、成本 / 毛利一类的词、认不清的数字、超长）
- * 再比对项目名、报价名、采购方名称。命中任一项就整条不发，不做局部删改。
- */
-export function guardSearchQueries(
-  queries: readonly string[],
-  opts: { internalNumbers: ReadonlyArray<number | null | undefined>; names: ReadonlyArray<string | null | undefined> },
-): { send: string[]; blocked: string[] } {
-  const tokens = internalNumberTokens(opts.internalNumbers);
-  const names = opts.names.map((n) => (n ? normalizeBuyerName(n) : "")).filter((n) => n.length >= 2);
-  const send: string[] = [];
-  const blocked: string[] = [];
-  for (const q of queries) {
-    const reason = outboundBlockReason(q, { internalNumbers: tokens, maxChars: MARGIN_ADVICE_QUERY_MAX_CHARS });
-    const nq = normalizeBuyerName(q);
-    const hitsName = names.some((n) => nq.includes(n));
-    (reason || hitsName ? blocked : send).push(q);
-  }
-  return { send, blocked };
-}
-
 /* --------------------------------- 检索情况 --------------------------------- */
 
 export type SearchNotRunReason = "gate_off" | "no_key" | "no_keywords" | "blocked";
 export const SEARCH_NOT_RUN_ZH: Record<SearchNotRunReason, string> = {
-  gate_off: "外部情报检索没开",
-  no_key: "没配置检索",
-  no_keywords: "没有货品关键词（只填了货品总数，或货品行没写品名）",
-  blocked: "检索词被外发闸拦下",
+  gate_off: "外部情报检索没开，需管理员开启",
+  no_key: "没配置检索服务，需管理员配置",
+  no_keywords: "没有货品关键词：货品行没写品名，或总价报价只填了货品总数、备注也没写",
+  blocked: "检索词里带了内部金额或项目、采购方名称，为保密没发出去",
 };
 const FAILURE_ZH: Partial<Record<TavilyCallStatus, string>> = {
-  TIMEOUT: "超时",
-  AUTH_ERROR: "检索的 key 无效",
-  RATE_LIMITED: "被限流",
+  TIMEOUT: "检索超时",
+  AUTH_ERROR: "检索服务的密钥无效（请找管理员）",
+  RATE_LIMITED: "检索服务限流，请稍后再试",
   PROVIDER_ERROR: "检索服务出错",
 };
 
@@ -158,15 +187,18 @@ export type SearchHit = { title: string; url: string; snippet: string };
 export type SearchStatus = "NOT_RUN" | "OK" | "EMPTY" | "FAILED";
 export type SearchSummary = { status: SearchStatus; noteZh: string; ran: number };
 
-export const notRunSummary = (reason: SearchNotRunReason): SearchSummary => ({ status: "NOT_RUN", noteZh: `这次没检索：${SEARCH_NOT_RUN_ZH[reason]}`, ran: 0 });
+export const notRunSummary = (reason: SearchNotRunReason): SearchSummary => ({ status: "NOT_RUN", noteZh: `这次没检索（${SEARCH_NOT_RUN_ZH[reason]}）`, ran: 0 });
 
-/** 按每条检索的状态汇总（spec「检索的情况照实写」）：有一条有结果 = OK；全是空 = 没找到；否则 = 失败（写明哪条） */
-export function summarizeSearch(results: ReadonlyArray<{ status: TavilyCallStatus; hitCount: number }>, blockedCount = 0): SearchSummary {
-  const blockedNote = blockedCount ? `；另有 ${blockedCount} 条检索词被外发闸拦下` : "";
-  const total = results.reduce((s, r) => s + (r.status === "SUCCESS" ? r.hitCount : 0), 0);
-  if (total > 0) return { status: "OK", noteZh: `查到 ${total} 条结果${blockedNote}`, ran: results.length };
-  if (results.every((r) => r.status === "SUCCESS" || r.status === "EMPTY")) return { status: "EMPTY", noteZh: `查了没找到${blockedNote}`, ran: results.length };
-  const parts = results.map((r, i) => `第 ${i + 1} 条${FAILURE_ZH[r.status] ?? "没找到"}`);
+/**
+ * 按每条检索的状态汇总（spec「检索的情况照实写」）：有一条有结果 = 查到（另一条失败也写出来）；全是空 = 没找到；
+ * 否则 = 失败（写明哪条）。条数按去重后交给 AI 的写。
+ */
+export function summarizeSearch(results: ReadonlyArray<{ status: TavilyCallStatus; hitCount: number }>, opts: { uniqueHits: number; blockedCount?: number }): SearchSummary {
+  const blockedNote = opts.blockedCount ? `；另有 ${opts.blockedCount} 条检索词因含内部信息没发出` : "";
+  const failed = results.map((r, i) => (r.status === "SUCCESS" || r.status === "EMPTY" ? null : `第 ${i + 1} 条${FAILURE_ZH[r.status] ?? "检索失败"}`)).filter(Boolean);
+  if (opts.uniqueHits > 0) return { status: "OK", noteZh: `查到 ${opts.uniqueHits} 条结果${failed.length ? `（${failed.join("；")}）` : ""}${blockedNote}`, ran: results.length };
+  if (failed.length === 0) return { status: "EMPTY", noteZh: `查了没找到${blockedNote}`, ran: results.length };
+  const parts = results.map((r, i) => (r.status === "SUCCESS" || r.status === "EMPTY" ? `第 ${i + 1} 条没找到` : `第 ${i + 1} 条${FAILURE_ZH[r.status] ?? "检索失败"}`));
   return { status: "FAILED", noteZh: `检索失败（${parts.join("；")}）${blockedNote}`, ran: results.length };
 }
 
@@ -174,49 +206,69 @@ export function summarizeSearch(results: ReadonlyArray<{ status: TavilyCallStatu
 
 export type MarginEvidenceKind = "award" | "benchmark" | "competitor" | "market";
 export const MARGIN_EVIDENCE_KIND_ZH: Record<MarginEvidenceKind, string> = { award: "历史授标价", benchmark: "价格带", competitor: "对手价", market: "市场参考价" };
-export type MarginEvidenceItem = { kind: MarginEvidenceKind; kindZh: string; textZh: string; counted: boolean };
+export type MarginEvidenceItem = { kind: MarginEvidenceKind; kindZh: string; textZh: string; counted: boolean; url: string | null };
 
-const num = (v: number) => new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(v);
+const money = (v: number, currency: string) => formatMoneyZh(v, currency);
 
 /** 授标分组与价格带只列出、不计入（不一定是同类货品）；对手价与市场参考价计入（design D2 / D5） */
-export function awardEvidence(g: { scope: string; currency: string; sampleSize: number; min: number; median: number; max: number }): MarginEvidenceItem {
+export function awardEvidence(g: { scope: string | null; currency: string; sampleSize: number; min: number; median: number; max: number }): MarginEvidenceItem {
+  const scope = g.scope ? `（范围：${g.scope}）` : "";
   return {
     kind: "award",
     kindZh: MARGIN_EVIDENCE_KIND_ZH.award,
-    textZh: `本组织授标记录里同一采购方、他人中标的 ${g.sampleSize} 个样本（${g.scope}，不一定是同类货品）：最低 ${num(g.min)}、中位 ${num(g.median)}、最高 ${num(g.max)} ${g.currency}`,
+    textZh: `同一采购方以往别家中标 ${g.sampleSize} 笔${scope}：${money(g.min, g.currency)} – ${money(g.max, g.currency)}，中位 ${money(g.median, g.currency)}（合同总额，不一定是同类货品）`,
     counted: false,
+    url: null,
   };
 }
 
 export function benchmarkEvidence(b: { vendor: string | null; low: number | null; high: number | null; median: number | null; sampleSize: number | null; source: string | null }): MarginEvidenceItem | null {
   if (b.low == null && b.high == null && b.median == null) return null;
-  const parts = [b.low != null ? `最低 ${num(b.low)}` : null, b.median != null ? `中位 ${num(b.median)}` : null, b.high != null ? `最高 ${num(b.high)}` : null].filter(Boolean).join("、");
-  const basis =
-    b.source === "incumbent_lead"
-      ? `现任价格带（${b.vendor ?? "现任供应商"}，CAD，不一定是同类货品）`
-      : `联邦合同对标（${b.vendor ?? "现任供应商"}${b.sampleSize ? `，${b.sampleSize} 个样本` : ""}，CAD，不一定是同类货品）`;
-  return { kind: "benchmark", kindZh: MARGIN_EVIDENCE_KIND_ZH.benchmark, textZh: `${basis}：${parts} CAD`, counted: false };
+  const range = b.low != null && b.high != null ? `${money(b.low, "CAD")} – ${money(b.high, "CAD")}` : b.low != null ? `最低 ${money(b.low, "CAD")}` : b.high != null ? `最高 ${money(b.high, "CAD")}` : "";
+  const median = b.median != null ? `${range ? "，" : ""}中位 ${money(b.median, "CAD")}` : "";
+  const who = b.source === "incumbent_lead" ? `现任供应商${b.vendor ? ` ${b.vendor}` : ""}的价格带` : `联邦合同对标${b.vendor ? `（${b.vendor}${b.sampleSize ? `，${b.sampleSize} 笔` : ""}）` : b.sampleSize ? `（${b.sampleSize} 笔）` : ""}`;
+  return { kind: "benchmark", kindZh: MARGIN_EVIDENCE_KIND_ZH.benchmark, textZh: `${who} ${range}${median}（不一定是同类货品）`, counted: false, url: null };
 }
 
 /** 对手价：报价表助手存的；等于价格带中位数时不单列（读取时会把中位数预填成对手价） */
 export function competitorEvidence(value: unknown, benchmarkMedian: number | null): MarginEvidenceItem | null {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return null;
   if (benchmarkMedian != null && Math.abs(value - benchmarkMedian) < 0.005) return null;
-  return { kind: "competitor", kindZh: MARGIN_EVIDENCE_KIND_ZH.competitor, textZh: `报价表助手里人填的对手价：${num(value)} CAD`, counted: true };
+  return { kind: "competitor", kindZh: MARGIN_EVIDENCE_KIND_ZH.competitor, textZh: `报价表助手里填的 ${money(value, "CAD")}`, counted: true, url: null };
 }
 
-export function marketEvidence(m: { productName: string; vendor: string | null; priceRaw: string; currency: string | null; unit: string | null }): MarginEvidenceItem {
+export function marketEvidence(m: { productName: string; vendor: string | null; priceRaw: string; currency: string | null; unit: string | null; url?: string | null }): MarginEvidenceItem {
   const who = m.vendor ? `（${m.vendor}）` : "";
-  const unit = m.unit ? ` / ${m.unit}` : "";
-  const ccy = m.currency ? `，${m.currency}` : "";
-  return { kind: "market", kindZh: MARGIN_EVIDENCE_KIND_ZH.market, textZh: `${m.productName}${who}：${m.priceRaw}${unit}${ccy}（外部情报为本项目产品查到的，来源原文，未换汇）`, counted: true };
+  const unit = m.unit && !m.priceRaw.includes(m.unit) ? ` / ${m.unit}` : "";
+  const ccy = m.currency ? `${m.currency}，` : "";
+  return { kind: "market", kindZh: MARGIN_EVIDENCE_KIND_ZH.market, textZh: `${m.productName}${who} ${m.priceRaw}${unit}（${ccy}外部情报查到的原文价格，未换汇）`, counted: true, url: m.url && isHttpUrl(m.url) ? m.url : null };
 }
 
 /* ------------------------------ 模型输出的整理 ------------------------------ */
 
-const PRICE_RE = /(?:[$€£¥]\s?\d|\b(?:CAD|USD|CNY|RMB|EUR)\s?\$?\d|\d[\d,.]*\s?(?:CAD|USD|CNY|RMB|EUR|元|美元|加元))/i;
-/** 摘要里带价格：货币符号或币种代码紧挨数字，或数字紧挨币种（design D5） */
-export const hasPriceFragment = (text: string) => PRICE_RE.test(text);
+const CODES = "CAD|USD|CNY|RMB|EUR|GBP";
+const YEAR = /^(?:19|20)\d{2}$/;
+const FX_RE = new RegExp(`\\d[\\d.,]*\\s?(?:${CODES})\\s?=\\s?\\d[\\d.,]*\\s?(?:${CODES})\\b`, "g");
+const SYMBOL_RE = /(?:C\$|US\$|\$|€|£|¥)\s?(\d[\d,]*(?:\.\d+)?)/g;
+const CODE_BEFORE_RE = new RegExp(`\\b(?:${CODES})\\s?\\$?\\s?(\\d[\\d,]*(?:\\.\\d+)?)`, "g");
+const CODE_AFTER_RE = new RegExp(`(\\d[\\d,]*(?:\\.\\d+)?)\\s?(?:${CODES})(?![-\\w])`, "g");
+const ZH_AFTER_RE = /(\d[\d,]*(?:\.\d+)?)\s?(?:元|美元|加元|人民币)(?!旦)/g;
+
+/** 文字里的价格（数字部分，去掉千分位）：币种符号或代码（区分大小写）紧挨数字、或数字紧挨币种；年份与汇率写法不算 */
+export function priceNumbersIn(text: string): string[] {
+  const s = String(text ?? "").replace(FX_RE, " ");
+  const out: string[] = [];
+  for (const re of [SYMBOL_RE, CODE_BEFORE_RE, CODE_AFTER_RE, ZH_AFTER_RE]) {
+    for (const m of s.matchAll(re)) {
+      const n = m[1]!.replace(/,/g, "");
+      if (YEAR.test(n)) continue;
+      out.push(n);
+    }
+  }
+  return out;
+}
+/** 带价格（design D5） */
+export const hasPriceFragment = (text: string) => priceNumbersIn(text).length > 0;
 
 export const isHttpUrl = (url: string) => {
   try {
@@ -233,6 +285,7 @@ const finite = (v: unknown): number | null => {
   const n = typeof v === "number" ? v : typeof v === "string" && v.trim() ? Number(v) : NaN;
   return Number.isFinite(n) ? n : null;
 };
+const squash = (s: string) => s.replace(/\s+/g, " ").trim();
 
 export class MarginAdviceUnreadable extends Error {
   constructor() {
@@ -241,6 +294,7 @@ export class MarginAdviceUnreadable extends Error {
   }
 }
 
+export type MarginAdviceSource = { title: string; url: string; counted: boolean };
 export type MarginAdviceView = {
   category: MarginCategory | null;
   categoryZh: string;
@@ -252,21 +306,45 @@ export type MarginAdviceView = {
   confidenceZh: string;
   noEvidenceNoteZh: string | null;
   rationaleZh: string;
+  scrubbedNoteZh: string | null;
   considerations: string[];
-  sources: Array<{ title: string; url: string }>;
+  sources: MarginAdviceSource[];
   evidence: MarginEvidenceItem[];
   countedEvidence: number;
   search: SearchSummary;
 };
 
 const CONF_RANK: Record<MarginConfidence, number> = { LOW: 0, MEDIUM: 1, HIGH: 2 };
+/** 说「查过 / 市场价」的话（没有依据时整句去掉） */
+const CLAIM_RE = /市场价|市场调研|市场行情|行情|市价|检索|搜索|查到|查了|查询|调研显示|批发价|零售价|网上|电商/;
+const splitSentences = (s: string) => s.split(/(?<=[。！？；;!?\n])/).filter((x) => x.trim());
+const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
+
+/**
+ * 去掉理由里没有依据的价格说法（design D5，审查 ⑦ 应改 2）：
+ * - 没有计入的依据时：提到价格或「市场价 / 检索 / 查到 / 批发价…」的句子整句去掉；
+ * - 有依据时：带价格的句子，价格的数字要在某条依据或摘要原文里出现过，否则整句去掉。
+ * 只看价格与「查过」类说法，不碰百分数。
+ */
+export function scrubClaims(texts: readonly string[], opts: { counted: boolean; groundTexts: readonly string[] }): { kept: string[]; removed: number } {
+  const ground = opts.groundTexts.join("\n").replace(/,/g, "");
+  let removed = 0;
+  const kept: string[] = [];
+  for (const t of texts) {
+    const bad = opts.counted ? priceNumbersIn(t).some((n) => !ground.includes(n)) : CLAIM_RE.test(t) || hasPriceFragment(t);
+    if (bad) removed += 1;
+    else kept.push(t);
+  }
+  return { kept, removed };
+}
 
 /**
  * 把模型原样给出的字段整理成页面上的建议（spec「建议值与区间的范围」「把握程度与没有市场依据」）：
  * - 建议值不是数 → 读不懂（422）；
- * - 夹到 5–40、保留一位小数，夹过写「已按上下限收窄」；区间颠倒互换、夹取、包含建议值；
- * - 出处只认落在检索结果里的序号、只放 http / https；
- * - 计入的依据 = 库里计入的条数 + 出处里摘要带价格的条数；为 0 → 「低」+ 固定句、出处清空；只有检索结果 → 最多「中」。
+ * - 夹到 5–40、保留一位小数，夹过写「已按上下限收窄」；区间只在低、高都是数时才互换，再夹取、包含建议值；
+ * - 出处只认落在检索结果里的序号、只放 http / https；模型另给的原文价格逐字出现在那条摘要里、且是价格，才计入；
+ * - 计入的依据 = 库里计入的条数 + 计入的出处条数；为 0 → 「低」+ 固定句；只有检索结果 → 最多「中」；
+ * - 理由与考虑因素里没有依据的价格说法整句去掉。
  */
 export function normalizeAdvice(raw: MarginMarketRaw, ctx: { hits: readonly SearchHit[]; evidence: readonly MarginEvidenceItem[]; search: SearchSummary }): MarginAdviceView {
   const m0 = finite(raw.marginPct);
@@ -274,9 +352,11 @@ export function normalizeAdvice(raw: MarginMarketRaw, ctx: { hits: readonly Sear
   const m1 = round1(m0);
   const m = clampPct(m1);
   let clamped = m !== m1;
-  let low = finite(raw.low) ?? m;
-  let high = finite(raw.high) ?? m;
-  if (low > high) [low, high] = [high, low];
+  const lo0 = finite(raw.low);
+  const hi0 = finite(raw.high);
+  let low = lo0 ?? m;
+  let high = hi0 ?? m;
+  if (lo0 != null && hi0 != null && low > high) [low, high] = [high, low];
   low = round1(low);
   high = round1(high);
   const lowC = clampPct(low);
@@ -287,18 +367,42 @@ export function normalizeAdvice(raw: MarginMarketRaw, ctx: { hits: readonly Sear
 
   const category = raw.category === "BULK" || raw.category === "STANDARD" || raw.category === "SPECIALTY" ? raw.category : null;
   const idx = Array.isArray(raw.sourceIndexes) ? [...new Set((raw.sourceIndexes as unknown[]).map((i) => Number(i)).filter((i) => Number.isInteger(i) && i >= 0 && i < ctx.hits.length))] : [];
-  const cited = idx.map((i) => ctx.hits[i]!).filter((h) => isHttpUrl(h.url));
+  const priceByIdx = new Map<number, string>();
+  if (Array.isArray(raw.sourcePrices)) {
+    for (const p of raw.sourcePrices as unknown[]) {
+      if (!p || typeof p !== "object") continue;
+      const i = Number((p as { index?: unknown }).index);
+      const pr = (p as { priceRaw?: unknown }).priceRaw;
+      if (Number.isInteger(i) && typeof pr === "string" && pr.trim()) priceByIdx.set(i, squash(pr));
+    }
+  }
+  const sources: MarginAdviceSource[] = idx
+    .map((i) => ({ i, h: ctx.hits[i]! }))
+    .filter(({ h }) => isHttpUrl(h.url))
+    .map(({ i, h }) => {
+      const pr = priceByIdx.get(i);
+      const counted = !!pr && hasPriceFragment(pr) && squash(h.snippet).includes(pr);
+      return { title: h.title, url: h.url, counted };
+    });
   const countedStored = ctx.evidence.filter((e) => e.counted).length;
-  const countedSearch = cited.filter((h) => hasPriceFragment(h.snippet)).length;
+  const countedSearch = sources.filter((s) => s.counted).length;
   const countedEvidence = countedStored + countedSearch;
 
   let confidence: MarginConfidence = raw.confidence === "HIGH" || raw.confidence === "MEDIUM" || raw.confidence === "LOW" ? raw.confidence : "LOW";
   if (countedEvidence === 0) confidence = "LOW";
   else if (countedStored === 0 && CONF_RANK[confidence] > CONF_RANK.MEDIUM) confidence = "MEDIUM";
 
-  const considerations = Array.isArray(raw.considerations)
-    ? (raw.considerations as unknown[]).filter((x): x is string => typeof x === "string" && !!x.trim()).slice(0, 4).map((x) => x.slice(0, 200))
-    : [];
+  // 理由与考虑因素：没有依据的价格 / 「查过」说法整句去掉
+  const groundTexts = [...ctx.evidence.filter((e) => e.counted).map((e) => e.textZh), ...sources.filter((s) => s.counted).map((s) => ctx.hits.find((h) => h.url === s.url)?.snippet ?? "")];
+  const rationaleRaw = typeof raw.rationaleZh === "string" && raw.rationaleZh.trim() ? raw.rationaleZh : "";
+  const r = scrubClaims(splitSentences(rationaleRaw), { counted: countedEvidence > 0, groundTexts });
+  const considerationsRaw = Array.isArray(raw.considerations) ? (raw.considerations as unknown[]).filter((x): x is string => typeof x === "string" && !!x.trim()) : [];
+  const c = scrubClaims(considerationsRaw, { counted: countedEvidence > 0, groundTexts });
+  const removed = r.removed + c.removed;
+  const rationale = r.kept.join("").trim();
+  const rationaleZh = rationale ? clip(rationale, MARGIN_ADVICE_RATIONALE_MAX_CHARS) : rationaleRaw && r.removed ? MARGIN_ADVICE_TEXT.scrubbedAll : MARGIN_ADVICE_TEXT.noRationale;
+
+  const hasReference = ctx.evidence.length > 0 || sources.length > 0;
   return {
     category,
     categoryZh: category ? MARGIN_CATEGORY_ZH[category] : MARGIN_ADVICE_TEXT.noCategory,
@@ -308,13 +412,14 @@ export function normalizeAdvice(raw: MarginMarketRaw, ctx: { hits: readonly Sear
     clampedNoteZh: clamped ? MARGIN_ADVICE_TEXT.clamped : null,
     confidence,
     confidenceZh: MARGIN_CONFIDENCE_ZH[confidence],
-    noEvidenceNoteZh: countedEvidence === 0 ? MARGIN_ADVICE_TEXT.noEvidence : null,
-    rationaleZh: typeof raw.rationaleZh === "string" && raw.rationaleZh.trim() ? raw.rationaleZh.slice(0, 1200) : MARGIN_ADVICE_TEXT.noRationale,
-    considerations,
-    sources: countedEvidence === 0 ? [] : cited.map((h) => ({ title: h.title, url: h.url })),
+    noEvidenceNoteZh: countedEvidence === 0 ? `${MARGIN_ADVICE_TEXT.noEvidence}${hasReference ? `；${MARGIN_ADVICE_TEXT.referenceOnly}` : ""}` : null,
+    rationaleZh,
+    scrubbedNoteZh: removed > 0 && rationale ? MARGIN_ADVICE_TEXT.scrubbedSome(removed) : null,
+    considerations: c.kept.slice(0, 4).map((x) => clip(x, MARGIN_ADVICE_CONSIDERATION_MAX_CHARS)),
+    sources,
     evidence: [...ctx.evidence],
     countedEvidence,
-    search: ctx.search,
+    search: ctx.search.status === "OK" && countedSearch === 0 ? { ...ctx.search, noteZh: `${ctx.search.noteZh}，结果里没有可用的价格` } : ctx.search,
   };
 }
 

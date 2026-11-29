@@ -121,7 +121,7 @@ export function LumpTotals({ view, dirty }: { view: LumpView; dirty: boolean }) 
   );
 }
 
-export function LumpSumEditor({ projectId, view, onSaved, onClose, onConverted = () => undefined, ourBid = null, onAction = () => undefined, actionNotice = null, onMarginAdopted = () => undefined }: { projectId: string; view: LumpView; onSaved: (v: LumpView) => void; onClose: () => void; onConverted?: (quoteId: string, entryMode: "LINE" | "LUMP_SUM") => void; ourBid?: OurBidLine | null; onAction?: (done: QuoteActionDone) => void; actionNotice?: QuoteActionNotice | null; onMarginAdopted?: (r: MarginAdoptResult) => void }) {
+export function LumpSumEditor({ projectId, view, onSaved, onClose, onConverted = () => undefined, ourBid = null, onAction = () => undefined, actionNotice = null, onMarginAdopted = () => undefined, marginNotice = null }: { projectId: string; view: LumpView; onSaved: (v: LumpView) => void; onClose: () => void; onConverted?: (quoteId: string, entryMode: "LINE" | "LUMP_SUM") => void; ourBid?: OurBidLine | null; onAction?: (done: QuoteActionDone) => void; actionNotice?: QuoteActionNotice | null; onMarginAdopted?: (r: MarginAdoptResult) => void; marginNotice?: string | null }) {
   const [state, setState] = useState<LumpState>(view.state);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -258,7 +258,7 @@ export function LumpSumEditor({ projectId, view, onSaved, onClose, onConverted =
             <NumInput label="目标毛利率" value={state.targetMarginPct} disabled={!editable} onChange={(v) => update((s) => ({ ...s, targetMarginPct: v }))} className="w-16" />
             <span>%</span>
             {/* BIDPAGE-5：AI 毛利建议，人点了才请求；保存或换报价后旧建议收起 */}
-            <MarginAdvice key={`${view.quote.id}:${view.quote.updatedAt}`} projectId={projectId} quote={view.quote} canEdit={view.capabilities.canEdit} dirty={dirty} computedOk={view.computed.ok} costTotal={view.computed.ok ? view.computed.totals.estimatedCost : null} onAdopted={onMarginAdopted} />
+            <MarginAdvice key={`${view.quote.id}:${view.quote.updatedAt}`} projectId={projectId} quote={view.quote} canEdit={view.capabilities.canEdit} dirty={dirty} computedOk={view.computed.ok} costTotal={view.computed.ok ? view.computed.totals.estimatedCost : null} onAdopted={onMarginAdopted} adoptedNoticeZh={marginNotice} />
           </div>
           <LumpTotals view={view} dirty={dirty} />
         </div>

@@ -254,7 +254,7 @@ export function LineTotals({ view, dirty }: { view: LineModeView; dirty: boolean
   );
 }
 
-export function LineQuoteEditor({ projectId, view, onSaved, onClose, onConverted = () => undefined, ourBid = null, onAction = () => undefined, actionNotice = null, onMarginAdopted = () => undefined }: { projectId: string; view: LineModeView; onSaved: (v: LineModeView) => void; onClose: () => void; onConverted?: (quoteId: string, entryMode: "LINE" | "LUMP_SUM") => void; ourBid?: OurBidLine | null; onAction?: (done: QuoteActionDone) => void; actionNotice?: QuoteActionNotice | null; onMarginAdopted?: (r: MarginAdoptResult) => void }) {
+export function LineQuoteEditor({ projectId, view, onSaved, onClose, onConverted = () => undefined, ourBid = null, onAction = () => undefined, actionNotice = null, onMarginAdopted = () => undefined, marginNotice = null }: { projectId: string; view: LineModeView; onSaved: (v: LineModeView) => void; onClose: () => void; onConverted?: (quoteId: string, entryMode: "LINE" | "LUMP_SUM") => void; ourBid?: OurBidLine | null; onAction?: (done: QuoteActionDone) => void; actionNotice?: QuoteActionNotice | null; onMarginAdopted?: (r: MarginAdoptResult) => void; marginNotice?: string | null }) {
   const [state, setState] = useState<LineModeState>(view.state);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -636,7 +636,7 @@ export function LineQuoteEditor({ projectId, view, onSaved, onClose, onConverted
           <NumInput label="目标毛利率" value={state.targetMarginPct} disabled={!editable} onChange={(v) => update((s) => ({ ...s, targetMarginPct: v }))} className="w-16" />
           <span>%</span>
           {/* BIDPAGE-5：AI 毛利建议，人点了才请求；保存或换报价后旧建议收起 */}
-          <MarginAdvice key={`${view.quote.id}:${view.quote.updatedAt}`} projectId={projectId} quote={view.quote} canEdit={view.capabilities.canEdit} dirty={dirty} computedOk={view.computed.ok} costTotal={view.computed.ok ? view.computed.totals.estimatedCost : null} onAdopted={onMarginAdopted} />
+          <MarginAdvice key={`${view.quote.id}:${view.quote.updatedAt}`} projectId={projectId} quote={view.quote} canEdit={view.capabilities.canEdit} dirty={dirty} computedOk={view.computed.ok} costTotal={view.computed.ok ? view.computed.totals.estimatedCost : null} onAdopted={onMarginAdopted} adoptedNoticeZh={marginNotice} />
           <span className="basis-full text-xs text-muted">{QUOTE_STEP_TEXT.formula}</span>
         </div>
       </fieldset>
@@ -839,6 +839,8 @@ export function QuoteStep({ projectId, onBidChanged = () => undefined }: { proje
   if (list.kind === "loading") return <Note>正在加载报价…</Note>;
   if (list.kind === "disabled") return <Note testId="quote-step-disabled">{QUOTE_STEP_TEXT.notEnabled}</Note>;
   if (list.kind === "error") return <Note tone="error">{list.messageZh ?? QUOTE_STEP_TEXT.loadFailed}</Note>;
+  // ② 一级留着的提示，只给打开的这份报价（采用 AI 建议的那句另在按钮旁显示）
+  const stepNotice = open ? noticeForQuote(actionNotice, open.view.quote) : null;
   return (
     <div className="space-y-4" data-testid="quote-step">
       <OurBidLineView projectId={projectId} line={list.view.ourBid} canEdit={list.view.capabilities.canEdit} onRevised={afterRevise} />
@@ -856,8 +858,9 @@ export function QuoteStep({ projectId, onBidChanged = () => undefined }: { proje
           onConverted={onConverted}
           ourBid={list.view.ourBid}
           onAction={(d) => onAction(d, "LINE")}
-          actionNotice={noticeForQuote(actionNotice, open.view.quote)}
+          actionNotice={stepNotice}
           onMarginAdopted={(r) => onMarginAdopted(r, "LINE")}
+          marginNotice={stepNotice?.updatedAt ? stepNotice.text : null}
         />
       ) : null}
       {open?.kind === "lump" ? (
@@ -872,8 +875,9 @@ export function QuoteStep({ projectId, onBidChanged = () => undefined }: { proje
           onConverted={onConverted}
           ourBid={list.view.ourBid}
           onAction={(d) => onAction(d, "LUMP_SUM")}
-          actionNotice={noticeForQuote(actionNotice, open.view.quote)}
+          actionNotice={stepNotice}
           onMarginAdopted={(r) => onMarginAdopted(r, "LUMP_SUM")}
+          marginNotice={stepNotice?.updatedAt ? stepNotice.text : null}
         />
       ) : null}
       <ExportBar projectId={projectId} availability={list.view.export} />

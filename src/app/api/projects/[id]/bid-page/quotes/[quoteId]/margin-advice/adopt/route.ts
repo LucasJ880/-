@@ -11,7 +11,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireQuoteAccess } from "@/lib/quote-engine/access";
 import { lineModeErrorResponse, lineModeGate } from "@/lib/bid-page-v2/quote-line/api-gate";
-import { MARGIN_ADVICE_TEXT, marginAdoptRequestSchema } from "@/lib/bid-page-v2/margin-advice/contract";
+import { MARGIN_ADVICE_MAX_PCT, MARGIN_ADVICE_MIN_PCT, MARGIN_ADVICE_TEXT, marginAdoptRequestSchema } from "@/lib/bid-page-v2/margin-advice/contract";
 import { adoptMarginAdvice } from "@/lib/bid-page-v2/margin-advice/service";
 
 export const runtime = "nodejs";
@@ -27,7 +27,8 @@ export async function POST(request: NextRequest, { params }: Ctx) {
   const body = await request.json().catch(() => null);
   const parsed = marginAdoptRequestSchema.safeParse(body);
   if (!parsed.success) {
-    const outOfRange = !!body && typeof body === "object" && typeof (body as { marginPct?: unknown }).marginPct === "number";
+    const pct = body && typeof body === "object" ? (body as { marginPct?: unknown }).marginPct : undefined;
+    const outOfRange = typeof pct === "number" && Number.isFinite(pct) && (pct < MARGIN_ADVICE_MIN_PCT || pct > MARGIN_ADVICE_MAX_PCT);
     return NextResponse.json({ error: outOfRange ? MARGIN_ADVICE_TEXT.adoptOutOfRange : MARGIN_ADVICE_TEXT.invalid, code: "VALIDATION" }, { status: 400 });
   }
   try {

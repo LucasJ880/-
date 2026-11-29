@@ -11,6 +11,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import type { OurBidLine } from "@/lib/bid-page-v2/quote-confirm/contract";
 import { OurBidLineView, QuoteActionBar, otherOurBidOf, type QuoteActionBarProps } from "../quote-actions";
+import { noticeForQuote } from "../quote-step";
 
 let pass = 0;
 let fail = 0;
@@ -125,7 +126,10 @@ const disabled = (h: string, k: string) => new RegExp(`<button[^>]*disabled=""[^
   ok(/<OurBidLineView projectId=\{projectId\} line=\{list\.view\.ourBid\}/.test(step) && step.indexOf("<OurBidLineView") < step.indexOf("<QuoteListPanel"), "② 最上面是我方报价一行（在报价列表之前）");
   ok(/quoteIdFromHash\(window\.location\.hash\)/.test(step) && /window\.addEventListener\("hashchange", openFromHash\)/.test(step) && /if \(!q\?\.entryMode\) return;/.test(step), "地址带 #bid-quote-{id} 时打开那份报价（专业模式的报价不在页内打开）");
   ok(/onBidChanged\(\);/.test(step) && /void loadList\(\);\s*void openQuote\(done\.quoteId, entryMode\);/.test(step), "操作成功后刷新列表、重新打开这份报价、让页签刷新汇总");
-  ok(/setActionNotice\(done\.notice \? \{ quoteId: done\.quoteId, \.\.\.done\.notice \} : null\)/.test(step) && (step.match(/actionNotice=\{noticeForQuote\(actionNotice, open\.view\.quote\)\}/g) ?? []).length === 2 && /if \(!n \|\| n\.quoteId !== quote\.id\) return null;/.test(step) && /onOpen=\{\(q\) => \{ setActionNotice\(null\);/.test(step) && /notice=\{actionNotice\}/.test(lump), "操作成功后的提示留在 ② 一级、只给同一份报价看；从列表换开别的报价时清掉");
+  ok(/setActionNotice\(done\.notice \? \{ quoteId: done\.quoteId, \.\.\.done\.notice \} : null\)/.test(step) && /const stepNotice = open \? noticeForQuote\(actionNotice, open\.view\.quote\) : null;/.test(step) && (step.match(/actionNotice=\{stepNotice\}/g) ?? []).length === 2 && /onOpen=\{\(q\) => \{ setActionNotice\(null\);/.test(step) && /notice=\{actionNotice\}/.test(lump), "操作成功后的提示留在 ② 一级、只给同一份报价看；从列表换开别的报价时清掉");
+  // BIDPAGE-5 把过滤抽成 noticeForQuote 后，直接测它对 BIDPAGE-6 提示（不带修改时间）的行为
+  const n6 = { quoteId: "q1", text: "已定为我方报价", tone: "muted" as const };
+  ok(noticeForQuote(n6, { id: "q1", updatedAt: "2026-11-23T00:00:00.000Z" }) === n6 && noticeForQuote(n6, { id: "q1", updatedAt: "2099-01-01T00:00:00.000Z" }) === n6 && noticeForQuote(n6, { id: "q2", updatedAt: "2026-11-23T00:00:00.000Z" }) === null && noticeForQuote(null, { id: "q1", updatedAt: "x" }) === null, "BIDPAGE-6 的提示：同一份报价不管修改时间都显示，换开别的报价不显示");
   ok(/<QuoteActionBar\s+key=\{view\.quote\.id\}/.test(step) && /<QuoteActionBar\s+key=\{view\.quote\.id\}/.test(lump), "换开另一份报价时主按钮区重新挂上（确认框、退回原因、上一份的提示不带到这一份）");
   const page = stripComments(read("src/components/bid-page-v2/bid-page-v2.tsx"));
   ok(/const onBidChanged = useCallback\(\(\) => \{\s*userTouched\.current = true;\s*onRefresh\?\.\(\);/.test(page) && /<QuoteStep projectId=\{projectId\} onBidChanged=\{onBidChanged\} \/>/.test(page), "在 ② 里做过操作算自己开合过：刷新后「下一步」换了指向也不把 ② 收起");

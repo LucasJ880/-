@@ -21,7 +21,7 @@ export type MarginAdviceState =
 
 const btnCls = "rounded border border-border px-2 py-0.5 text-xs disabled:opacity-40";
 
-export function MarginAdvicePanel(props: { state: MarginAdviceState; blockZh: string | null; dirty: boolean; onAsk: () => void; onAdopt: () => void; onDismiss: () => void }) {
+export function MarginAdvicePanel(props: { state: MarginAdviceState; blockZh: string | null; dirty: boolean; adoptedNoticeZh?: string | null; onAsk: () => void; onAdopt: () => void; onDismiss: () => void }) {
   const { state, blockZh } = props;
   const loading = state.kind === "loading";
   return (
@@ -33,9 +33,14 @@ export function MarginAdvicePanel(props: { state: MarginAdviceState; blockZh: st
         <span className="text-xs text-muted" data-testid="margin-advice-loading">
           {MARGIN_ADVICE_TEXT.loading}
         </span>
-      ) : blockZh ? (
+      ) : blockZh && state.kind !== "result" ? (
         <span className="text-xs text-muted" data-testid="margin-advice-block">
           {blockZh}
+        </span>
+      ) : null}
+      {props.adoptedNoticeZh && state.kind === "idle" ? (
+        <span className="text-xs text-emerald-700" data-testid="margin-advice-adopted">
+          {props.adoptedNoticeZh}
         </span>
       ) : null}
       {state.kind === "error" ? (
@@ -54,7 +59,7 @@ function AdviceResult({ advice: a, adopting, adoptErrorZh, dirty, onAdopt, onDis
   return (
     <div className="basis-full space-y-1 rounded border border-border/60 bg-card-bg px-3 py-2 text-xs" data-testid="margin-advice-result">
       <div className="text-sm" data-testid="margin-advice-headline">
-        品类：{a.categoryZh} · 建议 {a.marginPct}%（区间 {a.low}% – {a.high}%）· 把握程度：{a.confidenceZh}
+        品类：{a.categoryZh} · 建议目标毛利率 {a.marginPct}%{a.low < a.high ? `（区间 ${a.low}% – ${a.high}%）` : ""} · 把握程度：{a.confidenceZh}
       </div>
       {a.noEvidenceNoteZh ? (
         <div className="text-amber-700" data-testid="margin-advice-no-evidence">
@@ -62,6 +67,7 @@ function AdviceResult({ advice: a, adopting, adoptErrorZh, dirty, onAdopt, onDis
         </div>
       ) : null}
       {a.clampedNoteZh ? <div className="text-muted" data-testid="margin-advice-clamped">{a.clampedNoteZh}</div> : null}
+      {a.scrubbedNoteZh ? <div className="text-muted" data-testid="margin-advice-scrubbed">{a.scrubbedNoteZh}</div> : null}
       <div data-testid="margin-advice-rationale">
         <span className="text-muted">{H.reason}：</span>
         {a.rationaleZh}
@@ -85,6 +91,7 @@ function AdviceResult({ advice: a, adopting, adoptErrorZh, dirty, onAdopt, onDis
                 <a href={s.url} target="_blank" rel="noopener noreferrer" className="underline">
                   {s.title || s.url}
                 </a>
+                {s.counted ? null : <span className="text-muted">（{MARGIN_ADVICE_TEXT.sourceNoPrice}）</span>}
               </li>
             ))}
           </ul>
@@ -97,6 +104,14 @@ function AdviceResult({ advice: a, adopting, adoptErrorZh, dirty, onAdopt, onDis
             {a.evidence.map((e, i) => (
               <li key={i}>
                 {e.kindZh}：{e.textZh}
+                {e.url && isHttpUrl(e.url) ? (
+                  <>
+                    {" "}
+                    <a href={e.url} target="_blank" rel="noopener noreferrer" className="underline">
+                      来源
+                    </a>
+                  </>
+                ) : null}
                 {e.counted ? null : <span className="text-muted">（{MARGIN_ADVICE_TEXT.notCounted}）</span>}
               </li>
             ))}
@@ -131,6 +146,8 @@ async function postJson(url: string, body: unknown): Promise<{ ok: boolean; data
 }
 
 export type MarginAdviceProps = {
+  /** 刚采用过时 QuoteStep 传下来的「已采用 AI 建议 X%」（只在修改时间没再变时有） */
+  adoptedNoticeZh?: string | null;
   projectId: string;
   quote: { id: string; updatedAt: string; frozen: boolean };
   canEdit: boolean;
@@ -169,5 +186,5 @@ export function MarginAdvice(props: MarginAdviceProps) {
       setState({ ...cur, adopting: false, adoptErrorZh: MARGIN_ADVICE_TEXT.adoptFailed });
     }
   };
-  return <MarginAdvicePanel state={state} blockZh={blockZh} dirty={props.dirty} onAsk={() => void ask()} onAdopt={() => void adopt()} onDismiss={() => setState({ kind: "idle" })} />;
+  return <MarginAdvicePanel state={state} blockZh={blockZh} dirty={props.dirty} adoptedNoticeZh={props.adoptedNoticeZh ?? null} onAsk={() => void ask()} onAdopt={() => void adopt()} onDismiss={() => setState({ kind: "idle" })} />;
 }
