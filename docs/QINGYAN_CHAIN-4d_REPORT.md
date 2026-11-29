@@ -5,7 +5,8 @@
 | TASKFLOW | CHAIN-4d（Phase F（续）— 情报串联的后续） |
 | 起因 | CHAIN-4c 报告 `docs/QINGYAN_CHAIN-4c_REPORT.md` §5 列的后续；交接文档 §0.5h「第四十五次之后还有什么」第 2 条 |
 | 拍板 | Lucas 2026-11-29：本会话做三件没人认领的后续小 change；「全部按照你推荐去的做。你全权接管。做好 hand off 和 PR 提交你得要分多个 agent 多层次去审查」 |
-| OpenSpec change | `openspec/changes/ci-openspec-strict-validate/`（新能力 `qa/spec-validation`，3 条要求） |
+| OpenSpec change | `openspec/changes/ci-openspec-strict-validate/`（已归档到 `openspec/changes/archive/2026-11-29-ci-openspec-strict-validate/`；新能力 `qa/spec-validation`，3 条要求） |
+| PR | LucasJ880/-#590，2026-11-29 合并（`5f3570c9`） |
 | 基线 | origin/main `8a866cd8`，开 PR 前合入 `96113ce4` |
 | 开关 | 没有；合并即对之后每个 PR 与 push 到 main 生效 |
 
