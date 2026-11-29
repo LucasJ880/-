@@ -7,7 +7,7 @@
 ## ADDED Requirements
 
 ### Requirement: 旧报价单的查看与编辑口径
-旧报价单的接口、编辑器、Excel 导出与报价 AI SHALL 先过项目读权限，再按与成本核算、报价引擎相同的财务查看权判定能不能看内部数字：平台超级管理员、持组织范围 `project.finance.manage` 或 `project.finance.read` 的人、项目负责人。项目没有组织、或授权查询出错时 SHALL 只认负责人与平台超级管理员，出错时响应 SHALL 带 `hintReason: "unconfirmed"`，项目负责人是导入用的系统账号时不能编辑的人 SHALL 带 `hintReason: "no_owner"`。能编辑 SHALL 是能看且（是上述特权之一，或项目角色带成本写权限）。
+旧报价单的接口、编辑器、Excel 导出与报价 AI SHALL 先过项目读权限，再按与成本核算、报价引擎相同的财务查看权判定能不能看内部数字：平台超级管理员、持组织范围 `project.finance.manage` 或 `project.finance.read` 的人、项目负责人。项目没有组织、或授权查询出错时 SHALL 只认负责人与平台超级管理员，出错时响应 SHALL 带 `hintReason: "unconfirmed"`，项目负责人是导入用的系统账号时不能编辑的人 SHALL 带 `hintReason: "no_owner"`。能编辑 SHALL 是能看且（是平台超级管理员、持组织范围 `project.finance.manage` 的人或项目负责人——不含只持 `project.finance.read` 的人；或项目角色带成本写权限）。
 
 #### Scenario: 九种身份
 - **WHEN** 只读成员（viewer）、不是负责人的项目管理员、operator、不是项目成员也没有财务键的组织管理员、只在分配范围持 `project.finance.read` 的投标同事、持组织范围 `project.finance.read` 且项目角色为 viewer 的成员、持组织范围 `project.finance.read` 且项目角色为 operator 的成员、项目负责人、平台超级管理员分别读同一份旧报价单
@@ -103,36 +103,44 @@
 - **THEN** 报价那步成功、摘要「跳过报价草稿：……」，邮件那步照跑，任务完成、发一条完成通知，报价那步没调模型（`NODE_ENV=test npx tsx src/lib/projects/__tests__/intel-bidpackage-access-db.isolated.test.ts`）
 
 ### Requirement: 问青砚报价工具先查项目读权限
-问青砚 `project_bid_quote` 与 `project_get_project_quotes` SHALL 先按项目读权限判调用者（平台超级管理员；项目已分发且是负责人、组织管理员或项目 active 成员），不过时（含没有组织的老项目，平台超级管理员除外）SHALL 返回「项目不存在或不属于当前组织」且 SHALL NOT 读报价、SHALL NOT 调模型。`project_get_project_quotes` SHALL 照旧列出本项目全部报价（含报价引擎的），对没有财务查看权的人每份的 `profitMargin` SHALL 为 `null`、带 `costHidden: true` 与一句为什么，小计与总额 SHALL 照旧；有财务查看权的人（含能看不能编辑的人）SHALL 与改动前相同。
+问青砚 `project_bid_quote` 与 `project_get_project_quotes` SHALL 先按项目读权限判调用者（平台超级管理员；项目已分发且是负责人、组织管理员或项目 active 成员），不过时 SHALL 返回「项目不存在或不属于当前组织」且 SHALL NOT 读报价、SHALL NOT 调模型。没有组织的老项目：`project_get_project_quotes` 对所有人（含平台超级管理员）SHALL 返回这句；`project_bid_quote` 只有平台超级管理员例外。`project_get_project_quotes` SHALL 照旧列出本项目全部报价（含报价引擎的），对没有财务查看权的人每份的 `profitMargin` SHALL 为 `null`、带 `costHidden: true` 与一句为什么，小计与总额 SHALL 照旧；有财务查看权的人（含能看不能编辑的人）SHALL 与改动前相同。
 
 #### Scenario: 普通组织成员与只读成员查报价
 - **WHEN** 不是项目成员的普通组织成员、只读成员、项目负责人分别调 `project_get_project_quotes`
 - **THEN** 第一人得到「项目不存在或不属于当前组织」；只读成员拿到总额、`profitMargin` 为 `null`、带 `costHidden` 与那句话；负责人与能看不能编辑的会计岗拿到利润率 23.45（`NODE_ENV=test npx tsx src/lib/quote/__tests__/legacy-quote-finance-db.isolated.test.ts`）
 
 ### Requirement: 审计详情不给没有财务查看权的人看成本与毛利
-`GET /api/audit-logs/{id}` SHALL 在原有权限检查之后按财务查看权判定（审计带项目时按该项目，不带项目时只认平台超级管理员与持组织范围财务键的人）。没有的人：`beforeData` / `afterData` 里（含嵌套对象与数组）成本、毛利、落地价类的键 SHALL 置为 `null`；有值被置空时响应 SHALL 带 `costHidden: true` 与被置空的键路径，没有命中的记录 SHALL 与改动前形状相同；这类键 SHALL 包括写死清单里的键、键名含 cost、margin、markup、profit、landed（不分大小写）的键，以及拆词后含 gm、gp、expense、spend 的键（编号与时间键除外）。动作、操作人、时间、目标与其余键 SHALL 照旧，卖价 SHALL 照旧。有财务查看权的人 SHALL 与改动前相同。
+`GET /api/audit-logs/{id}` SHALL 在原有权限检查之后，对带项目的行与目标类型在项目财务名单里（报价 / 报价引擎、成本导入、项目财务、Muse 账本行）的行按财务查看权判定（带项目时按该项目，不带项目时只认平台超级管理员与持组织范围财务键的人）；不带项目又不在名单里的行 SHALL 与改动前相同。没有的人：`beforeData` / `afterData` 里（含嵌套对象与数组）成本、毛利、落地价类的键 SHALL 置为 `null`；有值被置空时响应 SHALL 带 `costHidden: true` 与被置空的键路径，没有命中的记录 SHALL 与改动前形状相同；这类键 SHALL 包括写死清单里的键、键名含 cost、margin、markup、profit、landed（不分大小写）的键，以及拆词后含 gm、gp、expense、spend 的键（编号与时间键除外）。动作、操作人、时间、目标与其余键 SHALL 照旧，卖价 SHALL 照旧。有财务查看权的人 SHALL 与改动前相同。
 
 #### Scenario: 另起新版的审计
 - **WHEN** 报价引擎的一份报价另起新版后（审计里记着原版估算成本与毛利率，即改动前写下的历史行），不是负责人也没有财务键的项目管理员、组织管理员、项目负责人、持组织范围 `project.finance.read` 的组织管理员、平台超级管理员、只读成员分别读这条审计详情
-- **THEN** 前两人 200、`beforeData` 里原版估算成本与毛利率为 `null`、卖价照旧、带 `costHidden: true`、被置空的键路径与那句话；负责人、持财务键的组织管理员与平台超级管理员读到原值、没有 `costHidden`；只读成员仍 403；不带项目的记录，组织管理员看到成本置空与不提项目负责人的那句，组织管理员 + accounting 读到原值（`NODE_ENV=test npx tsx src/lib/quote/__tests__/legacy-quote-finance-db.isolated.test.ts`）
+- **THEN** 前两人 200、`beforeData` 里原版估算成本与毛利率为 `null`、卖价照旧、带 `costHidden: true`、被置空的键路径与那句话；负责人、持财务键的组织管理员与平台超级管理员读到原值、没有 `costHidden`；只读成员仍 403（`NODE_ENV=test npx tsx src/lib/quote/__tests__/legacy-quote-finance-db.isolated.test.ts`）
+
+#### Scenario: 不带项目的审计按名单判
+- **WHEN** 组织管理员与组织管理员 + accounting 读一条不带项目、目标类型是项目财务（`project_budget_version`）的审计，组织管理员再读一条不带项目的销售报价折扣设置（`quote_discount_settings`，带 `costRates`）审计
+- **THEN** 项目财务那条：组织管理员看到成本置空与不提项目负责人的那句，组织管理员 + accounting 读到原值；销售设置那条组织管理员读到原值、不带 `costHidden`（`NODE_ENV=test npx tsx src/lib/quote/__tests__/legacy-quote-finance-db.isolated.test.ts`）
+
+#### Scenario: 授权查询出错
+- **WHEN** 授权查询抛错时，组织管理员 + accounting 读一条带项目与一条不带项目（名单里）的审计，项目负责人读带项目的那条
+- **THEN** 前两次成本置空、带 `costHidden` 与「暂时无法确认你的查看权限，请稍后刷新。」；项目负责人读到原值（`NODE_ENV=test npx tsx src/lib/quote/__tests__/legacy-quote-finance-db.isolated.test.ts`）
 
 #### Scenario: 新加的审计键不会漏
 - **WHEN** 扫描全仓写审计的调用里 `beforeData` / `afterData` 的键
 - **THEN** 每个像金额的键要么会被置空，要么在写明理由的可见名单里；嵌套与数组里的键同样置空（`npx tsx src/lib/audit/__tests__/audit-detail-redaction.test.ts`）
 
 ### Requirement: 审计日志页写明为什么看不到
-审计详情有值被置空时，接口 SHALL 带一句话、审计日志页 SHALL 显示它：「这条记录里的成本和毛利只给项目负责人和有全企业「查看项目结算」权限的人看；需要的话请找项目负责人。」；项目负责人是导入用的系统账号时后半句换成找组织管理员，授权查询出错时整句换成「暂时无法确认你的查看权限，请稍后刷新。」，不带项目的记录写「这条记录里的成本和毛利只给有全企业「查看项目结算」权限的人看。」。页面 SHALL 在被藏的键旁标「（已隐藏）」，键下面有被藏的值时标「（部分已隐藏）」。
+审计详情有值被置空时，接口 SHALL 带一句话、审计日志页 SHALL 显示它：「这条记录里的成本和毛利只给项目负责人和有全企业「查看项目结算」权限的人看；需要的话请找项目负责人。」；项目负责人是导入用的系统账号时后半句换成找组织管理员，授权查询出错时整句换成「暂时无法确认你的查看权限，请稍后刷新。」，不带项目的记录写「这条记录里的成本和毛利只给有全企业「查看项目结算」权限的人看。」。页面 SHALL 在被藏的键旁标「（已隐藏）」，键下面有被藏的值时标「（部分已隐藏）」；整条数据是数组时同样标。
 
 #### Scenario: 被藏的键与那句话
 - **WHEN** 组织管理员读一条带项目、一条不带项目的审计详情，页面渲染变更前后
-- **THEN** 带项目的写默认那句、不带项目的写不提项目负责人的那句；被藏的键旁是「（已隐藏）」，数组里有被藏的值的键旁是「（部分已隐藏）」（`NODE_ENV=test npx tsx src/lib/quote/__tests__/legacy-quote-finance-db.isolated.test.ts`；`npx tsx src/lib/quote/__tests__/legacy-quote-finance-view.test.ts`；`npx tsx src/lib/audit/__tests__/audit-detail-redaction.test.ts`）
+- **THEN** 带项目的写默认那句、不带项目的写不提项目负责人的那句；被藏的键旁是「（已隐藏）」，数组里有被藏的值的键旁是「（部分已隐藏）」，整条是数组时下标旁也标（`NODE_ENV=test npx tsx src/lib/quote/__tests__/legacy-quote-finance-db.isolated.test.ts`；`npx tsx src/lib/quote/__tests__/legacy-quote-finance-view.test.ts`；`npx tsx src/lib/audit/__tests__/audit-detail-redaction.test.ts`）
 
 ### Requirement: Muse 账本行的回复对没有财务查看权的人整段替换
-审计日志详情里 Muse 账本行（`compare` 与 `price_scenario` 两个意图）的回复正文与附件里有所选供应商落地价，拼在句子里、按键名藏不住。对没有财务查看权的人，回复正文 SHALL 整段换成「这条回复里有所选供应商的落地价，已隐藏。」，附件 SHALL 为 `null`，响应 SHALL 带 `costHidden: true` 与这两条键路径；其余意图与有财务查看权的人 SHALL 与改动前相同。
+审计日志详情里 Muse 账本行（`compare` 与 `price_scenario` 两个意图）的回复正文与附件里有所选供应商落地价，拼在句子里、按键名藏不住。回复确实带落地价时（附件里有落地价 / 情景键），对没有财务查看权的人，回复正文 SHALL 整段换成「这条回复里有所选供应商的落地价，已隐藏。」，附件 SHALL 为 `null`，用户原话 SHALL 换成「（已隐藏）」，响应 SHALL 带 `costHidden: true` 与这几条键路径；报错回复（没有附件）、其余意图与有财务查看权的人 SHALL 与改动前相同。
 
 #### Scenario: 项目管理员读 Muse 比价账本行
 - **WHEN** 一条 `price_scenario` 与一条 `compare` 账本行的回复里带落地价 12,346，不是负责人的项目管理员、组织管理员与项目负责人分别读
-- **THEN** 前两人看到那句替换后的正文、附件为 `null`、搜不到落地价；负责人读到原文（`NODE_ENV=test npx tsx src/lib/quote/__tests__/legacy-quote-finance-db.isolated.test.ts`）
+- **THEN** 前两人看到那句替换后的正文、附件为 `null`、用户原话为「（已隐藏）」、搜不到落地价；负责人读到原文；一条 `compare` 报错回复（「没找到这个项目」）项目管理员读到原样、不带 `costHidden`（`NODE_ENV=test npx tsx src/lib/quote/__tests__/legacy-quote-finance-db.isolated.test.ts`）
 
 ### Requirement: 另起新版的审计不再记原版成本与毛利
 报价另起新版时写的审计 SHALL 记原版报价的 id、版本号与卖价，SHALL NOT 记原版的估算成本与毛利率（原版报价不删，数在原版里查得到）。

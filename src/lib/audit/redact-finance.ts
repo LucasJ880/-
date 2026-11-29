@@ -11,7 +11,10 @@
  * 只认键名：不处理自由文本、JSON 字符串值、整条是字符串的 afterData，也不认不含这些词的键名（如 cogs、purchasePrice、中文键）——
  * 这些靠守卫测试逼着写的人在写入处决定。
  * Muse 账本行（targetType muse_bridge_request 的 compare / price_scenario）的回复正文与附件里有所选供应商落地价，
- * 是拼在句子里的，按键名藏不住：对没有财务查看权的人整段替换（与脱敏「命中即整段替换、不做局部遮盖」同一思路）。
+ * 是拼在句子里的，按键名藏不住：回复确实带落地价时（附件里有落地价 / 情景键），对没有财务查看权的人整段替换回复正文与附件、
+ * 用户原话也换成「（已隐藏）」（与脱敏「命中即整段替换、不做局部遮盖」同一思路）；报错回复（没有附件）原样。
+ * 裁剪只对「带项目的行」与「目标类型在项目财务名单里的行」生效（AUDIT_FINANCE_TARGET_TYPES）：本 change 只管项目报价的成本，
+ * 不带项目、又不在名单里的设置类审计（销售报价折扣设置的 costRates、营销经济模型的 productMarginsJson 等）对组织管理员保持原样。
  */
 import { financeHiddenHintZh, UNCONFIRMED_HINT_ZH, type FinanceHintReason } from "@/lib/project-finance/view-hint";
 
@@ -66,30 +69,76 @@ export function redactAuditFinance(value: unknown, rootPath: string): { value: u
   return { value: walk(value, rootPath), paths };
 }
 
+/**
+ * 项目财务名单：不带项目的审计行，只有目标类型在这里时才按财务查看权裁剪（带项目的行一律按该项目判）。
+ * 报价 / 报价引擎（src/lib/quote-engine/service.ts 的 QUOTE_AUDIT_TARGET；逐行报价、只报总价、客户报价单、投标价同用它）、
+ * 报价引擎成本导入（src/lib/quote-engine/import/import-service.ts 的 IMPORT_AUDIT_TARGET）、项目财务（预算版本 / 剩余成本预测）、
+ * Muse 账本行。写死在这里（本模块是纯模块，不导入那几个服务）；与源码里的常量一字不差由 audit-detail-redaction.test.ts 按源码文本核对。
+ */
+export const AUDIT_FINANCE_TARGET_TYPES: readonly string[] = ["project_quote", "quote_cost_import", "project_budget_version", "muse_bridge_request"];
+
+/** 这条审计在不在本 change 的裁剪范围里：带项目，或目标类型在项目财务名单里 */
+export function auditRowInFinanceScope(row: { projectId: string | null; targetType: string }): boolean {
+  return !!row.projectId || AUDIT_FINANCE_TARGET_TYPES.includes(row.targetType);
+}
+
 /** Muse 账本行：回复里带所选供应商落地价的意图（src/lib/muse-bridge/router.ts 的 ledger()；只有这两个意图的回复带落地价） */
 export const MUSE_LEDGER_TARGET_TYPE = "muse_bridge_request";
 export const MUSE_LEDGER_LANDED_ACTIONS: readonly string[] = ["muse:compare", "muse:price_scenario"];
+/** 回复附件（afterData.data）里出现这些键（值不为空）才算这条回复带落地价：compare 的 matrix.rows[].landedCad，price_scenario 的情景、落地价与保本价 */
+export const MUSE_LEDGER_LANDED_DATA_KEYS: readonly string[] = ["landedCad", "landedCostCad", "scenarios", "breakEvenPriceCad"];
 /** 替换后的回复正文 */
 export const MUSE_LEDGER_HIDDEN_MESSAGE_ZH = "这条回复里有所选供应商的落地价，已隐藏。";
+/** 替换后的用户原话（原话里可能带落地价，如「按 12,346 的落地价算」） */
+export const MUSE_LEDGER_HIDDEN_UTTERANCE_ZH = "（已隐藏）";
 
-/** Muse 账本行：没有财务查看权的人看到的回复正文与附件整段替换（其余键照常再按键名裁剪） */
-export function redactMuseLedger(input: { targetType: string; action: string; afterData: unknown }): { value: unknown; paths: string[] } {
-  const a = input.afterData;
-  if (input.targetType !== MUSE_LEDGER_TARGET_TYPE || !MUSE_LEDGER_LANDED_ACTIONS.includes(input.action) || !a || typeof a !== "object" || Array.isArray(a)) {
-    return { value: a, paths: [] };
+const asRecord = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
+
+/** 回复附件里有没有落地价 / 情景键（报错回复与「还没有报价」一类的回复没有附件 → 没有） */
+export function museLedgerCarriesLanded(afterData: unknown): boolean {
+  const keys = new Set(MUSE_LEDGER_LANDED_DATA_KEYS);
+  const walk = (v: unknown): boolean => {
+    if (Array.isArray(v)) return v.some(walk);
+    const o = asRecord(v);
+    if (!o) return false;
+    return Object.entries(o).some(([k, child]) => (keys.has(k) && child !== null && child !== undefined) || walk(child));
+  };
+  return walk(asRecord(afterData)?.data);
+}
+
+/**
+ * Muse 账本行：回复确实带落地价时，没有财务查看权的人看到的回复正文与附件整段替换、用户原话换成「（已隐藏）」
+ * （其余键照常再按键名裁剪）。别的意图、不是账本行、回复不带落地价：原样。
+ */
+export function redactMuseLedger(input: { targetType: string; action: string; beforeData: unknown; afterData: unknown }): {
+  beforeData: unknown;
+  afterData: unknown;
+  beforePaths: string[];
+  afterPaths: string[];
+} {
+  const untouched = { beforeData: input.beforeData, afterData: input.afterData, beforePaths: [], afterPaths: [] };
+  const a = asRecord(input.afterData);
+  if (input.targetType !== MUSE_LEDGER_TARGET_TYPE || !MUSE_LEDGER_LANDED_ACTIONS.includes(input.action) || !a || !museLedgerCarriesLanded(a)) {
+    return untouched;
   }
-  const obj = a as Record<string, unknown>;
-  const out: Record<string, unknown> = { ...obj };
-  const paths: string[] = [];
-  if (typeof obj.message === "string" && obj.message) {
-    out.message = MUSE_LEDGER_HIDDEN_MESSAGE_ZH;
-    paths.push("afterData.message");
+  const after: Record<string, unknown> = { ...a };
+  const afterPaths: string[] = [];
+  if (typeof a.message === "string" && a.message) {
+    after.message = MUSE_LEDGER_HIDDEN_MESSAGE_ZH;
+    afterPaths.push("afterData.message");
   }
-  if ("data" in obj && obj.data !== null && obj.data !== undefined) {
-    out.data = null;
-    paths.push("afterData.data");
+  if ("data" in a && a.data !== null && a.data !== undefined) {
+    after.data = null;
+    afterPaths.push("afterData.data");
   }
-  return { value: out, paths };
+  const b = asRecord(input.beforeData);
+  let before: unknown = input.beforeData;
+  const beforePaths: string[] = [];
+  if (b && typeof b.utterance === "string" && b.utterance) {
+    before = { ...b, utterance: MUSE_LEDGER_HIDDEN_UTTERANCE_ZH };
+    beforePaths.push("beforeData.utterance");
+  }
+  return { beforeData: before, afterData: after, beforePaths, afterPaths };
 }
 
 /** 审计日志页：详情被裁剪时写的那句（默认：记录带项目、项目有真人负责人） */

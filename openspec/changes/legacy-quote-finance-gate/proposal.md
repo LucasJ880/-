@@ -12,7 +12,7 @@ GATE 已定（协调会话 2026-11-23，Lucas 2026-11-22 授权按推荐；① �
 
 ## What Changes
 
-- 判定财务查看权与报价编辑权：与成本核算、报价引擎（CHAIN-2e）同一口径——能看 = 平台超级管理员、持组织范围 `project.finance.manage` 或 `project.finance.read` 的人、项目负责人；能编辑 = 能看且（财务特权，或项目角色带成本写权限）；授权查询出错时只剩平台超级管理员与负责人，提示写「暂时无法确认」。
+- 判定财务查看权与报价编辑权：与成本核算、报价引擎（CHAIN-2e）同一口径——能看 = 平台超级管理员、持组织范围 `project.finance.manage` 或 `project.finance.read` 的人、项目负责人；能编辑 = 能看且（平台超级管理员、持组织范围 `project.finance.manage` 的人或项目负责人——不含只持 `project.finance.read` 的人；或项目角色带成本写权限）；授权查询出错时只剩平台超级管理员与负责人，提示写「暂时无法确认」。
 - 收窄报价单列表 `GET /api/projects/{项目}/quotes`：只列所属组织为空的旧报价单（报价引擎、逐行报价、只报总价建的报价不再列出，与旧接口对它们 409 同一口径）；没有财务查看权的人每份报价 `profitMargin` 为 `null`、响应带 `costHidden: true`；所有人多拿到 `capabilities`；总额照旧。
 - 收窄报价单详情 `GET …/quotes/{报价}`：对所有人只返回旧报价单字段，不再带报价引擎的估算成本、毛利、加成、成本分解、情景、定价比例与行项内部溯源；没有财务查看权的人内部成本、利润率、内部备注、AI 草稿与审查原文、每行成本价为 `null`，带 `costHidden: true`。
 - 拒绝旧接口处理报价引擎的报价：所属组织不为空的报价（报价引擎、逐行报价、只报总价建的）经旧接口读详情、修改、删除、AI 审查 → 409「这份报价是在新版报价里做的，旧报价单打不开它。」并给报价页地址（界面「用专业模式打开」），不写库、不调模型。
@@ -23,7 +23,7 @@ GATE 已定（协调会话 2026-11-23，Lucas 2026-11-22 授权按推荐；① �
 - 改 Excel 导出：有财务查看权的人导出「内部成本表」（首行写明含成本和利润率、不要发给客户）；没有的人导出的文件不含内部成本、利润率与成本价一列；导出菜单的 PDF 项改为「导出客户报价单（PDF）」。
 - 按执行的人改智能体报价技能：审查只认本项目的报价，不指定时只取旧报价单、指定引擎报价时回与 409 同口径的一句；没有财务查看权时审查不调模型、不出成本与利润率并在摘要里写明原因，起草跳过（不调模型、不写库，一键投标方案与投标准备流程的后续步骤照跑）。
 - 收紧问青砚两个工具：`project_bid_quote` 与 `project_get_project_quotes` 先查项目读权限；后者对没有财务查看权的人 `profitMargin` 为 `null`、带 `costHidden`。
-- 裁剪审计日志详情 `GET /api/audit-logs/{id}`：没有财务查看权的人，`beforeData` / `afterData` 里成本、毛利、落地价类的键（写死清单 + 键名含 cost / margin / markup / profit / landed、拆词含 gm / gp / expense / spend 的兜底）置 `null`，Muse 比价与定价情景账本行的回复正文与附件整段替换；只在真有值被置空时才带 `costHidden`、被置空的键路径与一句为什么（审计页在被藏的键旁标「已隐藏」）；动作、操作人、时间、卖价照旧（FIX-25 安全审查 S1）。
+- 裁剪审计日志详情 `GET /api/audit-logs/{id}`（只管带项目的行与目标类型在项目财务名单里的行——报价 / 报价引擎、成本导入、项目财务、Muse 账本行；不带项目的销售 / 营销设置类审计对组织管理员照旧）：没有财务查看权的人，`beforeData` / `afterData` 里成本、毛利、落地价类的键（写死清单 + 键名含 cost / margin / markup / profit / landed、拆词含 gm / gp / expense / spend 的兜底）置 `null`，Muse 比价与定价情景账本行的回复确实带落地价时回复正文、附件与用户原话整段替换；只在真有值被置空时才带 `costHidden`、被置空的键路径与一句为什么（审计页在被藏的键旁标「已隐藏」）；动作、操作人、时间、卖价照旧（FIX-25 安全审查 S1）。
 - 报价另起新版的审计不再记原版的估算成本与毛利率（`src/lib/quote-engine/service.ts:351`，原版报价里查得到）。
 - 加测试：裁剪、Excel 内容与界面的不连库测试；扫全仓审计写入调用、像金额的键都已分到「藏 / 可见」的守卫测试；隔离库按身份逐条核对每个出口、在响应里搜少见的数、本机假模型服务数调用次数。
 
@@ -59,8 +59,8 @@ GATE 已定（协调会话 2026-11-23，Lucas 2026-11-22 授权按推荐；① �
 
 ## Impact
 
-- 新增：`src/lib/quote/finance-view.ts`（报价单的裁剪、白名单、是否报价引擎的报价、固定句子；纯函数）；`src/lib/quote/legacy-access.ts`（服务端判定入口：把 CHAIN-2e 的 `resolveFinanceViewSafe` + `resolveQuoteCapabilities` + `resolveFinanceHintReason` 串成旧报价单的 `capabilities`，路由用已过读权限的上下文、技能与工具按用户 id 取；实现时加，因为 `finance-view.ts` 要保持纯模块）；`src/lib/audit/redact-finance.ts`（审计数据按键名裁剪；纯函数）。
-- 修改：`src/app/api/projects/[id]/quotes/route.ts`、`…/quotes/[quoteId]/route.ts`、`…/quotes/[quoteId]/ai/review/route.ts`、`…/quotes/ai/generate-draft/route.ts`、`…/quotes/save-ai-draft/route.ts`；`src/lib/quote/export-excel.ts`、`rules.ts`；`src/lib/agent/skills/quote.ts`；`src/lib/agent-core/tools/project-skills.ts`、`enterprise-readonly.ts`；`src/components/quote/{quote-editor,quote-summary-bar,quote-top-summary,quote-line-table,quote-ai-panel,project-quote-section}.tsx`；`src/app/api/audit-logs/[id]/route.ts`、`src/app/(main)/admin/audit-logs/page.tsx`（详情里 `costHidden` 时写一句）；`src/lib/quote-engine/service.ts`（只改另起新版那一条审计的内容，CHAIN-2e 的文件，叠在它上面改）。
+- 新增：`src/lib/quote/finance-view.ts`（报价单的裁剪、白名单、是否报价引擎的报价、固定句子；纯函数）；`src/lib/quote/legacy-access.ts`（服务端判定入口：把 CHAIN-2e 的 `resolveFinanceViewSafe` + `resolveQuoteCapabilities` + `resolveFinanceHintReason` 串成旧报价单的 `capabilities`，路由用已过读权限的上下文、技能与工具按用户 id 取；实现时加，因为 `finance-view.ts` 要保持纯模块）；`src/lib/audit/redact-finance.ts`（审计数据按键名裁剪、项目财务名单；纯函数）；`src/lib/audit/detail-response.ts`（审计详情接口的实现，路由只转调；授权判定可注入，挑错交叉验证 X3 时加）。
+- 修改：`src/app/api/projects/[id]/quotes/route.ts`、`…/quotes/[quoteId]/route.ts`、`…/quotes/[quoteId]/ai/review/route.ts`、`…/quotes/ai/generate-draft/route.ts`、`…/quotes/save-ai-draft/route.ts`；`src/lib/quote/export-excel.ts`、`rules.ts`；`src/lib/agent/skills/quote.ts`；`src/lib/agent-core/tools/project-skills.ts`、`enterprise-readonly.ts`；`src/components/quote/{quote-editor,quote-summary-bar,quote-top-summary,quote-line-table,quote-ai-panel,project-quote-section}.tsx`；`src/app/api/audit-logs/[id]/route.ts`、`src/app/(main)/admin/audit-logs/page.tsx`（详情里 `costHidden` 时写一句）；`src/lib/quote-engine/service.ts`（只改另起新版那一条审计的内容，CHAIN-2e 的文件，叠在它上面改）；`src/app/api/projects/[id]/ai-bid-package/run-step/route.ts`（只改完成通知的摘要：按实际完成的步骤拼，报价那步跳过时不写「已全部完成」；挑错交叉验证 X6 时加）。
 - 测试：新增 `src/lib/quote/__tests__/legacy-quote-finance-view.test.ts`、`src/lib/audit/__tests__/audit-detail-redaction.test.ts`（都进 `scripts/test-all.sh` 与 `scripts/test-ci-unit.sh`）、`src/lib/quote/__tests__/legacy-quote-finance-db.isolated.test.ts`（进 `scripts/test-all.sh`）；改 FIX-21 的 `src/lib/projects/__tests__/intel-bidpackage-access-db.isolated.test.ts`（一键投标方案里看不到成本的人：报价那步跳过、后续照跑；以岗位预览身份执行报价审查）。
 - 界面另改：`src/components/project-detail/version-history-drawer.tsx`（只改文字：「旧版报价单」）；新增 `src/components/admin/audit-log-detail-data.tsx`（审计详情的变更前后与那句话）。
 - 接口（合并即生效）：只读成员、operator、不是负责人的项目管理员、没有财务键的组织管理员、`bids` 岗位同事从旧报价单接口、两个问青砚工具与审计日志详情拿不到成本与利润率，也不能再新建 / 修改 / 确认 / 删除旧报价单、不能用报价 AI；负责人、持组织范围财务键的人、平台超级管理员看到的数字与改动前相同。

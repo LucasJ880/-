@@ -10,9 +10,14 @@ import { AUDIT_COST_HIDDEN_HINT_ZH } from "@/lib/audit/redact-finance";
 export const AUDIT_HIDDEN_MARK_ZH = "（已隐藏）";
 export const AUDIT_PARTLY_HIDDEN_MARK_ZH = "（部分已隐藏）";
 
-/** 顶层键 key 的隐藏状态：整值被藏 / 下面有值被藏 / 没有 */
-export function auditKeyHiddenState(rootPath: "beforeData" | "afterData", key: string, redactedPaths: readonly string[]): "hidden" | "partly" | null {
-  const self = `${rootPath}.${key}`;
+/** 顶层键 key 的隐藏状态：整值被藏 / 下面有值被藏 / 没有。整条数据是数组时 key 是下标，路径写成 afterData[0]… */
+export function auditKeyHiddenState(
+  rootPath: "beforeData" | "afterData",
+  key: string,
+  redactedPaths: readonly string[],
+  isArray = false,
+): "hidden" | "partly" | null {
+  const self = isArray ? `${rootPath}[${key}]` : `${rootPath}.${key}`;
   if (redactedPaths.includes(self)) return "hidden";
   return redactedPaths.some((p) => p.startsWith(`${self}.`) || p.startsWith(`${self}[`)) ? "partly" : null;
 }
@@ -34,17 +39,18 @@ export function AuditLogDataList({
   tone,
 }: {
   title: string;
-  data: Record<string, unknown>;
+  data: Record<string, unknown> | unknown[];
   rootPath: "beforeData" | "afterData";
   redactedPaths: readonly string[];
   tone: "before" | "after";
 }) {
+  const isArray = Array.isArray(data);
   return (
     <div>
       <h4 className="mb-2 text-sm font-semibold text-muted">{title}</h4>
       <div className="rounded-lg border border-border bg-background p-3">
         {Object.entries(data).map(([k, v]) => {
-          const hidden = auditKeyHiddenState(rootPath, k, redactedPaths);
+          const hidden = auditKeyHiddenState(rootPath, k, redactedPaths, isArray);
           return (
             <div key={k} className="flex items-start justify-between gap-3 border-b border-border/40 py-1.5 text-xs last:border-0">
               <span className="text-muted">

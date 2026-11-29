@@ -169,7 +169,8 @@ export function QuoteLoadFailed({ projectId, projectName, message, href, engineQ
  * FIX-26：按接口给的 capabilities 显示——
  * 看不到成本：顶部一句；行项表没有成本价一栏；合计条只有报价总额；顶部摘要不显示利润率；规则检查不出利润率检查项；
  *            Excel 导出不含成本；AI 面板「输出版本」不出内部成本表。
- * 不能编辑：表单与行项只读；不出保存草稿、确认报价、AI 起草、AI 深度审查、AI 自动流；顶部写不能编辑那句。
+ * 不能编辑：表单与行项只读；不出保存草稿、确认报价、AI 起草、AI 自动流；顶部写不能编辑那句。
+ * AI 深度审查按财务查看权出（能看就出，与审查接口一致：能看不能编辑的会计岗照样能审查）。
  */
 export function QuoteEditorView({ projectId, projectName, quoteId, detail }: Props & { detail: QuoteDetailJson }) {
   const caps: LegacyQuoteCaps = detail.capabilities ?? NO_CAPS;

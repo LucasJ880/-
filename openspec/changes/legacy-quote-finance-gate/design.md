@@ -124,6 +124,8 @@
 - draft：看不到时不调模型，跳过：`success: true`、`data: { skipped: true, costHidden: true }`、`summary`「跳过报价草稿：起草要用的供应商报价和成本价只给项目负责人和有全企业「查看项目结算」权限的人看；需要的话请找项目负责人。」（按 `hintReason` 换句）；一键投标方案与投标准备流程的后续步骤照跑（多维审查 U1 / C1 后改：原先返回失败，把整个任务停在报价那步、红字「请稍后重试」、不发完成通知）。
 - recommend：不涉及成本，照旧。
 
+**技能起草按「能看」、接口起草按「能编辑」（挑错交叉验证 X5）**：技能 draft 的门槛是能看（`canViewInternal`）——会计岗（持组织范围 `project.finance.read`、项目角色只读）能经问青砚起草；接口 `POST …/quotes/ai/generate-draft` 的门槛是能编辑（`canEdit`，D6），会计岗得 403。两者不同是因为结果落在哪里不同：技能的草稿只回在对话 / 任务步骤的输出里，不落进报价单（要落进报价单还得走 `save-ai-draft`，那里要能编辑）；起草用到的供应商报价与成本价会计岗本来就看得到（有财务查看权），所以不算泄露。接口起草的结果是要存成报价单的，编辑器里起草后直接保存，所以按能编辑判，与新建 / 修改同一道门。
+
 问青砚 `project_bid_quote`（工具包装 `project-skills.ts` 里只对它）与 `project_get_project_quotes` 先用 `probeProjectAccess({ orgId, userId }, projectId, "read")`（`src/lib/supplier-intel/access.ts:104-116`，文件头写明与 `requireProjectReadAccess` 判定树逐条一致）判项目读权限，不过时返回与「项目不在本组织」同一句「项目不存在或不属于当前组织」、不读报价。`project_get_project_quotes` 对看不到的人每份报价 `profitMargin: null`、带 `costHidden: true`，`subtotal` / `totalAmount` 照旧。企业微信 @青砚 的回复只给发起人（`mention-gateway/policy.ts:195-198`），按发起人判不会把利润率带给第三人。
 
 - 备选 A：在 `runStaticSkill` 里统一加项目读权限。否决：九个静态技能都走它，其余八个的口径不在本 change（FIX-21 后续 10 一类另开）；cron 巡检给未分发项目建的任务也走它（FIX-23 后续 3），一并改会改变巡检结果。
@@ -166,7 +168,9 @@
 
 审计详情接口今天对组织管理员与项目管理员原样返回 `beforeData` / `afterData`，不看财务查看权；报价引擎另起新版的审计把估算成本与毛利率写在里面（出口 #11）。
 
-**读取侧（必做）**：`GET /api/audit-logs/{id}` 在原有权限检查之后判财务查看权——审计带项目时按项目（`resolveFinanceViewSafe(user, log.orgId, 项目负责人)`），不带项目时只按组织键（负责人位为空）。没有的人：新纯函数 `src/lib/audit/redact-finance.ts` 递归扫 `beforeData` / `afterData`（对象与数组），命中的键值置 `null`，响应加 `costHidden: true` 与 `redactedPaths`（如 `beforeData.sourceCost`）；其余键、动作、操作人、时间、目标照旧。有财务查看权的人返回与改动前逐字节相同。
+**读取侧（必做）**：`GET /api/audit-logs/{id}` 在原有权限检查之后，对本 change 管的行（见下「范围」）判财务查看权——审计带项目时按项目（`resolveFinanceViewSafe(user, log.orgId, 项目负责人)`），不带项目时只按组织键（负责人位为空）。没有的人：新纯函数 `src/lib/audit/redact-finance.ts` 递归扫 `beforeData` / `afterData`（对象与数组），命中的键值置 `null`，响应加 `costHidden: true` 与 `redactedPaths`（如 `beforeData.sourceCost`）；其余键、动作、操作人、时间、目标照旧。有财务查看权的人、不在范围里的行返回与改动前逐字节相同。
+
+**范围（挑错交叉验证 X2 后收回）**：只对「带项目的行」与「目标类型在项目财务名单里的行」生效。名单写死在 `src/lib/audit/redact-finance.ts` 的 `AUDIT_FINANCE_TARGET_TYPES`：`project_quote`（报价 / 报价引擎：`src/lib/quote-engine/service.ts` 的 `QUOTE_AUDIT_TARGET`，逐行报价、只报总价、客户报价单、投标价同用它）、`quote_cost_import`（报价引擎成本导入，`IMPORT_AUDIT_TARGET`）、`project_budget_version`（项目财务：中标建预算、剩余成本预测）、`muse_bridge_request`（Muse 账本行）；与源码里的常量一字不差由守卫测试按源码文本核对。不带项目、又不在名单里的行——销售报价折扣设置 `quote_discount_settings` 的 `costRates`（`src/lib/pending-actions/executor.ts` 审批执行时写）、营销经济模型 `marketing_economics_setting` 的整行设置（含 `productMarginsJson`，`src/app/api/marketing/economics/route.ts`）等设置类审计——对能读它的人（平台超级管理员、组织管理员）原样返回，不查财务查看权、不带 `costHidden`。理由：本 change 只管项目报价的成本；销售 / 营销的成本率、毛利设置有各自的可见范围（销售报价折扣设置的读接口 `GET /api/sales/quote-settings/discounts` 对本组织成员就返回 `costRates`，营销经济模型的读接口 `GET /api/marketing/economics` 对能进营销工作区的人——销售岗以外——返回 `productMarginsJson`），在审计详情里对组织管理员藏起来既挡不住（设置页照样看得到），又让审计对不上设置页，也不在 FIX-25 S1 的范围里；要不要按财务查看权收它们，是销售 / 营销各自的 change。第一版按「不带项目也一律按组织键判」做，交叉验证指出它改了销售 / 营销的既有可见范围，收回。
 
 键名判定 = **写死的清单 + 兜底规则**：
 - 清单（2026-11-23 全仓扫 `logAudit` / `writeAuditLog` 调用与它们可能带进去的对象）：`sourceCost`、`sourceMargin`、`estimatedCost`、`grossProfit`、`grossMarginPct`、`markupPct`、`pricingRate`、`calculatedCost`、`calculatedMargin`、`unitCost`、`internalCost`、`profitMargin`、`costPrice`、`costLines`、`breakdown`、`scenarios`、`ourCostCad`、`ourCostSource`、`targetMarginPct`、`marginPct`、`landedCad`、`landedCadTotal`、`landedCadUnit`、`landedCost`、`expectedRemainingCostCad`。
@@ -175,11 +179,13 @@
 
 **防以后漏**：新增不连库的守卫测试 `src/lib/audit/__tests__/audit-detail-redaction.test.ts`——用 TypeScript 语法树扫 `src/**` 里每个 `logAudit(` / `writeAuditLog(` 调用，取 `beforeData` / `afterData` 对象字面量里的全部键；键名像钱（含 `price`、`amount`、`total`、`cost`、`margin`、`markup`、`profit`、`landed`、`rate`、`budget`、`fee`）的，必须要么被上面的清单或兜底规则藏住，要么在测试里写明理由的「可见」名单里（如 `sellingPrice`：卖价）；新加一个两边都不在的键，测试失败、逼着写的人决定。传变量而不是字面量的调用（如 `src/lib/quote-engine/import/import-service.ts:78`、`tender-bid.ts:270` 的 `before`）列成名单，测试核对名单与实际一致，名单变了也失败。
 
-**Muse 账本行（多维审查 S1 后加）**：`targetType` 为 `muse_bridge_request` 的 `muse:compare` 与 `muse:price_scenario` 两种（`src/lib/muse-bridge/router.ts` 的 `ledger()` 把整份回复写进 `afterData`；按 router 核对，只有这两个意图的回复带所选供应商落地价），落地价拼在 `message` 句子里、`data` 里是矩阵 / 情景，按键名藏不住：对没有财务查看权的人 `afterData.message` 整段换成「这条回复里有所选供应商的落地价，已隐藏。」、`afterData.data` 置 `null`（与硬纪律第 4 条「命中即整段替换、不做局部遮盖」同一思路），其余键照常按键名再裁一遍。
+**Muse 账本行（多维审查 S1 后加）**：`targetType` 为 `muse_bridge_request` 的 `muse:compare` 与 `muse:price_scenario` 两种（`src/lib/muse-bridge/router.ts` 的 `ledger()` 把整份回复写进 `afterData`；按 router 核对，只有这两个意图的回复带所选供应商落地价），落地价拼在 `message` 句子里、`data` 里是矩阵 / 情景，按键名藏不住：对没有财务查看权的人 `afterData.message` 整段换成「这条回复里有所选供应商的落地价，已隐藏。」、`afterData.data` 置 `null`、`beforeData.utterance`（用户原话，可能带落地价，如「按 12,346 的落地价算」）换成「（已隐藏）」（与硬纪律第 4 条「命中即整段替换、不做局部遮盖」同一思路），其余键照常按键名再裁一遍。只在回复确实带落地价时替换（挑错交叉验证 X8 / X9）：按结构化数据判——`afterData.data` 里有值不为空的 `landedCad` / `landedCostCad` / `scenarios` / `breakEvenPriceCad`（compare 的矩阵行、price_scenario 的情景与落地价）才替换；报错回复（「没找到这个项目」「这家供应商不在最新一轮比价里」「评分模型还没确定」等，`errResponse` 不带 `data`）与「还没有报价」的建议回复原样、不带 `costHidden`。
 
 **读取侧只认键名（多维审查 S3）**：不处理自由文本、JSON 字符串值、整条是字符串的 `afterData`，也不认不含词表词的键名（如 `cogs`、`purchasePrice`、中文键）；这些靠守卫测试逼着写的人在写入处决定。兜底词表按审查加了拆词后的 gm / gp / expense / spend（编号与时间键如 `expenseId`、`expenseOccurredAt` 除外，免得把编号藏掉）。
 
-**界面那句（多维审查 U11）**：接口带 `costHiddenHint`：默认「这条记录里的成本和毛利只给项目负责人和有全企业「查看项目结算」权限的人看；需要的话请找项目负责人。」，项目负责人是系统账号时换找组织管理员，授权查询出错时换「暂时无法确认……」，不带项目的记录写「这条记录里的成本和毛利只给有全企业「查看项目结算」权限的人看。」（没有项目负责人可找）；页面在被藏的键旁标「（已隐藏）」（按 `redactedPaths`），下面有被藏的值标「（部分已隐藏）」。
+**界面那句（多维审查 U11）**：接口带 `costHiddenHint`：默认「这条记录里的成本和毛利只给项目负责人和有全企业「查看项目结算」权限的人看；需要的话请找项目负责人。」，项目负责人是系统账号时换找组织管理员，授权查询出错时换「暂时无法确认……」，不带项目的记录写「这条记录里的成本和毛利只给有全企业「查看项目结算」权限的人看。」（没有项目负责人可找）；页面在被藏的键旁标「（已隐藏）」（按 `redactedPaths`），下面有被藏的值标「（部分已隐藏）」；整条 `beforeData` / `afterData` 是数组时（路径 `afterData[0]…`）同样标（挑错交叉验证 X10）。
+
+**授权判定可注入（挑错交叉验证 X3）**：路由文件只转调 `src/lib/audit/detail-response.ts` 的 `auditLogDetailResponse(request, id, deps)`（Next 的路由文件不能导出别的名字），`deps.resolveFinance` 默认 `resolveFinancePrivilege`；隔离库测试传一个会抛错的，在带项目与不带项目（名单里）两种记录上核对「暂时无法确认」那句。
 
 **写入侧（推荐一并做）**：`src/lib/quote-engine/service.ts:351` 另起新版的审计 `beforeData` 只留 `sourceQuoteId`、`sourceVersion`、`sourceSellingPrice`，不再写 `sourceCost` 与 `sourceMargin`。理由：原版报价不删（只改成 superseded），它的估算成本与毛利率在原版的 `summaryJson` 里随时能按 `sourceQuoteId` 查到，审计里这两个数是重复的；少写一份，以后别的读审计的地方（Muse 证据、活动流、导出）就不必每处都记得裁剪。已写进去的历史行靠读取侧藏。
 
@@ -199,9 +205,9 @@
 - **D11 守卫测试「像钱的键」按拆词判**：按驼峰 / 下划线拆词后有一个词是 price / amount / total / cost / margin / markup / profit / landed / rate / budget / fee（含复数），或整个键名含 cost / margin / markup / profit / landed。直接按子串判会把 `generatedAt`（含 rate）、`feedback`（含 fee）一类都算进来。改动后扫到 344 处写入、511 个键，像钱的 18 个：1 个会被置空（`expectedRemainingCostCad`；改动前还有另起新版那条的 `sourceCost`、`sourceMargin`），17 个进写明理由的可见名单（卖价、对外价、公开授标金额、计数、评分、标签）；传变量的写入 97 处、82 个「文件 + 槽位」（`src/lib/audit/logger.ts` 本身除外）按「文件 → 槽位 → 次数」列名单核对。直接 `db.auditLog.create` / `tx.auditLog.create` 的写入不在扫描范围（读取侧按键名同样裁剪）。
 - **D11 场景里「持组织范围 `project.finance.read` 的成员」用组织管理员 + accounting 岗位**：审计详情原有权限检查只放行组织管理员与该项目的 `project_admin`，项目角色 viewer 的 accounting 岗位读审计本来就 403；规格场景已改成「持组织范围 `project.finance.read` 的组织管理员」，并加上平台超级管理员。
 - **D7 问青砚 `project_bid_quote` 对没有组织的老项目**：`probeProjectAccess` 只认本组织的项目，没有组织的老项目从此对这个工具一律「项目不存在或不属于当前组织」（改动前 `runStaticSkill` 放行没有组织的项目）。`project_get_project_quotes` 本来就只取本组织的项目，不变。`project_get_project_quotes` 照旧列出报价引擎的报价（只把 `profitMargin` 置空），D7 没要求它按 `orgId` 过滤。
-- **D7 起草被拒的返回**：`success: false`、`summary` 与 `error` 都是那句话、`data: { costHidden: true }`。
+- **D7 起草看不到时的返回**：跳过——`success: true`、`data: { skipped: true, costHidden: true }`、`summary` 是「跳过报价草稿：……」（按原因换句），不调模型、不写库，一键投标方案与投标准备流程的后续步骤照跑（第一版是被拒：`success: false`、`summary` 与 `error` 都是那句话；多维审查 U1 / C1 后改为跳过）。
 - **D8 不能编辑时多收了三处**：不自动请求模板推荐（推荐结果只能用来切模板，切了也存不了）、模板按钮与检查项的「插入此项 / 应用建议」不可点、顶部摘要在空报价单时不写「可使用 AI 生成报价草稿」（写「还没有行项目」）；看不到成本时已确认摘要写「可导出客户报价单」（原「可导出客户版 / 内部版」，能看的人不变）。报价管理区块在还不知道能力（读取中 / 读取失败）时也不出「新建报价」；不能编辑时空列表不再写「创建报价单，AI 副驾驶会帮你……」。编辑器读取到的详情没有 `capabilities`（不该发生）时按看不到、不能编辑处理。
-- **既有测试改了一条用例**：FIX-21 的 `src/lib/projects/__tests__/intel-bidpackage-access-db.isolated.test.ts` 让不是负责人、没有财务键的项目管理员经一键投标方案执行报价草稿，并期望技能调模型、库里存模型原文——与 D7 冲突。报价草稿那条改由项目负责人执行（原意与 4 次模型请求不变），另加一条「没有财务查看权的项目管理员执行报价草稿：不调模型、库里存『没有起草：……』」。
+- **既有测试改了一条用例**：FIX-21 的 `src/lib/projects/__tests__/intel-bidpackage-access-db.isolated.test.ts` 让不是负责人、没有财务键的项目管理员经一键投标方案执行报价草稿，并期望技能调模型、库里存模型原文——与 D7 冲突。报价草稿那条改由项目负责人执行（原意与 4 次模型请求不变），另加两步流程「没有财务查看权的项目管理员执行报价草稿 → 邮件草稿：报价那步跳过（不调模型、不写库，步骤摘要『跳过报价草稿：……』），邮件那步照跑，任务完成、发一条完成通知，通知摘要写『邮件草稿已完成；报价草稿因看不到成本已跳过……』」（第一版是「不调模型、库里存『没有起草：……』」；多维审查 U1 / C1 与挑错交叉验证 X6 后改）。
 - **行号**：`src/lib/quote-engine/service.ts` 另起新版那条审计在本分支是第 352 行（上面加了一行注释）；其余行号以本分支为准，文字描述不变。
 
 ## 实施记录（2026-11-29，五维度多维审查后的修订；代码为准）

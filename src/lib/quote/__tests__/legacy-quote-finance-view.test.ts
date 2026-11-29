@@ -94,6 +94,16 @@ async function main() {
     ok(JSON.stringify(fv.legacyQuoteHintLinesZh({ canViewInternal: true, canEdit: false })) === JSON.stringify([{ kind: "edit", text: S.edit }]) && fv.legacyQuoteHintLinesZh({ canViewInternal: true, canEdit: true }).length === 0, "能看不能编辑：只出不能编辑那句；都能：不出");
   });
 
+  await section("[一键投标方案完成通知的摘要（按实际完成的步骤拼）]", async () => {
+    const fv = await import("@/lib/quote/finance-view");
+    const four = [{ label: "文档摘要", costHiddenSkipped: false }, { label: "情报分析", costHiddenSkipped: false }, { label: "报价草稿", costHiddenSkipped: false }, { label: "邮件草稿", costHiddenSkipped: false }];
+    ok(fv.bidPackageDoneSummaryZh(four) === "文档摘要、情报分析、报价草稿和邮件草稿已全部完成，可前往 AI 工作台查看", "四步都做了：与改动前那句逐字相同", fv.bidPackageDoneSummaryZh(four));
+    const skipQuote = four.map((x) => (x.label === "报价草稿" ? { ...x, costHiddenSkipped: true } : x));
+    ok(fv.bidPackageDoneSummaryZh(skipQuote) === "文档摘要、情报分析和邮件草稿已完成；报价草稿因看不到成本已跳过，可前往 AI 工作台查看" && !fv.bidPackageDoneSummaryZh(skipQuote).includes("全部"), "报价那步因看不到成本跳过：做了的列出来、跳过的单独说，不写「已全部完成」", fv.bidPackageDoneSummaryZh(skipQuote));
+    ok(fv.bidPackageDoneSummaryZh([{ label: "报价草稿", costHiddenSkipped: true }, { label: "邮件草稿", costHiddenSkipped: false }]) === "邮件草稿已完成；报价草稿因看不到成本已跳过，可前往 AI 工作台查看" && fv.bidPackageDoneSummaryZh([{ label: "报价草稿", costHiddenSkipped: true }]) === "报价草稿因看不到成本已跳过，可前往 AI 工作台查看" && fv.bidPackageDoneSummaryZh([{ label: "情报分析", costHiddenSkipped: false }, { label: "文档摘要", costHiddenSkipped: false }]) === "情报分析和文档摘要已全部完成，可前往 AI 工作台查看", "两步、只有跳过的一步、两步都做了：按顺序拼（确定性，不调模型）");
+    ok(fv.isCostHiddenSkipOutput({ skipped: true, costHidden: true }) && !fv.isCostHiddenSkipOutput({ skipped: true }) && !fv.isCostHiddenSkipOutput({ draft: {} }) && !fv.isCostHiddenSkipOutput(null) && !fv.isCostHiddenSkipOutput("x") && !fv.isCostHiddenSkipOutput([{ skipped: true, costHidden: true }]), "只有报价技能起草跳过时的输出（skipped 与 costHidden 都为真）算看不到成本跳过");
+  });
+
   await section("[判定：八种身份、出错兜底、没有组织、没有真人负责人]", async () => {
     const { resolveLegacyQuoteCaps } = await import("@/lib/quote/legacy-access");
     const user = (id: string, role = "user") => ({ id, email: `${id}@x.test`, name: id, nickname: null, avatar: null, role, status: "active", canEditCustomers: true });
@@ -315,6 +325,9 @@ async function main() {
       const dBefore = render(h(audit.AuditLogDataList, { title: "变更前", data: { sourceCost: null, sourceSellingPrice: 114881.15 }, rootPath: "beforeData", redactedPaths: paths, tone: "before" }));
       const dAfter = render(h(audit.AuditLogDataList, { title: "变更后", data: { lines: [{ costPrice: null }], version: 2 }, rootPath: "afterData", redactedPaths: paths, tone: "after" }));
       ok(dBefore.includes("sourceCost（已隐藏）") && dBefore.includes("sourceSellingPrice<") && dAfter.includes("lines（部分已隐藏）") && dAfter.includes("version<"), "审计详情：被藏的键旁标「（已隐藏）」，下面有被藏的值标「（部分已隐藏）」，其余照旧", { dBefore, dAfter });
+      const arrPaths = ["afterData[0].landedCad", "afterData[2]"];
+      const dArr = render(h(audit.AuditLogDataList, { title: "变更后", data: [{ landedCad: null, itemId: "it1" }, { itemId: "it2" }, null], rootPath: "afterData", redactedPaths: arrPaths, tone: "after" }));
+      ok(dArr.includes("0（部分已隐藏）") && dArr.includes("2（已隐藏）") && !dArr.includes("1（") && audit.auditKeyHiddenState("afterData", "0", arrPaths, true) === "partly" && audit.auditKeyHiddenState("afterData", "0", arrPaths) === null, "整条是数组时（路径 afterData[0]…）：下标旁同样标「（部分已隐藏）」「（已隐藏）」", dArr);
       const noteOn = render(h(audit.AuditCostHiddenNote, { costHidden: true, hint: "暂时无法确认你的查看权限，请稍后刷新。" }));
       const noteDefault = render(h(audit.AuditCostHiddenNote, { costHidden: true }));
       const noteOff = render(h(audit.AuditCostHiddenNote, { costHidden: false, hint: "x" }));
@@ -348,6 +361,8 @@ async function main() {
     ok(/resolveLegacyQuoteCapsForUser\(ctx\.userId, ctx\.projectId\)/.test(skill) && /projectId: ctx\.projectId/.test(skill.slice(skill.indexOf("async function executeReview"))), "智能体报价技能：按执行的人判，审查只取本项目的报价");
     ok(/where: \{ projectId: ctx\.projectId, orgId: null \}/.test(skill) && /isEngineQuote\(quote\)/.test(skill) && skill.indexOf("isEngineQuote(quote)") < skill.indexOf("getQuoteReviewPrompt({"), "技能审查：不传报价时只取旧报价单；传了引擎报价先回那句、不调模型");
     ok(/success: true, data: \{ skipped: true, costHidden: true \}/.test(skill), "技能起草：看不到成本时跳过（success 为真，后续步骤照跑）");
+    const rs = code("src/app/api/projects/[id]/ai-bid-package/run-step/route.ts");
+    ok(/summary: doneSummary,/.test(rs) && /bidPackageDoneSummaryZh\(/.test(rs) && /isCostHiddenSkipOutput\(s\.id === nextStep\.id \? result\.data : parseStepOutput\(s\.outputJson\)\)/.test(rs) && !rs.includes("已全部完成，可前往"), "一键投标方案完成通知：摘要按实际完成的步骤拼（这一步看本次结果，其余看库里的输出），不再写死「已全部完成」");
     const ps = code("src/lib/agent-core/tools/project-skills.ts");
     ok(/probeProjectAccess\(/.test(ps) && (ps.match(/probeProjectAccess\(/g) ?? []).length === 1, "project-skills.ts 只对 project_bid_quote 加项目读权限检查");
     const ro = code("src/lib/agent-core/tools/enterprise-readonly.ts");

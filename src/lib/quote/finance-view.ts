@@ -5,7 +5,8 @@
  * 判定（谁能看、谁能编辑）不在这里：服务端由 legacy-access.ts 按 CHAIN-2e 的 resolveFinanceViewSafe +
  * resolveQuoteCapabilities 算出 LegacyQuoteCaps，再交给这里的纯函数裁剪。
  * - 能看（canViewInternal）= 平台超级管理员、持组织范围 project.finance.manage / project.finance.read 的人、项目负责人
- * - 能编辑（canEdit）= 能看 且（上述特权之一，或项目角色带成本写权限）
+ * - 能编辑（canEdit）= 能看 且（平台超级管理员、持组织范围 project.finance.manage 的人或项目负责人——不含只持 read 的人；
+ *   或项目角色带成本写权限）
  * 有财务查看权时这里的函数对输入逐字段原样返回（测试用 JSON.stringify 比）。
  */
 import { financeHiddenHintZh, NO_OWNER_NEXT_STEP_ZH, UNCONFIRMED_HINT_ZH } from "@/lib/project-finance/view-hint";
@@ -77,6 +78,32 @@ export function agentQuoteDraftSkippedZh(reason?: LegacyQuoteHintReason): string
 /** 智能体报价技能审查：执行的人看不到成本时，摘要末尾补的半句（没做 AI 审查与利润率检查） */
 export function agentQuoteReviewCostHiddenNoteZh(reason?: LegacyQuoteHintReason): string {
   return `（没有做 AI 审查和利润率检查：${legacyQuoteCostHiddenHintZh(reason)}）`;
+}
+
+/** 某一步的输出是不是「看不到成本、跳过了」（报价技能起草跳过时的 data：skipped 与 costHidden 都为真） */
+export function isCostHiddenSkipOutput(output: unknown): boolean {
+  const o = output && typeof output === "object" && !Array.isArray(output) ? (output as Record<string, unknown>) : null;
+  return o?.skipped === true && o.costHidden === true;
+}
+
+/** 中文并列：A / A和B / A、B和C */
+function joinZh(items: readonly string[]): string {
+  if (items.length <= 1) return items[0] ?? "";
+  return `${items.slice(0, -1).join("、")}和${items[items.length - 1]}`;
+}
+
+/**
+ * 一键投标方案完成通知的摘要：按实际完成的步骤拼（确定性拼接，不调模型）。
+ * 没有跳过的步骤时与改动前那句相同（四步齐全时是「文档摘要、情报分析、报价草稿和邮件草稿已全部完成，可前往 AI 工作台查看」）；
+ * 报价那步因看不到成本跳过时单独说，不再写「已全部完成」。
+ */
+export function bidPackageDoneSummaryZh(steps: ReadonlyArray<{ label: string; costHiddenSkipped: boolean }>): string {
+  const done = steps.filter((s) => !s.costHiddenSkipped).map((s) => s.label);
+  const skipped = steps.filter((s) => s.costHiddenSkipped).map((s) => s.label);
+  const tail = "，可前往 AI 工作台查看";
+  if (skipped.length === 0) return `${done.length > 0 ? joinZh(done) : "投标方案的各步骤"}已全部完成${tail}`;
+  const skippedPart = `${joinZh(skipped)}因看不到成本已跳过`;
+  return done.length > 0 ? `${joinZh(done)}已完成；${skippedPart}${tail}` : `${skippedPart}${tail}`;
 }
 
 /** 编辑器读取失败 */

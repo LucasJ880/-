@@ -69,6 +69,7 @@ const S_REVIEW_NOTE = `（没有做 AI 审查和利润率检查：${S_COST_HIDDE
 const S_AUDIT_HINT = "这条记录里的成本和毛利只给项目负责人和有全企业「查看项目结算」权限的人看；需要的话请找项目负责人。";
 const S_AUDIT_ORG_HINT = "这条记录里的成本和毛利只给有全企业「查看项目结算」权限的人看。";
 const S_MUSE_HIDDEN = "这条回复里有所选供应商的落地价，已隐藏。";
+const S_UNCONFIRMED = "暂时无法确认你的查看权限，请稍后刷新。";
 /** 两个 AI 路由发给模型的系统提示（改动前后逐字不变；这里写死） */
 const SYS_REVIEW = "你是青砚报价审查引擎。检查报价质量并给出专业改进建议。只输出 JSON，不要输出其他内容。";
 const SYS_DRAFT = "你是青砚报价草稿生成引擎。基于真实数据生成结构化 JSON 报价草稿。只输出 JSON，不要输出其他内容。";
@@ -440,6 +441,22 @@ async function main() {
     ok(orv.r.success === true && received.length - b1 === 1 && orChecks.some((c) => c.id === "low_margin") && rec(orv.r.data).aiReview !== null && !("costHidden" in rec(orv.r.data)) && !String(rec(orv.r.data).summary).includes("没有做 AI 审查"), "负责人审查：假模型服务收到一次、结果里有利润率检查、没有 costHidden 与那半句", { calls: received.length - b1, ids: orChecks.map((c) => c.id) });
     replies.length = 0;
     {
+      // 能看不能编辑的会计岗（组织范围 project.finance.read、项目角色只读）：审查与起草都按「能看」放行（技能的草稿不落进报价单，design D7）
+      const b4 = received.length;
+      replies.push(REVIEW_REPLY);
+      const arv = await tool("project_bid_quote", ACC, { projectId: P, action: "review", quoteId: QL.id });
+      replies.length = 0;
+      const arData = rec(arv.r.data);
+      const arChecks = arr(arData.ruleChecks);
+      ok(arv.r.success === true && received.length - b4 === 1 && arChecks.some((c) => c.id === "low_margin") && arData.aiReview !== null && !("costHidden" in arData) && !String(arData.summary).includes("没有做 AI 审查"), "会计岗（能看不能编辑）经 project_bid_quote 审查：调模型一次、有利润率检查、不带 costHidden", { calls: received.length - b4, ids: arChecks.map((c) => c.id), keys: Object.keys(arData) });
+      const b5 = received.length;
+      replies.push(JSON.stringify({ header: { title: "会计岗草稿" }, lines: [{ itemName: "Roller blind", quantity: 100, unitPrice: 18 }] }));
+      const adr = await tool("project_bid_quote", ACC, { projectId: P, action: "draft" });
+      replies.length = 0;
+      const adData = rec(adr.r.data);
+      ok(adr.r.success === true && received.length - b5 === 1 && !("skipped" in adData) && !("costHidden" in adData) && rec(adData.draft).header !== undefined && !String(adData.summary).startsWith("跳过报价草稿"), "会计岗经 project_bid_quote 起草：不跳过、调模型一次、回草稿", { calls: received.length - b5, data: adr.text.slice(0, 300) });
+    }
+    {
       // 不传 quoteId：只取本项目最新一份旧报价单（把引擎报价改成最新，也不取它）
       await db.projectQuote.update({ where: { id: QE.id }, data: { title: `touched ${stamp}` } });
       await db.projectQuote.updateMany({ where: { projectId: P, orgId: null, id: { not: QL.id } }, data: { updatedAt: new Date(Date.now() - 86_400_000) } });
@@ -505,12 +522,57 @@ async function main() {
       ok(pa.status === 200 && leaks(pa.text, ["87654.32", "23.7"]).length === 0 && !("costHidden" in pa.body) && !("redactedPaths" in pa.body), "项目管理员读新写的审计：200，搜不到估算成本与毛利率；没有要藏的，不带 costHidden / redactedPaths", { status: pa.status, text: pa.text.slice(0, 300) });
     }
     {
-      // 不带项目的组织级审计：只认平台超级管理员与组织范围财务键（组织管理员 + accounting 读到原值；只有组织管理员的看不到、句子不提项目负责人）
-      const orgAudit = await db.auditLog.create({ data: { userId: OWNER, orgId: ORG, projectId: null, action: "update", targetType: "organization", targetId: ORG, afterData: JSON.stringify({ forecast: { expectedRemainingCostCad: ENGINE_COST }, note: "fixture" }) } });
+      // 不带项目、目标类型在项目财务名单里（项目财务预测）：只认平台超级管理员与组织范围财务键（组织管理员 + accounting 读到原值；只有组织管理员的看不到、句子不提项目负责人）
+      const orgAudit = await db.auditLog.create({ data: { userId: OWNER, orgId: ORG, projectId: null, action: "project_budget_forecast_updated", targetType: "project_budget_version", targetId: `bv_${stamp}`, afterData: JSON.stringify({ expectedRemainingCostCad: ENGINE_COST, note: "fixture", seq: 2 }) } });
       const oa = await readAudit(ADMIN, orgAudit.id);
-      ok(oa.status === 200 && rec(rec(rec(oa.body.log).afterData).forecast).expectedRemainingCostCad === null && oa.body.costHidden === true && oa.body.costHiddenHint === S_AUDIT_ORG_HINT && leaks(oa.text, ["87654.32"]).length === 0, "组织管理员读不带项目的审计：成本置空，句子写「只给有全企业「查看项目结算」权限的人看」（不提项目负责人）", { status: oa.status, hint: oa.body.costHiddenHint });
+      const oad = rec(rec(oa.body.log).afterData);
+      ok(oa.status === 200 && oad.expectedRemainingCostCad === null && oad.seq === 2 && oa.body.costHidden === true && oa.body.costHiddenHint === S_AUDIT_ORG_HINT && leaks(oa.text, ["87654.32"]).length === 0, "组织管理员读不带项目的项目财务审计：成本置空，句子写「只给有全企业「查看项目结算」权限的人看」（不提项目负责人）", { status: oa.status, hint: oa.body.costHiddenHint });
       const oaa = await readAudit(ADMIN_ACC, orgAudit.id);
-      ok(oaa.status === 200 && rec(rec(rec(oaa.body.log).afterData).forecast).expectedRemainingCostCad === ENGINE_COST && Object.keys(oaa.body).join() === "log", "组织管理员 + 组织范围 project.finance.read 读同一条：原值、响应形状与改动前相同", oaa.body);
+      ok(oaa.status === 200 && rec(rec(oaa.body.log).afterData).expectedRemainingCostCad === ENGINE_COST && Object.keys(oaa.body).join() === "log", "组织管理员 + 组织范围 project.finance.read 读同一条：原值、响应形状与改动前相同", oaa.body);
+
+      // 不带项目、又不在名单里的设置类审计：对组织管理员原样（本 change 只管项目报价的成本，不改销售 / 营销的既有可见范围）
+      const COST_RATE = 0.4231;
+      const settingsAfter = { version: 7, numericPatch: { zebra: 0.35 }, costRates: { Zebra: COST_RATE, Roller: 0.3817 }, depositUnlockCodeChanged: false, lineDiscountUnlockCodeChanged: false, requestedById: OWNER, approvedById: ADMIN, selfApproved: false, actionId: `pa_${stamp}` };
+      const salesAudit = await db.auditLog.create({ data: { userId: ADMIN, orgId: ORG, projectId: null, action: "quote_settings_updated", targetType: "quote_discount_settings", targetId: ORG, beforeData: JSON.stringify({ version: 6 }), afterData: JSON.stringify(settingsAfter) } });
+      const sa = await readAudit(ADMIN, salesAudit.id);
+      ok(sa.status === 200 && JSON.stringify(rec(rec(sa.body.log).afterData).costRates) === JSON.stringify(settingsAfter.costRates) && sa.text.includes(String(COST_RATE)) && Object.keys(sa.body).join() === "log" && !("costHidden" in sa.body), "组织管理员读销售报价折扣设置的审计（不带项目、不在名单里）：costRates 原值、不带 costHidden（响应形状与改动前相同）", { status: sa.status, keys: Object.keys(sa.body), after: rec(rec(sa.body.log).afterData) });
+      const MARGIN_ROW = { productKey: "zebra", grossMarginPct: 0.4567 };
+      const mktAudit = await db.auditLog.create({ data: { userId: ADMIN, orgId: ORG, projectId: null, action: "marketing_economics_update", targetType: "marketing_economics_setting", targetId: `mes_${stamp}`, afterData: JSON.stringify({ id: `mes_${stamp}`, orgId: ORG, productMarginsJson: [MARGIN_ROW], updatedById: ADMIN }) } });
+      const ma = await readAudit(ADMIN, mktAudit.id);
+      ok(ma.status === 200 && JSON.stringify(rec(rec(ma.body.log).afterData).productMarginsJson) === JSON.stringify([MARGIN_ROW]) && Object.keys(ma.body).join() === "log", "组织管理员读营销经济模型的审计（不带项目、不在名单里）：productMarginsJson 原值、不带 costHidden", { status: ma.status, keys: Object.keys(ma.body) });
+      const og = await db.auditLog.create({ data: { userId: OWNER, orgId: ORG, projectId: null, action: "update", targetType: "organization", targetId: ORG, afterData: JSON.stringify({ forecast: { expectedRemainingCostCad: ENGINE_COST }, note: "fixture" }) } });
+      const oga = await readAudit(ADMIN, og.id);
+      ok(oga.status === 200 && rec(rec(rec(oga.body.log).afterData).forecast).expectedRemainingCostCad === ENGINE_COST && Object.keys(oga.body).join() === "log", "组织管理员读不带项目、目标类型是 organization 的审计：原样（不在名单里，键名像成本也不裁）", oga.body);
+
+      // 授权查询出错（可注入的授权判定抛错）：能看的人也收紧，句子是「暂时无法确认」——带项目与不带项目（名单里）两种记录
+      let resolveCalls = 0;
+      const failing = async () => { resolveCalls++; throw new Error("fixture: authorize 查询出错"); };
+      // 动态 import：在改动前的代码上跑时缺这个模块只记一条失败，其余用例照常跑完
+      const detail = await import("@/lib/audit/detail-response").catch(() => null);
+      ok(!!detail, "审计详情的实现可注入授权判定（src/lib/audit/detail-response.ts 的 auditLogDetailResponse）");
+      const readFailing = async (u: string, aid: string) => {
+        if (!detail) return { status: 0, text: "", body: {} as Rec };
+        const req = new NextRequest(`http://localhost/api/audit-logs/${aid}`, { headers: { cookie: await cookieOf(u) } });
+        // 授权查询出错时 resolveFinanceViewSafe 会打一行 [finance-view] 日志：只在这次调用期间静音（ok() 的失败行照常打印）
+        const prevErr = console.error;
+        console.error = () => undefined;
+        let res: Response;
+        try { res = await detail.auditLogDetailResponse(req, aid, { resolveFinance: failing as never }); }
+        finally { console.error = prevErr; }
+        const text = await res.text();
+        return { status: res.status, text, body: rec(JSON.parse(text || "null")) };
+      };
+      {
+        const up = await readFailing(ADMIN_ACC, legacyAudit.id);
+        ok(up.status === 200 && rec(rec(up.body.log).beforeData).sourceCost === null && up.body.costHidden === true && up.body.costHiddenHint === S_UNCONFIRMED && leaks(up.text, ["87654.32", "17.31"]).length === 0, "授权查询出错时组织管理员 + accounting 读带项目的审计：成本置空、带 costHidden 与「暂时无法确认」", { status: up.status, hint: up.body.costHiddenHint });
+        const uo = await readFailing(ADMIN_ACC, orgAudit.id);
+        ok(uo.status === 200 && rec(rec(uo.body.log).afterData).expectedRemainingCostCad === null && uo.body.costHidden === true && uo.body.costHiddenHint === S_UNCONFIRMED, "授权查询出错时读不带项目（名单里）的审计：成本置空、带 costHidden 与「暂时无法确认」（不是不提项目负责人的那句）", { status: uo.status, hint: uo.body.costHiddenHint });
+        const callsBeforeOwner = resolveCalls;
+        const uw = await readFailing(OWNER, legacyAudit.id);
+        ok(uw.status === 200 && rec(rec(uw.body.log).beforeData).sourceCost === ENGINE_COST && Object.keys(uw.body).join() === "log" && callsBeforeOwner >= 2, "授权查询出错时项目负责人读带项目的审计：原值（负责人不靠组织键）；注入的判定确实被调用", { status: uw.status, calls: resolveCalls });
+        const us = await readFailing(ADMIN, salesAudit.id);
+        ok(us.status === 200 && Object.keys(us.body).join() === "log" && resolveCalls === callsBeforeOwner + 1, "不在范围里的设置类审计不查财务查看权（注入的判定没被调用），原样返回", { calls: resolveCalls - callsBeforeOwner });
+      }
     }
     {
       // Muse 账本行（compare / price_scenario）：回复正文与附件里有所选供应商落地价，没有财务查看权的人整段替换
@@ -524,15 +586,25 @@ async function main() {
       const landedTokens = ["12,346", "12345.67", "12346", "123.4567"];
       for (const [action, resp] of [["muse:price_scenario", psResp], ["muse:compare", cmpResp]] as const) {
         ok(landedTokens.some((t) => JSON.stringify(resp).includes(t)), `前提：${action} 的真实回复里带落地价`, JSON.stringify(resp).slice(0, 200));
-        const m = await db.auditLog.create({ data: { userId: OWNER, orgId: ORG, projectId: P, action, targetType: "muse_bridge_request", targetId: `req-${action}-${stamp}`, beforeData: JSON.stringify({ command: { intent: action.slice(5), projectId: P } }), afterData: JSON.stringify(resp) } });
+        const utterance = `按 Fixture Supplier A 的落地价 12,346 ${action === "muse:compare" ? "比一下" : "算情景"}`;
+        const m = await db.auditLog.create({ data: { userId: OWNER, orgId: ORG, projectId: P, action, targetType: "muse_bridge_request", targetId: `req-${action}-${stamp}`, beforeData: JSON.stringify({ museUserRef: "mu-fixture", command: { intent: action.slice(5), projectId: P }, utterance }), afterData: JSON.stringify(resp) } });
         for (const [u, label] of [[PADMIN, "项目管理员"], [ADMIN, "组织管理员"]] as const) {
           const a = await readAudit(u, m.id);
           const ad = rec(rec(a.body.log).afterData);
-          ok(a.status === 200 && ad.message === S_MUSE_HIDDEN && ad.data === null && a.body.costHidden === true && arr(a.body.redactedPaths).length >= 2 && (a.body.redactedPaths as string[]).includes("afterData.message") && (a.body.redactedPaths as string[]).includes("afterData.data") && landedTokens.every((t) => !a.text.includes(t)), `${label}读 ${action} 账本行：回复正文换成一句、附件置空，搜不到落地价`, { status: a.status, message: ad.message, paths: a.body.redactedPaths, found: landedTokens.filter((t) => a.text.includes(t)) });
+          const bd = rec(rec(a.body.log).beforeData);
+          ok(a.status === 200 && ad.message === S_MUSE_HIDDEN && ad.data === null && a.body.costHidden === true && arr(a.body.redactedPaths).length >= 3 && (a.body.redactedPaths as string[]).includes("afterData.message") && (a.body.redactedPaths as string[]).includes("afterData.data") && landedTokens.every((t) => !a.text.includes(t)), `${label}读 ${action} 账本行：回复正文换成一句、附件置空，搜不到落地价`, { status: a.status, message: ad.message, paths: a.body.redactedPaths, found: landedTokens.filter((t) => a.text.includes(t)) });
+          ok(bd.utterance === "（已隐藏）" && (a.body.redactedPaths as string[]).includes("beforeData.utterance") && rec(bd.command).intent === action.slice(5) && bd.museUserRef === "mu-fixture", `${label}读 ${action} 账本行：用户原话换成「（已隐藏）」，指令照旧`, { before: bd, paths: a.body.redactedPaths });
         }
         const o = await readAudit(OWNER, m.id);
-        ok(o.status === 200 && landedTokens.some((t) => o.text.includes(t)) && Object.keys(o.body).join() === "log", `负责人读 ${action} 账本行：原样`, o.text.slice(0, 200));
+        ok(o.status === 200 && landedTokens.some((t) => o.text.includes(t)) && rec(rec(o.body.log).beforeData).utterance === utterance && Object.keys(o.body).join() === "log", `负责人读 ${action} 账本行：原样（含用户原话）`, o.text.slice(0, 200));
       }
+      // 报错回复（没有附件、不带落地价）：不替换、不带 costHidden
+      const { errResponse } = await import("@/lib/muse-bridge/router-pure");
+      const errResp = errResponse("req-err", "PROJECT_NOT_FOUND", "没找到这个项目，或它不属于你的组织。");
+      const errUtter = "帮我比一下这个标的的价";
+      const me = await db.auditLog.create({ data: { userId: OWNER, orgId: ORG, projectId: P, action: "muse:compare", targetType: "muse_bridge_request", targetId: `req-err-${stamp}`, beforeData: JSON.stringify({ museUserRef: "mu-fixture", command: { intent: "compare", projectId: P }, utterance: errUtter }), afterData: JSON.stringify(errResp) } });
+      const pe = await readAudit(PADMIN, me.id);
+      ok(pe.status === 200 && rec(rec(pe.body.log).afterData).message === "没找到这个项目，或它不属于你的组织。" && rec(rec(pe.body.log).beforeData).utterance === errUtter && Object.keys(pe.body).join() === "log" && !("costHidden" in pe.body), "项目管理员读 compare 的报错回复账本行：正文与原话原样、不带 costHidden", pe.text.slice(0, 300));
     }
 
     /* ---------- 负责人是导入用的系统账号的项目 ---------- */

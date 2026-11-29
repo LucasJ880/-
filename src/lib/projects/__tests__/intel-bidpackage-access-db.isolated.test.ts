@@ -482,7 +482,7 @@ async function main() {
   const countDoneNotifications = (projectId: string, taskId: string) =>
     db.notification.findMany({
       where: { projectId, sourceKey: { startsWith: `bid_package_done:${taskId}:` } },
-      select: { userId: true, title: true, priority: true },
+      select: { userId: true, title: true, priority: true, summary: true },
     });
   const waitForNotifications = async (projectId: string, taskId: string, expected: number) => {
     for (let i = 0; i < 50; i += 1) {
@@ -742,6 +742,7 @@ async function main() {
       ok(rows.length === 3 && recipients.has(uViewer.id) && recipients.has(uOperator.id) && recipients.has(uOwner.id) && !recipients.has(uProjAdmin.id),
         "除调用者以外的项目 active 成员（只读成员、操作员）与项目负责人各收到一条通知", rows);
       ok(rows.every((n) => n.title === "AI 投标方案已生成" && n.priority === "high"), "通知是高优先级的「AI 投标方案已生成」", rows);
+      ok(rows.every((n) => n.summary === "情报分析、报价草稿、邮件草稿和文档摘要已全部完成，可前往 AI 工作台查看"), "通知摘要按实际完成的步骤拼（四步都做了：「……已全部完成」，FIX-26）", rows.map((n) => n.summary));
 
       const rs = await getBidPackage(uSuper, projC.id, taskCLast.id);
       const last = ((rs.body.steps ?? []) as StepView[]).find((s) => s.skillId === "document_summary");
@@ -799,6 +800,7 @@ async function main() {
       ok(s1.status === 200 && s1.body.success === true && typeof s1.body.summary === "string" && String(s1.body.summary).startsWith("跳过报价草稿：") && t?.steps[0]?.status === "completed" && (t?.steps[0]?.outputSummary ?? "").startsWith("跳过报价草稿："), "报价那步：成功、摘要写「跳过报价草稿：……」（不是红字「请稍后重试」）", { body: s1.body, step: t?.steps[0] && { status: t.steps[0].status, summary: t.steps[0].outputSummary } });
       ok(s2.status === 200 && s2.body.success === true && t?.steps[1]?.status === "completed" && t?.status === "completed", "邮件那步照跑，任务完成", { body: s2.body, task: t?.status, steps: t?.steps.map((x) => x.status) });
       ok(notes.length === 1 && modelRequests.length === beforeNoFinance && (await db.projectQuote.count({ where: { projectId: projN.id } })) === quotesBefore, "发了一条完成通知；两步都没调模型（报价那步跳过、邮件那步没有待发的询价项）；没写报价单", { notes: notes.length, calls: modelRequests.length - beforeNoFinance });
+      ok(notes[0]?.summary === "邮件草稿已完成；报价草稿因看不到成本已跳过，可前往 AI 工作台查看" && !(notes[0]?.summary ?? "").includes("全部完成"), "完成通知的摘要按实际完成的步骤拼：写明报价草稿因看不到成本已跳过，不写「已全部完成」（FIX-26 交叉验证 X6）", notes[0]?.summary);
     }
 
     console.log("以岗位预览身份访问的 super_admin 只拿安全视图");

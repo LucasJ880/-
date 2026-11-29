@@ -86,7 +86,8 @@ GROUP BY o.name, p.id, p.name
 ORDER BY legacy_quotes DESC, p.name;
 
 -- 7. 没有组织、有旧报价单的老项目：合并后只有负责人与平台超级管理员能看成本、改报价单（不调授权查询）；
---    问青砚 project_bid_quote 对这类项目一律「项目不存在或不属于当前组织」。只出计数。
+--    问青砚 project_bid_quote 对这类项目除平台超级管理员外都是「项目不存在或不属于当前组织」（超管的项目读权限直接放行、
+--    技能桥接不拦没有组织的项目）；project_get_project_quotes 只取本组织的项目，对谁（含平台超级管理员）都是这句。只出计数。
 SELECT count(DISTINCT p.id) AS orgless_projects_with_legacy_quotes,
        count(q.id)          AS legacy_quotes_in_orgless_projects
 FROM "Project" p

@@ -21,6 +21,7 @@
  *     src/lib/capabilities/governance/audit.ts、src/lib/tender-rfq/auto-followup-optin-service.ts、src/lib/tender-rfq/supplier-groups-service.ts；
  *   - 字符串值里的数字（自由文本、JSON 字符串、整条是字符串的 afterData）不裁剪；不含上面那些词的键名（cogs、purchasePrice、中文键）
  *     也不认——读取侧只认键名。Muse 账本行的回复正文另按意图整段替换（redactMuseLedger）。
+ * 读取侧只对带项目的行与目标类型在项目财务名单里的行生效（AUDIT_FINANCE_TARGET_TYPES；名单与源码里的常量逐个核对）。
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -330,26 +331,55 @@ async function main() {
 
   await section("[接口与页面接线]", async () => {
     const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
-    const route = strip(readFileSync(join(process.cwd(), "src/app/api/audit-logs/[id]/route.ts"), "utf8"));
+    const routeFile = strip(readFileSync(join(process.cwd(), "src/app/api/audit-logs/[id]/route.ts"), "utf8"));
+    ok(/return auditLogDetailResponse\(request, id\);/.test(routeFile) && !/db\./.test(routeFile), "路由文件只转调 src/lib/audit/detail-response.ts（授权判定在那里可注入）");
+    const route = strip(readFileSync(join(process.cwd(), "src/lib/audit/detail-response.ts"), "utf8"));
     const guardEnd = route.lastIndexOf("需要项目管理员权限查看此日志");
-    ok(guardEnd > 0 && route.indexOf("resolveFinanceViewSafe(") > guardEnd && route.indexOf("redactAuditFinance(") > guardEnd, "审计详情：原有权限检查之后才判财务查看权并裁剪");
+    const scope = route.indexOf("if (!auditRowInFinanceScope(log))");
+    ok(guardEnd > 0 && scope > guardEnd && route.indexOf("resolveFinanceViewSafe(") > scope && route.indexOf("redactAuditFinance(") > scope, "审计详情：原有权限检查之后、先判在不在范围里，再判财务查看权并裁剪");
+    ok(/resolveFinanceViewSafe\(user, log\.orgId, projectOwnerId, deps\.resolveFinance\)/.test(route), "授权判定可注入（deps.resolveFinance，默认 resolveFinancePrivilege）");
     ok(/finance\.canReadAll/.test(route) && /costHidden: true/.test(route) && /redactedPaths/.test(route), "有财务查看权原样返回；没有时带 costHidden 与被置空的键路径");
-    ok(route.indexOf("redactMuseLedger(") > guardEnd && /costHiddenHint: auditCostHiddenHintZh\(\{ hasProject: !!log\.projectId, reason \}\)/.test(route), "Muse 账本行先整段替换；带按原因换的那句（不带项目时不写「请找项目负责人」）");
+    ok(route.indexOf("redactMuseLedger(") > scope && /costHiddenHint: auditCostHiddenHintZh\(\{ hasProject: !!log\.projectId, reason \}\)/.test(route), "Muse 账本行先整段替换；带按原因换的那句（不带项目时不写「请找项目负责人」）");
     const page = strip(readFileSync(join(process.cwd(), "src/app/(main)/admin/audit-logs/page.tsx"), "utf8"));
     ok(/setSelectedHidden\(d\.costHidden === true \? \{ paths: d\.redactedPaths \?\? \[\], hint: d\.costHiddenHint \?\? null \} : null\)/.test(page) && /<AuditCostHiddenNote costHidden=\{selectedHidden !== null\}/.test(page) && (page.match(/redactedPaths=\{selectedHidden\?\.paths \?\? \[\]\}/g) ?? []).length === 2, "审计日志页：接口带 costHidden 时写那句、被藏的键旁标「（已隐藏）」（展示部分的渲染见 legacy-quote-finance-view.test.ts）");
+  });
+
+  await section("[项目财务名单：不带项目的行只有名单里的才裁剪]", async () => {
+    const m = await import("@/lib/audit/redact-finance");
+    ok(JSON.stringify(m.AUDIT_FINANCE_TARGET_TYPES) === JSON.stringify(["project_quote", "quote_cost_import", "project_budget_version", "muse_bridge_request"]), "名单恰好是报价 / 报价引擎、成本导入、项目财务、Muse 账本行四个", m.AUDIT_FINANCE_TARGET_TYPES);
+    const src = (rel: string) => readFileSync(join(process.cwd(), rel), "utf8");
+    ok(/export const QUOTE_AUDIT_TARGET = "project_quote";/.test(src("src/lib/quote-engine/service.ts")) && /export const IMPORT_AUDIT_TARGET = "quote_cost_import";/.test(src("src/lib/quote-engine/import/import-service.ts")) && /targetType: "project_budget_version"/.test(src("src/lib/project-finance/forecast-service.ts")) && /targetType: "project_budget_version"/.test(src("src/lib/quote-engine/service.ts")) && /const LEDGER_TARGET_TYPE = "muse_bridge_request"/.test(src("src/lib/muse-bridge/router.ts")) && m.MUSE_LEDGER_TARGET_TYPE === "muse_bridge_request", "名单里的目标类型与源码里的常量 / 字面量一字不差（报价引擎、成本导入、预算与剩余成本预测、Muse 账本）");
+    ok(m.auditRowInFinanceScope({ projectId: "p1", targetType: "quote_discount_settings" }) && m.auditRowInFinanceScope({ projectId: "p1", targetType: "organization" }), "带项目的行一律在范围里（不看目标类型）");
+    ok(m.AUDIT_FINANCE_TARGET_TYPES.every((t) => m.auditRowInFinanceScope({ projectId: null, targetType: t })), "不带项目、目标类型在名单里：在范围里");
+    ok(["quote_discount_settings", "marketing_economics_setting", "organization", "sales_quote", "user"].every((t) => !m.auditRowInFinanceScope({ projectId: null, targetType: t })), "不带项目、不在名单里（销售报价折扣设置、营销经济模型、组织、销售报价、用户）：不在范围里，原样返回");
   });
 
   await section("[Muse 账本行与审计详情那句]", async () => {
     const m = await import("@/lib/audit/redact-finance");
     const resp = { contractVersion: 1, requestId: "r1", ok: true, message: "推荐 Fixture A：落地价 12,346 CAD", data: { matrix: { rows: [{ landedCad: { total: 12345.67 } }] } }, suggestedActions: [{ label: "按 A 的落地价算情景", command: { intent: "price_scenario" } }] };
+    const before = { museUserRef: "mu1", command: { intent: "compare", projectId: "p1" }, utterance: "按 12,346 的落地价算一下" };
     for (const action of ["muse:compare", "muse:price_scenario"]) {
-      const r = m.redactMuseLedger({ targetType: "muse_bridge_request", action, afterData: resp });
-      const v = r.value as Rec;
-      ok(v.message === m.MUSE_LEDGER_HIDDEN_MESSAGE_ZH && v.data === null && JSON.stringify(v.suggestedActions) === JSON.stringify(resp.suggestedActions) && JSON.stringify(r.paths) === JSON.stringify(["afterData.message", "afterData.data"]) && !JSON.stringify(v).includes("12,346") && resp.message.includes("12,346"), `${action}：回复正文换成一句、附件置空（整段替换，不做局部遮盖），其余照旧，不改输入`, r);
+      const r = m.redactMuseLedger({ targetType: "muse_bridge_request", action, beforeData: before, afterData: resp });
+      const v = r.afterData as Rec;
+      const b = r.beforeData as Rec;
+      ok(v.message === m.MUSE_LEDGER_HIDDEN_MESSAGE_ZH && v.data === null && JSON.stringify(v.suggestedActions) === JSON.stringify(resp.suggestedActions) && JSON.stringify(r.afterPaths) === JSON.stringify(["afterData.message", "afterData.data"]) && !JSON.stringify(v).includes("12,346") && resp.message.includes("12,346"), `${action}：回复正文换成一句、附件置空（整段替换，不做局部遮盖），其余照旧，不改输入`, r);
+      ok(b.utterance === "（已隐藏）" && m.MUSE_LEDGER_HIDDEN_UTTERANCE_ZH === "（已隐藏）" && JSON.stringify(b.command) === JSON.stringify(before.command) && b.museUserRef === "mu1" && JSON.stringify(r.beforePaths) === JSON.stringify(["beforeData.utterance"]) && before.utterance.includes("12,346"), `${action}：用户原话换成「（已隐藏）」（原话可能带落地价），指令与 Muse 用户照旧，不改输入`, r);
     }
-    const other = m.redactMuseLedger({ targetType: "muse_bridge_request", action: "muse:status", afterData: resp });
-    const notLedger = m.redactMuseLedger({ targetType: "project_quote", action: "muse:compare", afterData: resp });
-    ok(other.value === resp && other.paths.length === 0 && notLedger.value === resp && notLedger.paths.length === 0, "别的意图、不是账本行：原样（只有 compare / price_scenario 的回复带落地价）");
+    const ps = { ...resp, message: "按 Fixture A 的落地价 12,346 算：保本价 15,000", data: { supplierItemId: "it1", scenarios: [{ priceCad: 12345.67 }], landedCostCad: 12345.67, breakEvenPriceCad: 15000 } };
+    ok(m.museLedgerCarriesLanded(resp) && m.museLedgerCarriesLanded(ps) && m.museLedgerCarriesLanded({ data: { breakEvenPriceCad: 1 } }), "附件里有落地价 / 情景键（矩阵行的 landedCad、scenarios、landedCostCad、breakEvenPriceCad）：算带落地价");
+    const errResp = { contractVersion: 1, requestId: "r2", ok: false, message: "没找到这个项目，或它不属于你的组织。", suggestedActions: [], errorCode: "PROJECT_NOT_FOUND" };
+    const noQuotes = { contractVersion: 1, requestId: "r3", ok: true, message: "还没有供应商报价。", suggestedActions: [] };
+    const emptyLanded = { ...resp, data: { matrix: { rows: [] }, landedCostCad: null } };
+    ok(!m.museLedgerCarriesLanded(errResp) && !m.museLedgerCarriesLanded(noQuotes) && !m.museLedgerCarriesLanded(emptyLanded) && !m.museLedgerCarriesLanded(null) && !m.museLedgerCarriesLanded("x"), "报错回复（没有附件）、「还没有报价」的建议回复、附件里落地价为空：不算带落地价");
+    for (const [label, a] of [["报错回复", errResp], ["还没有报价", noQuotes]] as const) {
+      const r = m.redactMuseLedger({ targetType: "muse_bridge_request", action: "muse:compare", beforeData: before, afterData: a });
+      ok(r.afterData === a && r.beforeData === before && r.afterPaths.length === 0 && r.beforePaths.length === 0, `compare 的${label}：原样（正文、原话都不换，不报路径）`, r);
+    }
+    const other = m.redactMuseLedger({ targetType: "muse_bridge_request", action: "muse:status", beforeData: before, afterData: resp });
+    const notLedger = m.redactMuseLedger({ targetType: "project_quote", action: "muse:compare", beforeData: before, afterData: resp });
+    ok(other.afterData === resp && other.beforeData === before && other.afterPaths.length + other.beforePaths.length === 0 && notLedger.afterData === resp && notLedger.afterPaths.length + notLedger.beforePaths.length === 0, "别的意图、不是账本行：原样（只有 compare / price_scenario 的回复带落地价）");
+    const noUtter = m.redactMuseLedger({ targetType: "muse_bridge_request", action: "muse:compare", beforeData: { command: { intent: "compare" }, utterance: null }, afterData: resp });
+    ok((noUtter.beforeData as Rec).utterance === null && noUtter.beforePaths.length === 0 && noUtter.afterPaths.length === 2, "没有原话（null）：不报 beforeData.utterance，回复照样替换");
     ok(m.auditCostHiddenHintZh({ hasProject: true }) === m.AUDIT_COST_HIDDEN_HINT_ZH && m.auditCostHiddenHintZh({ hasProject: true, reason: "no_owner" }).includes("这个项目还没有指定负责人") && m.auditCostHiddenHintZh({ hasProject: true, reason: "unconfirmed" }) === "暂时无法确认你的查看权限，请稍后刷新。" && m.auditCostHiddenHintZh({ hasProject: false }) === "这条记录里的成本和毛利只给有全企业「查看项目结算」权限的人看。" && !m.auditCostHiddenHintZh({ hasProject: false }).includes("项目负责人") && m.auditCostHiddenHintZh({ hasProject: false, reason: "unconfirmed" }) === "暂时无法确认你的查看权限，请稍后刷新。", "审计详情那句按原因换：默认 / 没有真人负责人 / 暂时无法确认 / 不带项目（不写「请找项目负责人」）");
   });
 
