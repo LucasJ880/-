@@ -167,13 +167,56 @@ PR 正文请写明：**有财务查看权的人从此没有给客户用的 Excel
 
 M 14 个全部抓住；G 12 个抓住 9 个，没抓住的 3 个是预期行为（见表）。
 
-既有测试（开工前 / 本轮改完后，均在本分支）：【待填】
+既有测试（第一轮开工前 `534049a3` / 本轮修订前 `731bc0c5`（合入 BIDPAGE-6 后）/ 本轮改完后）：
+
+| 测试 | 第一轮开工前 | 本轮修订前 | 改完后 |
+|---|---|---|---|
+| `src/lib/projects/__tests__/project-routes-guard.test.ts` | 98 | 98 | 98 |
+| `src/lib/quote-engine/__tests__/quote-engine-contract.test.ts` | 43 | 43 | 43 |
+| `src/lib/project-finance/__tests__/finance-access.test.ts` | 59 | 59 | 59 |
+| `src/lib/mention-gateway/__tests__/m2c-tool-policy.test.ts` | 105 | 105 | 105 |
+| `src/components/bid-page-v2/__tests__/bid-page-v2.test.tsx` | 101 | 103（BIDPAGE-6 多 2 条） | 103 |
+| `src/lib/quote/__tests__/export-customer-pdf.test.ts`（FIX-26a） | 32 | 32 | 32 |
+| BIDPAGE-6：`quote-confirm.test.ts` / `quote-confirm-db.isolated.test.ts` / `quote-actions.test.tsx` | — | — | 66 / 79 / 45 过 |
+| 另跑：`quote-step` / `quote-ops-contract` / `m1-tool-policy` / `marketing-tools-org-isolation` | — | — | 64 / 75 / 124 / 36 过 |
+| 另跑（隔离库）：CHAIN-2e 比价与报价引擎 / BIDPAGE-4 只报总价 / BIDPAGE-3 逐行报价 | — | — | 155 / 72 / 64 过 |
 
 安全审查员实测、确实不出成本的出口（S6）：一键投标方案 GET、任务详情 GET、活动流、版本历史、全文搜索、项目详情、`bid-page-summary`。
 
 ## 6. 门禁
 
-【待填】
+本轮（多维审查修订后，`de4d5333` 的源码；全新库 `qy_full_fix26`，`prisma migrate deploy` 后）：
+
+| 命令 | 结果 |
+|---|---|
+| `npm test`（`< /dev/null`） | **755/765 通过，10 失败，与本机基线 10 项逐条相同**（见下表）；偶发四项都没出现；全量里 typecheck 0 错误；本 change 的四个测试 107 / 28 / 194 / 153 全过 |
+| CI 子集 `npm run test:ci`（CI 同款环境变量） | PASS（含两个新的不连库测试 107 / 28、`check-swc-nullish-logical`、测试注册校验） |
+| `npm run typecheck` | 0 错误 |
+| `npm run lint:baseline` | PASS（errors 38 / 基线 53，无新增 fingerprint） |
+| `npx tsx scripts/check-swc-nullish-logical.test.ts` | PASS |
+| `bash scripts/check-test-registry.sh` | OK（已注册 728，基线剩余 66；`ci/test-registry-baseline.txt` 没有改动） |
+| `bash scripts/test-runtime-architecture.sh` | PASS（9 通过） |
+| `npx openspec validate legacy-quote-finance-gate --strict` | valid |
+| 归档演练（临时副本里 `openspec archive legacy-quote-finance-gate --yes` 后 `openspec validate --specs --strict`） | `projects/legacy-quote-finance-view` + 17 条；163/163 通过；演练只在副本里做 |
+| `git diff 534049a3 -- prisma/ vercel.json package.json package-lock.json` | 空 |
+| `docs/acceptance/fix-26/prod-check.sql` | 隔离库测试整段执行（10 段 SELECT），输出里没有报价单标题、备注原文 |
+
+全量失败清单与基线逐条对照：
+
+| 失败项 | 基线？ |
+|---|---|
+| 来信观察 DB 端到端（MAIL-2） | 是 |
+| Sunny 工艺单 签字→草稿→门禁→确认→导出 DB | 是 |
+| Phase3A-3 Approvals Smoke | 是 |
+| Phase3A-4 Governance Smoke | 是 |
+| Phase3A-4 Acceptance | 是 |
+| Autopilot A2-P0 Isolated E2E | 是 |
+| Phase3A-5 Overview Acceptance | 是 |
+| T4 授标情报真实 Postgres 矩阵 | 是 |
+| Quote Operations 客户报价 PDF 分页布局 | 是 |
+| 招标询价 自动起草第 1 轮 DB（RFQ-AUTO-2） | 是 |
+
+第一轮（`1d7019ba` 的源码）：全量 751/762，10 项基线 + FIX-21 一键投标方案 DB 测试（D7 的预期变化，改用例后单独重跑 149 过）；CI 子集 PASS；其余门禁同上。
 
 ## 7. GATE（已定）
 
