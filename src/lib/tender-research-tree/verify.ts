@@ -278,8 +278,9 @@ export function applyModelVerdicts(
 
 /* ───────────────────────────── ③④ 印证 ───────────────────────────── */
 
+/** 合同编号归一：只留字母与数字（「RFT-2024-11」与「RFT 2024 11」是同一个编号） */
 function refOf(i: VerifyItem): string {
-  return (i.referenceNumber ?? "").trim().toLowerCase();
+  return (i.referenceNumber ?? "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 }
 
 /**
@@ -335,8 +336,9 @@ export function corroborationOf(item: VerifyItem, others: ReadonlyArray<VerifyIt
 export type Contradiction = { with: string; fields: Array<"amount" | "quantity"> };
 
 /**
- * 矛盾（规则 ⑥）：同一笔授标（合同编号都有时相同、中标方都有时不是无关、采购方不是无关、年份都有且相同，并且合同编号
- * 相同或中标方同名）的两条，合同额（差超过 1 分）或数量不一样
+ * 矛盾（规则 ⑥）：同一笔授标（合同编号都有时相同、中标方都有时不是无关、采购方不是无关、年份都有时相同，并且合同编号
+ * 相同或中标方同名 / 建议同一实体）的两条，合同额（差超过 1 分）或数量不一样。认定「同一笔」的口径不比 sameAward 窄
+ * （挑错复核：缺年份、公司名只差后缀的两条原来会被 sameAward 认成同一笔、却不算矛盾，互相矛盾的两条一起进了区间）。
  */
 export function contradictionsOf(items: ReadonlyArray<VerifyItem>): Map<string, Contradiction[]> {
   const out = new Map<string, Contradiction[]>();
@@ -344,12 +346,14 @@ export function contradictionsOf(items: ReadonlyArray<VerifyItem>): Map<string, 
     for (let j = i + 1; j < items.length; j++) {
       const a = items[i]!;
       const b = items[j]!;
-      if (a.year === null || b.year === null || a.year !== b.year) continue;
+      if (a.year !== null && b.year !== null && a.year !== b.year) continue;
       const ra = refOf(a);
       const rb = refOf(b);
       if (ra && rb && ra !== rb) continue;
       if (a.values.buyer && b.values.buyer && compareCompanyNames(a.values.buyer, b.values.buyer).relation === "UNRELATED") continue;
-      const winnerSame = Boolean(a.values.winner && b.values.winner && compareCompanyNames(a.values.winner, b.values.winner).relation === "SAME_NAME");
+      const winnerRel = a.values.winner && b.values.winner ? compareCompanyNames(a.values.winner, b.values.winner).relation : null;
+      if (winnerRel === "UNRELATED") continue;
+      const winnerSame = winnerRel === "SAME_NAME" || winnerRel === "SUGGEST_SAME_ENTITY";
       if (!(ra && rb && ra === rb) && !winnerSame) continue;
       const fields: Array<"amount" | "quantity"> = [];
       if (a.amount !== null && b.amount !== null && !amountsMatch(a.amount, b.amount)) fields.push("amount");

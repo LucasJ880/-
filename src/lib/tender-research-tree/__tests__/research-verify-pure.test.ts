@@ -380,5 +380,39 @@ console.log("\n[⑦⑧ 换模型的取法、剔除信息、理由句]");
   ok(verifySummaryZh([], 0) === "没有要核对的记录" && verifySummaryZh([{ statusZh: "已核实" }, { statusZh: "被拒" }, { statusZh: "已核实" }], 3) === "核对 3 条：已核实 2 条、被拒 1 条", "理由句");
 }
 
+/* ── 挑错复核后补 ── */
+console.log("\n[挑错复核：矛盾的认定不比「同一笔」窄、同一笔单价对不上不进区间、合同编号写法、编号里的数]");
+{
+  const it = (o: Parameters<typeof webRecord>[0]) => verifyItemsFrom([handoff([webRecord(o)])])[0]!;
+  // 一边写了年份、一边没写；同一中标方、同一采购方；金额不同
+  const y1 = it({ url: "https://www.ontario.ca/a", winner: "Acme Bins Ltd", amount: "$230,000", quantity: "10,000", year: "2024", buyer: "City of Example" });
+  const y0 = it({ url: "https://www.canada.ca/b", winner: "Acme Bins Ltd", amount: "$259,900", quantity: "10,000", buyer: "City of Example" });
+  ok(sameAward(y1, y0) && contradictionsOf([y1, y0]).get(y1.recordId)?.[0]?.with === y0.recordId, "一边没写年份：照样算同一笔、金额不同 → 互为矛盾");
+  const vy = finalVerdicts([y1, y0], [okCheck(y1), okCheck(y0)], new Set());
+  ok(vy.every((x) => x.status === "contradicted"), "两条都是「矛盾」，不是已核实", vy.map((x) => x.status));
+  // 公司名只差后缀
+  const n1 = it({ url: "https://a.example.com/n", winner: "Acme Bins Ltd", amount: "$230,000", quantity: "10,000", year: "2024" });
+  const n2 = it({ url: "https://b.example.org/n", winner: "Acme Bins", amount: "$260,000", quantity: "10,000", year: "2024" });
+  ok(contradictionsOf([n1, n2]).size === 2, "中标方只差后缀（建议同一实体）、金额不同 → 互为矛盾");
+  // 中标方无关：不算矛盾
+  const z = it({ url: "https://c.example.net/n", winner: "Zeta Supply Inc", amount: "$260,000", quantity: "10,000", year: "2024" });
+  ok(contradictionsOf([n1, z]).size === 0, "中标方无关：不算矛盾");
+  // 兜底：同一笔授标（awardKey 相同）的几个来源单价对不上 → 这一笔不进区间
+  const r = (id: string, price: string, award: string) => ({ recordId: id, verified: true, excluded: false, unitPrice: price, currency: "CAD" as const, basis: ["freight" as const], awardKey: award });
+  const ranges = priceRangesOf([r("a1", "23.00", "A"), r("a2", "25.99", "A"), r("b", "25.00", "B"), r("c", "21.00", "C"), r("d", "24.00", "D")]);
+  ok(ranges.length === 1 && ranges[0]!.count === 3 && !ranges[0]!.recordIds.includes("a1") && !ranges[0]!.recordIds.includes("a2") && ranges[0]!.min === "21.00" && ranges[0]!.max === "25.00", "同一笔的两个来源单价不同：这一笔整个不进区间（不挑其中一条）", ranges);
+  ok(priceRangesOf([r("a1", "23.00", "A"), r("a2", "25.99", "A"), r("b", "25.00", "B"), r("c", "21.00", "C")]).length === 0, "剔掉对不上的那一笔后不足 3 笔：不出区间");
+  ok(priceRangesOf([r("a1", "23.00", "A"), r("a2", "23.00", "A"), r("b", "25.00", "B"), r("c", "21.00", "C")])[0]?.count === 3, "同一笔的两个来源单价一样：照算一笔");
+  // 合同编号的写法
+  const k1 = { ...n1, recordId: "k1", referenceNumber: "RFT-2024-11" };
+  const k2 = { ...n1, recordId: "k2", url: "https://b.example.org/k", referenceNumber: "RFT 2024 11" };
+  ok(sameAward(k1, k2), "合同编号「RFT-2024-11」与「RFT 2024 11」：同一个编号");
+  ok(awardKeysOf([k1, k2], new Set(["k1", "k2"])).get("k1") === awardKeysOf([k1, k2], new Set(["k1", "k2"])).get("k2"), "同一笔授标的两条共用一个键（区间里只算一笔）");
+  // 编号里的数
+  const ten = verifyItemsFrom([handoff([webRecord({ url: "https://t.example.com/z", winner: "Acme Bins Ltd", amount: "$230,000", quantity: "10,000" })])])[0]!;
+  ok(checkRereadText(ten, "Acme Bins Ltd file 230000X1 for 10,000 bins").missing.includes("amount"), "页上只有「230000X1」这种编号：不算合同额 230,000");
+  ok(checkRereadText(ten, "Acme Bins Ltd: 230,000CAD for 10,000 bins").outcome === "ok" && checkRereadText(ten, "Acme Bins Ltd: $230K for 10,000 bins").outcome === "ok", "紧挨着币种字母或倍数词的照算");
+}
+
 console.log(`\n结果: ${pass} 通过, ${fail} 失败`);
 if (fail > 0) process.exit(1);

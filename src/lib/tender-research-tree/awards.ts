@@ -129,11 +129,15 @@ function multiplierAfter(text: string, tok: { dec: Dec; end: number }): Multipli
 export function pageNumberTokens(text: string, kind: "amount" | "quantity"): Array<{ dec: Dec; start: number; end: number }> {
   const s = normNum(text);
   // 认不清的写法（「10.000」「1.000.000」）不算页上的数：宁可对不上记「未核实」，不拿读错的数去对
-  return numberTokens(s).filter((tok) => !tok.ambiguous).map((tok) => {
-    const mul = multiplierAfter(s, tok);
-    const use = mul && !(kind === "quantity" && mul.abbreviated && mul.factor !== BigInt(1000));
-    return { dec: use ? decMul(tok.dec, mul!.factor) : tok.dec, start: tok.start, end: tok.end };
-  });
+  // 数后面紧挨着字母的（「230000X1」「230000A」这种编号）不算一个数；倍数词（230k、2.3M、230 million）与紧挨着的币种字母照算
+  const glued = (tok: { end: number }) => /^\p{L}/u.test(s.slice(tok.end)) && multiplierAfter(s, tok) === null && !/^(?:CAD|CDN|USD|US|CA)\b/i.test(s.slice(tok.end));
+  return numberTokens(s)
+    .filter((tok) => !tok.ambiguous && !glued(tok))
+    .map((tok) => {
+      const mul = multiplierAfter(s, tok);
+      const use = mul && !(kind === "quantity" && mul.abbreviated && mul.factor !== BigInt(1000));
+      return { dec: use ? decMul(tok.dec, mul!.factor) : tok.dec, start: tok.start, end: tok.end };
+    });
 }
 
 /** 两个十进制是否相等（按较大的小数位比） */

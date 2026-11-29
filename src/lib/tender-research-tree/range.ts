@@ -52,7 +52,7 @@ function meanOf2(a: Dec, b: Dec): string {
 }
 
 export function priceRangesOf(records: ReadonlyArray<RangeInput>): PriceRange[] {
-  const groups = new Map<string, { currency: "CAD" | "USD"; basis: ScopeBasisTag[]; awards: Map<string, Dec>; ids: string[] }>();
+  const groups = new Map<string, { currency: "CAD" | "USD"; basis: ScopeBasisTag[]; awards: Map<string, Dec>; conflicted: Set<string>; ids: Map<string, string[]> }>();
   const sortedIn = records.slice().sort((a, b) => a.recordId.localeCompare(b.recordId));
   for (const r of sortedIn) {
     if (!r.verified || r.excluded || !r.currency) continue;
@@ -60,14 +60,21 @@ export function priceRangesOf(records: ReadonlyArray<RangeInput>): PriceRange[] 
     if (!p) continue;
     const basis = [...new Set(r.basis)].sort();
     const key = `${r.currency}|${basis.join(",")}`;
-    const g = groups.get(key) ?? { currency: r.currency, basis, awards: new Map<string, Dec>(), ids: [] };
+    const g = groups.get(key) ?? { currency: r.currency, basis, awards: new Map<string, Dec>(), conflicted: new Set<string>(), ids: new Map<string, string[]>() };
     const award = r.awardKey ?? r.recordId;
-    if (!g.awards.has(award)) g.awards.set(award, p);
-    g.ids.push(r.recordId);
+    const prev = g.awards.get(award);
+    if (!prev) g.awards.set(award, p);
+    // 兜底：同一笔授标的几个来源单价对不上（差到分）→ 这一笔整个不进区间（不挑其中一条的单价）
+    else if (decToFixed(prev, 2) !== decToFixed(p, 2)) g.conflicted.add(award);
+    g.ids.set(award, [...(g.ids.get(award) ?? []), r.recordId]);
     groups.set(key, g);
   }
   const out: PriceRange[] = [];
   for (const g of groups.values()) {
+    for (const a of g.conflicted) {
+      g.awards.delete(a);
+      g.ids.delete(a);
+    }
     if (g.awards.size < MIN_RECORDS_FOR_RANGE) continue;
     const sorted = [...g.awards.values()].map((p) => ({ p })).sort((a, b) => cmpDec(a.p, b.p));
     const n = sorted.length;
@@ -79,7 +86,7 @@ export function priceRangesOf(records: ReadonlyArray<RangeInput>): PriceRange[] 
       min: decToFixed(sorted[0]!.p, 2),
       max: decToFixed(sorted[n - 1]!.p, 2),
       median,
-      recordIds: g.ids,
+      recordIds: [...g.ids.values()].flat(),
     });
   }
   return out.sort((a, b) => b.count - a.count || a.currency.localeCompare(b.currency));
