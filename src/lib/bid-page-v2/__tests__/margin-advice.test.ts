@@ -331,6 +331,8 @@ async function engineErr(p: Promise<unknown>, status: number): Promise<QuoteEngi
     // 第二次复核建议 1：数字恰好等于自己的成本、但说的是对手 / 中标 / 同行 / 竞品 / 市场上同类的句子，照样去掉
     const ownMarket = scrubClaims(["同类卷帘的对手价约 800,000 加元。", "类似项目以往中标约 900,000 加元。", "同行报价一般在 900,000 加元左右。", "竞品报价约 CAD 800000。", "市场上同类货品约 800,000 加元。"], { counted: false, groundTexts: [], searched: false, ownNumbers: [900000, 800000] });
     ok(ownMarket.kept.length === 0 && ownMarket.removed === 5, "数是自己的成本、说的却是对手价 / 中标价 / 同行 / 竞品 / 市场上同类：都去掉（变异 N1）", ownMarket);
+    const ownBare = scrubClaims(["这类卷帘大约 800,000 加元。", "建议按 900,000 加元报。"], { counted: false, groundTexts: [], searched: false, ownNumbers: [900000, 800000] });
+    ok(ownBare.kept.length === 0, "数是自己的成本、但句子没说是成本（货品 / 运费 / 合计…）：照样去掉（变异 N1b）", ownBare);
     // 复核建议 d：依据原文里只认按价格写法出现的数字（年份、尺寸不算）
     const sized: SearchHit = { title: "Blinds", url: "https://shop.example/w", snippet: "widths 35 to 120 cm, from CAD 42" };
     const dz = normalizeAdvice(JSON.parse(modelJson({ confidence: "HIGH", sourceIndexes: [0], sourcePrices: [{ index: 0, priceRaw: "CAD 42" }], rationaleZh: "批发价约 CAD 35/㎡。同类约 CAD 42。" })), { hits: [sized], evidence: [], search: searchOk });
