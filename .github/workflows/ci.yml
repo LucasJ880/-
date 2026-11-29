@@ -93,6 +93,15 @@ jobs:
         continue-on-error: true
         run: npm run typecheck
 
+      # CHAIN-4d：主规格严格校验（一条要求超过 500 字等即失败）；版本与 CLAUDE.md 一致，不发使用数据
+      - name: OpenSpec specs (strict)
+        id: openspec_specs
+        continue-on-error: true
+        env:
+          OPENSPEC_TELEMETRY: "0"
+          DO_NOT_TRACK: "1"
+        run: npx --yes @fission-ai/openspec@1.15.0 validate --specs --strict --no-interactive
+
       - name: Unit tests (CI subset)
         id: test_ci
         continue-on-error: true
@@ -109,6 +118,7 @@ jobs:
           echo "lint_log=${{ steps.lint_log.outcome }}"
           echo "lint_baseline=${{ steps.lint_baseline.outcome }}"
           echo "typecheck=${{ steps.typecheck.outcome }}"
+          echo "openspec_specs=${{ steps.openspec_specs.outcome }}"
           echo "test_ci=${{ steps.test_ci.outcome }}"
           echo "build=${{ steps.build.outcome }}"
 
@@ -116,9 +126,10 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
-          # lint_log 允许失败（历史债务）；lint_baseline / typecheck / test_ci / build 必须成功
+          # lint_log 允许失败（历史债务）；lint_baseline / typecheck / openspec_specs / test_ci / build 必须成功
           if [ "${{ steps.lint_baseline.outcome }}" != "success" ] || \
              [ "${{ steps.typecheck.outcome }}" != "success" ] || \
+             [ "${{ steps.openspec_specs.outcome }}" != "success" ] || \
              [ "${{ steps.test_ci.outcome }}" != "success" ] || \
              [ "${{ steps.build.outcome }}" != "success" ]; then
             echo "::error::One or more CI checks failed. See step logs above."
@@ -126,4 +137,4 @@ jobs:
             echo "Lint gate = eslint baseline (not raw error count)."
             exit 1
           fi
-          echo "All required CI checks passed (eslint baseline + typecheck + test:ci + build)."
+          echo "All required CI checks passed (eslint baseline + typecheck + openspec specs + test:ci + build)."
