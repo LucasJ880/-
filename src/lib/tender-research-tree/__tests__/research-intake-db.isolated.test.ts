@@ -402,6 +402,16 @@ async function main() {
     /* ── 存好了而发起失败 ── */
     console.log("\n[存好了而发起失败、存文件出错、没配文件存储]");
     const p2 = await mkProject();
+    // 别的请求正拿着发起服务那把项目级咨询锁（正在发起这个项目的调研树）：补页不存，409
+    const { researchStartLockKey } = await import("../start");
+    const locked = await db.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${researchStartLockKey(ORG, p2)}))`;
+        return track(await postJson(WRITER, p2, paste("research_similar")));
+      },
+      { timeout: 30_000 },
+    );
+    ok(locked.status === 409 && locked.body.error === "正在开始调研，请稍后再补" && (await intakeAudits(p2)).length === 0 && filesOf(p2).length === 0, "正在发起同一项目（锁被拿着）：409，审计与文件都没留下", locked);
     const savedAllow = process.env.WORKFORCE_RUNTIME_USER_ALLOWLIST;
     process.env.WORKFORCE_RUNTIME_USER_ALLOWLIST = "nobody";
     let notStarted: Call;
