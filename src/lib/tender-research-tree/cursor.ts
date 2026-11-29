@@ -4,9 +4,12 @@
  * 先写后发：model_call 与 search_sent 在请求发出之前落库，所以崩在请求之后、结果之前的那一次也已算上。
  * decision 在执行动作之前落库：续跑时若最后一条成功的 decision 是搜索或读页、后面没有执行记录，就先执行它，
  * 不再为同一个决定请求一次模型。
+ *
+ * TREE-6：人工补页交给模型时先记一行 intake_page（补页号与字数，不记正文）；那一轮的 model_call 与 decision 带补页号——
+ * 有成功决定行的补页续跑时不再交，补页那一轮的「下一步」不留待执行（补页只用来提取事实）。
  */
 
-import type { ClauseFindingsV1, FoundFact, ResearchAwardRecordV1, ResearchHandoffV1, SuggestedBranch } from "./types";
+import type { ClauseFindingsV1, FoundFact, IntakeKind, IntakeRef, ResearchAwardRecordV1, ResearchHandoffV1, SuggestedBranch } from "./types";
 import { RESEARCH_CLAUSES_VERSION } from "./types";
 import { RESEARCH_TREE_LIMITS } from "./limits";
 import type { CursorRow } from "./deps";
@@ -21,6 +24,7 @@ export type CursorKind =
   | "read_result"
   | "blocked_query"
   | "open_data_result"
+  | "intake_page"
   | "verify_read_sent"
   | "verify_query_sent"
   | "verify_result"
@@ -80,6 +84,9 @@ export type BranchCursorState = {
   clausesFindings: ClauseFindingsV1 | null;
   /** 这一支实际用过的模型（TREE-4 核对员据此换另一个模型） */
   models: string[];
+  /** 人工补页（TREE-6）：模型已经成功交回决定的补页号（续跑时不再交）与补页那几轮的模型请求数 */
+  intakeDone: Set<string>;
+  intakeTurns: number;
   /** 核对员（TREE-4）：每条记录的重读 / 重查结果、已重读的网址、已重查的合同编号、模型的答案与用的模型 */
   verifyChecks: Map<string, VerifyCheckRow>;
   verifyUrlsSent: Set<string>;
@@ -110,6 +117,22 @@ function short(s: string, n: number): string {
   return t.length > n ? `${t.slice(0, n)}…` : t;
 }
 
+const INTAKE_KIND_SET: ReadonlySet<string> = new Set<IntakeKind>(["paste", "bookmarklet", "screenshot", "pdf"]);
+
+/** 游标里存的补页出处（形状不对 → null） */
+export function asIntakeRef(v: unknown): IntakeRef | null {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const r = v as Record<string, unknown>;
+  if (typeof r.intakeId !== "string" || !r.intakeId || typeof r.at !== "string" || !INTAKE_KIND_SET.has(String(r.kind))) return null;
+  return {
+    intakeId: r.intakeId,
+    kind: r.kind as IntakeKind,
+    byUserId: typeof r.byUserId === "string" ? r.byUserId : null,
+    byName: typeof r.byName === "string" ? r.byName : null,
+    at: r.at,
+  };
+}
+
 function asFacts(v: unknown): FoundFact[] {
   if (!Array.isArray(v)) return [];
   const out: FoundFact[] = [];
@@ -118,15 +141,19 @@ function asFacts(v: unknown): FoundFact[] {
     const r = x as Record<string, unknown>;
     if (typeof r.factType !== "string" || typeof r.value !== "string" || typeof r.url !== "string") continue;
     if (typeof r.excerpt !== "string" || typeof r.fetchedAt !== "string") continue;
+    // 人工补页的事实（TREE-6）：出处读不出来的不要（免得当成网上读到的）
+    const intake = r.source === "manual" ? asIntakeRef(r.intake) : null;
+    if (r.source === "manual" && !intake) continue;
     out.push({
       factType: r.factType,
       value: r.value,
       url: r.url,
-      ...(typeof r.requestedUrl === "string" ? { requestedUrl: r.requestedUrl } : {}),
+      ...(typeof r.requestedUrl === "string" && !intake ? { requestedUrl: r.requestedUrl } : {}),
       excerpt: r.excerpt,
       fetchedAt: r.fetchedAt,
-      source: "web",
+      source: intake ? "manual" : "web",
       ...(typeof r.group === "string" && r.group ? { group: r.group } : {}),
+      ...(intake ? { intake } : {}),
     });
   }
   return out;
@@ -194,6 +221,8 @@ export function emptyCursorState(): BranchCursorState {
     openDataSuccesses: 0,
     clausesFindings: null,
     models: [],
+    intakeDone: new Set(),
+    intakeTurns: 0,
     verifyChecks: new Map(),
     verifyUrlsSent: new Set(),
     verifyRefsSent: new Set(),
@@ -260,6 +289,10 @@ export function restoreCursorState(allRows: readonly CursorRow[], branchKey: str
       case "model_call":
         closeOpenQuery();
         st.modelCalls += 1;
+        if (str(d.intakeId)) st.intakeTurns += 1;
+        break;
+      case "intake_page":
+        st.history.push(`看了一页人工补的页（${typeof d.chars === "number" ? d.chars : 0} 字）`);
         break;
       case "decision": {
         if (d.verifier && typeof d.verifier === "object") {
@@ -287,7 +320,12 @@ export function restoreCursorState(allRows: readonly CursorRow[], branchKey: str
         st.suggestions.push(...asSuggestions(d.suggestions));
         const action = str(d.action);
         if (typeof d.rejected === "number" && d.rejected > 0) st.history.push(`另有 ${d.rejected} 条对不上原文，没收`);
-        if (d.blocked) {
+        // 补页那一轮（TREE-6）：只用来提取事实，「下一步」不留待执行、也不算模型说了结束
+        const intakeId = str(d.intakeId);
+        if (intakeId) {
+          st.intakeDone.add(intakeId);
+          st.pending = null;
+        } else if (d.blocked) {
           // 被外发闸拦下的决定：不记搜索词与网址，也不留待执行
           st.pending = null;
         } else if (action === "finish") {

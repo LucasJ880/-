@@ -5,6 +5,7 @@
  *   → 待反查（本批只列出）；③（含第二波甲）能算出单价的同类记录不足 3 条 → 第二波乙「同类项目放宽」；子代理建议、
  *   不在规则表的 → 未追的线索；
  * - 一支收尾时的状态与未查到原因（一条没查到时成立的原因都列出，状态取：被挡 > 到上限 > 未接通 > 没查到）与中文句。
+ * - TREE-6：第二波的某一支有有效的人工补页 → 分叉规则本来不跑也照跑（withIntakePages）。
  */
 
 import type {
@@ -334,6 +335,19 @@ export function decideWave2Full(prior: ResearchHandoffV1 | null): Wave2Decision 
     : { run: false, reasonZh: `无需追查：往期同标查到了 ${recordsOf(prior).length} 条` };
 }
 
+/** 有人工补页时的理由句开头（TREE-6） */
+export const INTAKE_RUN_REASON_ZH = "有人工补的页";
+
+/**
+ * 第二波的一支有有效的人工补页（TREE-6 D2）：分叉规则本来不跑也照跑，理由句写「有人工补的页」并带上分叉规则原来的理由；
+ * 本来就跑的不变。
+ */
+export function withIntakePages(d: Wave2Decision, intakePages: number): Wave2Decision {
+  if (d.run || !(intakePages > 0)) return d;
+  const why = d.reasonZh.replace(/^无需追查：/, "");
+  return { run: true, reasonZh: `${INTAKE_RUN_REASON_ZH}（${intakePages} 页），这一支照跑；分叉规则本来不跑（${why}）` };
+}
+
 /** 第二波乙：③（含第二波甲）能算出单价的同类记录不足 3 条 → 放宽 */
 export function decideWave2Relaxed(similar: ReadonlyArray<ResearchHandoffV1 | null>): Wave2Decision {
   const n = unitPriceRecordCount(similar);
@@ -393,9 +407,14 @@ export function unchasedLeadsOf(handoffs: ReadonlyArray<ResearchHandoffV1 | null
   return out;
 }
 
-/** 事实的去重键：网址 + 组 + 类型 + 值（同一页不同组的同值事实各自保留：两笔授标可以是同一年） */
-export function factKey(f: Pick<FoundFact, "url" | "factType" | "value" | "group">): string {
-  return `${f.url}\u0000${(f.group ?? "").trim().toLowerCase()}\u0000${f.factType}\u0000${f.value.trim().toLowerCase()}`;
+/** 事实所在的那一页：网页是网址；人工补页（TREE-6）是补页号（两页补页同一个网址、或都没有网址，也不并成一页） */
+export function factPageKey(f: Pick<FoundFact, "url" | "intake">): string {
+  return f.intake?.intakeId ? `intake:${f.intake.intakeId}` : f.url;
+}
+
+/** 事实的去重键：页（网址 / 补页号）+ 组 + 类型 + 值（同一页不同组的同值事实各自保留：两笔授标可以是同一年） */
+export function factKey(f: Pick<FoundFact, "url" | "factType" | "value" | "group" | "intake">): string {
+  return `${factPageKey(f)}\u0000${(f.group ?? "").trim().toLowerCase()}\u0000${f.factType}\u0000${f.value.trim().toLowerCase()}`;
 }
 
 /** 同一支内同网址同组同类型同值的事实去重 */

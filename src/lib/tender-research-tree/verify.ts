@@ -4,6 +4,9 @@
  * ① 核对项只取「待核的值 + 网址」（不带子代理的摘录与推理）；② 重读后逐字找值（照 `verifyEvidence` / `numbersIn`，更严：完整的数、名字前后有边界）；
  * ③ 两个不同域名或一个官方来源；④ 公司名三档；⑤ 口径不明；⑥ 矛盾并排、只有已核实进区间；⑦ 换模型（verify-run.ts）；
  * ⑧ 人工剔除（exclusions.ts）。模型的答案只能把结果往下调。设计见 openspec/changes/research-cross-verify/design.md。
+ *
+ * TREE-6：来源为 manual（人工补页）的记录不重读网址，在补页的正文里用同一套规则逐字回查（checkManualText）；对得上而网址
+ * 不是官方来源 → 「人工提供，未复读」；补页的记录不给别的记录作印证。设计见 openspec/changes/research-page-intake/design.md D5。
  */
 
 import { verifyEvidence } from "@/lib/tender-rfq/inbound-contract";
@@ -12,7 +15,7 @@ import { decCents, decEq, decFromString, normalizedForNumbers, pageNumberTokens,
 import { recordsOf } from "./fork-rules";
 import { hostOf, isOfficialUrl, registrableDomainOf } from "./official-sources";
 import { RESEARCH_TREE_LIMITS } from "./limits";
-import type { ResearchAwardRecordV1, ResearchHandoffV1, ScopeBasisTag } from "./types";
+import type { IntakeRef, ResearchAwardRecordV1, ResearchHandoffV1, ScopeBasisTag } from "./types";
 
 /* ───────────────────────────── 状态 ───────────────────────────── */
 
@@ -22,6 +25,7 @@ export const VERIFY_STATUSES = [
   "unverifiable",
   "contradicted",
   "name_pending",
+  "manual_unverified",
   "single_source",
   "basis_unclear",
   "verified",
@@ -34,6 +38,7 @@ export const VERIFY_STATUS_ZH: Record<VerifyStatus, string> = {
   unverifiable: "未能核对",
   contradicted: "矛盾",
   name_pending: "公司名待确认",
+  manual_unverified: "人工提供，未复读",
   single_source: "单一来源",
   basis_unclear: "口径不明",
   verified: "已核实",
@@ -54,9 +59,11 @@ export type CheckField = "winner" | "amount" | "quantity";
 export type VerifyItem = {
   recordId: string;
   branchKey: string;
-  source: "web" | "open_data";
+  source: "web" | "open_data" | "manual";
   url: string;
   referenceNumber: string | null;
+  /** 来源 manual 时：哪一页补页（TREE-6） */
+  intake?: IntakeRef;
   values: Partial<Record<CheckField | "buyer" | "year", string>>;
   /** 解析后的合同额 / 数量（十进制写法；能存进游标与交接单） */
   amount: string | null;
@@ -80,6 +87,7 @@ function itemOf(r: ResearchAwardRecordV1, branchKey: string): VerifyItem {
     source: r.source,
     url: r.url,
     referenceNumber: r.referenceNumber,
+    ...(r.source === "manual" && r.intake ? { intake: { ...r.intake } } : {}),
     values: v,
     amount: r.amount,
     quantity: r.quantity,
@@ -190,6 +198,36 @@ export function checkRereadText(item: VerifyItem, pageText: string): RereadCheck
 /** 重读没读到：未能核对 */
 export function unverifiable(item: VerifyItem, reasonZh: string): RereadCheck {
   return { recordId: item.recordId, outcome: "unverifiable", missing: [], reasonZh, windows: [] };
+}
+
+/* ───────────────────────────── 人工补页（TREE-6） ───────────────────────────── */
+
+export const MANUAL_VERIFY_ZH = Object.freeze({
+  withdrawn: "这一页补页已经撤回，没法核对",
+  unreadable: "这一页补页的正文读不出来，没法核对",
+  noIntake: "这条人工提供的记录找不到是哪一页补页，没法核对",
+});
+
+/**
+ * 人工补页的记录在补页的正文里逐字回查（D5）：与重读网页同一套规则（checkRereadText：完整的数、名字前后有边界、认不清的
+ * 写法不认），不重读网址；找不到 → 被拒，写明哪一项。
+ */
+export function checkManualText(item: VerifyItem, intakeText: string): RereadCheck {
+  const c = checkRereadText(item, intakeText);
+  if (c.outcome !== "rejected") return c;
+  return { ...c, reasonZh: `补页的正文里找不到${c.missing.map((f) => FIELD_ZH[f]).join("、")}` };
+}
+
+/** 「人工提供（〈提交人〉，〈日期〉），系统没有重读这个网址」 */
+export function manualReasonZh(item: Pick<VerifyItem, "url" | "intake">): string {
+  const who = item.intake?.byName?.trim() || "提交人没有填名字";
+  const day = /^(\d{4}-\d{2}-\d{2})/.exec(item.intake?.at ?? "")?.[1] ?? "日期不明";
+  return `人工提供（${who}，${day}），${item.url ? "系统没有重读这个网址" : "没有网址，系统没法重读"}`;
+}
+
+/** 这条是不是「人工提供、网址不是官方来源」（只能是「人工提供，未复读」或更差） */
+export function isManualUnofficial(item: Pick<VerifyItem, "source" | "url">): boolean {
+  return item.source === "manual" && !isOfficialUrl(item.url);
 }
 
 /** 联邦数据重查的一行（只取比对要用的字段） */
@@ -314,7 +352,8 @@ export type Corroboration = {
 export function corroborationOf(item: VerifyItem, others: ReadonlyArray<VerifyItem>): Corroboration {
   if (item.source === "open_data" || isOfficialUrl(item.url)) return { corroborated: true, uncorroborated: [], namePending: null };
   const domain = registrableDomainOf(item.url);
-  const peers = others.filter((o) => o.recordId !== item.recordId && registrableDomainOf(o.url) !== domain && sameAward(item, o));
+  // 人工补页的记录不给别的记录作印证（不算一个域名、不算官方来源；TREE-6 D5）
+  const peers = others.filter((o) => o.source !== "manual" && o.recordId !== item.recordId && registrableDomainOf(o.url) !== domain && sameAward(item, o));
   const uncorroborated: CheckField[] = [];
   let namePending: [string, string] | null = null;
   if (item.values.winner) {
@@ -378,8 +417,9 @@ function money(s: string | null): string {
 }
 
 /**
- * 每条记录的最终状态（一个）与原因（成立的都列）：人工剔除 > 被拒 > 未能核对 > 矛盾 > 公司名待确认 > 单一来源 >
- * 口径不明 > 已核实。印证与矛盾只在重读通过、没被剔除的记录之间比。
+ * 每条记录的最终状态（一个）与原因（成立的都列）：人工剔除 > 被拒 > 未能核对 > 矛盾 > 公司名待确认 > 人工提供，未复读 >
+ * 单一来源 > 口径不明 > 已核实。印证与矛盾只在重读通过、没被剔除的记录之间比。人工补页的记录（TREE-6）：网址不是官方来源
+ * → 「人工提供，未复读」（不再看印证）；是官方来源 → 照常走其余规则；矛盾照常比。
  */
 export function finalVerdicts(items: ReadonlyArray<VerifyItem>, checks: ReadonlyArray<RereadCheck>, excluded: ReadonlySet<string>): RecordVerdict[] {
   const byId = new Map(checks.map((c) => [c.recordId, c]));
@@ -410,14 +450,19 @@ export function finalVerdicts(items: ReadonlyArray<VerifyItem>, checks: Readonly
         if (!statuses.includes("contradicted")) statuses.push("contradicted");
         reasons.push(`与同一笔授标的另一条记录${parts.join("、")}对不上，并排列出、不取平均`);
       }
-      const co = corroborationOf(item, passed);
-      if (co.namePending) {
-        statuses.push("name_pending");
-        reasons.push(`两个来源的中标方写法不同（「${co.namePending[0]}」与「${co.namePending[1]}」），待人确认是不是同一家`);
-      }
-      if (co.uncorroborated.length) {
-        statuses.push("single_source");
-        reasons.push(`${co.uncorroborated.map((f) => FIELD_ZH[f]).join("、")}只在一个非官方网站（${hostOf(item.url) || "来源网址"}）上读到`);
+      if (isManualUnofficial(item)) {
+        statuses.push("manual_unverified");
+        reasons.push(manualReasonZh(item));
+      } else {
+        const co = corroborationOf(item, passed);
+        if (co.namePending) {
+          statuses.push("name_pending");
+          reasons.push(`两个来源的中标方写法不同（「${co.namePending[0]}」与「${co.namePending[1]}」），待人确认是不是同一家`);
+        }
+        if (co.uncorroborated.length) {
+          statuses.push("single_source");
+          reasons.push(`${co.uncorroborated.map((f) => FIELD_ZH[f]).join("、")}只在一个非官方网站（${hostOf(item.url) || "来源网址"}）上读到`);
+        }
       }
       if (item.basis.length === 0) {
         statuses.push("basis_unclear");

@@ -88,8 +88,8 @@ export const NOT_SENT_ZH = Object.freeze({
 });
 
 /**
- * 重读通过的网页记录 → 交给模型的项（每条记录每个找到的字段一项；项号随机）。返回能交的项，和不能交的记录及原因。
- * 联邦数据记录不在这里（代码已比对完，不交给模型）。
+ * 重读通过的网页记录（与在补页正文里对上了的人工补页记录，TREE-6）→ 交给模型的项（每条记录每个找到的字段一项；项号
+ * 随机）。返回能交的项，和不能交的记录及原因。联邦数据记录不在这里（代码已比对完，不交给模型）。
  */
 export function verifyPromptEntries(
   items: ReadonlyArray<VerifyItem>,
@@ -103,7 +103,8 @@ export function verifyPromptEntries(
   for (const c of checks) {
     if (c.outcome !== "ok") continue;
     const item = byId.get(c.recordId);
-    if (!item || item.source !== "web") continue;
+    // 网页记录与人工补页的记录（TREE-6：原文段取自补页正文）交给模型；联邦数据由代码比对完
+    if (!item || item.source === "open_data") continue;
     if (c.windows.length === 0) {
       notSent.set(c.recordId, NOT_SENT_ZH.nothingToCheck);
       continue;

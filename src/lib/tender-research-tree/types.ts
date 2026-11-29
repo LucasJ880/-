@@ -23,9 +23,16 @@ export type NotFoundReason = "none" | "unavailable" | "blocked" | "limit";
 
 export type NotFoundEntry = { reason: NotFoundReason; messageZh: string };
 
+/** 人工补页（TREE-6）的方式：粘贴 / 书签小工具带来的 / 截图（人工抄录）/ PDF（文字层） */
+export type IntakeKind = "paste" | "bookmarklet" | "screenshot" | "pdf";
+
+/** 事实与记录来自哪一页人工补页：补页号、方式、提交人（编号与提交时的显示名）、提交时间 */
+export type IntakeRef = { intakeId: string; kind: IntakeKind; byUserId: string | null; byName: string | null; at: string };
+
 /**
  * 一条收下的事实：网址是本支实际读到正文的那一页（有跳转时是跳转后的网址，另记请求的网址）；摘录 12–200 字且
- * 逐字出现在那页正文里；值逐字出现在摘录里；值里的数都在摘录里
+ * 逐字出现在那页正文里；值逐字出现在摘录里；值里的数都在摘录里。
+ * TREE-6：来源 `manual` 的事实来自人工补的一页（网址是补页的网址，没有网址为空串；系统没有读这个网址），带补页的出处。
  */
 export type FoundFact = {
   factType: string;
@@ -35,9 +42,11 @@ export type FoundFact = {
   requestedUrl?: string;
   excerpt: string;
   fetchedAt: string;
-  source: "web";
+  source: "web" | "manual";
   /** 模型给的组名：同一页上属于同一笔授标的事实同组（TREE-3）；没给就按页成一组 */
   group?: string;
+  /** 来源 manual 时：哪一页补页 */
+  intake?: IntakeRef;
 };
 
 /* ───────────────────────────── 授标记录（TREE-3） ───────────────────────────── */
@@ -69,10 +78,13 @@ export type ResearchAwardRecordV1 = {
   /** 记录号：来源 + 网址 + 组的哈希（16 位） */
   recordId: string;
   kind: "prior_award" | "comparable_award";
-  source: "web" | "open_data";
+  /** 网页 / 联邦数据 / 人工补页（TREE-6；记录号按补页号 + 组算，网址可以为空串） */
+  source: "web" | "open_data" | "manual";
   url: string;
   requestedUrl?: string;
   fetchedAt: string;
+  /** 来源 manual 时：哪一页补页、谁什么时候提交的 */
+  intake?: IntakeRef;
   /** 联邦数据的合同编号（网页记录为 null） */
   referenceNumber: string | null;
   fields: Partial<Record<RecordFieldKey, AwardRecordField>>;
@@ -100,6 +112,7 @@ export type VerifyStatusCode =
   | "unverifiable"
   | "contradicted"
   | "name_pending"
+  | "manual_unverified"
   | "single_source"
   | "basis_unclear"
   | "verified"
@@ -111,9 +124,11 @@ export type VerifyHandoffV1 = {
   items: Array<{
     recordId: string;
     branchKey: string;
-    source: "web" | "open_data";
+    source: "web" | "open_data" | "manual";
     url: string;
     referenceNumber: string | null;
+    /** 来源 manual 时：哪一页补页（TREE-6） */
+    intake?: IntakeRef;
     values: Partial<Record<"winner" | "amount" | "quantity" | "buyer" | "year", string>>;
     amount: string | null;
     quantity: string | null;
