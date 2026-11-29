@@ -89,6 +89,8 @@ type Harness = {
 
 function makeHarness(opts: {
   intakes?: Record<string, BranchIntakePage[]>;
+  /** 审计索引里的有效页数（缺省 = 读出来的页数） */
+  validCounts?: Record<string, number>;
   texts?: Record<string, IntakeTextResult>;
   decide?: (req: LlmCallRequest, n: number, h: { advance: (ms: number) => void }) => unknown;
   search?: (q: string) => TavilyDetailedResult;
@@ -128,7 +130,8 @@ function makeHarness(opts: {
     loadRequirementFacts: async () => ({ quantity: null, contractDays: null }),
     loadBranchIntakes: async (_o, projectId, branchKey) => {
       storeCalls.push(`loadBranchIntakes:${projectId}:${branchKey}`);
-      return (opts.intakes ?? {})[branchKey] ?? [];
+      const pages = (opts.intakes ?? {})[branchKey] ?? [];
+      return { validCount: (opts.validCounts ?? {})[branchKey] ?? pages.length, pages };
     },
     loadIntakeTexts: async (_o, projectId, ids) => {
       storeCalls.push(`loadIntakeTexts:${projectId}:${ids.join(",")}`);
@@ -222,7 +225,10 @@ async function main() {
     priorHandoff = h;
     const first = hx.prompts[0]!;
     ok(latestOf(first).includes(`读到的网页：${PORTAL}`) && latestOf(first).includes("SECRET-MEMBERS-ONLY-PARAGRAPH"), "第一轮模型请求看到的是这一页补页（网址与正文在本轮结果里）", latestOf(first).slice(0, 400));
-    ok(/<untrusted>[\s\S]*SECRET-MEMBERS-ONLY[\s\S]*<\/untrusted>/.test(latestOf(first)) && !first.systemPrompt.includes("SECRET-MEMBERS-ONLY"), "补页正文放在不可信块里，不进系统提示");
+    ok(
+      /^<untrusted ([0-9a-f]{12})>$[\s\S]*SECRET-MEMBERS-ONLY[\s\S]*^<\/untrusted \1>$/m.test(latestOf(first)) && !first.systemPrompt.includes("SECRET-MEMBERS-ONLY"),
+      "补页正文放在不可信块里（块标记带这一次请求的随机串），不进系统提示",
+    );
     ok(h.found.length === 4 && h.found.every((f) => f.source === "manual" && f.intake?.intakeId === INTAKE.intakeId && f.intake.byName === "王经理"), "收下的事实来源是 manual、带补页号与提交人", h.found);
     const rec = (h.records ?? []).find((x) => x.source === "manual");
     ok(rec !== undefined && rec.url === PORTAL && rec.amount === "230000.00" && rec.quantity === "10000" && rec.unitPrice === "23.00" && rec.basis.includes("freight"), "组成一条来源 manual 的授标记录（单价、口径照常由代码算）", rec);
@@ -338,6 +344,10 @@ async function main() {
     const hx = makeHarness({ intakes: { [RESEARCH_STEP_IDS.wave2Full]: [INTAKE] }, decide: decideFacts });
     const h = handoffOf(await hx.run(RESEARCH_STEP_IDS.wave2Full, { priorEvidence: { [RESEARCH_STEP_IDS.priorAwards]: prior } }));
     ok(h.status === "found" && (h.reasonZh ?? "").includes("有人工补的页") && h.records?.some((x) => x.source === "manual") === true, "甲有一页有效补页：照跑，理由句写「有人工补的页」", { s: h.status, r: h.reasonZh });
+    // 续跑时那一页的正文偶尔读不出来：跑不跑按审计索引里的有效页数判，已收的事实不丢
+    const flaky = makeHarness({ rows: hx.rows.filter((x) => x.kind !== "finish"), intakes: { [RESEARCH_STEP_IDS.wave2Full]: [] }, validCounts: { [RESEARCH_STEP_IDS.wave2Full]: 1 }, decide: decideFacts });
+    const hf = handoffOf(await flaky.run(RESEARCH_STEP_IDS.wave2Full, { priorEvidence: { [RESEARCH_STEP_IDS.priorAwards]: prior } }));
+    ok(hf.status === "found" && (hf.reasonZh ?? "").includes("有人工补的页（1 页）") && hf.records?.some((x) => x.source === "manual") === true, "正文读不出来也照跑（按有效页数），已经收下的补页事实还在", { s: hf.status, r: hf.reasonZh });
   }
 
   /* ── 上限与开关 ── */
@@ -366,7 +376,7 @@ async function main() {
     const h = handoffOf(r);
     const rid = priorHandoff!.records!.find((x) => x.source === "manual")!.recordId;
     const v = h.verify?.verdicts.find((x) => x.recordId === rid);
-    ok(v?.status === "manual_unverified" && v.reasonsZh.some((x) => x.includes("人工提供（王经理，2026-11-29），系统没有重读这个网址")), "普通网址的补页：「人工提供，未复读」，原因写提交人与日期", v);
+    ok(v?.status === "manual_unverified" && v.reasonsZh.includes("系统没有重读这个网址，不进建议区间"), "普通网址的补页：「人工提供，未复读」，原因写系统没有重读、不进建议区间", v);
     ok(hx.world.log.length === 0 && hx.sessions === 0 && h.usage.reads === 0, "核对员的读页里没有补页的网址（不重读）", { log: hx.world.log.map((l) => l.url), u: h.usage });
     ok(hx.storeCalls.some((c) => c === `loadIntakeTexts:p1:${INTAKE.intakeId}`), "按本项目的补页号读正文");
     const vp = hx.prompts.find((p) => p.userPrompt.includes("【待核对的项】"));
@@ -387,6 +397,12 @@ async function main() {
     const hx = makeHarness({ texts: { [govIntake.intakeId]: { status: "ok", text: INTAKE_TEXT } } });
     const h = handoffOf(await hx.run(RESEARCH_STEP_IDS.verify, { priorEvidence: { [RESEARCH_STEP_IDS.similar]: sim } }));
     ok(h.verify?.verdicts[0]?.status === "verified" && h.verify.verifiedCount === 1 && hx.world.log.length === 0, "政府网址的补页：已核实（不重读也不发请求）", h.verify?.verdicts);
+    // 截图配政府网址：截图里读出的数不自动采信——照样「人工提供，未复读」
+    const shotIntake = { ...govIntake, intakeId: "ri_gggg7777hhhh8888", kind: "screenshot" as const };
+    const ms = makeHarness({ intakes: { [RESEARCH_STEP_IDS.similar]: [shotIntake] }, decide: decideFacts });
+    const hshot = handoffOf(await ms.run(RESEARCH_STEP_IDS.similar));
+    const hv = handoffOf(await makeHarness({ texts: { [shotIntake.intakeId]: { status: "ok", text: INTAKE_TEXT } } }).run(RESEARCH_STEP_IDS.verify, { priorEvidence: { [RESEARCH_STEP_IDS.similar]: { researchHandoff: hshot } } }));
+    ok(hv.verify?.verdicts[0]?.status === "manual_unverified" && hv.verify.verdicts[0].reasonsZh.includes("截图，人工抄录，需对照原图确认") && hv.verify.verifiedCount === 0, "截图配政府网址：「人工提供，未复读」，原因写需对照原图确认", hv.verify?.verdicts);
   }
   {
     const prior = { researchHandoff: priorHandoff! };

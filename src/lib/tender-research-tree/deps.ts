@@ -259,6 +259,9 @@ export type BranchIntakePage = {
   at: string;
 };
 
+/** 一支的补页（TREE-6）：审计索引里的有效页数与读出来的那几页 */
+export type BranchIntakeSet = { validCount: number; pages: BranchIntakePage[] };
+
 /** 核对员读补页正文的结果（TREE-6）：读到了 / 撤回了 / 读不出来（不存在、哈希对不上、存储出错） */
 export type IntakeTextResult = { status: "ok"; text: string } | { status: "withdrawn" } | { status: "unreadable" };
 
@@ -288,10 +291,11 @@ export type ResearchStore = {
    */
   loadExclusionCheck?: (orgId: string, projectId: string) => Promise<(record: ResearchAwardRecordV1) => boolean>;
   /**
-   * 人工补页（TREE-6）：本项目给这一支的有效补页（撤回的不读；正文读不出来或哈希对不上的当不存在），最新的优先、最多 5 页。
+   * 人工补页（TREE-6）：本项目给这一支的有效补页。`validCount` 是审计索引里有效（没撤回）的页数（第二波照跑按它判，不看正文
+   * 读不读得出）；`pages` 是读出来的那几页（正文读不出来或哈希对不上的当不存在），最新的优先、最多 5 页。
    * 没给这个函数的（单元测试的内存实现）当作没有补页。
    */
-  loadBranchIntakes?: (orgId: string, projectId: string, branchKey: string) => Promise<BranchIntakePage[]>;
+  loadBranchIntakes?: (orgId: string, projectId: string, branchKey: string) => Promise<BranchIntakeSet>;
   /** 人工补页（TREE-6）：核对员按补页号读正文（只读本项目的） */
   loadIntakeTexts?: (orgId: string, projectId: string, intakeIds: ReadonlyArray<string>) => Promise<Map<string, IntakeTextResult>>;
 };

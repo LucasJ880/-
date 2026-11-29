@@ -218,16 +218,29 @@ export function checkManualText(item: VerifyItem, intakeText: string): RereadChe
   return { ...c, reasonZh: `补页的正文里找不到${c.missing.map((f) => FIELD_ZH[f]).join("、")}` };
 }
 
-/** 「人工提供（〈提交人〉，〈日期〉），系统没有重读这个网址」 */
+export const MANUAL_REASON_ZH = Object.freeze({
+  /** 截图来的（不看网址）：数是人照着图抄的 */
+  screenshot: "截图，人工抄录，需对照原图确认",
+  notReread: "系统没有重读这个网址，不进建议区间",
+  noUrl: "没有网址，系统没法重读，不进建议区间",
+});
+
+/**
+ * 「人工提供，未复读」的原因句（提交人与日期只在证据表的原文一格写，这里不重复）：截图来的写「截图，人工抄录，需对照原图
+ * 确认」；别的写「系统没有重读这个网址，不进建议区间」（没有网址另一句）
+ */
 export function manualReasonZh(item: Pick<VerifyItem, "url" | "intake">): string {
-  const who = item.intake?.byName?.trim() || "提交人没有填名字";
-  const day = /^(\d{4}-\d{2}-\d{2})/.exec(item.intake?.at ?? "")?.[1] ?? "日期不明";
-  return `人工提供（${who}，${day}），${item.url ? "系统没有重读这个网址" : "没有网址，系统没法重读"}`;
+  if (item.intake?.kind === "screenshot") return MANUAL_REASON_ZH.screenshot;
+  return item.url ? MANUAL_REASON_ZH.notReread : MANUAL_REASON_ZH.noUrl;
 }
 
-/** 这条是不是「人工提供、网址不是官方来源」（只能是「人工提供，未复读」或更差） */
-export function isManualUnofficial(item: Pick<VerifyItem, "source" | "url">): boolean {
-  return item.source === "manual" && !isOfficialUrl(item.url);
+/**
+ * 这条只能是「人工提供，未复读」（或更差）：人工补页的、截图来的（不看网址：截图里读出的数不自动采信），或网址不是官方
+ * 来源的。官方网址的粘贴 / PDF / 书签小工具带来的照常走其余规则。
+ */
+export function isManualUnverifiable(item: Pick<VerifyItem, "source" | "url" | "intake">): boolean {
+  if (item.source !== "manual") return false;
+  return item.intake?.kind === "screenshot" || !isOfficialUrl(item.url);
 }
 
 /** 联邦数据重查的一行（只取比对要用的字段） */
@@ -418,8 +431,8 @@ function money(s: string | null): string {
 
 /**
  * 每条记录的最终状态（一个）与原因（成立的都列）：人工剔除 > 被拒 > 未能核对 > 矛盾 > 公司名待确认 > 人工提供，未复读 >
- * 单一来源 > 口径不明 > 已核实。印证与矛盾只在重读通过、没被剔除的记录之间比。人工补页的记录（TREE-6）：网址不是官方来源
- * → 「人工提供，未复读」（不再看印证）；是官方来源 → 照常走其余规则；矛盾照常比。
+ * 单一来源 > 口径不明 > 已核实。印证与矛盾只在重读通过、没被剔除的记录之间比。人工补页的记录（TREE-6）：截图来的、或网址
+ * 不是官方来源 → 「人工提供，未复读」（不再看印证）；官方网址的别的方式 → 照常走其余规则；矛盾照常比。
  */
 export function finalVerdicts(items: ReadonlyArray<VerifyItem>, checks: ReadonlyArray<RereadCheck>, excluded: ReadonlySet<string>): RecordVerdict[] {
   const byId = new Map(checks.map((c) => [c.recordId, c]));
@@ -450,7 +463,7 @@ export function finalVerdicts(items: ReadonlyArray<VerifyItem>, checks: Readonly
         if (!statuses.includes("contradicted")) statuses.push("contradicted");
         reasons.push(`与同一笔授标的另一条记录${parts.join("、")}对不上，并排列出、不取平均`);
       }
-      if (isManualUnofficial(item)) {
+      if (isManualUnverifiable(item)) {
         statuses.push("manual_unverified");
         reasons.push(manualReasonZh(item));
       } else {

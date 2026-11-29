@@ -565,7 +565,7 @@ const TREE_STOPPED_STATUSES: ReadonlySet<string> = new Set(["cancelled", "failed
 
 /**
  * 本项目的人工补页 → 每支的列表（TREE-6）：有效的与撤回的，最新的在前；不含正文与抄录；网址只给 http / https 的；截图与
- * PDF 给经 /api/files 读的原文件地址。
+ * PDF 给经 /api/files 读的原文件地址（撤回的已经删了，不给）。
  */
 export function intakeViewsOf(entries: ReadonlyArray<IntakeIndexEntry>, userNames: ReadonlyMap<string, string>): Map<string, ResearchIntakeView[]> {
   const out = new Map<string, ResearchIntakeView[]>();
@@ -584,7 +584,8 @@ export function intakeViewsOf(entries: ReadonlyArray<IntakeIndexEntry>, userName
       withdrawn: e.withdrawn,
       withdrawnAt: e.withdrawnAt,
       urlCleaned: e.urlCleaned,
-      fileUrl: e.filePath ? toProxyUrl(e.filePath) : null,
+      // 撤回时原文件已经删了：不给地址
+      fileUrl: e.filePath && !e.withdrawn ? toProxyUrl(e.filePath) : null,
     };
     out.set(e.branchKey, [...(out.get(e.branchKey) ?? []), v]);
   }
@@ -597,7 +598,7 @@ async function loadIntakeLookup(orgId: string, projectId: string): Promise<{ vie
     const entries = await loadProjectIntakeIndex(orgId, projectId);
     const names = await loadIntakeUserNames(entries.map((e) => e.userId));
     const fileUrlOf = new Map<string, string>();
-    for (const e of entries) if (e.filePath) fileUrlOf.set(e.intakeId, toProxyUrl(e.filePath));
+    for (const e of entries) if (e.filePath && !e.withdrawn) fileUrlOf.set(e.intakeId, toProxyUrl(e.filePath));
     return { views: intakeViewsOf(entries, names), fileUrlOf };
   } catch {
     return { views: new Map(), fileUrlOf: new Map() };

@@ -222,9 +222,12 @@ export async function runResearchBranch(ctx: AdapterContext, deps: BranchRunDeps
 
   // 人工补页（TREE-6）：授标四支读本项目给这一支的有效补页（读不出来的当不存在；读库出错这一支以「出错停下了」收尾）
   let intakes: BranchIntakePage[] = [];
+  let intakeValidCount = 0;
   if (isIntakeBranchKey(def.stepId) && store.loadBranchIntakes) {
     try {
-      intakes = (await store.loadBranchIntakes(ctx.orgId, jc.projectId, def.stepId)).slice(0, INTAKE_LIMITS.PAGES_PER_BRANCH_RUN);
+      const set = await store.loadBranchIntakes(ctx.orgId, jc.projectId, def.stepId);
+      intakes = set.pages.slice(0, INTAKE_LIMITS.PAGES_PER_BRANCH_RUN);
+      intakeValidCount = Math.max(0, set.validCount);
     } catch {
       return done(staticHandoff(def, "unavailable", internalErrorZh(def)));
     }
@@ -246,7 +249,8 @@ export async function runResearchBranch(ctx: AdapterContext, deps: BranchRunDeps
       def.stepId === RESEARCH_STEP_IDS.wave2Full
         ? decideWave2Full(up(RESEARCH_STEP_IDS.priorAwards))
         : decideWave2Relaxed([up(RESEARCH_STEP_IDS.similar), up(RESEARCH_STEP_IDS.wave2Full)]),
-      intakes.length,
+      // 按审计索引里的有效页数判（续跑时某一页正文偶尔读不出来，也不改这一支跑不跑）
+      intakeValidCount,
     );
     if (!d.run) return done(staticHandoff(def, "not_needed", d.reasonZh));
     reasonZh = d.reasonZh;

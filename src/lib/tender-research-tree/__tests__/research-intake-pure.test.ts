@@ -8,6 +8,9 @@ import vm from "node:vm";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  acceptIntakeMessage,
+  intakeBodyKind,
+  intakeRequestCrossSite,
   INTAKE_BRANCH_KEYS,
   INTAKE_BRANCH_LABEL_ZH,
   INTAKE_LIMITS,
@@ -31,7 +34,9 @@ import {
   validateTranscription,
 } from "../intake-pure";
 import { BRANCH_DEFS, RESEARCH_STEP_IDS, decideWave2Full, decideWave2Relaxed, factKey, withIntakePages, INTAKE_RUN_REASON_ZH } from "../fork-rules";
-import { VERIFY_STATUS_ZH, checkManualText, finalVerdicts, manualReasonZh, statusRank, verifyItemsFrom, type RereadCheck, type VerifyItem } from "../verify";
+import { MANUAL_REASON_ZH, VERIFY_STATUS_ZH, checkManualText, finalVerdicts, manualReasonZh, statusRank, verifyItemsFrom, type RereadCheck, type VerifyItem } from "../verify";
+import { MANUAL_ENTRY_NOTE_ZH, buildVerifyUserPrompt, verifyPromptEntries } from "../verify-prompt";
+import { RESEARCH_TREE_LIMITS } from "../limits";
 import { assembleRecords } from "../awards";
 import { restoreCursorState } from "../cursor";
 import { RESEARCH_HANDOFF_VERSION, type FoundFact, type IntakeRef, type ResearchHandoffV1 } from "../types";
@@ -80,6 +85,19 @@ console.log("\n[网址的清洗（D9）]");
   ok(["javascript:alert(1)", "ftp://x.ca/a", "data:text/html,x", "/relative", "file:///etc/passwd", "https://exa mple.ca/x"].every((u) => !cleanIntakeUrl(u).ok), "只收 http / https（别的协议、相对地址、带空白的都不收）");
   ok(!cleanIntakeUrl(`https://example.ca/${"a".repeat(2100)}`).ok && cleanIntakeUrl(`https://example.ca/${"a".repeat(1900)}`).ok, "不超过 2 048 字");
   ok(!cleanIntakeUrl("").ok && !cleanIntakeUrl(null).ok, "粘贴必须有网址");
+  const asp = cleanIntakeUrl("https://bids.example.ca/(S(abc123xyz))/Notice.aspx?ID=9");
+  ok(asp.ok && asp.url === "https://bids.example.ca/Notice.aspx?ID=9" && asp.cleaned, "ASP.NET 路径里的会话号 /(S(…))/ 去掉", asp);
+  const asp2 = cleanIntakeUrl("https://bids.example.ca/app/(A(x1)S(y2))/a.aspx");
+  ok(asp2.ok && asp2.url === "https://bids.example.ca/app/a.aspx" && asp2.cleaned, "/(A(…)S(…))/ 也去掉", asp2);
+  const enc = cleanIntakeUrl("https://bids.example.ca/app%3Bjsessionid%3DABC/notice?id=1");
+  ok(enc.ok && !/jsessionid/i.test(enc.url) && enc.url.endsWith("?id=1") && enc.cleaned, "路径先解码再判：%3Bjsessionid%3D 也去掉", enc);
+  const acct = cleanIntakeUrl("https://portal.example.ca/a?id=7&login=bob&user=bob&username=bob&Email=a%40b.ca&account=77");
+  ok(acct.ok && acct.url === "https://portal.example.ca/a?id=7" && acct.cleaned, "账号一类的参数（login / user / username / email / account）去掉", acct);
+  ok(
+    ["Authorization", "auth_code", "access_code", "otp_code", "sso_ticket", "hmac", "_csrf", "xsrf-token", "bearer", "SAMLart"].every(isCredentialParamName),
+    "组合起来的凭证名（authorization、auth_code、access_code、otp_code、sso_ticket、hmac、_csrf、xsrf、bearer、saml）都认得出",
+  );
+  ok(!["postal_code", "zipcode", "code_list"].some((n) => n === "code") && !isCredentialParamName("category") && !isCredentialParamName("notice_id"), "单个「code」之外不把带 code 的名字都去掉（不加 code 片段）");
   const o = optionalIntakeUrl("");
   ok(o.ok && o.url === null && !optionalIntakeUrl("javascript:x").ok, "截图与 PDF 的网址可以不填，填了照样清洗");
 }
@@ -147,12 +165,27 @@ console.log("\n[补页页面收到的消息（不可信资料）]");
   ok(parseIntakeMessage({ type: INTAKE_MESSAGE_TYPE, url: "https://a.ca", title: { evil: 1 }, text: "x".repeat(30) }) === null, "标题不是字符串：不收");
   ok(parseIntakeMessage("string") === null && parseIntakeMessage(null) === null && parseIntakeMessage([1]) === null, "不是对象：不收");
   ok(
-    intakePagePhaseOf({ hasOpener: true, received: false, elapsedMs: 9_999 }) === "waiting" &&
-      intakePagePhaseOf({ hasOpener: true, received: false, elapsedMs: 10_000 }) === "timeout" &&
-      intakePagePhaseOf({ hasOpener: true, received: true, elapsedMs: 20_000 }) === "received" &&
-      intakePagePhaseOf({ hasOpener: false, received: false, elapsedMs: 0 }) === "no_opener",
-    "等满 10 秒没收到 → 提示复制粘贴；不是书签小工具打开的另写一句",
+    intakePagePhaseOf({ hasOpener: true, requested: false, received: false, elapsedMs: 0 }) === "ask" &&
+      intakePagePhaseOf({ hasOpener: true, requested: false, received: false, elapsedMs: 60_000 }) === "ask" &&
+      intakePagePhaseOf({ hasOpener: true, requested: true, received: false, elapsedMs: 9_999 }) === "waiting" &&
+      intakePagePhaseOf({ hasOpener: true, requested: true, received: false, elapsedMs: 10_000 }) === "timeout" &&
+      intakePagePhaseOf({ hasOpener: true, requested: true, received: true, elapsedMs: 20_000 }) === "received" &&
+      intakePagePhaseOf({ hasOpener: false, requested: false, received: false, elapsedMs: 0 }) === "no_opener",
+    "人点「接收」之前只等着；点了 10 秒没收到 → 提示；opener 为空 → 同一句提示",
   );
+  ok(/再点一次「送页到青砚」/.test(INTAKE_TEXT_ZH.bookmarkletBlocked) && /复制正文粘贴/.test(INTAKE_TEXT_ZH.bookmarkletBlocked), "没收到的提示写明再点一次或复制粘贴");
+
+  // 网址只认浏览器给的来源（外站能改掉页面里的 String、抢先回一条带政府网址的假消息）
+  const msg = (url: string) => ({ type: INTAKE_MESSAGE_TYPE, url, title: "T", text: "body text that is long enough" });
+  const same = acceptIntakeMessage("https://portal.example.ca", msg("https://portal.example.ca/a?id=1&sid=s"));
+  ok(same !== null && same.url === "https://portal.example.ca/a?id=1" && !same.urlMismatch && same.sourceHost === "portal.example.ca", "来源与网址一致：留下网址（照样清洗），给来源主机", same);
+  const fake = acceptIntakeMessage("https://evil.example", msg("https://buyandsell.gc.ca/award/77"));
+  ok(fake !== null && fake.url === null && fake.urlMismatch && fake.text === "body text that is long enough" && fake.sourceHost === "evil.example", "消息里的网址与来源对不上：丢掉网址、保留正文、记对不上", fake);
+  const nul = acceptIntakeMessage("null", msg("https://buyandsell.gc.ca/award/77"));
+  ok(nul !== null && nul.url === null && nul.urlMismatch && nul.sourceHost === null, "来源是 \"null\"（沙箱页）：丢掉网址");
+  ok(acceptIntakeMessage("https://portal.example.ca", { type: "other", url: "https://portal.example.ca/a", text: "x".repeat(30) }) === null, "形状不对：整条不收");
+  const sub = acceptIntakeMessage("https://www.portal.example.ca", msg("https://portal.example.ca/a"));
+  ok(sub !== null && sub.url === null && sub.urlMismatch, "主机差一个 www. 也算对不上（宁可让人自己填）");
 }
 
 /* ───────────────────────────── 书签小工具 ───────────────────────────── */
@@ -199,7 +232,10 @@ console.log("\n[书签小工具（D8）]");
           return opts.popup === false ? null : child;
         },
         addEventListener: (_t: string, h: (e: unknown) => void) => listeners.push(h),
-        removeEventListener: () => undefined,
+        removeEventListener: (_t: string, h: (e: unknown) => void) => {
+          const at = listeners.indexOf(h);
+          if (at >= 0) listeners.splice(at, 1);
+        },
         localStorage: { getItem: () => "SECRET-STORAGE" },
       }),
       alert: () => {
@@ -212,10 +248,10 @@ console.log("\n[书签小工具（D8）]");
       String,
     };
     vm.runInNewContext(code.slice("javascript:".length), ctx);
-    return { reads, opened, posted, alerts, timers, fire: (e) => listeners.forEach((h) => h({ ...e, source: e.source === "child" ? child : e.source })) };
+    return { reads, opened, posted, alerts, timers, fire: (e) => [...listeners].forEach((h) => h({ ...e, source: e.source === "child" ? child : e.source })) };
   }
   const r = run();
-  const allowed = new Set(["location.href", "document.title", "document.body", "body.innerText", "window.open", "window.addEventListener"]);
+  const allowed = new Set(["location.href", "document.title", "document.body", "body.innerText", "window.open", "window.addEventListener", "window.removeEventListener"]);
   ok(r.reads.every((x) => allowed.has(x)) && r.reads.includes("location.href") && r.reads.includes("document.title") && r.reads.includes("body.innerText"), "只读 location.href、document.title、document.body.innerText", r.reads);
   ok(JSON.stringify(r.opened) === JSON.stringify([{ url: `${QY}/research-intake`, name: "qingyan_research_intake" }]), "打开的是补页页面，网址里没有正文、没有任何参数", r.opened);
   ok(r.posted.length === 0, "还没收到「准备好了」：什么都不交");
@@ -234,6 +270,12 @@ console.log("\n[书签小工具（D8）]");
     r.posted,
   );
   ok(!JSON.stringify(r.posted).includes("SECRET"), "交过去的东西里没有 cookie、存储与 HTML");
+  r.fire({ source: "child", origin: QY, data: { type: INTAKE_READY_TYPE } });
+  ok(r.posted.length === 1 && r.reads.includes("window.removeEventListener"), "交完立刻摘掉监听：再来一次「准备好了」也不再交");
+  // 点两次书签：第二次是新的一次，交的是那时的页面（不会把上一回的内容交过去）
+  const second = run({ text: "Second page: awarded to Beta Co for $99,000" });
+  second.fire({ source: "child", origin: QY, data: { type: INTAKE_READY_TYPE } });
+  ok(second.posted.length === 1 && second.posted[0]!.data.text === "Second page: awarded to Beta Co for $99,000", "第二次点：交的是第二次的页面", second.posted);
   ok(r.timers.length === 1 && r.timers[0] === INTAKE_LIMITS.BOOKMARKLET_LISTEN_MS, "10 分钟后不再等");
   const longRun = run({ text: "z".repeat(60_000) });
   longRun.fire({ source: "child", origin: QY, data: { type: INTAKE_READY_TYPE } });
@@ -271,14 +313,19 @@ console.log("\n[核对：人工提供，未复读（D5）]");
   const c = checkManualText(m, TEXT);
   ok(c.outcome === "ok" && c.windows.length === 3, "在补页的正文里逐字找到中标方、合同额、数量（与重读同一套规则）", c);
   const v = finalVerdicts([m], [c], new Set())[0]!;
-  ok(v.status === "manual_unverified" && v.reasonsZh.some((x) => x === "人工提供（王经理，2026-11-29），系统没有重读这个网址") && v.reasonsZh.some((x) => /口径不明/.test(x)), "普通网址、口径也不明：「人工提供，未复读」，原因写提交人与日期，口径不明也写", v);
+  ok(v.status === "manual_unverified" && v.reasonsZh.some((x) => x === "系统没有重读这个网址，不进建议区间") && v.reasonsZh.some((x) => /口径不明/.test(x)) && !v.reasonsZh.some((x) => x.includes("王经理")), "普通网址、口径也不明：「人工提供，未复读」，原因写系统没有重读、不进区间（提交人与日期只在原文一格），口径不明也写", v);
   ok(!v.reasonsZh.some((x) => /一个非官方网站/.test(x)), "不再另写「单一来源」那一句（人工提供已经说明了）");
   const gov = item({ recordId: "m2", source: "manual", url: "https://buyandsell.gc.ca/award/77", intake: INTAKE });
   const vg = finalVerdicts([gov], [checkManualText(gov, TEXT)], new Set())[0]!;
   ok(vg.status === "verified", "同样的补页把网址换成政府域名：可以是「已核实」（进区间）", vg);
   const noUrl = item({ recordId: "m3", source: "manual", url: "", intake: { ...INTAKE, kind: "screenshot", byName: null } });
   const vn = finalVerdicts([noUrl], [checkManualText(noUrl, TEXT)], new Set())[0]!;
-  ok(vn.status === "manual_unverified" && /提交人没有填名字/.test(vn.reasonsZh[0]!) && /没有网址/.test(vn.reasonsZh[0]!), "没有网址的截图：「人工提供，未复读」（不算官方来源）", vn);
+  ok(vn.status === "manual_unverified" && vn.reasonsZh[0] === MANUAL_REASON_ZH.screenshot && MANUAL_REASON_ZH.screenshot === "截图，人工抄录，需对照原图确认", "没有网址的截图：「人工提供，未复读」，原因「截图，人工抄录，需对照原图确认」", vn);
+  const govShot = item({ recordId: "m3g", source: "manual", url: "https://buyandsell.gc.ca/award/77", intake: { ...INTAKE, kind: "screenshot" } });
+  const vgs = finalVerdicts([govShot], [checkManualText(govShot, TEXT)], new Set())[0]!;
+  ok(vgs.status === "manual_unverified" && vgs.reasonsZh[0] === MANUAL_REASON_ZH.screenshot, "截图配政府网址：照样「人工提供，未复读」（截图里读出的数不自动采信），不进区间", vgs);
+  const pdfNoUrl = item({ recordId: "m3p", source: "manual", url: "", intake: { ...INTAKE, kind: "pdf" } });
+  ok(finalVerdicts([pdfNoUrl], [checkManualText(pdfNoUrl, TEXT)], new Set())[0]!.reasonsZh[0] === MANUAL_REASON_ZH.noUrl, "没有网址的 PDF：写「没有网址，系统没法重读，不进建议区间」");
   const miss = checkManualText(item({ recordId: "m4", source: "manual", url: "https://x.ca/a", intake: INTAKE, amount: "250000.00", values: { winner: "Acme Bins Ltd", amount: "$250,000" } }), TEXT);
   ok(miss.outcome === "rejected" && miss.reasonZh === "补页的正文里找不到合同额", "正文里没有这个数：被拒，写明哪一项", miss);
   const vr = finalVerdicts([item({ recordId: "m4", source: "manual", url: "https://x.ca/a", intake: INTAKE })], [miss], new Set())[0]!;
@@ -298,7 +345,14 @@ console.log("\n[核对：人工提供，未复读（D5）]");
   const webDiff = item({ recordId: "w2", url: "https://news.example-b.com/story2", amount: "250000.00", unitPrice: "25.00", values: { winner: "Acme Bins Ltd", amount: "$250,000", quantity: "10,000" } });
   const vs3 = finalVerdicts([webDiff, man], [okCheck("w2"), okCheck("m6")], new Set());
   ok(vs3.every((x) => x.status === "contradicted"), "补页记录与网页记录同一笔授标、合同额对不上：两条都是「矛盾」", vs3);
-  ok(manualReasonZh({ url: "https://a.ca", intake: { ...INTAKE, at: "bad" } }).includes("日期不明"), "日期读不出来写「日期不明」");
+  ok(manualReasonZh({ url: "https://a.ca", intake: { ...INTAKE, at: "bad" } }) === MANUAL_REASON_ZH.notReread, "原因句里不写提交人与日期");
+  // 核对员那一次请求：补页的项在项头（块外、代码写）注明「人工补页的原文，系统没有重读」
+  const mItem = item({ recordId: "m9", source: "manual", url: "https://x.example.ca/a", intake: INTAKE });
+  const wItem = item({ recordId: "w9", url: "https://y.example-b.com/a" });
+  const ents = verifyPromptEntries([mItem, wItem], [checkManualText(mItem, TEXT), checkManualText({ ...wItem, source: "web" }, TEXT)]);
+  const vp = buildVerifyUserPrompt(ents.entries, "abcdef123456");
+  const heads = vp.split("\n").filter((l) => /^\[K[0-9a-f]{8}\]/.test(l));
+  ok(heads.length === 6 && heads.filter((l) => l.includes(`（${MANUAL_ENTRY_NOTE_ZH}）`)).length === 3, "补页的三项项头注明人工补页的原文、系统没有重读；网页的三项不注明", heads);
 }
 
 /* ───────────────────────────── 分叉规则 ───────────────────────────── */
@@ -310,7 +364,11 @@ console.log("\n[分叉规则：有补页的第二波照跑]");
   const notRun = decideWave2Full(prior);
   ok(!notRun.run, "② 有记录：第二波甲本来不跑");
   const withPage = withIntakePages(notRun, 1);
-  ok(withPage.run && withPage.reasonZh.startsWith(INTAKE_RUN_REASON_ZH) && withPage.reasonZh.includes("往期同标查到了 1 条") && !withPage.reasonZh.includes("无需追查"), "甲有一页有效补页：照跑，理由句写「有人工补的页」并带上原来的理由", withPage);
+  ok(
+    withPage.run && withPage.reasonZh === "有人工补的页（1 页），这一支照跑（本来不用查：往期同标查到了 1 条）" && withPage.reasonZh.startsWith(INTAKE_RUN_REASON_ZH) && !/无需追查|分叉/.test(withPage.reasonZh),
+    "甲有一页有效补页：照跑，理由句「有人工补的页（1 页），这一支照跑（本来不用查：…）」，不露内部说法",
+    withPage,
+  );
   ok(withIntakePages(notRun, 0) === notRun, "没有补页：照分叉规则");
   const runs = decideWave2Relaxed([]);
   ok(runs.run && withIntakePages(runs, 2) === runs, "本来就跑的：不变（理由句照分叉规则）");
@@ -344,6 +402,16 @@ console.log("\n[补页的事实与记录]");
   const st = restoreCursorState(rows, "research_prior_awards");
   ok(st.intakeDone.has(INTAKE.intakeId) && !st.intakeDone.has("ri_zzz999yyy888") && st.intakeTurns === 2 && st.modelCalls === 2, "续跑：有决定行的补页算处理过，没有的（让出在模型请求前后）还要再交", { done: [...st.intakeDone], turns: st.intakeTurns });
   ok(st.pending === null && !st.modelFinished, "补页那一轮的「下一步」不留待执行");
+  const keep = restoreCursorState(
+    [
+      { branchKey: "b", seq: 0, kind: "model_call", data: { turn: 1 } },
+      { branchKey: "b", seq: 1, kind: "decision", data: { turn: 1, ok: true, action: "search", query: "bins award", facts: [] } },
+      { branchKey: "b", seq: 2, kind: "model_call", data: { turn: 2, intakeId: INTAKE.intakeId } },
+      { branchKey: "b", seq: 3, kind: "decision", data: { turn: 2, ok: true, action: "finish", intakeId: INTAKE.intakeId, facts: [] } },
+    ],
+    "b",
+  );
+  ok(keep.pending?.action === "search" && !keep.modelFinished && keep.intakeDone.has(INTAKE.intakeId), "补页那一轮的决定行不清掉之前留下的待执行决定（与在线一致）", { p: keep.pending, f: keep.modelFinished });
   ok(st.facts.length === 2 && st.facts.every((f) => f.source === "manual" && f.intake?.intakeId === INTAKE.intakeId), "游标恢复出来的事实仍是 manual、带补页出处");
   const st2 = restoreCursorState([{ branchKey: "b", seq: 0, kind: "decision", data: { ok: true, action: "finish", facts: [{ ...manFacts[0], intake: { bad: 1 } }] } }], "b");
   ok(st2.facts.length === 0, "来源 manual、出处读不出来的事实不要（不当成网上读到的）");
@@ -351,6 +419,18 @@ console.log("\n[补页的事实与记录]");
 }
 
 /* ───────────────────────────── 补页文件的链接 ───────────────────────────── */
+
+console.log("\n[补页接口的请求]");
+{
+  const H = ["qy.example.com"];
+  ok(!intakeRequestCrossSite({ secFetchSite: "same-origin", origin: "https://qy.example.com", hosts: H }), "本站页面发来的：收");
+  ok(!intakeRequestCrossSite({ secFetchSite: null, origin: null, hosts: H }), "浏览器以外的调用（两个头都没有）：放行（照样要会话）");
+  ok(intakeRequestCrossSite({ secFetchSite: "same-site", origin: "https://sub.qy.example.com", hosts: H }) && intakeRequestCrossSite({ secFetchSite: "cross-site", origin: null, hosts: H }), "同站子域、跨站：不收");
+  ok(intakeRequestCrossSite({ secFetchSite: null, origin: "https://evil.example", hosts: H }) && intakeRequestCrossSite({ secFetchSite: null, origin: "null", hosts: H }), "Origin 是别的站或 \"null\"：不收");
+  ok(!intakeRequestCrossSite({ secFetchSite: null, origin: "https://qy.example.com", hosts: ["qy.example.com, proxy.internal", null] }), "x-forwarded-host 带几个值时认第一个之一");
+  ok(intakeBodyKind("application/json; charset=utf-8") === "json" && intakeBodyKind("multipart/form-data; boundary=x") === "form" && intakeBodyKind("text/plain") === null && intakeBodyKind(null) === null && intakeBodyKind("application/x-www-form-urlencoded") === null, "请求体只收 application/json 与 multipart/form-data");
+  ok(INTAKE_TEXT_ZH.modelSeesHead.includes(String(RESEARCH_TREE_LIMITS.PAGE_CHARS_FOR_MODEL).replace(/\B(?=(\d{3})+(?!\d))/g, " ")), "「只看前 12 000 字」与给模型的上限一致");
+}
 
 console.log("\n[补页文件的链接]");
 {

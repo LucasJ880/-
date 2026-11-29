@@ -339,13 +339,13 @@ export function decideWave2Full(prior: ResearchHandoffV1 | null): Wave2Decision 
 export const INTAKE_RUN_REASON_ZH = "有人工补的页";
 
 /**
- * 第二波的一支有有效的人工补页（TREE-6 D2）：分叉规则本来不跑也照跑，理由句写「有人工补的页」并带上分叉规则原来的理由；
- * 本来就跑的不变。
+ * 第二波的一支有有效的人工补页（TREE-6 D2；页数按审计索引里的有效补页算，不看正文读不读得出）：分叉规则本来不跑也照跑，
+ * 理由句「有人工补的页（N 页），这一支照跑（本来不用查：…）」；本来就跑的不变。
  */
 export function withIntakePages(d: Wave2Decision, intakePages: number): Wave2Decision {
   if (d.run || !(intakePages > 0)) return d;
   const why = d.reasonZh.replace(/^无需追查：/, "");
-  return { run: true, reasonZh: `${INTAKE_RUN_REASON_ZH}（${intakePages} 页），这一支照跑；分叉规则本来不跑（${why}）` };
+  return { run: true, reasonZh: `${INTAKE_RUN_REASON_ZH}（${intakePages} 页），这一支照跑（本来不用查：${why}）` };
 }
 
 /** 第二波乙：③（含第二波甲）能算出单价的同类记录不足 3 条 → 放宽 */

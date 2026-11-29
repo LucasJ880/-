@@ -89,6 +89,7 @@ export const INTAKE_TEXT_ZH = Object.freeze({
   pdfUnreadable: "这份 PDF 读不出来，请改用截图并抄下要点",
   kindInvalid: "上传的方式不对（只收截图或 PDF）",
   badBody: "请求的格式不对",
+  crossSite: "这个请求不是从青砚的页面发来的，没有收",
   bodyTooBig: "请求太大",
   treeBusy: "调研树还在查，等这一棵查完再补",
   starting: "正在开始调研，请稍后再补",
@@ -99,13 +100,23 @@ export const INTAKE_TEXT_ZH = Object.freeze({
   alreadyWithdrawn: "这一页已经撤回过了",
   saved: "这一页已收下，这一支开始重算",
   savedReused: "这一页已收下；调研树已经在查，会用上这一页",
+  savedOtherBranch: "这一页已收下，但调研树正在查别的支，这次没用上；查完后点「重新查」",
+  savedBusy: "这一页已收下，但正好有人在开始调研，这次没排上；查完后点「重新查」",
   savedNotStarted: "这一页已收下，但重算没开始",
   withdrawn: "已撤回这一页，这一支开始重算",
+  withdrawnNoTree: "已撤回这一页",
   withdrawnReused: "已撤回这一页；调研树已经在查，不会再用这一页",
+  withdrawnOtherBranch: "已撤回这一页，但调研树正在查别的支，这次没重算；查完后点「重新查」",
+  withdrawnBusy: "已撤回这一页，但正好有人在开始调研，这次没排上重算；查完后点「重新查」",
   withdrawnNotStarted: "已撤回这一页，但重算没开始",
   rerunHint: "可以点「重新查」",
   popupBlocked: "青砚的补页窗口没有打开（可能被浏览器拦了），请允许本站弹出窗口后再点一次",
-  bookmarkletBlocked: "这个网站不让书签小工具带内容过来，请复制正文粘贴",
+  /** 补页页面：opener 为空（对方网站设了 COOP、窗口被换掉）与 10 秒没收到统一这一句 */
+  bookmarkletBlocked: "没收到书签小工具带来的内容（有的网站不让带）。可以回到那一页再点一次「送页到青砚」，或复制正文粘贴到下面",
+  /** 补页页面：消息里的网址与发消息的那一页的来源对不上（或来源读不出）→ 丢掉网址、保留正文 */
+  urlMismatch: "网址与这一页的来源对不上，请自己填",
+  /** 交给模型时只看前 12 000 字（与 RESEARCH_TREE_LIMITS.PAGE_CHARS_FOR_MODEL 一致，测试比对） */
+  modelSeesHead: "超过 12 000 字时只看前 12 000 字",
   manualNote: "补进来的内容记为人工提供，系统不会去重读这个网址；不是官方网址的不进建议区间",
   urlCleaned: "网址里像登录凭证的部分已去掉",
   noUrl: "人工上传的文件",
@@ -149,10 +160,38 @@ const CREDENTIAL_PARAM_EXACT: ReadonlySet<string> = new Set([
   "samlresponse",
   "samlrequest",
   "relaystate",
+  // 账号一类（登录后的平台常把账号名放进网址）
+  "login",
+  "user",
+  "username",
+  "email",
+  "account",
 ]);
 
 /** 名字里带着这些的查询参数也去掉（sessionid、access_token、x-amz-signature、PHPSESSID …） */
-const CREDENTIAL_PARAM_PARTS: readonly string[] = ["token", "session", "sessid", "password", "passwd", "secret", "signature", "credential", "jwt", "apikey", "accesskey"];
+const CREDENTIAL_PARAM_PARTS: readonly string[] = [
+  "token",
+  "session",
+  "sessid",
+  "password",
+  "passwd",
+  "secret",
+  "signature",
+  "credential",
+  "jwt",
+  "apikey",
+  "accesskey",
+  "authorization",
+  "authcode",
+  "accesscode",
+  "otp",
+  "ticket",
+  "hmac",
+  "csrf",
+  "xsrf",
+  "bearer",
+  "saml",
+];
 
 /** 查询参数的名字像不像登录凭证 */
 export function isCredentialParamName(raw: string): boolean {
@@ -168,8 +207,18 @@ export function isCredentialParamName(raw: string): boolean {
   return CREDENTIAL_PARAM_PARTS.some((p) => n.includes(p));
 }
 
-/** 路径里的会话号（;jsessionid=… 一类） */
+/** 路径里的会话号（;jsessionid=… 一类；按解码后的路径判，%3Bjsessionid%3D 也认） */
 const PATH_SESSION_RE = /;(?:jsessionid|sessionid|phpsessid|sid)=[^/?#;]*/gi;
+/** ASP.NET 无 cookie 会话：路径里的 /(S(…))/、/(A(…)S(…))/ 一段 */
+const ASPNET_SESSION_RE = /\/\((?:[A-Za-z]\([^)/]*\))+\)(?=\/|$)/g;
+
+function safeDecodePath(p: string): string {
+  try {
+    return decodeURIComponent(p);
+  } catch {
+    return p;
+  }
+}
 
 export type CleanUrlResult = { ok: true; url: string; cleaned: boolean } | { ok: false; reasonZh: string };
 
@@ -195,10 +244,11 @@ export function cleanIntakeUrl(raw: unknown): CleanUrlResult {
   const hash = u.hash.replace(/^#/, "");
   if (hash && /[=&]/.test(hash)) cleaned = true;
   u.hash = "";
-  const path = u.pathname.replace(PATH_SESSION_RE, "");
-  if (path !== u.pathname) {
+  const decodedPath = safeDecodePath(u.pathname);
+  const path = decodedPath.replace(PATH_SESSION_RE, "").replace(ASPNET_SESSION_RE, "");
+  if (path !== decodedPath) {
     cleaned = true;
-    u.pathname = path;
+    u.pathname = path || "/";
   }
   const query = u.search.replace(/^\?/, "");
   if (query) {
@@ -350,6 +400,7 @@ export function pdfIntakeText(pages: ReadonlyArray<{ pageNumber: number; content
 
 /** 补页页面加载后发给打开它的窗口的「准备好了」（不带数据） */
 export const INTAKE_READY_TYPE = "qingyan-intake-ready" as const;
+/** 书签小工具交完一次就摘掉监听（再点一次书签是新的一次，交的是那时的页面） */
 /** 书签小工具交过来的内容 */
 export const INTAKE_MESSAGE_TYPE = "qingyan-page-intake" as const;
 /** 补页页面的路径（不带任何参数） */
@@ -370,8 +421,8 @@ export function intakeOriginOf(raw: string): string | null {
 /**
  * 书签小工具（一个 `javascript:` 链接）。点它：打开青砚的补页页面（网址不带任何参数）；等那个窗口发来「准备好了」、且消息
  * 确实来自它打开的那个窗口与青砚的地址，才用指定了青砚地址的 postMessage 交过去当前页的网址、标题与正文（innerText，最多
- * 50 000 字）。只读 `location.href`、`document.title`、`document.body.innerText`；不读 cookie、本地存储、会话存储与表单，
- * 不发任何请求。弹窗被拦时提示一句。10 分钟后不再等（含先去登录的时间；补页页面刷新后会再要一次）。
+ * 50 000 字），交完立刻摘掉监听（只交一次）。只读 `location.href`、`document.title`、`document.body.innerText`；不读
+ * cookie、本地存储、会话存储与表单，不发任何请求。弹窗被拦时提示一句。10 分钟后不再等（含先去登录的时间）。
  */
 export function bookmarkletCode(qingyanOrigin: string): string {
   const origin = intakeOriginOf(qingyanOrigin);
@@ -383,7 +434,7 @@ export function bookmarkletCode(qingyanOrigin: string): string {
     `text:String(document.body?document.body.innerText:"").slice(0,${INTAKE_LIMITS.TEXT_MAX})};` +
     `var w=window.open(o+${j(INTAKE_PAGE_PATH)},${j(INTAKE_WINDOW_NAME)});` +
     `if(!w){alert(${j(INTAKE_TEXT_ZH.popupBlocked)});return}` +
-    `var h=function(e){if(e.source!==w||e.origin!==o||!e.data||e.data.type!==${j(INTAKE_READY_TYPE)})return;w.postMessage(d,o)};` +
+    `var h=function(e){if(e.source!==w||e.origin!==o||!e.data||e.data.type!==${j(INTAKE_READY_TYPE)})return;window.removeEventListener("message",h);w.postMessage(d,o)};` +
     `window.addEventListener("message",h);` +
     `setTimeout(function(){window.removeEventListener("message",h)},${INTAKE_LIMITS.BOOKMARKLET_LISTEN_MS})})();`;
   return `javascript:${code}`;
@@ -408,13 +459,75 @@ export function parseIntakeMessage(data: unknown): IntakeMessage | null {
   return { url: u.url, urlCleaned: u.cleaned, title: cleanIntakeTitle(d.title), text: cleanIntakeText(d.text) };
 }
 
-export type IntakePagePhase = "no_opener" | "waiting" | "received" | "timeout";
+/** 补页页面收下的一条消息：网址只在与发消息那一页的来源一致时留下（否则 null、`urlMismatch`）；`sourceHost` 是那一页的主机 */
+export type AcceptedIntakeMessage = {
+  url: string | null;
+  urlCleaned: boolean;
+  urlMismatch: boolean;
+  title: string | null;
+  text: string;
+  sourceHost: string | null;
+};
 
-/** 补页页面现在处在哪一步：收到了 → received；不是书签小工具打开的 → no_opener；等满 10 秒 → timeout；否则 waiting */
-export function intakePagePhaseOf(input: { hasOpener: boolean; received: boolean; elapsedMs: number }): IntakePagePhase {
+/**
+ * 补页页面收消息（D8；`origin` 是 MessageEvent.origin，浏览器给的、发消息那一页的来源）：形状不对 → null（不显示）；
+ * 来源是 "null"（沙箱页、data: 页）读不出、或消息里网址的来源与它不一样 → 丢掉网址、保留正文，记 `urlMismatch`
+ * （外站能改掉页面里的 String、抢先回一条带政府网址的假消息——网址只认浏览器给的来源）。
+ */
+export function acceptIntakeMessage(origin: unknown, data: unknown): AcceptedIntakeMessage | null {
+  const m = parseIntakeMessage(data);
+  if (!m) return null;
+  const from = typeof origin === "string" && origin !== "null" ? intakeOriginOf(origin) : null;
+  let claimed: string | null = null;
+  try {
+    claimed = new URL(m.url).origin;
+  } catch {
+    claimed = null;
+  }
+  const sourceHost = from ? new URL(from).host : null;
+  if (!from || claimed !== from) return { url: null, urlCleaned: false, urlMismatch: true, title: m.title, text: m.text, sourceHost };
+  return { url: m.url, urlCleaned: m.urlCleaned, urlMismatch: false, title: m.title, text: m.text, sourceHost };
+}
+
+export type IntakePagePhase = "ask" | "no_opener" | "waiting" | "received" | "timeout";
+
+/**
+ * 补页页面现在处在哪一步：收到了 → received；不是书签小工具打开的（opener 为空）→ no_opener；人还没点「接收」→ ask；
+ * 点了之后等满 10 秒 → timeout；否则 waiting。no_opener 与 timeout 给同一句提示。
+ */
+export function intakePagePhaseOf(input: { hasOpener: boolean; requested: boolean; received: boolean; elapsedMs: number }): IntakePagePhase {
   if (input.received) return "received";
   if (!input.hasOpener) return "no_opener";
+  if (!input.requested) return "ask";
   return input.elapsedMs >= INTAKE_LIMITS.WAIT_MESSAGE_MS ? "timeout" : "waiting";
+}
+
+/* ───────────────────────────── 补页接口的请求 ───────────────────────────── */
+
+/**
+ * 补页接口只收本站页面发来的请求（D10）：浏览器给了 Sec-Fetch-Site 且不是 same-origin → 不收；给了 Origin 且主机与请求的
+ * 主机（x-forwarded-host 或 host）都对不上（含 "null"）→ 不收。两个都没给（浏览器以外的调用）→ 放行（照样要会话与写权限）。
+ */
+export function intakeRequestCrossSite(h: { secFetchSite: string | null; origin: string | null; hosts: ReadonlyArray<string | null> }): boolean {
+  const site = (h.secFetchSite ?? "").trim().toLowerCase();
+  if (site && site !== "same-origin") return true;
+  if (h.origin === null || h.origin === undefined) return false;
+  let host = "";
+  try {
+    host = new URL(h.origin).host.toLowerCase();
+  } catch {
+    return true;
+  }
+  const hosts = h.hosts.flatMap((x) => (x ?? "").split(",")).map((x) => x.trim().toLowerCase()).filter(Boolean);
+  return !hosts.includes(host);
+}
+
+/** 请求体的类型：粘贴与撤回只收 application/json，截图与 PDF 只收 multipart/form-data；别的 → null（415） */
+export function intakeBodyKind(contentType: string | null): "json" | "form" | null {
+  const ct = (contentType ?? "").split(";")[0]!.trim().toLowerCase();
+  if (ct === "application/json") return "json";
+  if (ct === "multipart/form-data") return "form";
+  return null;
 }
 
 /* ───────────────────────────── 补页的文件 ───────────────────────────── */

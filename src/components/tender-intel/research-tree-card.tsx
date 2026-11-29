@@ -20,12 +20,12 @@ import { ResearchClausesPanel, startedAtZh } from "@/components/tender-analysis/
 import type { ResearchRecordView, ResearchTreeView } from "@/lib/tender-research-tree/view";
 import type { BranchRowView, ResearchIntakeView } from "@/lib/tender-research-tree/trunk-view";
 import type { AwardComparability, ScopeBasisTag } from "@/lib/tender-research-tree/types";
-import { INTAKE_TEXT_ZH, intakeDateZh, isIntakeFileUrl } from "@/lib/tender-research-tree/intake-pure";
+import { INTAKE_LIMITS, INTAKE_TEXT_ZH, intakeDateZh, isIntakeFileUrl } from "@/lib/tender-research-tree/intake-pure";
 import { ResearchIntakeDialog } from "./research-intake-dialog";
 
 export const RESEARCH_TREE_TEXT = {
   title: "调研树",
-  subtitle: "金额、数量摘自公开网页与联邦合同公开数据，单价由系统换算；核实过的才进区间，报价由人定",
+  subtitle: "金额、数量摘自公开网页、联邦合同公开数据与人工补的页，单价由系统换算；核实过的才进区间，报价由人定",
   readError: "调研结果暂时读不出来，请稍后再试",
   none: "还没有调研",
   start: "开始调研",
@@ -53,10 +53,14 @@ export const RESEARCH_TREE_TEXT = {
   excluded: "已剔除，区间已重算",
   restored: "已恢复，区间已重算",
   actionFailed: "操作没有成功，请稍后重试",
-  readOnlyNote: "只有能改项目的人可以开始、重新查、停止或剔除",
+  readOnlyNote: "只有能改项目的人可以开始、重新查、停止、剔除或补页",
   intake: "我来补一页",
   intakeBusyHint: "查完才能补页",
-  intakeClausesNote: "条款这一支只读本项目的招标文件；补遗请上传到项目文件",
+  intakeClausesNote: "条款这一支只读本项目的招标文件；补遗请上传到项目文件，上传后点「重新查」",
+  intakeBlockedHint: "被挡的页面要是你登录后能看到，可以自己打开那一页，再点「我来补一页」送进来",
+  intakeWithdrawBusyHint: "查完才能撤回",
+  intakeCount: (n: number, max: number) => `已补 ${n} / ${max} 页`,
+  intakeHead: "只看前 12 000 字",
   intakeListTitle: "人工补的页：",
   intakeWithdraw: "撤回",
   intakeWithdrawn: "已撤回",
@@ -224,13 +228,23 @@ function RecordLine({ r }: { r: ResearchRecordView }) {
   );
 }
 
+/** 交给模型时只看前这么多字（与服务端 PAGE_CHARS_FOR_MODEL 一致，卡片不引服务端模块；测试比对） */
+export const MODEL_HEAD_CHARS = 12_000;
+
 /** 一页补页（TREE-6）：方式、标题、网址（只有 http / https 是链接）、提交人、时间、字数；撤回的划掉；能改项目的人能撤回 */
 function IntakeLine({ it, canManage, disabled, actions }: { it: ResearchIntakeView; canManage: boolean; disabled: boolean; actions: TreeActions }) {
   const href = safeHref(it.url);
   const fileHref = isIntakeFileUrl(it.fileUrl) ? it.fileUrl : null;
-  const parts = [it.kindZh, it.title, it.byZh, startedAtZh(it.at), `${it.chars} 字`, it.pages ? `${it.pages} 页` : null].filter((x): x is string => Boolean(x));
+  const parts = [
+    it.kindZh,
+    it.title,
+    it.byZh,
+    startedAtZh(it.at),
+    `${it.chars} 字${it.chars > MODEL_HEAD_CHARS ? `（${RESEARCH_TREE_TEXT.intakeHead}）` : ""}`,
+    it.pages ? `${it.pages} 页` : null,
+  ].filter((x): x is string => Boolean(x));
   return (
-    <li className="text-[11px] text-muted" data-testid="research-intake-item">
+    <li className="break-words text-[11px] text-muted" data-testid="research-intake-item">
       <span className={it.withdrawn ? "line-through" : ""}>{parts.join(" · ")}</span>
       {" · "}
       {href ? (
@@ -251,7 +265,13 @@ function IntakeLine({ it, canManage, disabled, actions }: { it: ResearchIntakeVi
       {it.withdrawn ? <span className="ml-1 text-amber-700">{RESEARCH_TREE_TEXT.intakeWithdrawn}</span> : null}
       {it.urlCleaned ? <span className="block">{INTAKE_TEXT_ZH.urlCleaned}</span> : null}
       {canManage && !it.withdrawn ? (
-        <button type="button" className={`${BTN} ml-1`} disabled={disabled} onClick={() => actions.onWithdrawIntake?.(it.intakeId)}>
+        <button
+          type="button"
+          className={`${BTN} ml-1`}
+          disabled={disabled}
+          title={disabled ? RESEARCH_TREE_TEXT.intakeWithdrawBusyHint : undefined}
+          onClick={() => actions.onWithdrawIntake?.(it.intakeId)}
+        >
           {RESEARCH_TREE_TEXT.intakeWithdraw}
         </button>
       ) : null}
@@ -307,6 +327,7 @@ function BranchRow({
               {b}
             </p>
           ))}
+          {row.blockedZh.length > 0 && row.acceptsIntake && canManage ? <p className="text-[11px] text-muted">{RESEARCH_TREE_TEXT.intakeBlockedHint}</p> : null}
           {isClauses || isVerify ? null : records.length > 0 ? (
             <ul className="space-y-0.5">
               {records.map((r) => (
@@ -336,16 +357,21 @@ function BranchRow({
                 </button>
               ) : null}
               {canManage && row.acceptsIntake ? (
-                <button
-                  type="button"
-                  className={BTN}
-                  disabled={busy || open}
-                  title={open ? RESEARCH_TREE_TEXT.intakeBusyHint : undefined}
-                  onClick={() => actions.onOpenIntake?.(row.key)}
-                  data-testid="research-intake-open"
-                >
-                  {RESEARCH_TREE_TEXT.intake}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className={BTN}
+                    disabled={busy || open}
+                    title={open ? RESEARCH_TREE_TEXT.intakeBusyHint : undefined}
+                    onClick={() => actions.onOpenIntake?.(row.key)}
+                    data-testid="research-intake-open"
+                  >
+                    {RESEARCH_TREE_TEXT.intake}
+                  </button>
+                  <span className="self-center text-[10px] text-muted">
+                    {RESEARCH_TREE_TEXT.intakeCount((row.intakes ?? []).filter((x) => !x.withdrawn).length, INTAKE_LIMITS.PER_BRANCH)}
+                  </span>
+                </>
               ) : null}
             </div>
           ) : null}
@@ -413,7 +439,7 @@ function EvidenceTable({ records, canManage, busy, actions }: { records: Researc
                   {comp.short}
                   {comp.detail ? <span className="block text-muted">{comp.detail}</span> : null}
                 </td>
-                <td className="min-w-[10rem] px-1.5 py-1">
+                <td className="min-w-[10rem] break-words px-1.5 py-1">
                   {r.manual ? (
                     <span className="block" data-testid="research-manual-source">
                       {RESEARCH_TREE_TEXT.manualBy(r.manual.byZh, intakeDateZh(r.manual.at))}

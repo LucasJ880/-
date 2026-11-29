@@ -25,17 +25,19 @@ export const INTAKE_DIALOG_TEXT = {
   pickImage: "选一张截图（PNG、JPG 或 WebP，最多 6 MB）",
   pickPdf: "选一份 PDF（最多 10 MB，只取前 50 页的文字；扫描件请改用截图）",
   transcription: "抄下图里的要点",
-  transcriptionHint: "照着左边的图抄下合同额、数量、中标方、年份等（至少 20 字）；系统不识别图里的字",
-  imageAlt: "截图原图",
+  transcriptionHint: "照着图抄下合同额、数量、中标方、年份等（至少 20 字）；系统不识别图里的字",
+  imageAlt: "截图原图（点开在新窗口看大图）",
+  imageOpen: "点图在新窗口看大图",
   bookmarkletTitle: "书签小工具",
   bookmarkletLink: "送页到青砚",
   bookmarkletHow:
-    "把「送页到青砚」拖到浏览器的书签栏。以后在要登录才能看的页面上点一下这个书签，会打开青砚的补页页面，带上这一页的网址、标题与正文；你选好项目与支、看过内容再提交。它只读这一页的文字，不读 cookie 与登录信息。",
+    "把「送页到青砚」按住拖到浏览器的书签栏（要在电脑浏览器上用；看不到书签栏：Ctrl+Shift+B，Mac 上 ⌘+Shift+B）。以后在要登录才能看的页面上点一下这个书签，会打开青砚的补页页面，带上这一页的网址、标题与正文；你选好项目与支、看过内容再提交。它只读这一页的文字，不读你在那个网站的登录信息。",
+  bookmarkletDontClick: "不要点它，按住拖到书签栏",
   submit: "提交",
   submitting: "正在提交…",
   cancel: "取消",
   failed: "没有提交成功，请稍后重试",
-  chars: (n: number) => `${n} 字`,
+  chars: (n: number) => `${n} 字（${INTAKE_TEXT_ZH.modelSeesHead}）`,
 } as const;
 
 export type IntakeTab = "paste" | "screenshot" | "pdf";
@@ -65,9 +67,7 @@ export const EMPTY_INTAKE_FORM: IntakeFormState = {
   previewUrl: null,
 };
 
-const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
-
-/** 现在能不能提交：能 → null；不能 → 写明缺什么（与接口同一套口径，接口另外再校验一遍） */
+/** 现在能不能提交：能 → null；不能 → 写明缺什么（与接口同一套口径；文件是不是图片 / PDF 由接口按文件头判，这里不看类型） */
 export function intakeFormProblem(s: IntakeFormState): string | null {
   if (s.tab === "paste") {
     const u = cleanIntakeUrl(s.url);
@@ -81,14 +81,12 @@ export function intakeFormProblem(s: IntakeFormState): string | null {
   if (!u.ok) return u.reasonZh;
   if (!s.fileName) return INTAKE_TEXT_ZH.fileMissing;
   if (s.tab === "screenshot") {
-    if (s.fileType && !IMAGE_TYPES.has(s.fileType)) return INTAKE_TEXT_ZH.imageType;
     if ((s.fileSize ?? 0) > INTAKE_LIMITS.IMAGE_MAX_BYTES) return INTAKE_TEXT_ZH.imageTooBig;
     const t = cleanIntakeText(s.transcription);
     if (t.length < INTAKE_LIMITS.TRANSCRIPTION_MIN) return INTAKE_TEXT_ZH.transcriptionTooShort;
     if (t.length > INTAKE_LIMITS.TRANSCRIPTION_MAX) return INTAKE_TEXT_ZH.transcriptionTooLong;
     return null;
   }
-  if (s.fileType && s.fileType !== "application/pdf") return INTAKE_TEXT_ZH.pdfType;
   if ((s.fileSize ?? 0) > INTAKE_LIMITS.PDF_MAX_BYTES) return INTAKE_TEXT_ZH.pdfTooBig;
   return null;
 }
@@ -109,6 +107,8 @@ export function ResearchIntakeForm({
   onSubmit = () => undefined,
   onCancel = () => undefined,
   bookmarkletRef,
+  bookmarkletClicked = false,
+  onBookmarkletClick = () => undefined,
 }: {
   branchLabelZh: string;
   state: IntakeFormState;
@@ -120,6 +120,9 @@ export function ResearchIntakeForm({
   onSubmit?: () => void;
   onCancel?: () => void;
   bookmarkletRef?: Ref<HTMLAnchorElement>;
+  /** 点了书签小工具（在青砚里点没有用）：写一句怎么用 */
+  bookmarkletClicked?: boolean;
+  onBookmarkletClick?: () => void;
 }) {
   const T = INTAKE_DIALOG_TEXT;
   const problem = intakeFormProblem(state);
@@ -170,11 +173,19 @@ export function ResearchIntakeForm({
             {T.pickImage}
             <input className="block text-[11px]" type="file" accept="image/png,image/jpeg,image/webp" disabled={busy} onChange={(e) => onPickFile(e.target.files?.[0] ?? null)} />
           </label>
-          {state.previewUrl ? (
+          {state.fileName ? (
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" data-testid="research-intake-side-by-side">
-              {/* 本地预览地址（blob:），只在这个浏览器里显示 */}
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={state.previewUrl} alt={T.imageAlt} className="max-h-80 w-full rounded border border-border/60 object-contain" />
+              {/* 本地预览地址（blob:），只在这个浏览器里显示；点图在新窗口看大图 */}
+              <div className="max-h-[28rem] overflow-auto rounded border border-border/60">
+                {state.previewUrl ? (
+                  <a href={state.previewUrl} target="_blank" rel="noopener noreferrer" title={T.imageOpen}>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={state.previewUrl} alt={T.imageAlt} className="w-full object-contain" />
+                  </a>
+                ) : (
+                  <p className="p-2 text-[11px] text-muted">{state.fileName}</p>
+                )}
+              </div>
               <label className="block text-[11px] text-muted">
                 {T.transcription}
                 <textarea
@@ -212,9 +223,19 @@ export function ResearchIntakeForm({
         <p className="text-[11px] font-medium text-foreground">{T.bookmarkletTitle}</p>
         <p className="mt-0.5">
           {/* 地址在挂载后由框设上（React 不渲染 javascript: 链接）；点它在青砚里没有用，拖到书签栏用 */}
-          <a ref={bookmarkletRef} className="text-xs text-accent underline" draggable data-testid="research-intake-bookmarklet" onClick={(e) => e.preventDefault()}>
+          <a
+            ref={bookmarkletRef}
+            className="text-xs text-accent underline"
+            draggable
+            data-testid="research-intake-bookmarklet"
+            onClick={(e) => {
+              e.preventDefault();
+              onBookmarkletClick();
+            }}
+          >
             {T.bookmarkletLink}
           </a>
+          {bookmarkletClicked ? <span className="ml-2 text-[11px] text-amber-700">{T.bookmarkletDontClick}</span> : null}
         </p>
         <p className="mt-0.5 text-[11px] text-muted">{T.bookmarkletHow}</p>
       </div>
@@ -250,6 +271,7 @@ export function ResearchIntakeDialog({
   const [state, setState] = useState<IntakeFormState>(EMPTY_INTAKE_FORM);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [linkClicked, setLinkClicked] = useState(false);
   const fileRef = useRef<File | null>(null);
   const linkRef = useRef<HTMLAnchorElement | null>(null);
 
@@ -261,6 +283,15 @@ export function ResearchIntakeDialog({
       // 地址不是 http / https（不该发生）：不给链接
     }
   }, []);
+
+  // Esc 关掉补页框（提交中不关）
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !busy) onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [busy, onClose]);
 
   // 本地预览地址用完收回
   useEffect(() => {
@@ -290,7 +321,8 @@ export function ResearchIntakeDialog({
       fileName: file ? file.name.slice(0, 120) : null,
       fileSize: file ? file.size : null,
       fileType: file ? file.type || null : null,
-      previewUrl: file && s.tab === "screenshot" && IMAGE_TYPES.has(file.type) ? URL.createObjectURL(file) : null,
+      // 截图页签选了文件就显示抄录框与本地预览（是不是图片由接口按文件头判）
+      previewUrl: file && s.tab === "screenshot" ? URL.createObjectURL(file) : null,
     }));
   };
 
@@ -331,7 +363,7 @@ export function ResearchIntakeDialog({
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={INTAKE_DIALOG_TEXT.titleOf(branchLabelZh)}>
-      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-t-xl border border-border/70 bg-background p-4 sm:rounded-xl">
+      <div className={`max-h-[90vh] w-full overflow-y-auto rounded-t-xl border border-border/70 bg-background p-4 sm:rounded-xl ${state.tab === "screenshot" ? "max-w-4xl" : "max-w-2xl"}`}>
         <ResearchIntakeForm
           branchLabelZh={branchLabelZh}
           state={state}
@@ -342,6 +374,8 @@ export function ResearchIntakeDialog({
           onSubmit={() => void submit()}
           onCancel={onClose}
           bookmarkletRef={linkRef}
+          bookmarkletClicked={linkClicked}
+          onBookmarkletClick={() => setLinkClicked(true)}
         />
       </div>
     </div>

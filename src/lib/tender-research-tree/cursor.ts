@@ -6,7 +6,7 @@
  * 不再为同一个决定请求一次模型。
  *
  * TREE-6：人工补页交给模型时先记一行 intake_page（补页号与字数，不记正文）；那一轮的 model_call 与 decision 带补页号——
- * 有成功决定行的补页续跑时不再交，补页那一轮的「下一步」不留待执行（补页只用来提取事实）。
+ * 有成功决定行的补页续跑时不再交，补页那一轮的「下一步」不留待执行、也不清掉之前留下的（补页只用来提取事实）。
  */
 
 import type { ClauseFindingsV1, FoundFact, IntakeKind, IntakeRef, ResearchAwardRecordV1, ResearchHandoffV1, SuggestedBranch } from "./types";
@@ -320,11 +320,10 @@ export function restoreCursorState(allRows: readonly CursorRow[], branchKey: str
         st.suggestions.push(...asSuggestions(d.suggestions));
         const action = str(d.action);
         if (typeof d.rejected === "number" && d.rejected > 0) st.history.push(`另有 ${d.rejected} 条对不上原文，没收`);
-        // 补页那一轮（TREE-6）：只用来提取事实，「下一步」不留待执行、也不算模型说了结束
+        // 补页那一轮（TREE-6）：只用来提取事实，「下一步」不留待执行、也不算模型说了结束；之前留下的待执行决定不动（与在线一致）
         const intakeId = str(d.intakeId);
         if (intakeId) {
           st.intakeDone.add(intakeId);
-          st.pending = null;
         } else if (d.blocked) {
           // 被外发闸拦下的决定：不记搜索词与网址，也不留待执行
           st.pending = null;

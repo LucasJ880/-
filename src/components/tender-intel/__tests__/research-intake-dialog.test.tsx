@@ -7,7 +7,8 @@
 import assert from "node:assert/strict";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { RESEARCH_TREE_TEXT, ResearchTreeCard, ResearchTreePanel, treeCardStateOf } from "../research-tree-card";
+import { MODEL_HEAD_CHARS, RESEARCH_TREE_TEXT, ResearchTreeCard, ResearchTreePanel, treeCardStateOf } from "../research-tree-card";
+import { RESEARCH_TREE_LIMITS } from "@/lib/tender-research-tree/limits";
 import { EMPTY_INTAKE_FORM, INTAKE_DIALOG_TEXT, ResearchIntakeForm, intakeFormProblem, type IntakeFormState } from "../research-intake-dialog";
 import { INTAKE_PAGE_TEXT, ResearchIntakePagePanel, intakePageProblem, type IntakePageForm } from "../research-intake-page";
 import { INTAKE_TEXT_ZH, intakePagePhaseOf } from "@/lib/tender-research-tree/intake-pure";
@@ -94,7 +95,8 @@ console.log("「我来补一页」的入口");
   const m = panel(viewWith(), true);
   ok(AWARD_KEYS.every((k) => rowHtml(m, k).includes(`>${RESEARCH_TREE_TEXT.intake}</button>`)), "四支（往期同标、同类项目、补查、放宽条件）各有「我来补一页」");
   const clauses = rowHtml(m, "research_clauses");
-  ok(!clauses.includes(RESEARCH_TREE_TEXT.intake) && text(clauses).includes("条款这一支只读本项目的招标文件；补遗请上传到项目文件"), "条款一支没有按钮，写着去处", text(clauses));
+  ok(!clauses.includes(RESEARCH_TREE_TEXT.intake) && text(clauses).includes("条款这一支只读本项目的招标文件；补遗请上传到项目文件，上传后点「重新查」"), "条款一支没有按钮，写着去处（上传后点「重新查」）", text(clauses));
+  ok(AWARD_KEYS.every((k) => text(rowHtml(m, k)).includes("已补 0 / 5 页")), "四支写已补几页（上限 5 页）");
   ok(!rowHtml(m, "research_verify").includes(RESEARCH_TREE_TEXT.intake), "核对一行没有");
   const open = panel(viewWith({ open: true }), true);
   const buttons = open.match(/<button[^>]*data-testid="research-intake-open"[^>]*>/g) ?? [];
@@ -102,6 +104,10 @@ console.log("「我来补一页」的入口");
   const ro = panel(viewWith({ intakes: INTAKES }), false);
   ok(!ro.includes(RESEARCH_TREE_TEXT.intake) && !ro.includes(`>${RESEARCH_TREE_TEXT.intakeWithdraw}</button>`) && !/<button/.test(ro), "只能看的人：没有「我来补一页」与「撤回」");
   ok(!text(ro).includes("条款这一支只读本项目"), "只能看的人不写补页的去处");
+  ok(text(ro).includes(RESEARCH_TREE_TEXT.readOnlyNote) && RESEARCH_TREE_TEXT.readOnlyNote.includes("补页") && RESEARCH_TREE_TEXT.subtitle.includes("人工补的页"), "只读提示与卡片副标题写到补页");
+  const blockedView = viewWith();
+  blockedView.branches = blockedView.branches.map((b) => (b.key === "research_similar" ? { ...b, blockedZh: ["merx.com被挡：要登录才能看"] } : b));
+  ok(text(rowHtml(panel(blockedView, true), "research_similar")).includes(RESEARCH_TREE_TEXT.intakeBlockedHint) && !text(rowHtml(panel(blockedView, false), "research_similar")).includes(RESEARCH_TREE_TEXT.intakeBlockedHint), "被挡那一句下面提示可以自己打开再补页（只给能改项目的人）");
   ok(treeCardStateOf(404, null).kind === "hidden" && renderToStaticMarkup(<ResearchTreeCard projectId="p1" canManage />) === "", "开关关（读取接口 404）：卡片不渲染，没有入口");
 }
 
@@ -116,6 +122,13 @@ console.log("补页列表");
   ok(/line-through/.test(items[2]!) && text(items[2]!).includes(RESEARCH_TREE_TEXT.intakeWithdrawn) && !items[2]!.includes(`>${RESEARCH_TREE_TEXT.intakeWithdraw}</button>`), "撤回的划掉、写「已撤回」、没有撤回按钮");
   ok(text(items[3]!).includes("PDF") && text(items[3]!).includes("2 页") && text(items[3]!).includes(RESEARCH_TREE_TEXT.viewFile), "PDF：页数与看原文件");
   ok((row.match(new RegExp(`>${RESEARCH_TREE_TEXT.intakeWithdraw}</button>`, "g")) ?? []).length === 3, "能改项目的人每页（没撤回的）有「撤回」");
+  ok(text(row).includes("已补 3 / 5 页"), "已补几页只算没撤回的");
+  const longOne = panel(viewWith({ intakes: [intake({ chars: 30_000 })] }), true);
+  ok(text(rowHtml(longOne, "research_prior_awards")).includes("30000 字（只看前 12 000 字）") && !text(row).includes("1234 字（"), "超过 12 000 字的写明只看前 12 000 字");
+  ok(MODEL_HEAD_CHARS === RESEARCH_TREE_LIMITS.PAGE_CHARS_FOR_MODEL, "卡片里的 12 000 与给模型的上限一致");
+  const openRow = rowHtml(panel(viewWith({ open: true, intakes: INTAKES }), true), "research_prior_awards");
+  ok((openRow.match(/<button[^>]*title="查完才能撤回"[^>]*disabled=""[^>]*>撤回<\/button>|<button[^>]*disabled=""[^>]*title="查完才能撤回"[^>]*>撤回<\/button>/g) ?? []).length === 3, "在查时撤回不可点，写明查完才能撤回", openRow.match(/<button[^>]*>撤回<\/button>/g));
+  ok(/<li class="[^"]*break-words[^"]*" data-testid="research-intake-item"/.test(row), "补页一行长了能折行");
 }
 
 console.log("补页标题里的脚本");
@@ -158,16 +171,24 @@ console.log("补页框：三种方式");
   ok(/disabled=""/.test(submitOf(shot)) && text(shot).includes(INTAKE_TEXT_ZH.transcriptionTooShort), "抄录为空时「提交」不可点，写明要抄下要点");
   const shotOk = form({ tab: "screenshot", fileName: "a.png", fileSize: 100, fileType: "image/png", previewUrl: "blob:x", transcription: "中标方 Delta Supply Inc，合同额 $96,000，数量 4,000 个" });
   ok(!/disabled=""/.test(submitOf(shotOk)), "抄够了：可以提交（网址可以不填）");
-  ok(intakeFormProblem({ ...EMPTY_INTAKE_FORM, tab: "screenshot", fileName: "a.svg", fileType: "image/svg+xml", transcription: "x".repeat(30) }) === INTAKE_TEXT_ZH.imageType, "不是 PNG / JPG / WebP：不能提交");
+  ok(intakeFormProblem({ ...EMPTY_INTAKE_FORM, tab: "screenshot", fileName: "a", fileType: null, transcription: "x".repeat(30) }) === null, "浏览器没给文件类型：照样能提交（是不是图片由接口按文件头判）");
+  const noType = form({ tab: "screenshot", fileName: "IMG_0001", fileSize: 100, fileType: null, previewUrl: null, transcription: "" });
+  ok(/<textarea/.test(noType.split('data-testid="research-intake-side-by-side"')[1] ?? ""), "选了文件就显示抄录框（不等浏览器认出是图片）");
+  ok(/<a href="blob:http:\/\/localhost\/123" target="_blank" rel="noopener noreferrer"[^>]*>\s*<img/.test(shot) && /overflow-auto/.test(side) && !text(shot).includes("左边"), "点图在新窗口看大图；图区能滚动；不说「左边」");
   const pdf = form({ tab: "pdf" });
   ok(pdf.includes('accept="application/pdf"') && text(pdf).includes(INTAKE_DIALOG_TEXT.urlOptional) && /disabled=""/.test(submitOf(pdf)), "PDF：选文件、网址可空；没选文件不能提交");
   ok(!/disabled=""/.test(submitOf(form({ tab: "pdf", fileName: "a.pdf", fileType: "application/pdf", fileSize: 1000 })) ), "选了 PDF：可以提交");
   const bm = p.split('data-testid="research-intake-bookmarklet-box"')[1] ?? "";
-  ok(text(bm).includes(INTAKE_DIALOG_TEXT.bookmarkletLink) && text(bm).includes("拖到浏览器的书签栏") && text(bm).includes("不读 cookie"), "给出书签小工具（拖到书签栏的链接与一句用法）");
+  ok(
+    text(bm).includes(INTAKE_DIALOG_TEXT.bookmarkletLink) && text(bm).includes("按住拖到浏览器的书签栏") && text(bm).includes("Ctrl+Shift+B") && text(bm).includes("电脑浏览器") && text(bm).includes("不读你在那个网站的登录信息") && !text(bm).includes("cookie"),
+    "给出书签小工具（拖到书签栏的链接与用法：快捷键、要在电脑浏览器上用、不读登录信息）",
+  );
+  ok(!text(bm).includes(INTAKE_DIALOG_TEXT.bookmarkletDontClick) && text(form({}, { bookmarkletClicked: true })).includes("不要点它，按住拖到书签栏"), "在青砚里点了书签小工具：提示不要点、按住拖");
+  ok(text(p).includes("超过 12 000 字时只看前 12 000 字"), "粘贴框写明只看前 12 000 字");
   ok(!p.includes("javascript:") && !/data-testid="research-intake-bookmarklet"[^>]*href=/.test(p), "服务端渲染里没有 javascript: 链接（挂载后才设上地址）");
   const msg = form({ url: "https://a.ca/x", text: "x".repeat(30) }, { message: "调研树还在查，等这一棵查完再补" });
   ok(text(msg).includes("调研树还在查，等这一棵查完再补"), "没收下时写接口给的原因");
-  ok(!/模型|子代理|核对员|null|undefined/.test(text(p) + text(shot) + text(pdf)), "没有内部说法");
+  ok(!/模型|子代理|核对员|分叉|null|undefined/.test(text(p) + text(shot) + text(pdf) + text(panel(viewWith({ intakes: INTAKES }), true))), "没有内部说法（含「分叉」）");
 }
 
 console.log("补页页面");
@@ -178,14 +199,25 @@ console.log("补页页面");
   ];
   const f: IntakePageForm = { projectId: "", branchKey: "research_prior_awards", url: "", title: "", text: "", urlCleaned: false };
   const timeout = renderToStaticMarkup(<ResearchIntakePagePanel projects={projects} phase="timeout" form={f} />);
-  ok(text(timeout).includes("这个网站不让书签小工具带内容过来，请复制正文粘贴") && timeout.includes('data-testid="research-intake-timeout"'), "10 秒没收到内容：显示请复制正文粘贴的提示");
-  ok(intakePagePhaseOf({ hasOpener: true, received: false, elapsedMs: 10_000 }) === "timeout", "等满 10 秒算没收到");
+  ok(text(timeout).includes(INTAKE_TEXT_ZH.bookmarkletBlocked) && text(timeout).includes("再点一次「送页到青砚」") && text(timeout).includes("复制正文粘贴") && timeout.includes('data-testid="research-intake-timeout"'), "10 秒没收到内容：提示再点一次或复制正文粘贴");
+  ok(intakePagePhaseOf({ hasOpener: true, requested: true, received: false, elapsedMs: 10_000 }) === "timeout", "点了接收、等满 10 秒算没收到");
+  const noOpener = text(renderToStaticMarkup(<ResearchIntakePagePanel projects={projects} phase="no_opener" form={f} />));
+  ok(noOpener.includes(INTAKE_TEXT_ZH.bookmarkletBlocked), "opener 为空（对方网站不让带）：同一句提示");
+  const ask = renderToStaticMarkup(<ResearchIntakePagePanel projects={projects} phase="ask" form={f} />);
+  ok(ask.includes(`>${INTAKE_PAGE_TEXT.ask}</button>`) && !text(ask).includes(INTAKE_PAGE_TEXT.waiting) && !text(ask).includes(INTAKE_TEXT_ZH.bookmarkletBlocked), "先显示「接收书签小工具带来的内容」按钮，人点了才接收");
   const waiting = text(renderToStaticMarkup(<ResearchIntakePagePanel projects={projects} phase="waiting" form={f} />));
   ok(waiting.includes(INTAKE_PAGE_TEXT.waiting) && !waiting.includes(INTAKE_TEXT_ZH.bookmarkletBlocked), "还在等：写正在等");
   const got = renderToStaticMarkup(
     <ResearchIntakePagePanel projects={projects} phase="received" form={{ ...f, url: "https://portal.example-city.ca/a?id=1", urlCleaned: true, title: "<script>x</script>", text: "Awarded to Acme Bins Ltd for $230,000 in 2023." }} />,
   );
-  ok(text(got).includes(INTAKE_PAGE_TEXT.received) && text(got).includes(INTAKE_TEXT_ZH.urlCleaned) && got.includes("Awarded to Acme Bins Ltd"), "收到了：显示网址、标题与正文预览，写明网址清洗过");
+  ok(text(got).includes(INTAKE_PAGE_TEXT.receivedFrom(null)) && text(got).includes(INTAKE_TEXT_ZH.urlCleaned) && got.includes("Awarded to Acme Bins Ltd"), "收到了：显示网址、标题与正文预览，写明网址清洗过");
+  const fromHost = text(renderToStaticMarkup(<ResearchIntakePagePanel projects={projects} phase="received" form={f} sourceHost="portal.example-city.ca" urlMismatch />));
+  ok(fromHost.includes("已收到 portal.example-city.ca 带来的这一页") && fromHost.includes(INTAKE_TEXT_ZH.urlMismatch), "「收到了」写来源主机；网址与来源对不上时写请自己填");
+  const done = renderToStaticMarkup(
+    <ResearchIntakePagePanel projects={projects} phase="received" form={{ ...f, projectId: "p1", url: "https://a.ca/x", text: "x".repeat(40) }} message="这一页已收下，这一支开始重算" messageOk doneProjectId="p1" />,
+  );
+  const doneBtn = /<button[^>]*data-testid="research-intake-page-submit"[^>]*>[^<]*/.exec(done)?.[0] ?? "";
+  ok(/disabled=""/.test(doneBtn) && doneBtn.endsWith(INTAKE_PAGE_TEXT.submitted) && done.includes('href="/projects/p1?tab=intel"') && text(done).includes(INTAKE_PAGE_TEXT.closeHint) && /text-emerald-700[^>]*>这一页已收下/.test(done), "收下后：按钮变「已提交」不可点、成功句绿色、链接到情报页签、写可以关掉窗口", doneBtn);
   ok(!got.includes("<script>") && got.includes("&lt;b&gt;Chairs&lt;/b&gt;"), "外来文字与项目名按文字显示");
   const submit = /<button[^>]*data-testid="research-intake-page-submit"[^>]*>/.exec(got)?.[0] ?? "";
   ok(/disabled=""/.test(submit) && text(got).includes("请选一个项目"), "人自己选项目之前不能提交");

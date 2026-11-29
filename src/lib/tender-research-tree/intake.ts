@@ -8,8 +8,10 @@
  * 存好之后才在锁外发起：这中间别人建出的树是在审计行写好之后建的，它的这一支开跑时会读到这一页（发起服务复用它）。
  * 存好了而发起失败（额度、运行时没开）→ 照实返回 saved: true、started: false 与原因句。
  *
- * 撤回同样：有在查的树 → 409、不撤；撤回记一行审计，之后的分支不再读这一页，并为这一支发起重算。文件留着（撤回的那一页
- * 在列表里划掉，原图照样能看）。
+ * 复用了别人刚建的树时看那一棵的计划：这一支在计划里、还没查完 → 会用上；否则如实说「这次没用上；查完后点「重新查」」。
+ *
+ * 撤回同样：有在查的树 → 409、不撤；撤回记一行审计，之后的分支不再读这一页，并删掉这一页的正文与原文件（撤回即不再用；
+ * 登录后页面的文字可能带着外站的账号名）；项目已有调研树才为这一支发起重算，没有树只记审计。
  *
  * 不打印、不把正文与原始错误文本放进返回的句子（只回固定的中文句）。
  */
@@ -92,17 +94,40 @@ async function hasOpenTree(actor: IntakeActor): Promise<boolean> {
   return open !== null;
 }
 
+type Restart = {
+  started: boolean;
+  /** 复用了别人刚建的、在查的树 */
+  reused: boolean;
+  /** 复用时：那一棵的计划里有这一支、而且还没查完（会用上这一页 / 不会再用撤回的那一页） */
+  covers: boolean;
+  jobId: string | null;
+  /** 没发起成：别人正在发起（BUSY） */
+  busy: boolean;
+  reasonZh: string | null;
+};
+
+/** 步骤停下、不会再跑的状态（这一支已经查完或停了：这一次用不上） */
+const STEP_DONE: ReadonlySet<string> = new Set(["completed", "failed", "skipped", "cancelled", "blocked"]);
+
+/** 复用的那一棵：计划里有这一支、而且这一步还没查完 */
+async function openTreeCovers(jobId: string, branchKey: IntakeBranchKey): Promise<boolean> {
+  const step = await db.agentRunStep.findFirst({ where: { runId: jobId, stepKey: branchKey }, select: { status: true } });
+  return step !== null && !STEP_DONE.has(step.status);
+}
+
 /**
- * 以提交人的身份为这一支发起重算（D4）：项目已有调研树 → 在最新一棵上重新查这一支；还没有 → 建整棵树。发起方式都记
- * human_page_intake。请求号由补页号定（同一页重试只建一棵）。
+ * 以提交人的身份为这一支发起重算（D4）：项目已有调研树 → 在最新一棵上重新查这一支；还没有 → 建整棵树（`wholeTreeIfNone`
+ * 为 false 时不建，撤回用）。发起方式都记 human_page_intake。请求号由补页号定（同一页重试只建一棵）。
  */
-async function restartBranch(actor: IntakeActor, branchKey: IntakeBranchKey, requestId: string): Promise<{ started: boolean; reused: boolean; jobId: string | null; reasonZh: string | null }> {
+async function restartBranch(actor: IntakeActor, branchKey: IntakeBranchKey, requestId: string, wholeTreeIfNone = true): Promise<Restart | null> {
+  const none: Restart = { started: false, reused: false, covers: false, jobId: null, busy: false, reasonZh: null };
   try {
     const latest = await db.agentRun.findFirst({
       where: researchJobWhere(actor.orgId, actor.projectId),
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       select: { id: true },
     });
+    if (!latest && !wholeTreeIfNone) return null;
     const r = await startResearchTree({
       orgId: actor.orgId,
       projectId: actor.projectId,
@@ -112,27 +137,49 @@ async function restartBranch(actor: IntakeActor, branchKey: IntakeBranchKey, req
       requestId,
       rerun: latest ? { baseJobId: latest.id, branchKey } : null,
     });
-    if (r.ok) return { started: true, reused: r.reused, jobId: r.jobId, reasonZh: null };
-    return { started: false, reused: false, jobId: null, reasonZh: START_FAIL_ZH[r.code] ?? START_ERROR_ZH };
+    if (r.ok) return { ...none, started: true, reused: r.reused, covers: r.reused ? await openTreeCovers(r.jobId, branchKey) : true, jobId: r.jobId };
+    return { ...none, busy: r.code === "BUSY", reasonZh: START_FAIL_ZH[r.code] ?? START_ERROR_ZH };
   } catch (err) {
     // 只认额度不够这一种（照发起接口的口径），不把原始错误文本带出去
     const quota = err instanceof Error && err.message.includes("配额");
-    return { started: false, reused: false, jobId: null, reasonZh: quota ? QUOTA_ZH : START_ERROR_ZH };
+    return { ...none, reasonZh: quota ? QUOTA_ZH : START_ERROR_ZH };
   }
+}
+
+/** 收下 / 撤回之后的那一句（D4；被锁、复用别人的树时不拼成自相矛盾的句子） */
+function restartMessageZh(kind: "saved" | "withdrawn", r: Restart | null): string {
+  const T = INTAKE_TEXT_ZH;
+  if (kind === "withdrawn" && r === null) return T.withdrawnNoTree;
+  if (!r) return kind === "saved" ? T.saved : T.withdrawn;
+  if (r.started && !r.reused) return kind === "saved" ? T.saved : T.withdrawn;
+  if (r.started && r.covers) return kind === "saved" ? T.savedReused : T.withdrawnReused;
+  if (r.started) return kind === "saved" ? T.savedOtherBranch : T.withdrawnOtherBranch;
+  if (r.busy) return kind === "saved" ? T.savedBusy : T.withdrawnBusy;
+  return notStartedZh(kind === "saved" ? T.savedNotStarted : T.withdrawnNotStarted, r.reasonZh ?? START_ERROR_ZH);
+}
+
+/**
+ * 收下之前、读文件与解析 PDF 之前先查的几项（注定被拒的请求不解析）：没配文件存储 → 503；有在查的树 → 409；超上限 → 400；
+ * 都没有 → null。存的时候在锁里还会再查一次。
+ */
+export async function precheckResearchIntake(actor: IntakeActor, branchKey: IntakeBranchKey): Promise<IntakeResponse | null> {
+  if (!intakeFileStore().configured()) return fail(503, INTAKE_TEXT_ZH.storeMissing);
+  try {
+    if (await hasOpenTree(actor)) return fail(409, INTAKE_TEXT_ZH.treeBusy);
+    const cap = intakeCapReason(await loadProjectIntakeIndex(actor.orgId, actor.projectId), branchKey);
+    if (cap) return fail(400, cap);
+  } catch {
+    return fail(500, INTAKE_TEXT_ZH.saveFailed);
+  }
+  return null;
 }
 
 /** 收下一页补页（接口已经校验过权限、开关、项目类型与三种方式的内容） */
 export async function submitResearchIntake(actor: IntakeActor, sub: IntakeSubmission): Promise<IntakeResponse> {
   const store = intakeFileStore();
-  if (!store.configured()) return fail(503, INTAKE_TEXT_ZH.storeMissing);
-  try {
-    // 先查再存：有在查的树时什么都不存，补页框里的内容留着
-    if (await hasOpenTree(actor)) return fail(409, INTAKE_TEXT_ZH.treeBusy);
-    const cap = intakeCapReason(await loadProjectIntakeIndex(actor.orgId, actor.projectId), sub.branchKey);
-    if (cap) return fail(400, cap);
-  } catch {
-    return fail(500, INTAKE_TEXT_ZH.saveFailed);
-  }
+  // 先查再存：有在查的树时什么都不存，补页框里的内容留着
+  const pre = await precheckResearchIntake(actor, sub.branchKey);
+  if (pre) return pre;
 
   const intakeId = newIntakeId();
   let saved: Awaited<ReturnType<typeof saveIntakeFiles>>;
@@ -182,8 +229,7 @@ export async function submitResearchIntake(actor: IntakeActor, sub: IntakeSubmis
   }
 
   const r = await restartBranch(actor, sub.branchKey, `page_intake:${intakeId}`);
-  const messageZh = r.started ? (r.reused ? INTAKE_TEXT_ZH.savedReused : INTAKE_TEXT_ZH.saved) : notStartedZh(INTAKE_TEXT_ZH.savedNotStarted, r.reasonZh ?? START_ERROR_ZH);
-  return { status: 200, body: { intakeId, saved: true, started: r.started, jobId: r.jobId, messageZh } };
+  return { status: 200, body: { intakeId, saved: true, started: r?.started === true, jobId: r?.jobId ?? null, messageZh: restartMessageZh("saved", r) } };
 }
 
 /** 撤回一页补页（D4）：补页不是本项目的或不存在 → 404；有在查的树 → 409、不撤；撤回后为这一支发起重算 */
@@ -191,12 +237,14 @@ export async function withdrawResearchIntake(actor: IntakeActor, rawIntakeId: un
   if (!isIntakeId(rawIntakeId)) return fail(404, INTAKE_TEXT_ZH.notFound);
   const intakeId = rawIntakeId;
   let branchKey: IntakeBranchKey;
+  let paths: string[];
   try {
     const entry = (await loadProjectIntakeIndex(actor.orgId, actor.projectId)).find((e) => e.intakeId === intakeId);
     if (!entry) return fail(404, INTAKE_TEXT_ZH.notFound);
     if (entry.withdrawn) return { status: 200, body: { intakeId, withdrawn: true, changed: false, started: false, jobId: null, messageZh: INTAKE_TEXT_ZH.alreadyWithdrawn } };
     if (await hasOpenTree(actor)) return fail(409, INTAKE_TEXT_ZH.treeBusy);
     branchKey = entry.branchKey;
+    paths = [entry.contentPath, ...(entry.filePath ? [entry.filePath] : [])];
   } catch {
     return fail(500, INTAKE_TEXT_ZH.withdrawFailed);
   }
@@ -219,7 +267,9 @@ export async function withdrawResearchIntake(actor: IntakeActor, rawIntakeId: un
   if (outcome === "already") return { status: 200, body: { intakeId, withdrawn: true, changed: false, started: false, jobId: null, messageZh: INTAKE_TEXT_ZH.alreadyWithdrawn } };
   if (outcome !== "ok") return fail(500, INTAKE_TEXT_ZH.withdrawFailed);
 
-  const r = await restartBranch(actor, branchKey, `page_intake_withdraw:${intakeId}`);
-  const messageZh = r.started ? (r.reused ? INTAKE_TEXT_ZH.withdrawnReused : INTAKE_TEXT_ZH.withdrawn) : notStartedZh(INTAKE_TEXT_ZH.withdrawnNotStarted, r.reasonZh ?? START_ERROR_ZH);
-  return { status: 200, body: { intakeId, withdrawn: true, changed: true, started: r.started, jobId: r.jobId, messageZh } };
+  // 撤回即不再用：删掉这一页的正文与原文件（尽力而为；审计行已写，读补页时不会再读到它）
+  await removeIntakeFiles(intakeFileStore(), paths);
+  // 项目已有调研树才重算这一支；没有树只记审计
+  const r = await restartBranch(actor, branchKey, `page_intake_withdraw:${intakeId}`, false);
+  return { status: 200, body: { intakeId, withdrawn: true, changed: true, started: r?.started === true, jobId: r?.jobId ?? null, messageZh: restartMessageZh("withdrawn", r) } };
 }

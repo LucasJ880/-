@@ -18,6 +18,7 @@ import { db } from "@/lib/db";
 import { writeAuditLog } from "@/lib/audit/logger";
 import { deleteBlob, putPrivateBlob, readBlobBuffer } from "@/lib/files/blob-access";
 import { hasOrgRole, hasProjectRole, isSuperAdmin } from "@/lib/rbac/roles";
+import { isResearchTreeEnabledForOrgWithEnv, isResearchTreeSwitchOn } from "./flags";
 import {
   INTAKE_FILE_CONTENT_TYPE,
   INTAKE_LIMITS,
@@ -28,7 +29,7 @@ import {
   isIntakeKind,
   type IntakeBranchKey,
 } from "./intake-pure";
-import type { BranchIntakePage, IntakeTextResult } from "./deps";
+import type { BranchIntakePage, BranchIntakeSet, IntakeTextResult } from "./deps";
 import type { IntakeKind } from "./types";
 
 export const INTAKE_AUDIT_ACTION = "research.page_intake" as const;
@@ -239,14 +240,15 @@ export async function loadIntakeUserNames(ids: ReadonlyArray<string | null>): Pr
 
 /**
  * 一支开跑时读的补页（D3）：本项目给这一支的有效补页，最新的优先、最多 5 页；正文读不出来或哈希对不上的当不存在。
+ * 另给审计索引里的有效页数（第二波照跑按它判）。
  */
-export async function loadBranchIntakePages(orgId: string, projectId: string, branchKey: string): Promise<BranchIntakePage[]> {
-  if (!isIntakeBranchKey(branchKey)) return [];
-  const entries = (await loadProjectIntakeIndex(orgId, projectId))
+export async function loadBranchIntakePages(orgId: string, projectId: string, branchKey: string): Promise<BranchIntakeSet> {
+  if (!isIntakeBranchKey(branchKey)) return { validCount: 0, pages: [] };
+  const valid = (await loadProjectIntakeIndex(orgId, projectId))
     .filter((e) => e.branchKey === branchKey && !e.withdrawn)
-    .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
-    .slice(0, INTAKE_LIMITS.PAGES_PER_BRANCH_RUN);
-  if (entries.length === 0) return [];
+    .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+  const entries = valid.slice(0, INTAKE_LIMITS.PAGES_PER_BRANCH_RUN);
+  if (entries.length === 0) return { validCount: 0, pages: [] };
   const store = intakeFileStore();
   const names = await loadIntakeUserNames(entries.map((e) => e.userId));
   const out: BranchIntakePage[] = [];
@@ -264,7 +266,7 @@ export async function loadBranchIntakePages(orgId: string, projectId: string, br
       at: e.at,
     });
   }
-  return out;
+  return { validCount: valid.length, pages: out };
 }
 
 /** 核对员按补页号读正文（D5）：只认本项目的；撤回了 → withdrawn；不存在或读不出来 → unreadable */
@@ -369,6 +371,35 @@ export async function writeIntakeWithdrawAudit(
   });
 }
 
+/* ───────────────────────────── PDF 的文字层 ───────────────────────────── */
+
+/**
+ * PDF 前 50 页的文字层（D7）：用既有的 unpdf（与一键分析同一个引擎），只取前 50 页、一页一页取（不先把整份都取一遍），
+ * 文字照 unpdf 的拼法（每段文字、行尾换行）。解析出错抛给调用方（接口回固定的中文句）。
+ */
+export async function extractIntakePdfPages(bytes: Uint8Array, maxPages: number = INTAKE_LIMITS.PDF_MAX_PAGES): Promise<{ totalPages: number; pages: Array<{ pageNumber: number; contentText: string }> }> {
+  const { getDocumentProxy } = await import("unpdf");
+  const pdf = await getDocumentProxy(new Uint8Array(bytes));
+  try {
+    const n = Math.min(pdf.numPages, Math.max(0, maxPages));
+    const pages: Array<{ pageNumber: number; contentText: string }> = [];
+    for (let i = 1; i <= n; i++) {
+      const page = await pdf.getPage(i);
+      const content = await page.getTextContent();
+      const text = content.items
+        .map((it) => {
+          const item = it as { str?: unknown; hasEOL?: unknown };
+          return typeof item.str === "string" ? item.str + (item.hasEOL === true ? "\n" : "") : "";
+        })
+        .join("");
+      pages.push({ pageNumber: i, contentText: text });
+    }
+    return { totalPages: pdf.numPages, pages };
+  } finally {
+    await pdf.destroy().catch(() => undefined);
+  }
+}
+
 /* ───────────────────────────── 补页页面 ───────────────────────────── */
 
 /**
@@ -384,6 +415,34 @@ export async function resolveIntakeOrgId(user: { id: string; role: string | null
   const ids = rows.map((r) => r.orgId);
   if (ids.length === 1) return ids[0]!;
   return user.activeOrgId && ids.includes(user.activeOrgId) ? user.activeOrgId : null;
+}
+
+export type IntakePageUser = { id: string; role: string | null; status: string; activeOrgId: string | null };
+export type IntakePageDecision = { kind: "login" } | { kind: "not_found" } | { kind: "ok"; projects: Array<{ id: string; name: string }> };
+
+/**
+ * 补页页面（`/research-intake`）给谁看什么（D8、D11）：先判总开关（关 → 找不到页面，不读用户、成员与项目）；再读用户（没有或
+ * 停用 → 去登录）；当前组织没有或开关对它关着 → 找不到页面（不读项目）；否则给能补页的项目列表。
+ */
+export async function decideIntakePage(
+  userId: string | null,
+  deps: { env?: Record<string, string | undefined>; loadUser?: (id: string) => Promise<IntakePageUser | null> } = {},
+): Promise<IntakePageDecision> {
+  const env = deps.env ?? process.env;
+  if (!isResearchTreeSwitchOn(env)) return { kind: "not_found" };
+  if (!userId) return { kind: "login" };
+  const loadUser =
+    deps.loadUser ??
+    (async (id: string) => {
+      // 与路由门同一个取用户的办法（含以岗位预览）
+      const { ROUTE_GATE_LOADER } = await import("@/lib/navigation/context-server");
+      return ROUTE_GATE_LOADER.loadUser(id);
+    });
+  const user = await loadUser(userId);
+  if (!user || user.status !== "active") return { kind: "login" };
+  const orgId = await resolveIntakeOrgId(user);
+  if (!orgId || !isResearchTreeEnabledForOrgWithEnv(orgId, env)) return { kind: "not_found" };
+  return { kind: "ok", projects: await listIntakeProjects({ id: user.id, role: user.role }, orgId) };
 }
 
 /**
