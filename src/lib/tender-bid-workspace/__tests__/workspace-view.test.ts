@@ -71,6 +71,21 @@ console.log("tender-bid-workspace view");
   ok("有导入的进口记录 → 未接通清单里没有进口线索；历史授标照旧在未接通 / 仅人工清单里", !withLeads.stages.lists.notConnected.some((n) => n.stageKey === "import_leads") && withLeads.stages.lists.notConnected.some((n) => n.stageKey === "historical_awards"));
 }
 {
+  // CHAIN-3d：已确认的授标记录或关联的历史采购 = 人工提供的历史授标或采购记录
+  ok("材料推导：有历史授标或采购记录 → 有这份材料（按材料键顺序，排在供应商报价之后、进口线索之前）", deriveMaterials(stored, { documentCount: 0, quotedSupplierCount: 2, hasAwardRecords: true, hasImportLeads: true }).join() === "TENDER_DOCUMENTS,DOCUMENT_HOLDER_LIST,SUPPLIER_QUOTES,AWARD_RECORDS,IMPORT_LEADS");
+  ok("材料推导：hasAwardRecords 为 false 或缺省 → 没有这份材料", !deriveMaterials(stored, { documentCount: 1, quotedSupplierCount: 0, hasAwardRecords: false }).includes("AWARD_RECORDS") && !deriveMaterials(stored, { documentCount: 1, quotedSupplierCount: 0 }).includes("AWARD_RECORDS"));
+  ok("hasAwardRecords 缺省与 false 的读取结果完全相同", JSON.stringify(buildWorkspaceView(stored, ctx())) === JSON.stringify(buildWorkspaceView(stored, ctx({ hasAwardRecords: false }))));
+  const withAwards = buildWorkspaceView(stored, ctx({ hasAwardRecords: true }));
+  const without = buildWorkspaceView(stored, ctx());
+  assert.ok(withAwards.stages.ok && without.stages.ok);
+  const hist = withAwards.stages.stages.find((s) => s.key === "historical_awards")!;
+  ok("没有这份材料 → 历史授标与采购阶段仅人工、在未接通或仅人工清单里", without.stages.stages.find((s) => s.key === "historical_awards")!.decision === "MANUAL_ONLY" && without.stages.lists.notConnected.some((n) => n.stageKey === "historical_awards"));
+  ok("有这份材料 → 历史授标与采购阶段执行，说明写明只用了哪两类记录、去哪里看", hist.decision === "RUN" && hist.detailZh === "只用本组织已确认或系统核实、采购方与本项目相同（或挂在本项目上）的历史授标（见「历史中标」页）和本项目关联的历史合同（见「情报」页「历史采购与资料申请」），不是官方来源的全部记录" && withAwards.materials.includes("AWARD_RECORDS"));
+  ok("没有这份材料 → 说明写明还缺哪两类记录", without.stages.stages.find((s) => s.key === "historical_awards")!.detailZh.startsWith("官方授标与合同披露仅支持人工提供；还没有可用的记录："));
+  ok("有这份材料 → 未接通或仅人工清单里没有历史授标与采购，进口线索照旧在里面；缺材料清单不变", !withAwards.stages.lists.notConnected.some((n) => n.stageKey === "historical_awards") && withAwards.stages.lists.notConnected.some((n) => n.stageKey === "import_leads") && JSON.stringify(withAwards.stages.lists.missingMaterials) === JSON.stringify(without.stages.lists.missingMaterials));
+  ok("有这份材料 → 除材料与阶段外，读取结果与没有时逐字相同", JSON.stringify({ ...withAwards, materials: null, stages: null }) === JSON.stringify({ ...without, materials: null, stages: null }));
+}
+{
   const r = buildCostSheet(stored, costRequest, ctx());
   assert.ok(r.ok);
   const rows = r.view.groups.flatMap((g) => g.rows);
