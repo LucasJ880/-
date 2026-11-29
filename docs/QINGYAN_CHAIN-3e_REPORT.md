@@ -5,8 +5,9 @@
 | TASKFLOW | CHAIN-3e（Phase F（续）— 情报串联的后续） |
 | 起因 | CHAIN-3c（LucasJ880/-#534）已知限制：没有组织级的「全部别名裁决」管理页，只能在有相关记录的项目面板里看到与撤回（`docs/QINGYAN_CHAIN-3c_REPORT.md` §7 第 1 条；交接文档 §0.5h「第四十五次之后还有什么」第 2 条） |
 | 拍板 | Lucas 2026-11-29：本会话做三件没人认领的后续；「全部按照你推荐去的做。你全权接管。做好 hand off 和 PR 提交你得要分多个 agent 多层次去审查」 |
-| OpenSpec change | `openspec/changes/import-leads-alias-org-admin/`（`tender/import-leads` 新增 12 条，既有要求一条不改） |
-| 基线 | origin/main `8a866cd8`，开 PR 前合入 `0a851330` |
+| OpenSpec change | `openspec/changes/import-leads-alias-org-admin/`（已归档到 `openspec/changes/archive/2026-11-29-import-leads-alias-org-admin/`；`tender/import-leads` 新增 12 条，既有要求一条不改） |
+| PR | LucasJ880/-#597，2026-11-29 合并（`8f4b324e`） |
+| 基线 | origin/main `8a866cd8`，先后合入 `077b5c17`、`0a851330`，开 PR 后为带上 CHAIN-3d 再合入 `d04af68d` |
 | 开关 | 没有新开关：跟随 `TENDER_IMPORT_LEADS_ENABLED` 与 `TENDER_IMPORT_LEADS_ORG_ALLOWLIST`（生产未开） |
 
 ## 1. 做了什么
@@ -101,3 +102,8 @@
 - 组织页一次读入本组织全部裁决与撤回审计行后在内存里算；裁决多到上万对时再改成按页查。
 - 共用调色的对比度沿用 CHAIN-3c（浅色模式下 12px 灰字约 3.8:1）。
 - 生产开关默认关，这一页在生产上目前看不到。
+
+## 8. 合并与归档
+
+- LucasJ880/-#597 于 2026-11-29 合并（`8f4b324e`）；PR 自己的 GitHub CI `validate-lint-typecheck-test-build` 在 head `1366ca6f`（合入 main `d04af68d` 后）通过（含 CHAIN-4d 的主规格严格校验）。
+- 归档：`openspec/changes/archive/2026-11-29-import-leads-alias-org-admin/`；主规格 `tender/import-leads` 新增 12 条，既有要求一条不改；归档后 `openspec validate --specs --strict` 全过。
