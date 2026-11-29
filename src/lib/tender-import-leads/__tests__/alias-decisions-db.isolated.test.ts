@@ -405,7 +405,7 @@ async function main() {
       ok([offG, offR, offEditor, wlG].every((r) => r.status === 404 && r.json.code === "NOT_ENABLED" && r.json.error === "本组织没有开启进口线索。" && r.cache.includes("no-store")), "开关关、白名单不含本组织：组织管理员读与撤回、项目编辑者读都 404（NOT_ENABLED）", [offG.status, offR.status, offEditor.status, wlG.status, offEditor.json.code]);
       ok(offOutsider.status === 404 && offOutsider.json.code === undefined && offOutsider.json.error === "没有找到这个组织，或你不是它的成员。", "开关关时不是本组织成员：仍是「没有找到这个组织」那句（成员身份先于开关判）", offOutsider.json);
       const ghostG = await orgGet(sup, "", `adv_ghost_${stamp}`), ghostR = await orgRevoke({ pairKey: kX, decisionId: "x", reason: "x" }, sup, `adv_ghost_${stamp}`);
-      ok(ghostG.status === 404 && ghostG.json.error === "没有找到这个组织，或你不是它的成员。" && ghostR.status === 404 && ghostG.cache.includes("no-store"), "平台超级管理员读或撤回不存在的组织：404（不回空列表）", [ghostG.status, ghostR.status]);
+      ok(ghostG.status === 404 && ghostG.json.error === "没有找到这个组织，或你不是它的成员。" && ghostR.status === 404 && ghostR.json.error === "没有找到这个组织，或你不是它的成员。" && ghostG.cache.includes("no-store") && ghostR.cache.includes("no-store"), "平台超级管理员读或撤回不存在的组织：404（不回空列表）", [ghostG.status, ghostR.status]);
       const before15 = await aliasRows(ORG3);
       const ed403 = await orgRevoke({ pairKey: kX, decisionId: "x", reason: "x" }, powner), ed403b = await orgRevoke({}, powner);
       ok(ed403.status === 403 && ed403.json.code === "NOT_ORG_ADMIN" && ed403b.status === 403 && (await aliasRows(ORG3)) === before15, "项目编辑者在组织页撤回：403（NOT_ORG_ADMIN），不写（权限在请求完整之前）");

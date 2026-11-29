@@ -55,5 +55,5 @@
   - 遍历响应字段。
   
   `import-leads.test.ts` 补纯函数与源码断言。两份都是已注册的文件，测试注册脚本不改（verify：两份单跑通过；`bash scripts/check-test-registry.sh` 通过）
-- [ ] 4.2 全量门禁（verify：`npm test` 只有 main 上同样的既有失败；`env -u DATABASE_URL -u DIRECT_URL -u DATABASE_ENVIRONMENT npm run test:ci` PASS；`npm run typecheck`；`npm run lint:baseline` PASS；`openspec validate import-leads-alias-org-admin --strict`；`git diff origin/main -- prisma/ vercel.json` 为空）
-- [ ] 4.3 写 `docs/QINGYAN_CHAIN-3e_REPORT.md` 并在 TASKFLOW 情报串联表 CHAIN-3c 一行之后加 CHAIN-3e 一行，状态 `[~]`（verify：报告含多维审查（至少四个维度，每个子 agent 一个维度）与门禁结果、留给 GATE 的问题；TASKFLOW 新行存在）
+- [x] 4.2 全量门禁（verify：`npm test` 只有 main 上同样的既有失败；`env -u DATABASE_URL -u DIRECT_URL -u DATABASE_ENVIRONMENT npm run test:ci` PASS；`npm run typecheck`；`npm run lint:baseline` PASS；`openspec validate import-leads-alias-org-admin --strict`；`git diff origin/main -- prisma/ vercel.json` 为空）
+- [x] 4.3 写 `docs/QINGYAN_CHAIN-3e_REPORT.md` 并在 TASKFLOW 情报串联表 CHAIN-3c 一行之后加 CHAIN-3e 一行，状态 `[~]`（verify：报告含多维审查（至少四个维度，每个子 agent 一个维度）与门禁结果、留给 GATE 的问题；TASKFLOW 新行存在）
