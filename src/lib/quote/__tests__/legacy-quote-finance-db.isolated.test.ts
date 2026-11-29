@@ -61,8 +61,17 @@ const S_WRITE = "没有改动：你不是本项目负责人，不能新建、修
 const S_WRITE_NO_OWNER = "没有改动：你不是本项目负责人，不能新建、修改、确认或删除报价单。这个项目还没有指定负责人，请找组织管理员在项目成员里把做报价的同事设为主负责人。";
 const S_DRAFT = "没有生成：你不是本项目负责人，不能用 AI 起草报价单。要做报价，请项目负责人或组织管理员在项目成员里把你设为主负责人。";
 const S_REVIEW = "AI 审查用到的成本和利润率只给项目负责人和有全企业「查看项目结算」权限的人看；需要的话请找项目负责人。";
-const S_ENGINE = "这份报价是在报价页里做的，旧报价单不能打开或修改它；请到报价页查看和修改。";
-const S_SKILL_DRAFT = "没有起草：起草报价草稿要看供应商报价并填成本价，只给项目负责人和有全企业「查看项目结算」权限的人用。";
+const S_ENGINE = "这份报价是在新版报价里做的，旧报价单打不开它。";
+const S_SKILL_ENGINE = "这份报价是在新版报价里做的，旧报价单打不开它。请在专业模式里打开。";
+const S_SKILL_SKIP = "跳过报价草稿：起草要用的供应商报价和成本价只给项目负责人和有全企业「查看项目结算」权限的人看；需要的话请找项目负责人。";
+const S_COST_HIDDEN = "报价单的内部成本和利润率只给项目负责人和有全企业「查看项目结算」权限的人看；需要的话请找项目负责人。";
+const S_REVIEW_NOTE = `（没有做 AI 审查和利润率检查：${S_COST_HIDDEN}）`;
+const S_AUDIT_HINT = "这条记录里的成本和毛利只给项目负责人和有全企业「查看项目结算」权限的人看；需要的话请找项目负责人。";
+const S_AUDIT_ORG_HINT = "这条记录里的成本和毛利只给有全企业「查看项目结算」权限的人看。";
+const S_MUSE_HIDDEN = "这条回复里有所选供应商的落地价，已隐藏。";
+/** 两个 AI 路由发给模型的系统提示（改动前后逐字不变；这里写死） */
+const SYS_REVIEW = "你是青砚报价审查引擎。检查报价质量并给出专业改进建议。只输出 JSON，不要输出其他内容。";
+const SYS_DRAFT = "你是青砚报价草稿生成引擎。基于真实数据生成结构化 JSON 报价草稿。只输出 JSON，不要输出其他内容。";
 
 // ── 本机 OpenAI 兼容假服务：按队列回复，记录每次请求 ──
 const replies: string[] = [];
@@ -110,13 +119,15 @@ async function main() {
   console.log("FIX-26 legacy quote finance view — isolated DB");
   const stamp = Date.now().toString(36);
   const id = (k: string) => `lqf${k}_${stamp}`;
-  const ORG_OWNER = id("orgowner"), OWNER = id("owner"), VIEWER = id("viewer"), PADMIN = id("padmin"), OPER = id("oper"), ADMIN = id("admin"), BIDS = id("bids"), ACC = id("acc"), SUPER = id("super"), MEMBER = id("member"), ADMIN_ACC = id("adminacc");
-  const users = [ORG_OWNER, OWNER, VIEWER, PADMIN, OPER, ADMIN, BIDS, ACC, SUPER, MEMBER, ADMIN_ACC];
+  const ORG_OWNER = id("orgowner"), OWNER = id("owner"), VIEWER = id("viewer"), PADMIN = id("padmin"), OPER = id("oper"), ADMIN = id("admin"), BIDS = id("bids"), ACC = id("acc"), SUPER = id("super"), MEMBER = id("member"), ADMIN_ACC = id("adminacc"), ACC_OP = id("accop"), OWNER_OFF = id("owneroff");
+  const users = [ORG_OWNER, OWNER, VIEWER, PADMIN, OPER, ADMIN, BIDS, ACC, SUPER, MEMBER, ADMIN_ACC, ACC_OP, OWNER_OFF];
   const ORG = id("org");
   const P = `lqfproj_${stamp}`;
   const P2 = `lqfother_${stamp}`;
   const PSYS = `lqfsys_${stamp}`;
-  const PIDS = [P, P2, PSYS];
+  const PNOORG = `lqfnoorg_${stamp}`;
+  const POFF = `lqfoff_${stamp}`;
+  const PIDS = [P, P2, PSYS, PNOORG, POFF];
   let createdSystemUser: string | null = null;
   const email = (u: string) => `${u}@fixture.test`;
   const now = new Date();
@@ -143,10 +154,10 @@ async function main() {
 
   try {
     /* ---------- fixture ---------- */
-    for (const u of users) await db.user.create({ data: { id: u, email: email(u), name: `Fixture ${u}`, role: u === SUPER ? "super_admin" : "user" } });
+    for (const u of users) await db.user.create({ data: { id: u, email: email(u), name: `Fixture ${u}`, role: u === SUPER ? "super_admin" : "user", status: u === OWNER_OFF ? "disabled" : "active" } });
     await db.organization.create({ data: { id: ORG, name: "Fixture Legacy Quote Inc.", code: `lqf-${stamp}`, ownerId: ORG_OWNER, industryPackId: "window_covering_services_v1" } as never });
     await db.organizationMember.create({ data: { orgId: ORG, userId: ORG_OWNER, role: "org_owner", status: "active" } });
-    for (const u of [OWNER, VIEWER, PADMIN, OPER, BIDS, ACC, MEMBER]) await db.organizationMember.create({ data: { orgId: ORG, userId: u, role: "org_member", status: "active" } });
+    for (const u of [OWNER, VIEWER, PADMIN, OPER, BIDS, ACC, MEMBER, ACC_OP, OWNER_OFF]) await db.organizationMember.create({ data: { orgId: ORG, userId: u, role: "org_member", status: "active" } });
     for (const u of [ADMIN, ADMIN_ACC]) await db.organizationMember.create({ data: { orgId: ORG, userId: u, role: "org_admin", status: "active" } });
     await seedOrgAuthorizationProfiles(ORG);
     const bind = async (userId: string, key: string) => {
@@ -157,11 +168,12 @@ async function main() {
     await bind(BIDS, "bids"); // project.finance.read 只在 ASSIGNED 范围
     await bind(ACC, "accounting"); // project.finance.read 在 ORG 范围
     await bind(ADMIN_ACC, "accounting");
+    await bind(ACC_OP, "accounting"); // 组织范围 project.finance.read + 项目角色 operator（带成本写权限）→ 能看也能编辑
 
     const projectData = { name: `Fixture Legacy ${stamp}`, clientOrganization: "Fixture Client Board", description: "fixture 旧报价单项目", location: "Toronto", currency: "CAD", closeDate: new Date(Date.UTC(2027, 0, 15)) };
     await db.project.create({ data: { id: P, ...projectData, orgId: ORG, ownerId: OWNER, workDomain: "tender", intakeStatus: "dispatched", status: "active" } as never });
     await db.project.create({ data: { id: P2, name: `Fixture Other ${stamp}`, orgId: ORG, ownerId: OWNER, workDomain: "tender", intakeStatus: "dispatched", status: "active" } as never });
-    for (const [u, role] of [[OWNER, "project_admin"], [VIEWER, "viewer"], [PADMIN, "project_admin"], [OPER, "operator"], [BIDS, "operator"], [ACC, "viewer"]] as const) {
+    for (const [u, role] of [[OWNER, "project_admin"], [VIEWER, "viewer"], [PADMIN, "project_admin"], [OPER, "operator"], [BIDS, "operator"], [ACC, "viewer"], [ACC_OP, "operator"]] as const) {
       await db.projectMember.create({ data: { projectId: P, userId: u, role, status: "active" } });
     }
     for (const [u, role] of [[OWNER, "project_admin"], [VIEWER, "viewer"]] as const) await db.projectMember.create({ data: { projectId: P2, userId: u, role, status: "active" } });
@@ -179,6 +191,13 @@ async function main() {
     });
     const QL_EDIT = await db.projectQuote.create({ data: { projectId: P, version: 2, status: "draft", title: "Legacy Edit Quote", ...legacyHeader, subtotal: 1800, totalAmount: 1800, internalCost: 1731, profitMargin: 3.83, createdById: OWNER, lineItems: { create: [{ sortOrder: 0, category: "product", itemName: "Roller blind", quantity: 100, unitPrice: 18, totalPrice: 1800, costPrice: COST_PRICE }] } }, select: { id: true } });
     const QL_DEL = await db.projectQuote.create({ data: { projectId: P, version: 3, status: "draft", title: "Legacy Delete Quote", ...legacyHeader, createdById: OWNER }, select: { id: true } });
+    // 负责人账号已停用的项目（cron 巡检等按负责人身份执行的报价审查：停用账号不再驱动模型调用）与没有组织的老项目
+    await db.project.create({ data: { id: POFF, name: `Fixture Off ${stamp}`, orgId: ORG, ownerId: OWNER_OFF, workDomain: "tender", intakeStatus: "dispatched", status: "active" } as never });
+    await db.projectMember.create({ data: { projectId: POFF, userId: OWNER_OFF, role: "project_admin", status: "active" } });
+    await db.projectQuote.create({ data: { projectId: POFF, version: 1, status: "draft", title: "Off Owner Quote", ...{ templateType: "export_standard", currency: "CAD" }, internalCost: INTERNAL_COST, profitMargin: MARGIN, createdById: OWNER_OFF, lineItems: { create: [{ sortOrder: 0, category: "product", itemName: "Off", quantity: 100, unitPrice: 18, totalPrice: 1800, costPrice: COST_PRICE }] } } });
+    await db.project.create({ data: { id: PNOORG, name: `Fixture NoOrg ${stamp}`, orgId: null, ownerId: OWNER, workDomain: "tender", intakeStatus: "dispatched", status: "active" } as never });
+    const QL_NOORG_TITLE = `NoOrg Internal Quote 稀有标题-${stamp}`;
+    await db.projectQuote.create({ data: { projectId: PNOORG, version: 1, status: "draft", title: QL_NOORG_TITLE, templateType: "export_standard", currency: "CAD", createdById: OWNER, lineItems: { create: [{ sortOrder: 0, category: "product", itemName: "NoOrg", quantity: 1, unitPrice: 10, totalPrice: 10, isInternal: true }] } } });
     const QL_OTHER = await db.projectQuote.create({ data: { projectId: P2, version: 1, status: "draft", title: "Other Project Quote", ...legacyHeader, internalCost: INTERNAL_COST, profitMargin: MARGIN, createdById: OWNER, lineItems: { create: [{ sortOrder: 0, category: "product", itemName: "Other", quantity: 1, unitPrice: 10, totalPrice: 10, costPrice: COST_PRICE }] } }, select: { id: true } });
 
     // 报价引擎 / 逐行报价 / 只报总价：orgId 不为空
@@ -189,6 +208,8 @@ async function main() {
     const QLUMP = await createLumpQuote({ projectId: P, orgId: ORG, userId: OWNER, businessType: "SUPPLY_ONLY" });
     await db.projectQuote.update({ where: { id: QLUMP.id }, data: { pricingRate: PRICING_RATE } });
     const engineIds = [QE.id, QLINE.id, QLUMP.id];
+    // 别的项目里的一份报价引擎的报价：经本项目的旧接口调用时应当 404（不说出它在别处存在）
+    const QE_OTHER = await createEngineQuote({ projectId: P2, orgId: ORG, userId: OWNER, quoteType: "SUPPLY_ONLY" });
     const legacyIdsNow = async () => (await db.projectQuote.findMany({ where: { projectId: P, orgId: null }, select: { id: true } })).map((q) => q.id).sort();
 
     // 负责人看到的形状（改动前后都一样的部分）作为对照
@@ -209,6 +230,7 @@ async function main() {
       { u: ADMIN, label: "组织管理员（没有财务键、不是项目成员）", canView: false, canEdit: false },
       { u: BIDS, label: "bids 岗位（只在分配范围持 project.finance.read）、operator", canView: false, canEdit: false },
       { u: ACC, label: "accounting 岗位（组织范围 project.finance.read）、项目角色 viewer", canView: true, canEdit: false },
+      { u: ACC_OP, label: "accounting 岗位（组织范围 project.finance.read）、项目角色 operator（带成本写权限）", canView: true, canEdit: true },
       { u: OWNER, label: "项目负责人", canView: true, canEdit: true },
       { u: SUPER, label: "平台超级管理员", canView: true, canEdit: true },
     ];
@@ -308,7 +330,7 @@ async function main() {
     let b0 = received.length;
     replies.push(REVIEW_REPLY);
     const ownerReview = await call(reviewRoute.POST as never, `/api/projects/${P}/quotes/${QL.id}/ai/review`, OWNER, { id: P, quoteId: QL.id }, { method: "POST" });
-    ok(ownerReview.status === 200 && received.length - b0 === 1 && received[b0]?.user === expectedReview && received[b0]?.system.includes("你是青砚报价审查引擎"), "AI 审查：负责人那次请求正文与改动前相同（同一份提示词）", { status: ownerReview.status, got: received[b0]?.user.slice(0, 200) });
+    ok(ownerReview.status === 200 && received.length - b0 === 1 && received[b0]?.user === expectedReview && received[b0]?.system === SYS_REVIEW, "AI 审查：负责人那次请求的系统提示与用户提示都与改动前逐字相同", { status: ownerReview.status, got: received[b0]?.user.slice(0, 200) });
     const expectedDraft = getQuoteDraftPrompt({
       project: { ...projectData, closeDate: "2027-01-15" },
       supplierQuotes: [],
@@ -319,7 +341,7 @@ async function main() {
     b0 = received.length;
     replies.push(JSON.stringify({ title: "AI 草稿", lineItems: [] }));
     const ownerDraft = await call(draftRoute.POST as never, `/api/projects/${P}/quotes/ai/generate-draft`, OWNER, { id: P }, { method: "POST", body: { templateType: "export_standard" } });
-    ok(ownerDraft.status === 200 && received.length - b0 === 1 && received[b0]?.user === expectedDraft && rec(ownerDraft.body.draft).title === "AI 草稿", "AI 起草：负责人那次请求正文与改动前相同、返回草稿", { status: ownerDraft.status, got: received[b0]?.user.slice(0, 200) });
+    ok(ownerDraft.status === 200 && received.length - b0 === 1 && received[b0]?.user === expectedDraft && received[b0]?.system === SYS_DRAFT && rec(ownerDraft.body.draft).title === "AI 草稿", "AI 起草：负责人那次请求的系统提示与用户提示都与改动前逐字相同、返回草稿", { status: ownerDraft.status, got: received[b0]?.user.slice(0, 200) });
 
     /* ---------- 负责人照常修改；请求里标内部行，库里与返回都是否 ---------- */
     console.log("\n[负责人修改并确认]");
@@ -336,6 +358,9 @@ async function main() {
     const dbLines = await db.quoteLineItem.findMany({ where: { quoteId: QL_EDIT.id }, orderBy: { sortOrder: "asc" } });
     const pl = arr(ownerPatch.body.lineItems);
     ok(ownerPatch.status === 200 && ownerPatch.body.status === "confirmed" && String(ownerPatch.body.subtotal) === "400" && String(ownerPatch.body.internalCost) === "280" && String(ownerPatch.body.profitMargin) === "30" && !("costHidden" in ownerPatch.body), "200、已确认，内部成本与利润率按新行项重算（280 / 30），返回带成本、没有 costHidden", { status: ownerPatch.status, body: ownerPatch.text.slice(0, 400) });
+    const DETAIL_KEYS = ["aiDraftJson", "aiGenerated", "aiReviewJson", "capabilities", "createdAt", "createdById", "currency", "deliveryDays", "id", "inquiryId", "internalCost", "internalNotes", "lineItems", "moq", "originCountry", "paymentTerms", "profitMargin", "projectId", "status", "subtotal", "templateType", "title", "totalAmount", "tradeTerms", "updatedAt", "validUntil", "version"];
+    const LINE_KEYS = ["category", "costPrice", "id", "isInternal", "itemName", "quantity", "remarks", "sortOrder", "specification", "totalPrice", "unit", "unitPrice"];
+    ok(JSON.stringify(Object.keys(ownerPatch.body).sort()) === JSON.stringify(DETAIL_KEYS) && pl.every((l) => JSON.stringify(Object.keys(l).sort()) === JSON.stringify(LINE_KEYS)), "修改成功的返回键集合恰好是旧报价单白名单 + capabilities（行项同样只有白名单字段）", { keys: Object.keys(ownerPatch.body).sort(), line: pl[0] && Object.keys(pl[0]).sort() });
     ok(dbLines.length === 2 && dbLines.every((l) => l.isInternal === false) && pl.length === 2 && pl.every((l) => l.isInternal === false), "请求里一行标了内部行：库里与返回里两行都是否", { db: dbLines.map((l) => l.isInternal), resp: pl.map((l) => l.isInternal) });
     ok(dbLines[0]?.itemName === "Line A" && Number(dbLines[0]?.costPrice) === 20 && Number(dbLines[1]?.quantity) === 2 && dbLines[1]?.remarks === "r" && dbLines[1]?.category === "shipping", "其余行项字段照请求保存", dbLines.map((l) => [l.itemName, String(l.costPrice), String(l.quantity), l.remarks, l.category]));
 
@@ -372,6 +397,22 @@ async function main() {
     ok(missing.status === 404 && missing.body.error === "报价单不存在", "报价不存在：404", { status: missing.status });
     const cross = await call(oneRoute.GET as never, `/api/projects/${P}/quotes/${QL_OTHER.id}`, OWNER, { id: P, quoteId: QL_OTHER.id });
     ok(cross.status === 404, "别的项目的报价单：404", { status: cross.status });
+    {
+      const before = await snap(QE_OTHER.id);
+      const b = received.length;
+      const g = await call(oneRoute.GET as never, `/api/projects/${P}/quotes/${QE_OTHER.id}`, OWNER, { id: P, quoteId: QE_OTHER.id });
+      const pt = await call(oneRoute.PATCH as never, `/api/projects/${P}/quotes/${QE_OTHER.id}`, OWNER, { id: P, quoteId: QE_OTHER.id }, { method: "PATCH", body: { header: { status: "approved" } } });
+      const dl = await call(oneRoute.DELETE as never, `/api/projects/${P}/quotes/${QE_OTHER.id}`, OWNER, { id: P, quoteId: QE_OTHER.id }, { method: "DELETE" });
+      const rv = await call(reviewRoute.POST as never, `/api/projects/${P}/quotes/${QE_OTHER.id}/ai/review`, OWNER, { id: P, quoteId: QE_OTHER.id }, { method: "POST" });
+      ok([g, pt, dl, rv].every((r) => r.status === 404 && r.body.error === "报价单不存在" && !("href" in r.body)) && (await snap(QE_OTHER.id)) === before && received.length === b, "别的项目里的报价引擎的报价经本项目旧接口：详情 / PATCH / DELETE / AI 审查都是 404（先判属于本项目，不说出它在别处存在）、库不变、不调模型", [g, pt, dl, rv].map((r) => [r.status, r.text.slice(0, 120)]));
+    }
+    {
+      // 只读成员动引擎报价：判定顺序是 项目读权限 → 404 → 409 → 403，所以是 409 而不是 403
+      const before = await snap(QE.id);
+      const pt = await call(oneRoute.PATCH as never, `/api/projects/${P}/quotes/${QE.id}`, VIEWER, { id: P, quoteId: QE.id }, { method: "PATCH", body: { header: { status: "approved" } } });
+      const dl = await call(oneRoute.DELETE as never, `/api/projects/${P}/quotes/${QE.id}`, VIEWER, { id: P, quoteId: QE.id }, { method: "DELETE" });
+      ok(pt.status === 409 && dl.status === 409 && pt.body.error === S_ENGINE && (await snap(QE.id)) === before, "只读成员 PATCH / DELETE 引擎报价：409（先判引擎报价再判编辑权），库不变", [pt.status, dl.status]);
+    }
 
     /* ---------- 智能体报价技能（问青砚 project_bid_quote） ---------- */
     console.log("\n[问青砚 project_bid_quote]");
@@ -385,15 +426,38 @@ async function main() {
     ok(vx.r.success === false && rec(vx.r.data).summary === "报价单不存在" && leaks(vx.text).length === 0 && received.length === b1, "只读成员审查另一个项目的报价 ID：「报价单不存在」", vx.text.slice(0, 300));
     const ox = await tool("project_bid_quote", OWNER, { projectId: P, action: "review", quoteId: QL_OTHER.id });
     ok(ox.r.success === false && rec(ox.r.data).summary === "报价单不存在" && received.length === b1, "负责人审查另一个项目的报价 ID：同样「报价单不存在」（不跨项目取报价）", ox.text.slice(0, 300));
+    ok(String(vrData.summary).endsWith(S_REVIEW_NOTE), "只读成员审查：摘要末尾写明没做 AI 审查和利润率检查、为什么", vrData.summary);
     const vd = await tool("project_bid_quote", VIEWER, { projectId: P, action: "draft" });
-    ok(vd.r.success === false && rec(vd.r.data).summary === S_SKILL_DRAFT && received.length === b1, "只读成员起草：失败与那句话，假模型服务没收到请求", vd.text.slice(0, 300));
+    const vdData = rec(vd.r.data);
+    ok(vd.r.success === true && vdData.summary === S_SKILL_SKIP && vdData.skipped === true && vdData.costHidden === true && !("draft" in vdData) && received.length === b1, "只读成员起草：跳过（success 为真、带 skipped / costHidden、没有草稿）与那句话，假模型服务没收到请求", vd.text.slice(0, 300));
+    const ve = await tool("project_bid_quote", OWNER, { projectId: P, action: "review", quoteId: QE.id });
+    ok(ve.r.success === false && rec(ve.r.data).summary === S_SKILL_ENGINE && rec(ve.r.data).href === `/projects/${P}/quote-engine/${QE.id}` && leaks(ve.text).length === 0 && received.length === b1, "负责人审查一份报价引擎的报价：与旧接口 409 同口径的一句话，不调模型、不抛错（改动前是「报价审查失败」）", ve.text.slice(0, 300));
     const md = await tool("project_bid_quote", MEMBER, { projectId: P, action: "review", quoteId: QL.id });
     ok(md.r.success === false && JSON.stringify(md.r).includes("项目不存在或不属于当前组织") && leaks(md.text).length === 0 && received.length === b1, "不是项目成员的普通组织成员：「项目不存在或不属于当前组织」，不读报价、不调模型", md.text.slice(0, 300));
     replies.push(REVIEW_REPLY);
     const orv = await tool("project_bid_quote", OWNER, { projectId: P, action: "review", quoteId: QL.id });
     const orChecks = arr(rec(orv.r.data).ruleChecks);
-    ok(orv.r.success === true && received.length - b1 === 1 && orChecks.some((c) => c.id === "low_margin") && rec(orv.r.data).aiReview !== null && !("costHidden" in rec(orv.r.data)), "负责人审查：假模型服务收到一次、结果里有利润率检查、没有 costHidden", { calls: received.length - b1, ids: orChecks.map((c) => c.id) });
+    ok(orv.r.success === true && received.length - b1 === 1 && orChecks.some((c) => c.id === "low_margin") && rec(orv.r.data).aiReview !== null && !("costHidden" in rec(orv.r.data)) && !String(rec(orv.r.data).summary).includes("没有做 AI 审查"), "负责人审查：假模型服务收到一次、结果里有利润率检查、没有 costHidden 与那半句", { calls: received.length - b1, ids: orChecks.map((c) => c.id) });
     replies.length = 0;
+    {
+      // 不传 quoteId：只取本项目最新一份旧报价单（把引擎报价改成最新，也不取它）
+      await db.projectQuote.update({ where: { id: QE.id }, data: { title: `touched ${stamp}` } });
+      await db.projectQuote.updateMany({ where: { projectId: P, orgId: null, id: { not: QL.id } }, data: { updatedAt: new Date(Date.now() - 86_400_000) } });
+      await db.projectQuote.update({ where: { id: QL.id }, data: { updatedAt: new Date(Date.now() - 60_000) } });
+      const b2 = received.length;
+      replies.push(REVIEW_REPLY);
+      const latest = await tool("project_bid_quote", OWNER, { projectId: P, action: "review" });
+      replies.length = 0;
+      const lc = arr(rec(latest.r.data).ruleChecks);
+      ok(latest.r.success === true && received.length - b2 === 1 && lc.some((c) => c.id === "low_margin"), "负责人不传 quoteId 审查：取的是最新一份旧报价单（引擎报价更新得更晚也不取），调模型一次", { calls: received.length - b2, summary: rec(latest.r.data).summary, ids: lc.map((c) => c.id) });
+    }
+    {
+      // 负责人账号已停用：按执行的人判，停用账号什么都看不到，审查不调模型（cron 巡检以负责人身份执行时同此）
+      const { runStaticSkill } = await import("@/lib/agent-core/skills/static-bridge");
+      const b3 = received.length;
+      const off = await runStaticSkill("quote", { projectId: POFF, userId: OWNER_OFF, orgId: ORG, input: { action: "review" } });
+      ok(off.success === true && rec(off.data).costHidden === true && rec(off.data).aiReview === null && received.length === b3, "负责人账号已停用的项目：以负责人身份执行报价审查 → 看不到成本、不调模型", { summary: off.summary, calls: received.length - b3 });
+    }
 
     /* ---------- 问青砚 project_get_project_quotes ---------- */
     console.log("\n[问青砚 project_get_project_quotes]");
@@ -402,11 +466,14 @@ async function main() {
     const vq = await tool("project_get_project_quotes", VIEWER, { projectId: P, limit: 50 });
     const vqRows = arr(rec(vq.r.data).quotes);
     const vqQL = vqRows.find((q) => q.id === QL.id);
-    ok(vq.r.success === true && !!vqQL && String(vqQL.totalAmount) === "119175" && vqRows.every((q) => q.profitMargin === null) && rec(vq.r.data).costHidden === true, "只读成员：拿到总额、profitMargin 为 null、带 costHidden", vq.text.slice(0, 400));
+    ok(vq.r.success === true && !!vqQL && String(vqQL.totalAmount) === "119175" && vqRows.every((q) => q.profitMargin === null) && rec(vq.r.data).costHidden === true && rec(vq.r.data).costHiddenHint === S_COST_HIDDEN, "只读成员：拿到总额、profitMargin 为 null、带 costHidden 与一句为什么", vq.text.slice(0, 400));
     ok(leaks(vq.text, ["23.45", "23.7", "87654.32"]).length === 0, "只读成员的工具结果里搜不到利润率与引擎毛利率", leaks(vq.text, ["23.45", "23.7", "87654.32"]));
     const oq = await tool("project_get_project_quotes", OWNER, { projectId: P, limit: 50 });
     const oqQL = arr(rec(oq.r.data).quotes).find((q) => q.id === QL.id);
-    ok(oq.r.success === true && String(oqQL?.profitMargin) === "23.45" && !("costHidden" in rec(oq.r.data)), "负责人：拿到利润率 23.45，没有 costHidden", oqQL);
+    ok(oq.r.success === true && String(oqQL?.profitMargin) === "23.45" && !("costHidden" in rec(oq.r.data)) && !("costHiddenHint" in rec(oq.r.data)), "负责人：拿到利润率 23.45，没有 costHidden", oqQL);
+    const aq = await tool("project_get_project_quotes", ACC, { projectId: P, limit: 50 });
+    const aqQL = arr(rec(aq.r.data).quotes).find((q) => q.id === QL.id);
+    ok(aq.r.success === true && String(aqQL?.profitMargin) === "23.45" && !("costHidden" in rec(aq.r.data)), "能看不能编辑的会计岗（组织范围 project.finance.read + 项目 viewer）：也拿到利润率（按能看判，不按能编辑判）", aqQL);
 
     /* ---------- 审计日志详情 ---------- */
     console.log("\n[审计日志详情]");
@@ -418,7 +485,7 @@ async function main() {
       const ad = rec(rec(a.body.log).afterData);
       ok(a.status === 200 && bd.sourceCost === null && bd.sourceMargin === null && bd.sourceSellingPrice === SELLING && bd.sourceVersion === 1 && a.body.costHidden === true, `${label}：200，原版估算成本与毛利率为 null、卖价照旧、带 costHidden`, { status: a.status, bd, costHidden: a.body.costHidden });
       ok(arr(ad.lines)[0]?.costPrice === null && arr(ad.lines)[0]?.unitPrice === 18 && JSON.stringify(a.body.redactedPaths) === JSON.stringify(["beforeData.sourceCost", "beforeData.sourceMargin", "afterData.lines[0].costPrice"]), `${label}：数组里嵌套的成本价也置空，带被置空的键路径`, { ad, paths: a.body.redactedPaths });
-      ok(leaks(a.text, ["87654.32", "17.31", "23.7"]).length === 0 && rec(a.body.log).action === "quote_version_created" && rec(rec(a.body.log).user).id === OWNER, `${label}：搜不到估算成本、成本价与毛利率；动作与操作人照旧`, leaks(a.text, ["87654.32", "17.31", "23.7"]));
+      ok(leaks(a.text, ["87654.32", "17.31", "23.7"]).length === 0 && rec(a.body.log).action === "quote_version_created" && rec(rec(a.body.log).user).id === OWNER && a.body.costHiddenHint === S_AUDIT_HINT, `${label}：搜不到估算成本、成本价与毛利率；动作与操作人照旧；带界面那句`, { leaks: leaks(a.text, ["87654.32", "17.31", "23.7"]), hint: a.body.costHiddenHint });
     }
     for (const [u, label] of [[OWNER, "项目负责人"], [ADMIN_ACC, "组织管理员 + 组织范围 project.finance.read"], [SUPER, "平台超级管理员"]] as const) {
       const a = await readAudit(u, legacyAudit.id);
@@ -432,10 +499,40 @@ async function main() {
     await reviseQuote({ quoteId: QE.id, projectId: P, userId: OWNER, orgId: ORG, reason: "fixture revise" });
     const newAudit = await db.auditLog.findFirst({ where: { projectId: P, action: "quote_version_created", id: { not: legacyAudit.id } }, orderBy: { createdAt: "desc" } });
     const nb = rec(JSON.parse(newAudit?.beforeData ?? "{}"));
-    ok(!!newAudit && nb.sourceQuoteId === QE.id && nb.sourceVersion === 1 && nb.sourceSellingPrice === SELLING && !("sourceCost" in nb) && !("sourceMargin" in nb), "负责人另起新版：新写的那条审计 beforeData 只有原版 id、版本号与卖价", nb);
+    ok(!!newAudit && JSON.stringify(Object.keys(nb).sort()) === JSON.stringify(["sourceQuoteId", "sourceSellingPrice", "sourceVersion"]) && nb.sourceQuoteId === QE.id && nb.sourceVersion === 1 && nb.sourceSellingPrice === SELLING, "负责人另起新版：新写的那条审计 beforeData 的键恰好是原版 id、版本号与卖价三个", nb);
     if (newAudit) {
       const pa = await readAudit(PADMIN, newAudit.id);
-      ok(pa.status === 200 && leaks(pa.text, ["87654.32", "23.7"]).length === 0, "项目管理员读新写的审计：200，搜不到估算成本与毛利率", { status: pa.status, text: pa.text.slice(0, 300) });
+      ok(pa.status === 200 && leaks(pa.text, ["87654.32", "23.7"]).length === 0 && !("costHidden" in pa.body) && !("redactedPaths" in pa.body), "项目管理员读新写的审计：200，搜不到估算成本与毛利率；没有要藏的，不带 costHidden / redactedPaths", { status: pa.status, text: pa.text.slice(0, 300) });
+    }
+    {
+      // 不带项目的组织级审计：只认平台超级管理员与组织范围财务键（组织管理员 + accounting 读到原值；只有组织管理员的看不到、句子不提项目负责人）
+      const orgAudit = await db.auditLog.create({ data: { userId: OWNER, orgId: ORG, projectId: null, action: "update", targetType: "organization", targetId: ORG, afterData: JSON.stringify({ forecast: { expectedRemainingCostCad: ENGINE_COST }, note: "fixture" }) } });
+      const oa = await readAudit(ADMIN, orgAudit.id);
+      ok(oa.status === 200 && rec(rec(rec(oa.body.log).afterData).forecast).expectedRemainingCostCad === null && oa.body.costHidden === true && oa.body.costHiddenHint === S_AUDIT_ORG_HINT && leaks(oa.text, ["87654.32"]).length === 0, "组织管理员读不带项目的审计：成本置空，句子写「只给有全企业「查看项目结算」权限的人看」（不提项目负责人）", { status: oa.status, hint: oa.body.costHiddenHint });
+      const oaa = await readAudit(ADMIN_ACC, orgAudit.id);
+      ok(oaa.status === 200 && rec(rec(rec(oaa.body.log).afterData).forecast).expectedRemainingCostCad === ENGINE_COST && Object.keys(oaa.body).join() === "log", "组织管理员 + 组织范围 project.finance.read 读同一条：原值、响应形状与改动前相同", oaa.body);
+    }
+    {
+      // Muse 账本行（compare / price_scenario）：回复正文与附件里有所选供应商落地价，没有财务查看权的人整段替换
+      const { advisoryResponse } = await import("@/lib/muse-bridge/advisory");
+      const { priceScenarioAdvisory, compareAdvisory } = await import("@/lib/muse-bridge/router-pure");
+      const row = { itemId: "it1", supplierId: "s1", supplierName: "Fixture Supplier A", quoted: { unitPrice: 9.99, totalPrice: 999, currency: "USD", incoterm: "DDP", deliveryDays: 20, validUntil: null, moq: null }, landedCad: { unit: 123.4567, total: 12345.67 }, checks: { deliveryOk: true, validityOk: true, mandatoryOk: true, moqOk: "unknown" }, flags: ["fully_compliant"], deliveryLateDays: null, validityShortDays: null, missingFields: [], assumptions: [], warnings: [], blockers: [] };
+      const matrix = { rows: [row], cheapestItemId: "it1", recommendedItemId: "it1", firstTierQty: null };
+      const view = { scenarios: [{ labelZh: "所选供应商落地价（成本线）", priceCad: 12345.67, ourPriceScore: 40, deltaPts: -3 }], breakEvenPriceCad: 15000, breakEvenNoteZh: "x", candidate: { labelZh: "你给的价", priceCad: 12000, ourPriceScore: 41, deltaPts: -2, belowCostZh: "低于该供应商落地价 12,346，会亏" }, landedCostCad: 12345.67 };
+      const psResp = advisoryResponse("req-ps", priceScenarioAdvisory({ projectId: P, supplierName: "Fixture Supplier A", competitorPriceCad: 16000, competitorSourceZh: "人工假设", view } as never), { strict: true, data: { supplierItemId: "it1", supplierName: "Fixture Supplier A", competitorPriceCad: 16000, scenarios: view.scenarios, candidate: view.candidate, breakEvenPriceCad: view.breakEvenPriceCad, landedCostCad: view.landedCostCad } });
+      const cmpResp = advisoryResponse("req-cmp", compareAdvisory({ projectId: P, roundNumber: 1, matrix: matrix as never }), { strict: true, data: { inquiryId: "inq1", roundNumber: 1, matrix } });
+      const landedTokens = ["12,346", "12345.67", "12346", "123.4567"];
+      for (const [action, resp] of [["muse:price_scenario", psResp], ["muse:compare", cmpResp]] as const) {
+        ok(landedTokens.some((t) => JSON.stringify(resp).includes(t)), `前提：${action} 的真实回复里带落地价`, JSON.stringify(resp).slice(0, 200));
+        const m = await db.auditLog.create({ data: { userId: OWNER, orgId: ORG, projectId: P, action, targetType: "muse_bridge_request", targetId: `req-${action}-${stamp}`, beforeData: JSON.stringify({ command: { intent: action.slice(5), projectId: P } }), afterData: JSON.stringify(resp) } });
+        for (const [u, label] of [[PADMIN, "项目管理员"], [ADMIN, "组织管理员"]] as const) {
+          const a = await readAudit(u, m.id);
+          const ad = rec(rec(a.body.log).afterData);
+          ok(a.status === 200 && ad.message === S_MUSE_HIDDEN && ad.data === null && a.body.costHidden === true && arr(a.body.redactedPaths).length >= 2 && (a.body.redactedPaths as string[]).includes("afterData.message") && (a.body.redactedPaths as string[]).includes("afterData.data") && landedTokens.every((t) => !a.text.includes(t)), `${label}读 ${action} 账本行：回复正文换成一句、附件置空，搜不到落地价`, { status: a.status, message: ad.message, paths: a.body.redactedPaths, found: landedTokens.filter((t) => a.text.includes(t)) });
+        }
+        const o = await readAudit(OWNER, m.id);
+        ok(o.status === 200 && landedTokens.some((t) => o.text.includes(t)) && Object.keys(o.body).join() === "log", `负责人读 ${action} 账本行：原样`, o.text.slice(0, 200));
+      }
     }
 
     /* ---------- 负责人是导入用的系统账号的项目 ---------- */
@@ -448,6 +545,22 @@ async function main() {
     ok(sl.status === 200 && rec(sl.body.capabilities).hintReason === "no_owner" && rec(sl.body.capabilities).canEdit === false, "只读成员：列表 capabilities 带 hintReason = no_owner", sl.body.capabilities);
     const sc = await call(listRoute.POST as never, `/api/projects/${PSYS}/quotes`, VIEWER, { id: PSYS }, { method: "POST", body: {} });
     ok(sc.status === 403 && sc.body.error === S_WRITE_NO_OWNER && (await db.projectQuote.count({ where: { projectId: PSYS } })) === 0, "只读成员新建：403，后一句换成找组织管理员", { status: sc.status, body: sc.text });
+
+    /* ---------- 生产只读查询：整段能跑、不出报价单内容 ---------- */
+    console.log("\n[docs/acceptance/fix-26/prod-check.sql]");
+    {
+      const { readFileSync } = await import("node:fs");
+      const sql = readFileSync("docs/acceptance/fix-26/prod-check.sql", "utf8");
+      const statements = sql.split(";").map((x) => x.split("\n").filter((l) => !l.trim().startsWith("--")).join("\n").trim()).filter((x) => /^SELECT/i.test(x));
+      const outputs: unknown[] = [];
+      for (const st of statements) outputs.push(await db.$queryRawUnsafe(st));
+      const out = JSON.stringify(outputs, (_k, v) => (typeof v === "bigint" ? v.toString() : v));
+      const noorgQuote = await db.projectQuote.findFirst({ where: { projectId: PNOORG }, select: { id: true } });
+      ok(statements.length >= 10 && out.includes(noorgQuote?.id ?? "<none>"), `只读查询 ${statements.length} 段都能跑；内部行那段列出了那份报价单的 id`, { n: statements.length });
+      ok(!out.includes(QL_NOORG_TITLE) && !out.includes("Legacy Fixture Quote") && !out.includes(RARE_NOTE), "输出里没有报价单标题、备注一类的原文", out.slice(0, 300));
+      const last = outputs[outputs.length - 1] as Array<Record<string, unknown>>;
+      ok(Number(last[0]?.orgless_projects_with_legacy_quotes ?? 0) >= 1 && Number(last[0]?.legacy_quotes_in_orgless_projects ?? 0) >= 1, "没有组织、有旧报价单的老项目那段：只出两个计数", last);
+    }
   } finally {
     if (prevEnv.base === undefined) delete process.env.OPENAI_BASE_URL; else process.env.OPENAI_BASE_URL = prevEnv.base;
     if (prevEnv.key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = prevEnv.key;

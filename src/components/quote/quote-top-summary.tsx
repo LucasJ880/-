@@ -5,6 +5,12 @@ import { cn } from "@/lib/utils";
 import { TEMPLATE_LABELS } from "@/lib/quote/types";
 import type { TemplateType } from "@/lib/quote/types";
 import type { CheckItem } from "@/lib/quote/rules";
+import { EXPORT_CUSTOMER_PDF_LABEL_ZH, EXPORT_EXCEL_LABEL_ZH, EXPORT_INTERNAL_EXCEL_LABEL_ZH } from "@/lib/quote/finance-view";
+
+/** 已确认时的导出说法：与导出菜单同名（FIX-26） */
+const stripExport = (label: string) => label.replace(/^导出\s*/, "");
+export const CONFIRMED_EXPORT_HINT_COST_ZH = `可导出${stripExport(EXPORT_CUSTOMER_PDF_LABEL_ZH)}、${stripExport(EXPORT_INTERNAL_EXCEL_LABEL_ZH)}`;
+export const CONFIRMED_EXPORT_HINT_ZH = `可导出${stripExport(EXPORT_CUSTOMER_PDF_LABEL_ZH)}、${stripExport(EXPORT_EXCEL_LABEL_ZH)}`;
 
 interface Props {
   templateType: TemplateType;
@@ -56,7 +62,7 @@ export function QuoteTopSummary({
         )}
         <div className="ml-auto flex items-center gap-1.5 text-muted">
           <FileText size={11} />
-          <span>{showCost ? "可导出客户版 / 内部版" : "可导出客户报价单"}</span>
+          <span>{showCost ? CONFIRMED_EXPORT_HINT_COST_ZH : CONFIRMED_EXPORT_HINT_ZH}</span>
         </div>
       </div>
     );
@@ -88,8 +94,12 @@ export function QuoteTopSummary({
         {issues.length > urgentCount && (
           <span className="text-[#9a6a2f]">+ {issues.length - urgentCount} 项待检查</span>
         )}
-        <div className="h-3 w-px bg-border" />
-        {margin != null && <MarginDisplay profitMargin={margin} />}
+        {margin != null && (
+          <>
+            <div className="h-3 w-px bg-border" />
+            <MarginDisplay profitMargin={margin} />
+          </>
+        )}
       </div>
     );
   }

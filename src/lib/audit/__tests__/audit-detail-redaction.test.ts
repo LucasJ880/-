@@ -3,14 +3,24 @@
  * （openspec change legacy-quote-finance-gate，design D11；spec projects/legacy-quote-finance-view「审计详情不给没有财务查看权的人看成本与毛利」）
  * 运行：npx tsx src/lib/audit/__tests__/audit-detail-redaction.test.ts
  *
- * 守卫：用 TypeScript 语法树扫 src/**（不含 __tests__）里每个 logAudit( / writeAuditLog( / logAuditWithTx( 调用，
- * 取 beforeData / afterData 对象字面量里的全部键（含嵌套字面量）。键名像钱的——按驼峰 / 下划线拆词后有一个词是
- * price / amount / total / cost / margin / markup / profit / landed / rate / budget / fee（含复数），或整个键名含
- * cost / margin / markup / profit / landed——必须要么会被裁剪（写死清单或兜底规则），要么在下面写明理由的「可见」名单里。
- * 新加一个两边都不在的键，测试失败，逼着写的人决定藏还是给看。
- * 传变量而不是字面量的调用（beforeData / afterData 是变量、字面量里有展开、整个参数是变量）列成名单，与实际逐条核对：
- * 名单变了也失败（读到的人去看新调用带进去的是什么）。这些调用的内容靠读取侧按键名裁剪兜住。
- * 不在扫描范围的：直接 db.auditLog.create / tx.auditLog.create 的写入（不经这三个函数；读取侧同样按键名裁剪）。
+ * 守卫：用 TypeScript 语法树扫 src/**（不含 __tests__）里每个 logAudit( / writeAuditLog( / logAuditWithTx( 调用（含 `const w = logAudit`
+ * 这类别名），取 beforeData / afterData 对象字面量里的全部键（含嵌套字面量、数组里的对象字面量、条件表达式与 ?? / || / && 两边的字面量）。
+ * 键名像钱的——按驼峰 / 下划线拆词后有一个词是 price / amount / total / cost / margin / markup / profit / landed / rate / budget / fee /
+ * gm / gp / expense / spend（含复数），或整个键名含 cost / margin / markup / profit / landed——必须要么会被裁剪（写死清单或兜底规则），
+ * 要么在下面写明理由的「可见」名单里。新加一个两边都不在的键，测试失败，逼着写的人决定藏还是给看。
+ * 下面这些看不到里面的键，列成名单（文件 → 槽位 → 次数）与实际逐条核对，名单变了也失败（读到的人去看新调用带进去的是什么）：
+ *   beforeData / afterData 整个是变量、字面量里有展开、整个参数是变量、参数里有展开、计算键、别名调用，
+ *   以及嵌套值里「可能是对象」的非字面量——调用（String / Number / toISOString / slice 一类明显返回标量的除外），
+ *   或名字像容器的变量 / 属性（…Json、…Data、summary、snapshot、payload、result、before / after、input、rows / lines / items、details、
+ *   config、settings、patch、diff、policy、limits、schedule、command、view、state …，规则见 CONTAINER_NAME）。
+ *   这些调用的内容靠读取侧按键名裁剪兜住；判不出的标量（如 `status: input.to`）不进名单。
+ * 不在扫描范围、只靠读取侧按键名兜底的：
+ *   - 直接写 `db.auditLog.create` / `tx.auditLog.create` 的 13 处（不经这三个函数；下面 DIRECT_WRITES 只核对位置与次数，不看键）：
+ *     src/app/api/sunny-process/zebra-ratios/route.ts、src/app/api/cron/progress-summary/route.ts、src/app/api/cron/inspect/route.ts、
+ *     src/app/api/install/warranty-settings/route.ts、src/lib/tender-import-leads/service.ts（2 处）、src/lib/sunny-process/autogen.ts（4 处）、
+ *     src/lib/capabilities/governance/audit.ts、src/lib/tender-rfq/auto-followup-optin-service.ts、src/lib/tender-rfq/supplier-groups-service.ts；
+ *   - 字符串值里的数字（自由文本、JSON 字符串、整条是字符串的 afterData）不裁剪；不含上面那些词的键名（cogs、purchasePrice、中文键）
+ *     也不认——读取侧只认键名。Muse 账本行的回复正文另按意图整段替换（redactMuseLedger）。
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -51,12 +61,14 @@ const VISIBLE_WITH_REASON: Record<string, string> = {
 };
 
 /**
- * 传变量的审计写入（文件 → 槽位 → 次数）。槽位：beforeData 变量 / afterData 变量 / beforeData 展开 / afterData 展开 / 整个参数 / 参数里有展开。
+ * 传变量的审计写入（文件 → 槽位 → 次数）。槽位：beforeData 变量 / afterData 变量 / beforeData 展开 / afterData 展开 / 整个参数 /
+ * 参数里有展开 / beforeData 嵌套变量 / afterData 嵌套变量 / 计算键 / 别名调用（含义见文件头）。
  * 与财务有关的几条：quote-engine/import/import-service.ts（成本导入的 before / after 摘要）、quote-engine/service.ts（编辑报价前的卖价）、
  * quote-engine/tender-bid.ts（选为我方报价前的指针与卖价）、
  * bid-page-v2 两个 service（逐行报价 / 只报总价保存前的摘要）、muse-bridge/router.ts（Muse 账本行：整份回复，含所选供应商落地价）。
  */
 const VARIABLE_CALLS: Record<string, number> = {
+  "src/app/api/install/tasks/[id]/complete/route.ts afterData 嵌套变量": 1,
   "src/app/api/marketing/attributions/backfill/route.ts afterData 展开": 1,
   "src/app/api/marketing/attributions/route.ts afterData 变量": 1,
   "src/app/api/marketing/brand-profile/route.ts afterData 展开": 1,
@@ -72,6 +84,7 @@ const VARIABLE_CALLS: Record<string, number> = {
   "src/app/api/organizations/[orgId]/members/[memberId]/route.ts beforeData 变量": 2,
   "src/app/api/organizations/[orgId]/route.ts beforeData 变量": 2,
   "src/app/api/organizations/[orgId]/tender-awards/manual/route.ts afterData 展开": 1,
+  "src/app/api/organizations/[orgId]/tender-awards/manual/route.ts afterData 嵌套变量": 1,
   "src/app/api/projects/[id]/agents/[agentId]/route.ts afterData 变量": 1,
   "src/app/api/projects/[id]/conversation-feedbacks/[feedbackId]/route.ts afterData 变量": 1,
   "src/app/api/projects/[id]/conversations/[conversationId]/messages/route.ts afterData 展开": 2,
@@ -80,6 +93,7 @@ const VARIABLE_CALLS: Record<string, number> = {
   "src/app/api/projects/[id]/evaluation-tags/[tagId]/route.ts afterData 变量": 1,
   "src/app/api/projects/[id]/knowledge-bases/[kbId]/documents/[docId]/route.ts beforeData 展开": 1,
   "src/app/api/projects/[id]/knowledge-bases/[kbId]/route.ts beforeData 展开": 1,
+  "src/app/api/projects/[id]/members/[memberId]/route.ts afterData 嵌套变量": 1,
   "src/app/api/projects/[id]/members/[memberId]/route.ts beforeData 变量": 2,
   "src/app/api/projects/[id]/members/route.ts afterData 展开": 1,
   "src/app/api/projects/[id]/members/route.ts 参数里有展开": 1,
@@ -88,12 +102,20 @@ const VARIABLE_CALLS: Record<string, number> = {
   "src/app/api/projects/[id]/route.ts afterData 展开": 1,
   "src/app/api/projects/[id]/route.ts beforeData 展开": 1,
   "src/app/api/projects/[id]/supplier-links/[linkId]/route.ts afterData 变量": 1,
+  "src/app/api/projects/[id]/tender-analysis/runs/[runId]/requirements/batch-confirm/route.ts afterData 嵌套变量": 1,
   "src/app/api/projects/[id]/tender-result/route.ts beforeData 变量": 1,
+  "src/app/api/projects/[id]/tender-rfq/rounds/route.ts afterData 嵌套变量": 1,
   "src/app/api/projects/[id]/tools/[toolId]/route.ts afterData 变量": 1,
   "src/app/api/sales/actions/[id]/route.ts afterData 变量": 1,
   "src/app/api/sales/quote-settings/discounts/route.ts afterData 展开": 3,
+  "src/app/api/sales/quote-settings/discounts/route.ts afterData 嵌套变量": 3,
+  "src/app/api/sales/quote-settings/discounts/route.ts beforeData 嵌套变量": 1,
+  "src/app/api/sales/quote-settings/log/route.ts afterData 嵌套变量": 2,
+  "src/app/api/sales/quote-settings/log/route.ts beforeData 嵌套变量": 1,
   "src/app/api/sales/quote-settings/verify-deposit-code/route.ts afterData 变量": 1,
   "src/app/api/sales/quote-settings/verify-line-discount-code/route.ts afterData 变量": 1,
+  "src/app/api/sales/quotes/[quoteId]/route.ts afterData 嵌套变量": 1,
+  "src/app/api/sales/quotes/[quoteId]/route.ts beforeData 嵌套变量": 1,
   "src/app/api/sales/quotes/route.ts afterData 展开": 1,
   "src/app/api/trade/channels/[channel]/route.ts afterData 变量": 1,
   "src/app/api/trade/channels/[channel]/route.ts beforeData 变量": 1,
@@ -103,6 +125,7 @@ const VARIABLE_CALLS: Record<string, number> = {
   "src/lib/authorization/audit.ts afterData 变量": 1,
   "src/lib/authorization/audit.ts beforeData 变量": 1,
   "src/lib/bid-page-v2/lump-sum/service.ts beforeData 变量": 1,
+  "src/lib/bid-page-v2/quote-confirm/service.ts beforeData 嵌套变量": 1,
   "src/lib/bid-page-v2/quote-line/service.ts beforeData 变量": 1,
   "src/lib/calendar-watch/run.ts afterData 变量": 1,
   "src/lib/calendar-watch/settings.ts afterData 变量": 1,
@@ -110,21 +133,33 @@ const VARIABLE_CALLS: Record<string, number> = {
   "src/lib/cockpit/daily-digest.ts afterData 变量": 1,
   "src/lib/install/balance-service.ts afterData 变量": 1,
   "src/lib/install/repair-service.ts afterData 变量": 1,
+  "src/lib/install/repair-service.ts afterData 嵌套变量": 1,
   "src/lib/mail-watch/run.ts afterData 变量": 1,
   "src/lib/mail-watch/run.ts afterData 展开": 1,
+  "src/lib/mail-watch/settings.ts beforeData 嵌套变量": 1,
   "src/lib/mention-gateway/identity-service.ts afterData 变量": 1,
   "src/lib/mention-gateway/identity-service.ts afterData 展开": 2,
   "src/lib/mention-gateway/identity-service.ts beforeData 变量": 1,
   "src/lib/muse-bridge/router.ts afterData 变量": 1,
+  "src/lib/muse-bridge/router.ts beforeData 嵌套变量": 1,
   "src/lib/notifications/collab/digest.ts afterData 变量": 1,
   "src/lib/operations/publish-events.ts afterData 展开": 1,
   "src/lib/organizations/onboarding.ts afterData 展开": 3,
+  "src/lib/organizations/onboarding.ts afterData 嵌套变量": 3,
   "src/lib/organizations/onboarding.ts beforeData 变量": 1,
+  "src/lib/organizations/onboarding.ts beforeData 嵌套变量": 4,
+  "src/lib/organizations/org-access.ts beforeData 嵌套变量": 1,
   "src/lib/pending-actions/executor.ts afterData 展开": 6,
+  "src/lib/pending-actions/executor.ts afterData 嵌套变量": 3,
+  "src/lib/pending-actions/executor.ts beforeData 嵌套变量": 1,
+  "src/lib/preview/audit.ts afterData 嵌套变量": 1,
   "src/lib/procurement-records/requests.ts afterData 变量": 1,
-  "src/lib/procurement-records/rules.ts afterData 变量": 1,
+  "src/lib/procurement-records/rules.ts afterData 展开": 1,
+  "src/lib/procurement-records/watch-service.ts afterData 嵌套变量": 2,
   "src/lib/quote-engine/import/import-service.ts afterData 变量": 1,
   "src/lib/quote-engine/import/import-service.ts beforeData 变量": 1,
+  "src/lib/quote-engine/quotation-pdf.ts afterData 嵌套变量": 1,
+  "src/lib/quote-engine/service.ts afterData 嵌套变量": 1,
   "src/lib/quote-engine/service.ts beforeData 变量": 1,
   "src/lib/quote-engine/tender-bid.ts beforeData 变量": 1,
   "src/lib/revenue-spine/draft-preferences.ts afterData 变量": 1,
@@ -132,20 +167,46 @@ const VARIABLE_CALLS: Record<string, number> = {
   "src/lib/revenue-spine/fact-proposals.ts beforeData 变量": 1,
   "src/lib/revenue-spine/fde/draft-feedback.ts 整个参数": 1,
   "src/lib/revenue-spine/transition.ts afterData 展开": 1,
+  "src/lib/sales/period/narrative.ts afterData 嵌套变量": 1,
   "src/lib/sales/quote-update.ts afterData 展开": 1,
+  "src/lib/sales/signed-quote-approval.ts afterData 嵌套变量": 1,
+  "src/lib/sales/signed-quote-approval.ts beforeData 嵌套变量": 1,
+  "src/lib/supplier-intel/evaluation-run-service.ts afterData 嵌套变量": 5,
+  "src/lib/supplier-intel/evaluation-run-service.ts beforeData 嵌套变量": 1,
   "src/lib/supplier-intel/signal-service.ts afterData 展开": 1,
+  "src/lib/tender-bid-workspace/store.ts afterData 嵌套变量": 1,
   "src/lib/tender-research-tree/deps.ts afterData 展开": 1,
   "src/lib/tender-rfq/auto-draft-service.ts afterData 变量": 1,
+  "src/lib/tender-rfq/chase-service.ts afterData 嵌套变量": 1,
+  "src/lib/tender-rfq/followup-service.ts afterData 嵌套变量": 1,
   "src/lib/tender-rfq/inbound-sync.ts afterData 变量": 1,
-  "src/lib/tender-submission/service.ts 整个参数": 1,
   "src/lib/tender-submission/service.ts 参数里有展开": 1,
+  "src/lib/tender-submission/service.ts 整个参数": 1,
 };
 
-const MONEY_WORD = /^(price|prices|amount|amounts|total|totals|cost|costs|margin|margins|markup|markups|profit|profits|landed|rate|rates|budget|budgets|fee|fees)$/;
+const MONEY_WORD = /^(price|prices|amount|amounts|total|totals|cost|costs|margin|margins|markup|markups|profit|profits|landed|rate|rates|budget|budgets|fee|fees|gm|gp|expense|expenses|spend|spends|spent|spending)$/;
 const words = (k: string) => k.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_\-]/g, " ").toLowerCase().split(/\s+/).filter(Boolean);
 const looksLikeMoney = (k: string) => words(k).some((w) => MONEY_WORD.test(w)) || /cost|margin|markup|profit|landed/i.test(k);
 
-function scanAuditWrites(root: string): { keys: Map<string, Set<string>>; variable: Record<string, number>; calls: number } {
+/** 嵌套值里「名字像容器」的变量 / 属性：可能是整个对象（看不到里面的键） */
+const CONTAINER_NAME = /(json|data|summary|snapshot|payload|result|results|before|after|input|body|rows?|lines?|items?|breakdown|details?|config|settings|patch|diff|changes|compare|policy|limits|schedule|command|scenarios?|record|view|meta|metadata|state|context|response|output|totals?)$/i;
+/** 嵌套值里明显返回标量的调用 */
+const SCALAR_CALL = /^(Boolean|String|Number|Math\.\w+|.*\.toISOString|.*\.slice|.*\.toFixed|.*\.join|.*\.trim|.*\.toString|.*\.includes|sha256Hex|countPdfPages|maskSecret|failureKind|Object\.keys)$/;
+
+/** 直接写审计表的位置（文件 → 次数）：不经 logAudit / writeAuditLog，守卫看不到它们的键 */
+const DIRECT_WRITES: Record<string, number> = {
+  "src/app/api/cron/inspect/route.ts": 1,
+  "src/app/api/cron/progress-summary/route.ts": 1,
+  "src/app/api/install/warranty-settings/route.ts": 1,
+  "src/app/api/sunny-process/zebra-ratios/route.ts": 1,
+  "src/lib/capabilities/governance/audit.ts": 1,
+  "src/lib/sunny-process/autogen.ts": 4,
+  "src/lib/tender-import-leads/service.ts": 2,
+  "src/lib/tender-rfq/auto-followup-optin-service.ts": 1,
+  "src/lib/tender-rfq/supplier-groups-service.ts": 1,
+};
+
+function scanAuditWrites(root: string): { keys: Map<string, Set<string>>; variable: Record<string, number>; direct: Record<string, number>; calls: number } {
   const files: string[] = [];
   const walk = (d: string) => {
     for (const n of readdirSync(d)) {
@@ -155,40 +216,76 @@ function scanAuditWrites(root: string): { keys: Map<string, Set<string>>; variab
     }
   };
   walk(join(root, "src"));
-  const CALLEES = new Set(["logAudit", "writeAuditLog", "logAuditWithTx"]);
+  const BASE_CALLEES = ["logAudit", "writeAuditLog", "logAuditWithTx"];
   const keys = new Map<string, Set<string>>();
   const variable: Record<string, number> = {};
+  const direct: Record<string, number> = {};
   const bump = (k: string) => { variable[k] = (variable[k] ?? 0) + 1; };
   let calls = 0;
-  const collect = (o: ts.ObjectLiteralExpression, rel: string, slot: string) => {
-    for (const p of o.properties) {
-      if (ts.isSpreadAssignment(p)) { bump(`${rel} ${slot} 展开`); continue; }
-      const name = p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name) || ts.isNumericLiteral(p.name)) ? p.name.text : "<计算键>";
-      if (!keys.has(name)) keys.set(name, new Set());
-      keys.get(name)!.add(rel);
-      if (ts.isPropertyAssignment(p) && ts.isObjectLiteralExpression(p.initializer)) collect(p.initializer, rel, slot);
-    }
+  const strip = (e: ts.Expression): ts.Expression => {
+    let x = e;
+    while (ts.isAsExpression(x) || ts.isParenthesizedExpression(x) || ts.isNonNullExpression(x) || ts.isSatisfiesExpression(x) || ts.isTypeAssertionExpression(x)) x = x.expression;
+    return x;
   };
   for (const f of files) {
     const src = readFileSync(f, "utf8");
-    if (!/logAudit|writeAuditLog/.test(src)) continue;
     const rel = relative(root, f);
     if (rel === "src/lib/audit/logger.ts") continue; // logAudit 本身把参数原样交给 writeAuditLog
+    const directCount = (src.match(/\.auditLog\.create(Many)?\(/g) ?? []).length;
+    if (directCount > 0) direct[rel] = directCount;
+    if (!/logAudit|writeAuditLog/.test(src)) continue;
     const sf = ts.createSourceFile(f, src, ts.ScriptTarget.Latest, true, f.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+    // 别名：const w = logAudit / let w = writeAuditLog
+    const callees = new Set(BASE_CALLEES);
+    const findAliases = (n: ts.Node) => {
+      if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && ts.isIdentifier(strip(n.initializer)) && BASE_CALLEES.includes((strip(n.initializer) as ts.Identifier).text)) {
+        callees.add(n.name.text);
+        bump(`${rel} 别名调用`);
+      }
+      ts.forEachChild(n, findAliases);
+    };
+    findAliases(sf);
+    const addKey = (name: string) => {
+      if (!keys.has(name)) keys.set(name, new Set());
+      keys.get(name)!.add(rel);
+    };
+    const value = (init: ts.Expression, slot: string) => {
+      const e = strip(init);
+      if (ts.isObjectLiteralExpression(e)) return collect(e, slot);
+      if (ts.isArrayLiteralExpression(e)) { for (const el of e.elements) value(el as ts.Expression, slot); return; }
+      if (ts.isConditionalExpression(e)) { value(e.whenTrue, slot); value(e.whenFalse, slot); return; }
+      if (ts.isBinaryExpression(e) && [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.AmpersandAmpersandToken].includes(e.operatorToken.kind)) { value(e.left, slot); value(e.right, slot); return; }
+      if (ts.isSpreadElement(e)) { bump(`${rel} ${slot} 展开`); return; }
+      if (ts.isCallExpression(e)) { if (!SCALAR_CALL.test(e.expression.getText(sf))) bump(`${rel} ${slot} 嵌套变量`); return; }
+      const name = ts.isIdentifier(e) ? e.text : ts.isPropertyAccessExpression(e) ? e.name.text : "";
+      if (name && CONTAINER_NAME.test(name)) bump(`${rel} ${slot} 嵌套变量`);
+    };
+    const collect = (o: ts.ObjectLiteralExpression, slot: string) => {
+      for (const p of o.properties) {
+        if (ts.isSpreadAssignment(p)) { bump(`${rel} ${slot} 展开`); continue; }
+        if (p.name && ts.isComputedPropertyName(p.name)) { bump(`${rel} ${slot} 计算键`); continue; }
+        const name = p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name) || ts.isNumericLiteral(p.name)) ? p.name.text : "<其它键>";
+        addKey(name);
+        if (ts.isPropertyAssignment(p)) value(p.initializer, slot);
+        else if (ts.isShorthandPropertyAssignment(p) && CONTAINER_NAME.test(p.name.text)) bump(`${rel} ${slot} 嵌套变量`);
+      }
+    };
     const visit = (n: ts.Node) => {
       if (ts.isCallExpression(n)) {
         const c = n.expression;
         const name = ts.isIdentifier(c) ? c.text : ts.isPropertyAccessExpression(c) ? c.name.text : "";
-        if (CALLEES.has(name)) {
+        if (callees.has(name)) {
           calls++;
-          const arg = name === "logAudit" ? n.arguments[0] : n.arguments[1];
-          if (!arg || !ts.isObjectLiteralExpression(arg)) bump(`${rel} 整个参数`);
+          const isWrite = name === "writeAuditLog" || name === "logAuditWithTx" || (!BASE_CALLEES.includes(name) && n.arguments.length >= 2);
+          const arg = isWrite ? n.arguments[1] : n.arguments[0];
+          if (!arg || !ts.isObjectLiteralExpression(strip(arg))) bump(`${rel} 整个参数`);
           else {
-            for (const p of arg.properties) {
+            for (const p of (strip(arg) as ts.ObjectLiteralExpression).properties) {
               if (ts.isSpreadAssignment(p)) { bump(`${rel} 参数里有展开`); continue; }
               const pn = p.name && ts.isIdentifier(p.name) ? p.name.text : "";
               if (pn !== "beforeData" && pn !== "afterData") continue;
-              if (ts.isPropertyAssignment(p) && ts.isObjectLiteralExpression(p.initializer)) collect(p.initializer, rel, pn);
+              const init = ts.isPropertyAssignment(p) ? strip(p.initializer) : null;
+              if (init && ts.isObjectLiteralExpression(init)) collect(init, pn);
               else bump(`${rel} ${pn} 变量`);
             }
           }
@@ -198,7 +295,7 @@ function scanAuditWrites(root: string): { keys: Map<string, Set<string>>; variab
     };
     visit(sf);
   }
-  return { keys, variable, calls };
+  return { keys, variable, direct, calls };
 }
 
 async function main() {
@@ -209,6 +306,8 @@ async function main() {
     const LIST = ["sourceCost", "sourceMargin", "estimatedCost", "grossProfit", "grossMarginPct", "markupPct", "pricingRate", "calculatedCost", "calculatedMargin", "unitCost", "internalCost", "profitMargin", "costPrice", "costLines", "breakdown", "scenarios", "ourCostCad", "ourCostSource", "targetMarginPct", "marginPct", "landedCad", "landedCadTotal", "landedCadUnit", "landedCost", "expectedRemainingCostCad"];
     ok(LIST.every((k) => m.AUDIT_FINANCE_HIDDEN_KEYS.includes(k)) && LIST.every((k) => m.isAuditFinanceKey(k)), "design D11 的清单逐个在写死清单里、都会被置空", LIST.filter((k) => !m.AUDIT_FINANCE_HIDDEN_KEYS.includes(k)));
     ok(["newShippingCost", "COST_X", "grossmargin", "MarkupRate", "netProfitCad", "landedTotal", "costHidden"].every((k) => m.isAuditFinanceKey(k)), "兜底：键名含 cost / margin / markup / profit / landed（不分大小写）也置空");
+    ok(["gmPct", "gpCad", "expense", "expenseTotal", "spendCad", "adSpend", "media_spend", "GM_PCT"].every((k) => m.isAuditFinanceKey(k)), "兜底（按词）：gm / gp / expense / spend 一类缩写与费用词也置空", ["gmPct", "gpCad", "expense", "expenseTotal", "spendCad", "adSpend", "media_spend", "GM_PCT"].filter((k) => !m.isAuditFinanceKey(k)));
+    ok(["gmail", "gmailThreadId", "expenseId", "expenseSubmissionId", "expenseOccurredAt", "gpu"].every((k) => !m.isAuditFinanceKey(k)), "按词兜底不误伤 gmail 一类与编号 / 时间（expenseId、expenseOccurredAt）", ["gmail", "gmailThreadId", "expenseId", "expenseSubmissionId", "expenseOccurredAt", "gpu"].filter((k) => m.isAuditFinanceKey(k)));
     ok(["sellingPrice", "sourceSellingPrice", "ourBidPrice", "total", "unitPrice", "totalPrice", "status", "version", "reason", "sourceQuoteId"].every((k) => !m.isAuditFinanceKey(k)), "卖价、供应商原价（跟 FIX-26b）、状态、版本、原因等照旧可见");
     ok(m.AUDIT_COST_HIDDEN_HINT_ZH === "这条记录里的成本和毛利只给项目负责人和有全企业「查看项目结算」权限的人看；需要的话请找项目负责人。", "审计详情页那句");
   });
@@ -235,13 +334,30 @@ async function main() {
     const guardEnd = route.lastIndexOf("需要项目管理员权限查看此日志");
     ok(guardEnd > 0 && route.indexOf("resolveFinanceViewSafe(") > guardEnd && route.indexOf("redactAuditFinance(") > guardEnd, "审计详情：原有权限检查之后才判财务查看权并裁剪");
     ok(/finance\.canReadAll/.test(route) && /costHidden: true/.test(route) && /redactedPaths/.test(route), "有财务查看权原样返回；没有时带 costHidden 与被置空的键路径");
+    ok(route.indexOf("redactMuseLedger(") > guardEnd && /costHiddenHint: auditCostHiddenHintZh\(\{ hasProject: !!log\.projectId, reason \}\)/.test(route), "Muse 账本行先整段替换；带按原因换的那句（不带项目时不写「请找项目负责人」）");
     const page = strip(readFileSync(join(process.cwd(), "src/app/(main)/admin/audit-logs/page.tsx"), "utf8"));
-    ok(/AUDIT_COST_HIDDEN_HINT_ZH/.test(page) && /costHidden/.test(page), "审计日志页：详情 costHidden 时写那句");
+    ok(/setSelectedHidden\(d\.costHidden === true \? \{ paths: d\.redactedPaths \?\? \[\], hint: d\.costHiddenHint \?\? null \} : null\)/.test(page) && /<AuditCostHiddenNote costHidden=\{selectedHidden !== null\}/.test(page) && (page.match(/redactedPaths=\{selectedHidden\?\.paths \?\? \[\]\}/g) ?? []).length === 2, "审计日志页：接口带 costHidden 时写那句、被藏的键旁标「（已隐藏）」（展示部分的渲染见 legacy-quote-finance-view.test.ts）");
+  });
+
+  await section("[Muse 账本行与审计详情那句]", async () => {
+    const m = await import("@/lib/audit/redact-finance");
+    const resp = { contractVersion: 1, requestId: "r1", ok: true, message: "推荐 Fixture A：落地价 12,346 CAD", data: { matrix: { rows: [{ landedCad: { total: 12345.67 } }] } }, suggestedActions: [{ label: "按 A 的落地价算情景", command: { intent: "price_scenario" } }] };
+    for (const action of ["muse:compare", "muse:price_scenario"]) {
+      const r = m.redactMuseLedger({ targetType: "muse_bridge_request", action, afterData: resp });
+      const v = r.value as Rec;
+      ok(v.message === m.MUSE_LEDGER_HIDDEN_MESSAGE_ZH && v.data === null && JSON.stringify(v.suggestedActions) === JSON.stringify(resp.suggestedActions) && JSON.stringify(r.paths) === JSON.stringify(["afterData.message", "afterData.data"]) && !JSON.stringify(v).includes("12,346") && resp.message.includes("12,346"), `${action}：回复正文换成一句、附件置空（整段替换，不做局部遮盖），其余照旧，不改输入`, r);
+    }
+    const other = m.redactMuseLedger({ targetType: "muse_bridge_request", action: "muse:status", afterData: resp });
+    const notLedger = m.redactMuseLedger({ targetType: "project_quote", action: "muse:compare", afterData: resp });
+    ok(other.value === resp && other.paths.length === 0 && notLedger.value === resp && notLedger.paths.length === 0, "别的意图、不是账本行：原样（只有 compare / price_scenario 的回复带落地价）");
+    ok(m.auditCostHiddenHintZh({ hasProject: true }) === m.AUDIT_COST_HIDDEN_HINT_ZH && m.auditCostHiddenHintZh({ hasProject: true, reason: "no_owner" }).includes("这个项目还没有指定负责人") && m.auditCostHiddenHintZh({ hasProject: true, reason: "unconfirmed" }) === "暂时无法确认你的查看权限，请稍后刷新。" && m.auditCostHiddenHintZh({ hasProject: false }) === "这条记录里的成本和毛利只给有全企业「查看项目结算」权限的人看。" && !m.auditCostHiddenHintZh({ hasProject: false }).includes("项目负责人") && m.auditCostHiddenHintZh({ hasProject: false, reason: "unconfirmed" }) === "暂时无法确认你的查看权限，请稍后刷新。", "审计详情那句按原因换：默认 / 没有真人负责人 / 暂时无法确认 / 不带项目（不写「请找项目负责人」）");
   });
 
   await section("[守卫：全仓审计写入里像钱的键都已分到「藏」或「可见」]", async () => {
     const { isAuditFinanceKey } = await import("@/lib/audit/redact-finance");
-    const { keys, variable, calls } = scanAuditWrites(process.cwd());
+    const { keys, variable, direct, calls } = scanAuditWrites(process.cwd());
+    // 维护用：FIX26_PRINT_AUDIT_SCAN=1 时打印当前扫描到的名单，照着核对、更新下面的常量
+    if (process.env.FIX26_PRINT_AUDIT_SCAN) console.log(JSON.stringify({ variable: Object.fromEntries(Object.entries(variable).sort()), direct }, null, 1));
     ok(calls >= 300 && keys.size >= 400, `扫到 ${calls} 处写入、${keys.size} 个键（防空跑）`);
     const money = [...keys.keys()].filter(looksLikeMoney).sort();
     const unclassified = money.filter((k) => !isAuditFinanceKey(k) && !(k in VISIBLE_WITH_REASON));
@@ -257,6 +373,9 @@ async function main() {
     const added = Object.entries(variable).filter(([k, v]) => VARIABLE_CALLS[k] !== v);
     const removed = Object.entries(VARIABLE_CALLS).filter(([k, v]) => variable[k] !== v);
     ok(exp === got, "传变量的审计写入与名单逐条相同（变了就去看新调用带进去的是什么，再更新名单）", { added, removed });
+    const dAdded = Object.entries(direct).filter(([k, v]) => DIRECT_WRITES[k] !== v);
+    const dRemoved = Object.entries(DIRECT_WRITES).filter(([k, v]) => direct[k] !== v);
+    ok(dAdded.length === 0 && dRemoved.length === 0, "直接写审计表的位置与名单相同（13 处；新加的直写守卫看不到键，要么改走 logAudit，要么写进名单）", { added: dAdded, removed: dRemoved });
   });
 
   console.log(`\nFIX-26 audit detail redaction: ${pass} passed, ${fail} failed`);

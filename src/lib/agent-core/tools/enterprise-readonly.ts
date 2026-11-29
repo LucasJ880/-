@@ -9,6 +9,7 @@ import { canSeeResource, salesAssignableScope } from "@/lib/rbac/data-scope";
 import { listProjectSimilaritiesForApi } from "@/lib/projects/similarity";
 import { probeProjectAccess } from "@/lib/supplier-intel/access";
 import { resolveLegacyQuoteCapsForUser } from "@/lib/quote/legacy-access";
+import { legacyQuoteCostHiddenHintZh } from "@/lib/quote/finance-view";
 import { registry } from "../tool-registry";
 import type { ToolExecutionContext } from "../types";
 import { ok } from "./sales-helpers";
@@ -561,7 +562,7 @@ registry.register({
       },
     });
     if (caps.canViewInternal) return ok({ quotes });
-    return ok({ quotes: quotes.map((q) => ({ ...q, profitMargin: null })), costHidden: true });
+    return ok({ quotes: quotes.map((q) => ({ ...q, profitMargin: null })), costHidden: true, costHiddenHint: legacyQuoteCostHiddenHintZh(caps.hintReason) });
   },
 });
 

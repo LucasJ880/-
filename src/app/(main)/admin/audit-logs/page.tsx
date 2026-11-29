@@ -21,7 +21,7 @@ import { useCurrentUser } from "@/lib/hooks/use-current-user";
 import { useOrganizations } from "@/lib/hooks/use-organizations";
 import { canViewAdminPages } from "@/lib/permissions-client";
 import { cn } from "@/lib/utils";
-import { AUDIT_COST_HIDDEN_HINT_ZH } from "@/lib/audit/redact-finance";
+import { AuditCostHiddenNote, AuditLogDataList } from "@/components/admin/audit-log-detail-data";
 
 interface AuditLogRow {
   id: string;
@@ -121,8 +121,8 @@ function AuditLogsContent() {
   const [page, setPage] = useState(parseInt(searchParams.get("page") ?? "1", 10) || 1);
 
   const [selectedLog, setSelectedLog] = useState<AuditLogDetail | null>(null);
-  /** FIX-26：这条记录里的成本 / 毛利类数值因为没有财务查看权被置空了 */
-  const [selectedCostHidden, setSelectedCostHidden] = useState(false);
+  /** FIX-26：这条记录里的成本 / 毛利类数值因为没有财务查看权被置空了（被置空的键路径、界面那句） */
+  const [selectedHidden, setSelectedHidden] = useState<{ paths: string[]; hint: string | null } | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
 
   const loadLogs = useCallback(() => {
@@ -172,12 +172,12 @@ function AuditLogsContent() {
   async function openDetail(logId: string) {
     setDetailLoading(true);
     try {
-      const d = await apiJson<{ log?: AuditLogDetail; costHidden?: boolean }>(`/api/audit-logs/${logId}`);
+      const d = await apiJson<{ log?: AuditLogDetail; costHidden?: boolean; redactedPaths?: string[]; costHiddenHint?: string }>(`/api/audit-logs/${logId}`);
       setSelectedLog(d.log ?? null);
-      setSelectedCostHidden(d.costHidden === true);
+      setSelectedHidden(d.costHidden === true ? { paths: d.redactedPaths ?? [], hint: d.costHiddenHint ?? null } : null);
     } catch {
       setSelectedLog(null);
-      setSelectedCostHidden(false);
+      setSelectedHidden(null);
     } finally {
       setDetailLoading(false);
     }
@@ -389,38 +389,14 @@ function AuditLogsContent() {
                   ))}
                 </div>
 
-                {selectedCostHidden && (
-                  <p className="rounded-lg border border-border bg-background px-3 py-2 text-xs text-muted">
-                    {AUDIT_COST_HIDDEN_HINT_ZH}
-                  </p>
-                )}
+                <AuditCostHiddenNote costHidden={selectedHidden !== null} hint={selectedHidden?.hint} />
 
                 {selectedLog.beforeData && (
-                  <div>
-                    <h4 className="mb-2 text-sm font-semibold text-muted">变更前</h4>
-                    <div className="rounded-lg border border-border bg-background p-3">
-                      {Object.entries(selectedLog.beforeData).map(([k, v]) => (
-                        <div key={k} className="flex items-start justify-between gap-3 border-b border-border/40 py-1.5 text-xs last:border-0">
-                          <span className="text-muted">{k}</span>
-                          <span className="break-all text-right font-mono text-[#a63d3d]/80">{JSON.stringify(v)}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
+                  <AuditLogDataList title="变更前" data={selectedLog.beforeData} rootPath="beforeData" redactedPaths={selectedHidden?.paths ?? []} tone="before" />
                 )}
 
                 {selectedLog.afterData && (
-                  <div>
-                    <h4 className="mb-2 text-sm font-semibold text-muted">变更后</h4>
-                    <div className="rounded-lg border border-border bg-background p-3">
-                      {Object.entries(selectedLog.afterData).map(([k, v]) => (
-                        <div key={k} className="flex items-start justify-between gap-3 border-b border-border/40 py-1.5 text-xs last:border-0">
-                          <span className="text-muted">{k}</span>
-                          <span className="break-all text-right font-mono text-[#2e7a56]/80">{JSON.stringify(v)}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
+                  <AuditLogDataList title="变更后" data={selectedLog.afterData} rootPath="afterData" redactedPaths={selectedHidden?.paths ?? []} tone="after" />
                 )}
               </div>
             ) : (

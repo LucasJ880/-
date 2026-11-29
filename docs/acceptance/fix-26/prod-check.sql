@@ -5,7 +5,7 @@
 -- 删除旧报价单与报价 AI 只给能编辑报价的人；报价引擎、逐行报价、只报总价建的报价（所属组织不为空）经旧接口一律 409、
 -- 旧列表不再列出；审计日志详情对没有财务查看权的人置空成本与毛利类的值。下面几段看这些改动会碰到多少数据。
 -- 怎么用：有生产只读权限的人整段执行（只读事务，最后 ROLLBACK，不改任何数据）。结果贴回 FIX-26 报告 §11。
--- 不含任何金额；只出计数、组织名、项目名与编号。
+-- 不含任何金额与报价单内容（标题、备注、行项都不出）；只出计数、组织名、项目名与编号（项目 id、报价单 id）。
 
 BEGIN READ ONLY;
 
@@ -64,13 +64,13 @@ SELECT count(*) AS legacy_internal_lines
 FROM "QuoteLineItem" li JOIN "ProjectQuote" q ON q.id = li."quoteId"
 WHERE li."isInternal" AND q."orgId" IS NULL;
 
-SELECT o.name AS org_name, p.name AS project_name, q.id AS quote_id, q.title AS quote_title, count(*) AS internal_lines
+SELECT o.name AS org_name, p.name AS project_name, q.id AS quote_id, count(*) AS internal_lines
 FROM "QuoteLineItem" li
 JOIN "ProjectQuote" q ON q.id = li."quoteId"
 JOIN "Project" p ON p.id = q."projectId"
 LEFT JOIN "Organization" o ON o.id = p."orgId"
 WHERE li."isInternal" AND q."orgId" IS NULL
-GROUP BY o.name, p.name, q.id, q.title
+GROUP BY o.name, p.name, q.id
 ORDER BY internal_lines DESC;
 
 -- 6. 有旧报价单、负责人是导入用的系统账号（或负责人账号已不存在）的项目：合并后只有平台超级管理员与持组织范围
@@ -84,5 +84,13 @@ WHERE p."intakeStatus" = 'dispatched'
   AND (u.id IS NULL OR lower(trim(u.email)) = 'system@qingyan.internal')
 GROUP BY o.name, p.id, p.name
 ORDER BY legacy_quotes DESC, p.name;
+
+-- 7. 没有组织、有旧报价单的老项目：合并后只有负责人与平台超级管理员能看成本、改报价单（不调授权查询）；
+--    问青砚 project_bid_quote 对这类项目一律「项目不存在或不属于当前组织」。只出计数。
+SELECT count(DISTINCT p.id) AS orgless_projects_with_legacy_quotes,
+       count(q.id)          AS legacy_quotes_in_orgless_projects
+FROM "Project" p
+JOIN "ProjectQuote" q ON q."projectId" = p.id AND q."orgId" IS NULL
+WHERE p."orgId" IS NULL;
 
 ROLLBACK;

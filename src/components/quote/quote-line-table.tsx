@@ -91,7 +91,7 @@ export function QuoteLineTable({ lines, onChange, disabled, showCost }: Props) {
               <tr>
                 <td colSpan={showCost ? 12 : 11} className="py-8 text-center">
                   <div className="text-xs text-muted">
-                    暂无行项目 · 可手动添加或使用右侧 AI 生成草稿
+                    {disabled ? "暂无行项目" : "暂无行项目 · 可手动添加或使用右侧 AI 生成草稿"}
                   </div>
                 </td>
               </tr>

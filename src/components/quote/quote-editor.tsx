@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import { apiFetch } from "@/lib/api-fetch";
 import { calculateTotals, type QuoteTotals } from "@/lib/quote/calculate";
 import { runQuoteChecks, type CheckItem } from "@/lib/quote/rules";
-import { GO_TO_QUOTE_PAGE_ZH, legacyQuoteHintLinesZh, legacyQuoteLoadError, type LegacyQuoteCaps } from "@/lib/quote/finance-view";
+import { OPEN_IN_PRO_MODE_ZH, legacyQuoteHintLinesZh, legacyQuoteLoadError, legacyQuoteSaveErrorZh, type LegacyQuoteCaps } from "@/lib/quote/finance-view";
 import {
   QUOTE_STATUS_LABELS,
   type QuoteHeaderData,
@@ -33,7 +33,16 @@ interface Props {
 
 /** 接口 GET …/quotes/{报价} 的返回（旧报价单字段白名单 + capabilities；FIX-26） */
 type QuoteDetailJson = Record<string, unknown> & { capabilities?: LegacyQuoteCaps; costHidden?: boolean };
-type LoadState = { kind: "loading" } | { kind: "failed"; message: string; href?: string } | { kind: "ok"; detail: QuoteDetailJson };
+export type QuoteEditorLoadState =
+  | { kind: "loading" }
+  | { kind: "failed"; message: string; href?: string; engineQuote?: true }
+  | { kind: "ok"; detail: QuoteDetailJson };
+
+/** 读取结果 → 编辑器状态（纯函数；status 0 = 网络连不上） */
+export function quoteEditorLoadState(ok: boolean, status: number, data: unknown): QuoteEditorLoadState {
+  if (!ok) return { kind: "failed", ...legacyQuoteLoadError(status, data) };
+  return { kind: "ok", detail: (data ?? {}) as QuoteDetailJson };
+}
 
 /** 接口没带 capabilities（不该发生）时按看不到、不能编辑处理，不放开 */
 const NO_CAPS: LegacyQuoteCaps = { canViewInternal: false, canEdit: false };
@@ -93,25 +102,27 @@ function linesFromDetail(data: QuoteDetailJson): QuoteLineItemData[] {
 
 /** 读取报价单；读取失败写原因（不再留下空白的默认表单），只有还在读取时转圈 */
 export function QuoteEditor({ projectId, projectName, quoteId }: Props) {
-  const [state, setState] = useState<LoadState>({ kind: "loading" });
+  const [state, setState] = useState<QuoteEditorLoadState>({ kind: "loading" });
 
   const load = useCallback(async () => {
     setState({ kind: "loading" });
     try {
       const res = await apiFetch(`/api/projects/${projectId}/quotes/${quoteId}`);
       const data: unknown = await res.json().catch(() => null);
-      if (!res.ok) {
-        setState({ kind: "failed", ...legacyQuoteLoadError(res.status, data) });
-        return;
-      }
-      setState({ kind: "ok", detail: (data ?? {}) as QuoteDetailJson });
-    } catch (e) {
-      setState({ kind: "failed", ...legacyQuoteLoadError(0, { error: e instanceof Error ? e.message : String(e) }) });
+      setState(quoteEditorLoadState(res.ok, res.status, data));
+    } catch {
+      // 网络断：不把浏览器的英文报错直出
+      setState(quoteEditorLoadState(false, 0, null));
     }
   }, [projectId, quoteId]);
 
   useEffect(() => { load(); }, [load]);
 
+  return <QuoteEditorBody state={state} projectId={projectId} projectName={projectName} quoteId={quoteId} />;
+}
+
+/** 按读取状态渲染（纯展示）：读取中转圈；失败写原因；读到了才出编辑器 */
+export function QuoteEditorBody({ state, projectId, projectName, quoteId }: Props & { state: QuoteEditorLoadState }) {
   if (state.kind === "loading") {
     return (
       <div className="flex items-center justify-center py-20">
@@ -120,13 +131,15 @@ export function QuoteEditor({ projectId, projectName, quoteId }: Props) {
     );
   }
   if (state.kind === "failed") {
-    return <QuoteLoadFailed projectId={projectId} projectName={projectName} message={state.message} href={state.href} />;
+    return <QuoteLoadFailed projectId={projectId} projectName={projectName} message={state.message} href={state.href} engineQuote={state.engineQuote} />;
   }
   return <QuoteEditorView projectId={projectId} projectName={projectName} quoteId={quoteId} detail={state.detail} />;
 }
 
-/** 读取失败：「打不开这个报价单：」+ 原因；报价引擎的报价（409）另给去报价页的链接 */
-export function QuoteLoadFailed({ projectId, projectName, message, href }: { projectId?: string; projectName?: string; message: string; href?: string }) {
+/**
+ * 读取失败：「打不开这个报价单：」+ 原因（红底）；报价引擎的报价（409）是正常情况：中性底色，写那句并给「用专业模式打开」
+ */
+export function QuoteLoadFailed({ projectId, projectName, message, href, engineQuote }: { projectId?: string; projectName?: string; message: string; href?: string; engineQuote?: boolean }) {
   return (
     <div className="mx-auto max-w-[1200px] px-4 py-6">
       {projectId && (
@@ -135,11 +148,16 @@ export function QuoteLoadFailed({ projectId, projectName, message, href }: { pro
           {projectName || "返回项目"}
         </Link>
       )}
-      <div className="rounded-lg border border-[rgba(166,61,61,0.2)] bg-[rgba(166,61,61,0.04)] px-4 py-3 text-sm text-[#a63d3d]">
+      <div
+        className={cn(
+          "rounded-lg border px-4 py-3 text-sm",
+          engineQuote ? "border-border/60 bg-muted/5 text-foreground" : "border-[rgba(166,61,61,0.2)] bg-[rgba(166,61,61,0.04)] text-[#a63d3d]",
+        )}
+      >
         <p>{message}</p>
         {href && (
           <Link href={href} className="mt-2 inline-block font-medium text-accent hover:underline">
-            {GO_TO_QUOTE_PAGE_ZH}
+            {OPEN_IN_PRO_MODE_ZH}
           </Link>
         )}
       </div>
@@ -163,23 +181,39 @@ export function QuoteEditorView({ projectId, projectName, quoteId, detail }: Pro
   const version = (detail.version as number | undefined) ?? 1;
   const [saving, setSaving] = useState(false);
   const [lastSaved, setLastSaved] = useState<string | null>(null);
+  /** 保存 / 确认没成功时的原因（填的内容留在页面上、不刷新「上次保存」） */
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [aiReviewRisk, setAiReviewRisk] = useState<"low" | "medium" | "high" | null>(null);
 
   const totals: QuoteTotals = calculateTotals(lines);
   const checks: CheckItem[] = runQuoteChecks(header, lines, undefined, { costHidden: !costVisible });
   const hintLines = legacyQuoteHintLinesZh(caps);
 
-  async function save() {
-    setSaving(true);
+  /** PATCH 一次；没成功时写原因并返回 false（不清空表单、不刷新「上次保存」） */
+  async function patchQuote(headerBody: Record<string, unknown>): Promise<boolean> {
     try {
       const res = await apiFetch(`/api/projects/${projectId}/quotes/${quoteId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ header, lineItems: lines }),
+        body: JSON.stringify({ header: headerBody, lineItems: lines }),
       });
-      if (res.ok) {
-        setLastSaved(new Date().toLocaleTimeString("zh-CN"));
+      if (!res.ok) {
+        setSaveError(legacyQuoteSaveErrorZh(res.status, await res.json().catch(() => null)));
+        return false;
       }
+      setSaveError(null);
+      setLastSaved(new Date().toLocaleTimeString("zh-CN"));
+      return true;
+    } catch {
+      setSaveError(legacyQuoteSaveErrorZh(0, null));
+      return false;
+    }
+  }
+
+  async function save() {
+    setSaving(true);
+    try {
+      await patchQuote({ ...header });
     } finally {
       setSaving(false);
     }
@@ -203,18 +237,7 @@ export function QuoteEditorView({ projectId, projectName, quoteId, detail }: Pro
 
     setSaving(true);
     try {
-      const res = await apiFetch(`/api/projects/${projectId}/quotes/${quoteId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          header: { ...header, status: "confirmed" },
-          lineItems: lines,
-        }),
-      });
-      if (res.ok) {
-        setStatus("confirmed");
-        setLastSaved(new Date().toLocaleTimeString("zh-CN"));
-      }
+      if (await patchQuote({ ...header, status: "confirmed" })) setStatus("confirmed");
     } finally {
       setSaving(false);
     }
@@ -396,6 +419,12 @@ export function QuoteEditorView({ projectId, projectName, quoteId, detail }: Pro
             }}
             onExportExcel={async () => { const fn = await lazyExportExcel(); fn({ header, lines, totals, projectName, quoteVersion: version, costVisible }); }}
           />
+
+          {saveError && (
+            <p role="alert" className="rounded-lg border border-[rgba(166,61,61,0.2)] bg-[rgba(166,61,61,0.04)] px-4 py-2 text-xs text-[#a63d3d]">
+              {saveError}
+            </p>
+          )}
         </div>
 
         {/* 右侧 AI 面板 */}

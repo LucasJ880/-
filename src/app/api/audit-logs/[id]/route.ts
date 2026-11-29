@@ -3,8 +3,8 @@ import { requireAuth } from "@/lib/auth/guards";
 import { isSuperAdmin, hasOrgRole } from "@/lib/rbac/roles";
 import { getOrgMembership, getProjectMembership } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { resolveFinanceViewSafe } from "@/lib/project-finance/access";
-import { redactAuditFinance } from "@/lib/audit/redact-finance";
+import { resolveFinanceHintReason, resolveFinanceViewSafe } from "@/lib/project-finance/access";
+import { auditCostHiddenHintZh, redactAuditFinance, redactMuseLedger } from "@/lib/audit/redact-finance";
 
 type RouteCtx = { params: Promise<{ id: string }> };
 
@@ -14,7 +14,8 @@ type RouteCtx = { params: Promise<{ id: string }> };
  * 权限收敛：必须验证该日志的 orgId/projectId 归属
  * FIX-26（FIX-25 安全审查 S1）：原有权限检查之后再判财务查看权（审计带项目时按该项目的负责人，不带项目时只认
  * 平台超级管理员与持组织范围财务键的人）。没有的人 beforeData / afterData 里成本、毛利、落地价类的键置 null，
- * 响应带 costHidden 与被置空的键路径；有的人返回与改动前逐字节相同。
+ * 有值被置空时响应带 costHidden、被置空的键路径与界面那句（按原因换句；不带项目的记录不写「请找项目负责人」）；
+ * Muse 账本行（compare / price_scenario）的回复正文与附件带所选供应商落地价，整段替换。有的人返回与改动前逐字节相同。
  */
 export async function GET(request: NextRequest, ctx: RouteCtx) {
   const { id } = await ctx.params;
@@ -92,11 +93,16 @@ export async function GET(request: NextRequest, ctx: RouteCtx) {
     return NextResponse.json({ log: logBody(beforeData, afterData) });
   }
 
+  const muse = redactMuseLedger({ targetType: log.targetType, action: log.action, afterData });
   const before = redactAuditFinance(beforeData, "beforeData");
-  const after = redactAuditFinance(afterData, "afterData");
-  const redactedPaths = [...before.paths, ...after.paths];
+  const after = redactAuditFinance(muse.value, "afterData");
+  const redactedPaths = [...before.paths, ...muse.paths, ...after.paths];
+  if (redactedPaths.length === 0) return NextResponse.json({ log: logBody(before.value, after.value) });
+  const reason = finance.unconfirmed ? "unconfirmed" : log.projectId ? await resolveFinanceHintReason(finance, projectOwnerId) : undefined;
   return NextResponse.json({
     log: logBody(before.value, after.value),
-    ...(redactedPaths.length > 0 ? { costHidden: true, redactedPaths } : {}),
+    costHidden: true,
+    redactedPaths,
+    costHiddenHint: auditCostHiddenHintZh({ hasProject: !!log.projectId, reason }),
   });
 }

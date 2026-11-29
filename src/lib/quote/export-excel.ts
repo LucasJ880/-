@@ -6,15 +6,16 @@
  * 2. 行项目明细
  *
  * FIX-26：按导出的人能不能看成本分两种（内容由同文件的纯函数 buildQuoteExcelContent 生成，下载仍由 exportQuoteExcel 做）：
- * - 能看（有财务查看权）→ 内部成本表：首行写明含成本和利润率、不要发给客户；含「内部成本」「利润率」两行与「成本价（内部）」一列
- * - 不能看 → 首行「报价单信息」，没有这三样；其余单元格两者相同
+ * - 能看（有财务查看权）→ 内部成本表：两张表的首行都写明含成本和利润率、不要发给客户；含「内部成本」「利润率」两行与
+ *   「成本价（内部）」一列；文件名末尾加「_内部成本表」。有财务查看权的人没有给客户用的 Excel（给客户的是客户报价单 PDF）
+ * - 不能看 → 首行「报价单信息」，没有这三样、行项目表没有那行提示；其余单元格两者相同
  */
 
 import * as XLSX from "xlsx";
 import type { QuoteHeaderData, QuoteLineItemData } from "./types";
 import type { QuoteTotals } from "./calculate";
 import { LINE_CATEGORY_LABELS, TEMPLATE_LABELS } from "./types";
-import { INTERNAL_COST_SHEET_TITLE_ZH } from "./finance-view";
+import { INTERNAL_COST_FILE_SUFFIX_ZH, INTERNAL_COST_SHEET_TITLE_ZH } from "./finance-view";
 
 interface ExportExcelOptions {
   header: QuoteHeaderData;
@@ -71,7 +72,11 @@ export function buildQuoteExcelContent(opts: ExportExcelOptions): { infoRows: Ce
     ...(costVisible ? [line.costPrice] : []),
   ]);
 
-  return { infoRows, lineRows: [lineHeader, ...lineRows], filename: `${header.title || "quote"}_v${quoteVersion ?? 1}.xlsx` };
+  return {
+    infoRows,
+    lineRows: [...(costVisible ? [[INTERNAL_COST_SHEET_TITLE_ZH]] : []), lineHeader, ...lineRows],
+    filename: `${header.title || "quote"}_v${quoteVersion ?? 1}${costVisible ? INTERNAL_COST_FILE_SUFFIX_ZH : ""}.xlsx`,
+  };
 }
 
 export function exportQuoteExcel(opts: ExportExcelOptions) {

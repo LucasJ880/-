@@ -52,18 +52,41 @@ export function legacyQuoteCostHiddenHintZh(reason?: LegacyQuoteHintReason): str
   return financeHiddenHintZh("报价单的内部成本和利润率", reason ?? "no_access");
 }
 
-/** 旧接口遇到报价引擎 / 逐行报价 / 只报总价的报价（409） */
-export const LEGACY_QUOTE_ENGINE_CONFLICT_ZH = "这份报价是在报价页里做的，旧报价单不能打开或修改它；请到报价页查看和修改。";
+/**
+ * 旧接口遇到报价引擎 / 逐行报价 / 只报总价的报价（409）。说法与新报价页一致（「新版报价」「用专业模式打开」，
+ * src/components/bid-page-v2/quote-step.tsx 的 openLineInProMode）；只读的人也会看到，所以不写「修改」。
+ */
+export const LEGACY_QUOTE_ENGINE_CONFLICT_ZH = "这份报价是在新版报价里做的，旧报价单打不开它。";
+export const OPEN_IN_PRO_MODE_ZH = "用专业模式打开";
 export function engineQuoteHref(projectId: string, quoteId: string): string {
   return `/projects/${projectId}/quote-engine/${quoteId}`;
 }
 
-/** 智能体报价技能起草被拒 */
-export const AGENT_QUOTE_DRAFT_HIDDEN_ZH = "没有起草：起草报价草稿要看供应商报价并填成本价，只给项目负责人和有全企业「查看项目结算」权限的人用。";
+/** 智能体报价技能审查遇到报价引擎的报价：与旧接口 409 同口径，不调模型 */
+export const AGENT_QUOTE_ENGINE_REVIEW_ZH = `${LEGACY_QUOTE_ENGINE_CONFLICT_ZH}请在专业模式里打开。`;
+
+/**
+ * 智能体报价技能起草：执行这一步的人没有财务查看权时跳过（不调模型、不写库），一键投标方案与投标准备流程的后续步骤照跑。
+ * 按原因换句：没有真人负责人 → 找组织管理员；授权查询出错 → 暂时无法确认。
+ */
+export function agentQuoteDraftSkippedZh(reason?: LegacyQuoteHintReason): string {
+  if (reason === "unconfirmed") return `跳过报价草稿：${UNCONFIRMED_HINT_ZH}`;
+  return `跳过报价草稿：${financeHiddenHintZh("起草要用的供应商报价和成本价", reason ?? "no_access")}`;
+}
+
+/** 智能体报价技能审查：执行的人看不到成本时，摘要末尾补的半句（没做 AI 审查与利润率检查） */
+export function agentQuoteReviewCostHiddenNoteZh(reason?: LegacyQuoteHintReason): string {
+  return `（没有做 AI 审查和利润率检查：${legacyQuoteCostHiddenHintZh(reason)}）`;
+}
 
 /** 编辑器读取失败 */
 export const QUOTE_SHEET_LOAD_FAILED_PREFIX_ZH = "打不开这个报价单：";
-export const GO_TO_QUOTE_PAGE_ZH = "去报价页";
+/** 网络连不上（不把浏览器的英文报错直出给人） */
+export const NETWORK_DOWN_ZH = "网络连不上，请检查网络后刷新。";
+/** 保存 / 确认被拒（接口没给原因时）：与报价引擎单个报价页同一句式（QUOTE_SAVE_FORBIDDEN_ZH），只换成「报价单」 */
+export const QUOTE_SHEET_SAVE_FORBIDDEN_ZH = "没有保存：你现在没有修改这份报价单的权限（权限可能刚被调整，或暂时无法确认）。填的内容还留在页面上，可以先复制下来；刷新页面后再试，或找项目负责人。";
+/** 报价管理区块读取列表失败 */
+export const QUOTE_LIST_LOAD_FAILED_ZH = "报价单列表没读出来，请刷新。";
 
 /** 导出菜单 */
 export const EXPORT_CUSTOMER_PDF_LABEL_ZH = "导出客户报价单（PDF）";
@@ -71,6 +94,8 @@ export const EXPORT_INTERNAL_EXCEL_LABEL_ZH = "导出内部成本表（Excel）"
 export const EXPORT_EXCEL_LABEL_ZH = "导出 Excel";
 /** 有财务查看权的人导出的 Excel：第一张表首行 */
 export const INTERNAL_COST_SHEET_TITLE_ZH = "内部成本表（含成本和利润率，不要发给客户）";
+/** 内部成本表的文件名后缀（与客户报价单 PDF 区分） */
+export const INTERNAL_COST_FILE_SUFFIX_ZH = "_内部成本表";
 
 /** 编辑器顶部该出哪几句：不能编辑那句、看不到成本那句；同一句只出一次（暂时无法确认时两句相同） */
 export function legacyQuoteHintLinesZh(caps: LegacyQuoteCaps): Array<{ kind: "edit" | "cost"; text: string }> {
@@ -141,10 +166,36 @@ export function legacyQuoteDetailView(quote: Record<string, unknown>, caps: Lega
   };
 }
 
-/** 编辑器读取失败：「打不开这个报价单：」+ 接口给的原因；409（报价引擎的报价）另给报价页地址 */
-export function legacyQuoteLoadError(status: number, body: unknown): { message: string; href?: string } {
+function bodyError(body: unknown): string | null {
   const b = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
-  const reason = typeof b.error === "string" && b.error.trim() ? b.error : `请求失败（${status}）`;
+  return typeof b.error === "string" && b.error.trim() ? b.error : null;
+}
+
+/**
+ * 编辑器读取失败：「打不开这个报价单：」+ 接口给的原因；status 0 = 网络连不上。
+ * 409（报价引擎的报价）：直接写那句（它本身就说了打不开，不重复前缀），另给报价页地址（界面「用专业模式打开」）。
+ */
+export function legacyQuoteLoadError(status: number, body: unknown): { message: string; href?: string; engineQuote?: true } {
+  if (status === 0) return { message: `${QUOTE_SHEET_LOAD_FAILED_PREFIX_ZH}${NETWORK_DOWN_ZH}` };
+  const b = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
   const href = status === 409 && typeof b.href === "string" && b.href.startsWith("/projects/") ? b.href : undefined;
-  return { message: `${QUOTE_SHEET_LOAD_FAILED_PREFIX_ZH}${reason}`, ...(href ? { href } : {}) };
+  if (status === 409) return { message: bodyError(body) ?? LEGACY_QUOTE_ENGINE_CONFLICT_ZH, engineQuote: true, ...(href ? { href } : {}) };
+  return { message: `${QUOTE_SHEET_LOAD_FAILED_PREFIX_ZH}${bodyError(body) ?? `请求失败（${status}）`}` };
+}
+
+/** 编辑器保存 / 确认没成功：接口给的原因（如「没有改动：……」）优先；填的内容留在页面上（调用方不清空表单） */
+export function legacyQuoteSaveErrorZh(status: number, body: unknown): string {
+  const err = bodyError(body);
+  if (err) return err;
+  if (status === 0) return "没有保存：网络连不上，请检查网络后再试。填的内容还留在页面上。";
+  if (status === 403) return QUOTE_SHEET_SAVE_FORBIDDEN_ZH;
+  return `没有保存：保存没有成功（${status}）。填的内容还留在页面上，可以稍后再试。`;
+}
+
+/** AI 起草 / 审查、新建报价单没成功：接口给的原因优先（403 时就是「没有生成：……」「AI 审查用到的……」「没有改动：……」） */
+export function legacyQuoteActionErrorZh(status: number, body: unknown, what: string): string {
+  const err = bodyError(body);
+  if (err) return err;
+  if (status === 0) return `${what}没有完成：网络连不上，请检查网络后再试。`;
+  return `${what}没有完成（${status}），请稍后再试。`;
 }

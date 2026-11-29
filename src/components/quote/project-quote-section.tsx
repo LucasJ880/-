@@ -13,7 +13,7 @@ import {
 import { cn } from "@/lib/utils";
 import { apiFetch } from "@/lib/api-fetch";
 import { TEMPLATE_LABELS, QUOTE_STATUS_LABELS, type TemplateType, type QuoteStatus } from "@/lib/quote/types";
-import { legacyQuoteEditHintZh, type LegacyQuoteCaps } from "@/lib/quote/finance-view";
+import { QUOTE_LIST_LOAD_FAILED_ZH, legacyQuoteActionErrorZh, legacyQuoteEditHintZh, type LegacyQuoteCaps } from "@/lib/quote/finance-view";
 
 interface QuoteSummary {
   id: string;
@@ -36,7 +36,9 @@ export function ProjectQuoteSection({ projectId }: { projectId: string }) {
   const [quotes, setQuotes] = useState<QuoteSummary[]>([]);
   const [capabilities, setCapabilities] = useState<LegacyQuoteCaps | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -45,7 +47,12 @@ export function ProjectQuoteSection({ projectId }: { projectId: string }) {
         const data = await res.json();
         setQuotes(data.quotes ?? []);
         setCapabilities(data.capabilities ?? null);
+        setLoadFailed(false);
+      } else {
+        setLoadFailed(true);
       }
+    } catch {
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -63,8 +70,13 @@ export function ProjectQuoteSection({ projectId }: { projectId: string }) {
       });
       if (res.ok) {
         const data = await res.json();
+        setCreateError(null);
         router.push(`/projects/${projectId}/quotes/${data.id}`);
+      } else {
+        setCreateError(legacyQuoteActionErrorZh(res.status, await res.json().catch(() => null), "新建报价单"));
       }
+    } catch {
+      setCreateError(legacyQuoteActionErrorZh(0, null, "新建报价单"));
     } finally {
       setCreating(false);
     }
@@ -75,7 +87,9 @@ export function ProjectQuoteSection({ projectId }: { projectId: string }) {
       quotes={quotes}
       capabilities={capabilities}
       loading={loading}
+      loadFailed={loadFailed}
       creating={creating}
+      createError={createError}
       onCreate={createQuote}
       onOpen={(quoteId) => router.push(`/projects/${projectId}/quotes/${quoteId}`)}
     />
@@ -84,20 +98,25 @@ export function ProjectQuoteSection({ projectId }: { projectId: string }) {
 
 /**
  * FIX-26：不能编辑报价的人不出「新建报价」，换成一句为什么、找谁（没有真人负责人 / 暂时无法确认时换句）；
- * 列表照旧显示标题、模板、行数、总额。还不知道能力（读取中 / 读取失败）时也不出「新建报价」。
+ * 列表照旧显示标题、模板、行数、总额。还不知道能力（读取中 / 读取失败）时也不出「新建报价」；
+ * 读取失败写「报价单列表没读出来，请刷新。」（不当成「暂无报价单」）；新建没成功写接口给的原因。
  */
 export function ProjectQuoteSectionView({
   quotes,
   capabilities,
   loading,
+  loadFailed = false,
   creating,
+  createError = null,
   onCreate,
   onOpen,
 }: {
   quotes: QuoteSummary[];
   capabilities: LegacyQuoteCaps | null;
   loading: boolean;
+  loadFailed?: boolean;
   creating: boolean;
+  createError?: string | null;
   onCreate: () => void;
   onOpen: (quoteId: string) => void;
 }) {
@@ -135,11 +154,16 @@ export function ProjectQuoteSectionView({
           <span>{editHint}</span>
         </p>
       )}
+      {createError && (
+        <p role="alert" className="border-b border-border/30 px-4 py-2 text-[11px] text-[#a63d3d]">{createError}</p>
+      )}
 
       {loading ? (
         <div className="flex items-center justify-center py-8">
           <Loader2 size={18} className="animate-spin text-accent/30" />
         </div>
+      ) : loadFailed ? (
+        <p role="alert" className="px-4 py-8 text-center text-sm text-[#a63d3d]">{QUOTE_LIST_LOAD_FAILED_ZH}</p>
       ) : quotes.length === 0 ? (
         <div className="px-4 py-8 text-center">
           <FileText size={24} className="mx-auto text-muted/30" />

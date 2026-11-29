@@ -21,8 +21,9 @@
  * 放行用例大多挑不调模型的路径（项目丙没有可用文档；执行的那一步是无事可做的文档摘要、未知技能或未知报价动作）；
  * 只有「执行失败时报错给谁看」用专用项目「模」：假服务对它的报价草稿回一段不是 JSON 的原文（技能返回 success=false、
  * 报错夹带模型原文），对它的询价邮件草稿回 400（技能抛错）；报价草稿由项目负责人与 super_admin、询价邮件草稿由项目管理员与
- * super_admin 各执行一次（FIX-26 起报价技能按执行的人判财务查看权：没有财务查看权的项目管理员执行报价草稿时技能不调模型、
- * 返回固定句子，另有一条用例看住）。
+ * super_admin 各执行一次。FIX-26 起报价技能按执行的人判财务查看权：没有财务查看权的项目管理员执行「报价草稿 → 邮件草稿」两步时，
+ * 报价那步跳过（不调模型、不写库），邮件那步照跑、任务完成、发一条完成通知（专用项目「跳」，没有待发的询价项，邮件那步也不调模型）；
+ * 以岗位预览身份执行报价审查的 super_admin 按预览身份判（看不到成本、不调模型）。
  * 执行完最后一步发的通知不 await，按 projectId + sourceKey 前缀轮询到预期条数。
  */
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -194,7 +195,8 @@ async function main() {
     data: { name: `F21 OrgP ${tag}`, code: `f21p_${tag}`, ownerId: uOwner.id, status: "active", industryPackId: "window_covering_services_v1" },
   });
   const projP = await mkProject(orgP.id, uOwner.id, "ProjP");
-  const projectIds = [projA.id, projC.id, projA2.id, projB.id, projD.id, projM.id, projP.id];
+  const projN = await mkProject(orgA.id, uOwner.id, "ProjN"); // 专用项目「跳」：没有财务查看权的人执行两步流程（FIX-26）
+  const projectIds = [projA.id, projC.id, projA2.id, projB.id, projD.id, projM.id, projP.id, projN.id];
   await db.projectMember.createMany({
     data: [
       { projectId: projA.id, userId: uProjAdmin.id, role: "project_admin", status: "active" },
@@ -211,6 +213,7 @@ async function main() {
       { projectId: projA.id, userId: uTester.id, role: "tester", status: "active" },
       { projectId: projA.id, userId: uAccounting.id, role: "accounting", status: "active" },
       { projectId: projM.id, userId: uProjAdmin.id, role: "project_admin", status: "active" },
+      { projectId: projN.id, userId: uProjAdmin.id, role: "project_admin", status: "active" },
       { projectId: projP.id, userId: uPreviewSuper.id, role: "viewer", status: "active" },
     ],
   });
@@ -356,7 +359,11 @@ async function main() {
   const emailThrowTask = () => mkTask(projM.id, "queued", [{ skillId: "email_draft", status: "pending", inputJson: JSON.stringify({ inquiryItemId: `'${inquiryItemM.id}'` }) }]);
   const taskMQuote = await quoteDraftTask();
   const taskMQuoteSuper = await quoteDraftTask();
-  const taskMQuoteNoFinance = await quoteDraftTask();
+  // 项目「跳」：报价草稿 → 邮件草稿两步（FIX-26：没有财务查看权的人执行时报价那步跳过、邮件那步照跑）
+  const taskNTwoStep = await mkTask(projN.id, "queued", [
+    { skillId: "quote", status: "pending", inputJson: JSON.stringify({ action: "'draft'" }) },
+    { skillId: "email_draft", status: "pending" },
+  ]);
   const taskMEmail = await emailThrowTask();
   const taskMEmailSuper = await emailThrowTask();
   // 项目「预」：与「丙-展示」同样的内容，给以岗位预览身份访问的 super_admin 看
@@ -778,11 +785,20 @@ async function main() {
       const es = await runStep(uSuper, projM.id, taskMEmailSuper.id);
       ok(es.status === 200 && es.body.success === false && typeof es.body.error === "string" && es.body.error.includes(modelRoute.errorMark), "super_admin 执行同样的一步：error 是原始报错", es.body);
       ok(modelRequests.length - before === 4 && modelRequests.slice(before).every((m) => m.startsWith("model-project")), "这两条路径一共向假模型服务发了 4 次请求，都是项目「模」的", modelRequests.slice(before));
-      // FIX-26：报价技能按执行的人判财务查看权；不是负责人、没有财务键的项目管理员执行报价草稿 → 不调模型、库里存固定句子
+    }
+
+    console.log("没有财务查看权的人执行「报价草稿 → 邮件草稿」（FIX-26）");
+    {
+      // 不是负责人、没有财务键的项目管理员：报价那步跳过（不调模型、不写库），邮件那步照跑，任务完成、发一条完成通知
       const beforeNoFinance = modelRequests.length;
-      const nf = await runStep(uProjAdmin, projM.id, taskMQuoteNoFinance.id);
-      const nfStep = await db.agentTaskStep.findFirst({ where: { taskId: taskMQuoteNoFinance.id, stepIndex: 0 } });
-      ok(nf.status === 200 && nf.body.success === false && nf.body.error === SAFE_STEP_ERROR_MESSAGE && nfStep?.status === "failed" && (nfStep.error ?? "").startsWith("没有起草：") && modelRequests.length === beforeNoFinance, "没有财务查看权的项目管理员执行报价草稿：技能不调模型，库里存「没有起草：……」，响应是固定提示（FIX-26）", { body: nf.body, error: nfStep?.error, calls: modelRequests.length - beforeNoFinance });
+      const quotesBefore = await db.projectQuote.count({ where: { projectId: projN.id } });
+      const s1 = await runStep(uProjAdmin, projN.id, taskNTwoStep.id);
+      const s2 = await runStep(uProjAdmin, projN.id, taskNTwoStep.id);
+      const t = await db.agentTask.findUnique({ where: { id: taskNTwoStep.id }, include: { steps: { orderBy: { stepIndex: "asc" } } } });
+      const notes = await waitForNotifications(projN.id, taskNTwoStep.id, 1);
+      ok(s1.status === 200 && s1.body.success === true && typeof s1.body.summary === "string" && String(s1.body.summary).startsWith("跳过报价草稿：") && t?.steps[0]?.status === "completed" && (t?.steps[0]?.outputSummary ?? "").startsWith("跳过报价草稿："), "报价那步：成功、摘要写「跳过报价草稿：……」（不是红字「请稍后重试」）", { body: s1.body, step: t?.steps[0] && { status: t.steps[0].status, summary: t.steps[0].outputSummary } });
+      ok(s2.status === 200 && s2.body.success === true && t?.steps[1]?.status === "completed" && t?.status === "completed", "邮件那步照跑，任务完成", { body: s2.body, task: t?.status, steps: t?.steps.map((x) => x.status) });
+      ok(notes.length === 1 && modelRequests.length === beforeNoFinance && (await db.projectQuote.count({ where: { projectId: projN.id } })) === quotesBefore, "发了一条完成通知；两步都没调模型（报价那步跳过、邮件那步没有待发的询价项）；没写报价单", { notes: notes.length, calls: modelRequests.length - beforeNoFinance });
     }
 
     console.log("以岗位预览身份访问的 super_admin 只拿安全视图");
@@ -794,6 +810,21 @@ async function main() {
       ok(sp.find((x) => x.status === "failed")?.error === SAFE_STEP_ERROR_MESSAGE && !rp.text.includes(PRICE_MARK) && !rp.text.includes(RAW_ERROR_MARK), "以岗位预览身份访问的 super_admin：失败那一步是固定提示，响应里没有价格与原始报错", rp.text.slice(0, 300));
       const rs = await getBidPackage(uSuper, projP.id, taskPShow.id);
       ok(rs.status === 200 && rs.text.includes(PRICE_MARK) && rs.text.includes(RAW_ERROR_MARK), "对照：不在预览中的 super_admin 看同一个任务拿到原文", rs.status);
+      // FIX-26：报价技能按执行的人判财务查看权；以岗位预览身份执行时平台角色视同普通用户（预览岗位不带组织范围财务键）
+      const plainPosition = await db.roleProfile.findFirst({ where: { orgId: orgP.id, principalType: "HUMAN", status: "active", key: "viewer" } });
+      const plainToken = plainPosition ? (await signPreviewToken({ userId: uPreviewSuper.id, orgId: orgP.id, keys: [plainPosition.key] })).token : null;
+      await db.projectQuote.create({ data: { projectId: projP.id, version: 1, status: "draft", title: "F21 preview quote", templateType: "export_standard", currency: "CAD", internalCost: 91234.56, profitMargin: 23.45, createdById: uOwner.id, lineItems: { create: [{ sortOrder: 0, category: "product", itemName: "P", quantity: 100, unitPrice: 18, totalPrice: 1800, costPrice: 17.31 }] } } });
+      const { resolveLegacyQuoteCapsForUser } = await import("@/lib/quote/legacy-access");
+      const { withPreviewToken, __resetPreviewCacheForTests } = await import("@/lib/preview/server");
+      const { runStaticSkill } = await import("@/lib/agent-core/skills/static-bridge");
+      __resetPreviewCacheForTests();
+      const capsPlain = await resolveLegacyQuoteCapsForUser(uPreviewSuper.id, projP.id);
+      const capsPreview = await withPreviewToken(plainToken, () => resolveLegacyQuoteCapsForUser(uPreviewSuper.id, projP.id));
+      const beforePreview = modelRequests.length;
+      const pr = await withPreviewToken(plainToken, () => runStaticSkill("quote", { projectId: projP.id, userId: uPreviewSuper.id, orgId: orgP.id, input: { action: "review" } }));
+      const prData = (pr.data ?? {}) as Record<string, unknown>;
+      ok(plainToken !== null && capsPlain.canViewInternal === true && capsPreview.canViewInternal === false && capsPreview.canEdit === false, "super_admin 不在预览中能看报价单成本；以「只读观察员」岗位预览时看不到（FIX-26）", { capsPlain, capsPreview });
+      ok(pr.success === true && prData.costHidden === true && prData.aiReview === null && modelRequests.length === beforePreview && !JSON.stringify(pr).includes("23.45") && !JSON.stringify(pr).includes("17.31"), "以岗位预览身份执行报价审查：看不到成本、不调模型、结果里没有利润率与成本价（FIX-26）", { summary: pr.summary, calls: modelRequests.length - beforePreview });
     }
 
     console.log("执行失败时的报错给谁看");

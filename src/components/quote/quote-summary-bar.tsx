@@ -90,28 +90,12 @@ export function QuoteSummaryBar({ totals, currency, status, showCost, onConfirm,
                 <ChevronDown size={10} />
               </button>
               {showExport && (
-                <div className="absolute right-0 top-full mt-1 z-20 w-52 rounded-lg border border-border bg-card shadow-lg">
-                  {onExportPdf && (
-                    <button
-                      type="button"
-                      onClick={() => { onExportPdf(); setShowExport(false); }}
-                      className="flex w-full items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted/10 rounded-t-lg"
-                    >
-                      <FileText size={13} className="text-red-500" />
-                      {EXPORT_CUSTOMER_PDF_LABEL_ZH}
-                    </button>
-                  )}
-                  {onExportExcel && (
-                    <button
-                      type="button"
-                      onClick={() => { onExportExcel(); setShowExport(false); }}
-                      className="flex w-full items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted/10 rounded-b-lg"
-                    >
-                      <FileSpreadsheet size={13} className="text-green-600" />
-                      {showCost ? EXPORT_INTERNAL_EXCEL_LABEL_ZH : EXPORT_EXCEL_LABEL_ZH}
-                    </button>
-                  )}
-                </div>
+                <QuoteExportMenu
+                  showCost={showCost}
+                  onExportPdf={onExportPdf}
+                  onExportExcel={onExportExcel}
+                  onPicked={() => setShowExport(false)}
+                />
               )}
             </div>
           )}
@@ -137,6 +121,34 @@ export function QuoteSummaryBar({ totals, currency, status, showCost, onConfirm,
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** 导出菜单（展开后的那一块；纯展示，FIX-26）：PDF 永远是客户报价单；Excel 有财务查看权时是内部成本表 */
+export function QuoteExportMenu({ showCost, onExportPdf, onExportExcel, onPicked }: { showCost: boolean; onExportPdf?: () => void; onExportExcel?: () => void; onPicked?: () => void }) {
+  return (
+    <div className="absolute right-0 top-full mt-1 z-20 w-52 rounded-lg border border-border bg-card shadow-lg">
+      {onExportPdf && (
+        <button
+          type="button"
+          onClick={() => { onExportPdf(); onPicked?.(); }}
+          className="flex w-full items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted/10 rounded-t-lg"
+        >
+          <FileText size={13} className="text-red-500" />
+          {EXPORT_CUSTOMER_PDF_LABEL_ZH}
+        </button>
+      )}
+      {onExportExcel && (
+        <button
+          type="button"
+          onClick={() => { onExportExcel(); onPicked?.(); }}
+          className="flex w-full items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted/10 rounded-b-lg"
+        >
+          <FileSpreadsheet size={13} className="text-green-600" />
+          {showCost ? EXPORT_INTERNAL_EXCEL_LABEL_ZH : EXPORT_EXCEL_LABEL_ZH}
+        </button>
+      )}
     </div>
   );
 }
