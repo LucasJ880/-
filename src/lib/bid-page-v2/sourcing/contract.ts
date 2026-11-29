@@ -44,6 +44,8 @@ export const SOURCING_TEXT = {
   replyByNoClose: "请尽快（项目没有截标日）",
   drawerEmpty: "组织里还没有供应商。先在上面「添加供应商」",
   drawerProgress: "之后的进度看上面「本项目的供应商」表",
+  /** 新页面询价区还没有轮次时（「问供应商要价」按钮不在询价区里，在上面的表那里叫「起草询价」） */
+  roundsEmpty: "还没有询价轮次。在上面的表里点「起草询价」，选几家供应商，系统按已确认的要求生成询价单。",
   errors: {
     invalid: "提交的内容格式不对，请刷新后再试",
     name: "名称要填，1–200 字",
@@ -198,6 +200,17 @@ export function draftPreselection(rows: readonly SourcingRow[], entrySuppliers: 
     .filter((r) => r.inUse && r.inquiry.code === "not_asked" && ready.has(r.supplierId))
     .slice(0, MAX_DRAFT_SUPPLIERS)
     .map((r) => r.supplierId);
+}
+
+/**
+ * 抽屉的默认勾选（spec `tender/rfq-web-entry`「新页面里的询价抽屉」）：给了预先勾选时按给的先后取其中在名单里且可发的，
+ * 至多 8 家；没给或一家也勾不上时用原来的预选（`fallback`，原样返回同一个数组）
+ */
+export function initialDrawerSelection(ids: readonly string[] | undefined, suppliers: readonly EntrySupplierLite[], fallback: string[]): string[] {
+  if (!ids || ids.length === 0) return fallback;
+  const ready = new Set(suppliers.filter((s) => s.ready).map((s) => s.id));
+  const picked = [...new Set(ids)].filter((id) => ready.has(id)).slice(0, MAX_DRAFT_SUPPLIERS);
+  return picked.length > 0 ? picked : fallback;
 }
 
 /** 「向这家询价」不可点的原因；可点时为 null */

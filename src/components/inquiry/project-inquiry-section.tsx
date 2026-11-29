@@ -23,6 +23,7 @@ import { RfqRoundStatusLine } from "./rfq-round-status-line";
 import { RfqWebEntryDrawer } from "./rfq-web-entry-drawer";
 import type { RfqEntryView, RfqPendingChaseView, RfqPendingSendView } from "./rfq-web-entry-types";
 import { CHASE_FAILED_HINT, RFQ_ROUND_ANCHOR_PREFIX, chaseBadge, initialExpandedRound, roundIdFromHash } from "@/lib/tender-rfq/web-entry-pure";
+import { SOURCING_TEXT } from "@/lib/bid-page-v2/sourcing/contract";
 
 interface InquiryRound {
   id: string;
@@ -56,6 +57,14 @@ interface Props {
   projectId: string;
   orgId: string | null;
   canManage: boolean;
+  /**
+   * BIDPAGE-2 新页面模式（openspec change bid-page-sourcing-step，design D1）。旧页面不传 = 原样。给了时：
+   * - 用传进来的入口数据（`entry` / `entryError`），自己不再取；要刷新入口时调 `onChanged`（由新页面重取入口、表与汇总）；
+   * - 不放「问供应商要价」按钮、按钮旁的说明与自己的抽屉（这些在上面的表那里）；
+   * - `reloadToken` 变化时重新拉轮次；自己的动作（手工建一轮、批准、驳回、催单、明细里的改动）成功后调 `onChanged`；
+   * - 轮次卡里的审批面板用「招标要求」的写法（`v2Copy`）。
+   */
+  bidPage?: { entry: RfqEntryView | null; entryError: boolean; reloadToken: number; onChanged: () => void };
 }
 
 const STATUS_LABEL: Record<string, string> = {
@@ -67,14 +76,22 @@ const STATUS_LABEL: Record<string, string> = {
 
 const ROUND_ANCHOR_PREFIX = RFQ_ROUND_ANCHOR_PREFIX;
 
-export function ProjectInquirySection({ projectId, orgId, canManage }: Props) {
+export function ProjectInquirySection({ projectId, orgId, canManage, bidPage }: Props) {
   const [rounds, setRounds] = useState<InquiryRound[]>([]);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [entry, setEntry] = useState<RfqEntryView | null>(null);
-  const [entryError, setEntryError] = useState(false);
+  const [ownEntry, setEntry] = useState<RfqEntryView | null>(null);
+  const [ownEntryError, setEntryError] = useState(false);
+  // BIDPAGE-2：新页面模式下入口由新页面取、传进来；回调放进 ref，免得它每次渲染换身份时重跑取数
+  const v2 = !!bidPage;
+  const bidPageRef = useRef(bidPage);
+  useEffect(() => {
+    bidPageRef.current = bidPage;
+  });
+  const entry = bidPage ? bidPage.entry : ownEntry;
+  const entryError = bidPage ? bidPage.entryError : ownEntryError;
   const [drawerOpen, setDrawerOpen] = useState(false);
   /** 最近一次审批决策的结果：审批面板在刷新后会卸载，结果文字留在该轮卡片上，直到手动关掉 */
   const [lastOutcome, setLastOutcome] = useState<(RfqDecisionOutcome & { inquiryId: string }) | null>(null);
@@ -87,6 +104,10 @@ export function ProjectInquirySection({ projectId, orgId, canManage }: Props) {
 
   // 加载失败时保留上一次成功的入口数据（否则会退回旧界面、待批轮次重新露出「标记发送」）
   const loadEntry = useCallback(() => {
+    if (v2) {
+      bidPageRef.current?.onChanged();
+      return;
+    }
     apiFetch(`/api/projects/${projectId}/tender-rfq/entry`)
       .then(async (r) => {
         if (!r.ok) throw new Error(String(r.status));
@@ -100,7 +121,7 @@ export function ProjectInquirySection({ projectId, orgId, canManage }: Props) {
         setEntryError(false);
       })
       .catch(() => setEntryError(true));
-  }, [projectId]);
+  }, [projectId, v2]);
 
   const loadRounds = useCallback(() => {
     apiFetch(`/api/projects/${projectId}/inquiries`)
@@ -138,9 +159,27 @@ export function ProjectInquirySection({ projectId, orgId, canManage }: Props) {
     [reloadAll],
   );
 
+  // 新页面模式：入口由新页面取，首次只拉轮次
   useEffect(() => {
-    reloadAll();
-  }, [reloadAll]);
+    if (v2) loadRounds();
+    else reloadAll();
+  }, [reloadAll, loadRounds, v2]);
+
+  // 新页面模式：新页面自己的动作（起草、表上方批准 / 驳回等）之后换 reloadToken → 重新拉轮次；首次渲染不算
+  const reloadToken = bidPage?.reloadToken;
+  const seenTokenRef = useRef(reloadToken);
+  useEffect(() => {
+    if (reloadToken === undefined || reloadToken === seenTokenRef.current) return;
+    seenTokenRef.current = reloadToken;
+    loadRounds();
+  }, [reloadToken, loadRounds]);
+
+  // 新页面模式：入口第一次传进来时记下第一张待批卡所在轮次（自己取数时在 loadEntry 里记）
+  useEffect(() => {
+    if (v2 && initialPendingRef.current === undefined && entry) {
+      initialPendingRef.current = entry.available ? (entry.pendingSends[0]?.inquiryId ?? null) : null;
+    }
+  }, [v2, entry]);
 
   const ready = entry && entry.available ? entry : null;
   /** 入口还没成功加载过：不知道哪些轮次在等批，保守起见草稿轮次先不给手工发送 */
@@ -237,16 +276,18 @@ export function ProjectInquirySection({ projectId, orgId, canManage }: Props) {
                 >
                   {creating ? "正在建…" : "手工建一轮"}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setDrawerOpen(true)}
-                  disabled={!ready.state.enabled}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-[color:var(--on-accent)] hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
-                  data-testid="rfq-web-entry-open"
-                >
-                  <Send size={12} />
-                  问供应商要价
-                </button>
+                {!v2 && (
+                  <button
+                    type="button"
+                    onClick={() => setDrawerOpen(true)}
+                    disabled={!ready.state.enabled}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-[color:var(--on-accent)] hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
+                    data-testid="rfq-web-entry-open"
+                  >
+                    <Send size={12} />
+                    问供应商要价
+                  </button>
+                )}
               </>
             ) : (
               <button
@@ -264,7 +305,7 @@ export function ProjectInquirySection({ projectId, orgId, canManage }: Props) {
       </div>
 
       {/* 按钮旁的实时说明：能发就说会怎么发，不能发就说为什么、去哪解决 */}
-      {canManage && ready && (
+      {canManage && ready && !v2 && (
         <div className="mt-2 space-y-1 text-xs" data-testid="rfq-web-entry-hint">
           <p className={ready.state.enabled ? "text-muted" : "text-foreground"}>
             {ready.state.message}
@@ -325,7 +366,7 @@ export function ProjectInquirySection({ projectId, orgId, canManage }: Props) {
         </div>
       ) : rounds.length === 0 ? (
         <p className="mt-4 text-center text-sm text-muted">
-          {ready ? "还没有询价轮次。点「问供应商要价」，选几家供应商，系统按已确认的要求生成询价单。" : "暂无询价轮次"}
+          {v2 ? SOURCING_TEXT.roundsEmpty : ready ? "还没有询价轮次。点「问供应商要价」，选几家供应商，系统按已确认的要求生成询价单。" : "暂无询价轮次"}
         </p>
       ) : (
         <div className="mt-4 space-y-3" id="rfq-rounds">
@@ -444,6 +485,7 @@ export function ProjectInquirySection({ projectId, orgId, canManage }: Props) {
                         followUp={ready?.followUp?.cards[pending.actionId] ?? null}
                         followUpSuspended={ready?.followUp?.suspended === true}
                         onDone={(o) => onDecision(r.id, o)}
+                        {...(v2 ? { v2Copy: true } : {})}
                       />
                     )}
                     {followUp && !pending && (
@@ -460,6 +502,7 @@ export function ProjectInquirySection({ projectId, orgId, canManage }: Props) {
                         approval={c.approval}
                         emails={c.emails}
                         onDone={(o) => onDecision(r.id, o)}
+                        {...(v2 ? { v2Copy: true } : {})}
                       />
                     ))}
                     <InquiryDetail
@@ -478,7 +521,7 @@ export function ProjectInquirySection({ projectId, orgId, canManage }: Props) {
         </div>
       )}
 
-      {ready && (
+      {ready && !v2 && (
         <RfqWebEntryDrawer
           open={drawerOpen}
           onClose={() => setDrawerOpen(false)}
