@@ -1,10 +1,10 @@
 /**
- * CHAIN-3d 投标准备度的「历史授标与采购」阶段读取已确认的授标记录与关联的历史采购——真实 DB（隔离库），调用真实路由
+ * CHAIN-3d 投标准备度的「历史授标与采购」阶段读取已确认的授标记录与关联的历史合同——真实 DB（隔离库），调用真实路由
  *
  * 运行（隔离库）：
  *   DATABASE_URL=… NODE_ENV=test DATABASE_ENVIRONMENT=isolated JWT_SECRET=… \
  *   npx tsx src/lib/tender-intel/__tests__/award-readiness-db.isolated.test.ts
- * 源码断言不连库也执行；没有隔离库时其余部分自动跳过。全部数据为 fixture；外部请求一律被替换成计数后报错的假函数（不出站）。
+ * 源码断言与纯函数用例不连库也执行；没有隔离库时其余部分自动跳过。全部数据为 fixture；外部请求一律被替换成计数后报错的假函数（不出站）。
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -16,35 +16,50 @@ function ok(cond: boolean, name: string, detail?: unknown) {
   if (cond) { pass++; console.log(`  ✓ ${name}`); }
   else { fail++; console.error(`  ✗ ${name}`, detail !== undefined ? JSON.stringify(detail).slice(0, 1500) : ""); }
 }
-
-// —— 源码断言（不连库也执行） ——
-console.log("CHAIN-3d readiness reads award records — source assertions");
-const src = (p: string) => readFileSync(path.join(process.cwd(), p), "utf8");
-const importsOf = (text: string) => [...text.matchAll(/^import\s.*?from\s+"([^"]+)";?$/gm)].map((m) => m[1]).sort();
-ok(JSON.stringify(importsOf(src("src/lib/tender-intel/award-readiness.ts"))) === JSON.stringify(["./award-flags", "@/lib/corporate-memory/normalize", "@/lib/db"]), "award-readiness.ts 只 import @/lib/db、./award-flags 与规范化函数", importsOf(src("src/lib/tender-intel/award-readiness.ts")));
-ok(JSON.stringify(importsOf(src("src/lib/procurement-records/readiness-links.ts"))) === JSON.stringify(["./flags", "@/lib/db"]), "readiness-links.ts 只 import @/lib/db 与 ./flags", importsOf(src("src/lib/procurement-records/readiness-links.ts")));
-const backfill = src("src/lib/tender-intel/own-result-backfill.ts");
-ok(backfill.includes("`tender-result-winner:${project.id}`") && backfill.includes("`own-result:${project.id}`") && /`\$\{baseKey\}:after:\$\{res\.record\.id\}`/.test(backfill), "两个回灌键前缀与后继键写法与 own-result-backfill.ts 一致");
-const store = src("src/lib/tender-bid-workspace/store.ts");
-ok(store.includes("hasAwardRecordsForReadiness({ orgId, projectId, buyer: project?.clientOrganization ?? null })") && store.includes("hasHistoryProcurementLinkForReadiness({ orgId, projectId })") && /clientOrganization: true/.test(store), "loadWorkspaceContext 读项目采购方并调两个判定");
-
 function finish(): never {
   console.log(`\nCHAIN-3d readiness award records DB: ${pass} passed, ${fail} failed`);
   process.exit(fail > 0 ? 1 : 0);
 }
-function skip(reason: string): never {
-  console.log(`⏭  跳过 CHAIN-3d 投标准备度读取授标记录 DB 部分（${reason}）`);
-  finish();
+
+const HIST_RUN = "只用本组织已确认或系统核实的历史授标（见「历史中标」页）和本项目关联的历史合同（见「情报」页签「历史采购与资料申请」），不是官方来源的全部记录";
+
+/** 源码断言与纯函数（不连库） */
+async function staticChecks() {
+  console.log("CHAIN-3d readiness reads award records — source assertions");
+  const src = (p: string) => readFileSync(path.join(process.cwd(), p), "utf8");
+  // 认多行 import（import {\n a,\n b\n} from "x"）
+  const importsOf = (text: string) => [...text.matchAll(/^import\s[\s\S]*?\sfrom\s+"([^"]+)";?/gm)].map((m) => m[1]).sort();
+  const award = src("src/lib/tender-intel/award-readiness.ts");
+  ok(JSON.stringify(importsOf(award)) === JSON.stringify(["./award-flags", "@/lib/corporate-memory/normalize", "@/lib/db"]) && !/\brequire\(|import\(/.test(award), "award-readiness.ts 只 import @/lib/db、./award-flags 与规范化函数", importsOf(award));
+  const links = src("src/lib/procurement-records/readiness-links.ts");
+  ok(JSON.stringify(importsOf(links)) === JSON.stringify(["./flags", "@/lib/db"]) && !/\brequire\(|import\(/.test(links), "readiness-links.ts 只 import @/lib/db 与 ./flags", importsOf(links));
+  ok(importsOf('import {\n  a,\n  b,\n} from "@/x/multi";\nimport c from "./y";').join() === "./y,@/x/multi", "import 解析认得多行写法");
+  const backfill = src("src/lib/tender-intel/own-result-backfill.ts");
+  ok(backfill.includes("`own-result:${project.id}`"), "回灌键 own-result:{项目} 仍是 own-result-backfill.ts 的写法");
+  ok(backfill.includes("`tender-result-winner:${project.id}`"), "回灌键 tender-result-winner:{项目} 仍是 own-result-backfill.ts 的写法");
+  ok(/`\$\{baseKey\}:after:\$\{res\.record\.id\}`/.test(backfill), "撤回后重记的后继键仍是 {基础键}:after:{id}");
+  ok(award.includes('"own-result:"') && award.includes('"tender-result-winner:"'), "award-readiness.ts 里写着这两个前缀");
+
+  // 每个调用 loadWorkspaceContext 的地方都明确写了要不要看本组织授标：只有投标工作区读 / 写按调用人算，其余不看阶段表、传 false
+  const { execSync } = await import("node:child_process");
+  const callers = execSync("grep -rln 'loadWorkspaceContext(' src --include=*.ts --include=*.tsx", { encoding: "utf8" }).split("\n").filter((f) => f && !f.includes("__tests__") && !f.endsWith("tender-bid-workspace/store.ts")).sort();
+  ok(callers.join() === ["src/app/api/projects/[id]/bid-workspace/cost-sheet/route.ts", "src/app/api/projects/[id]/bid-workspace/route.ts", "src/lib/tender-next-step/service.ts"].join(), "loadWorkspaceContext 只有这三处调用（投标页摘要经「下一步」的取数间接调用）", callers);
+  const wsRoute = src("src/app/api/projects/[id]/bid-workspace/route.ts");
+  ok((wsRoute.match(/loadWorkspaceContext\(projectId, orgId, now, \{ includeOrgAwards: includeOrgAwardsFor\(access\) \}\)/g) ?? []).length === 2 && /isSuperAdmin\(access\.user\.role\) \|\| access\.orgRole !== null/.test(wsRoute), "投标工作区读与写：按调用人算（平台超级管理员或本组织有效成员）");
+  ok(src("src/app/api/projects/[id]/bid-workspace/cost-sheet/route.ts").includes("loadWorkspaceContext(projectId, orgId, now, { includeOrgAwards: false })") && src("src/lib/tender-next-step/service.ts").includes("loadWorkspaceContext(projectId, orgId, now, { includeOrgAwards: false })"), "成本核算与「下一步」（含投标页摘要）不看阶段表：传 false、不查本组织授标");
+
+  const { isOwnResultKeyOfProject } = await import("../award-readiness");
+  const P = "projX";
+  ok(isOwnResultKeyOfProject(`own-result:${P}`, P) && isOwnResultKeyOfProject(`tender-result-winner:${P}`, P), "基础键：是本项目的回灌");
+  ok(isOwnResultKeyOfProject(`own-result:${P}:after:abc`, P) && isOwnResultKeyOfProject(`tender-result-winner:${P}:after:abc:after:def`, P), "后继键：是本项目的回灌");
+  ok(!isOwnResultKeyOfProject(`own-result:${P}0`, P) && !isOwnResultKeyOfProject(`own-result:${P}0:after:abc`, P), "别的项目 id 只是以本项目 id 开头：不是");
+  ok(!isOwnResultKeyOfProject(`own-result:other`, P) && !isOwnResultKeyOfProject(`manual:${P}:winner:x`, P) && !isOwnResultKeyOfProject(`canadabuys:${P}`, P) && !isOwnResultKeyOfProject("", P), "别的项目、人工确认、公开数据、空键：不是");
 }
-if (!process.env.DATABASE_URL?.trim()) skip("未提供 DATABASE_URL");
-if (process.env.NODE_ENV !== "test") skip("需 NODE_ENV=test");
-if ((process.env.DATABASE_ENVIRONMENT || "").toLowerCase() !== "isolated") skip("需 DATABASE_ENVIRONMENT=isolated");
-assertSafeTestDatabase({ scriptName: "CHAIN-3d readiness award records DB test" });
 
 type Stage = { key: string; decision: string; detailZh: string };
 type View = { materials: string[]; stages: { ok: boolean; stages: Stage[]; lists: { notConnected: Array<{ stageKey: string }>; missingMaterials: Array<{ stageKey: string }> } } };
 
-async function main() {
+async function dbChecks() {
   let outbound = 0;
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async (input: unknown) => {
@@ -73,14 +88,15 @@ async function main() {
 
   console.log("CHAIN-3d readiness reads award records — isolated DB");
   const stamp = Date.now().toString(36);
-  const OWNER = `arowner_${stamp}`, OTHER = `arother_${stamp}`, ORG = `arorg_${stamp}`, ORG2 = `arorg2_${stamp}`;
-  const USERS = [OWNER, OTHER];
+  const OWNER = `arowner_${stamp}`, OTHER = `arother_${stamp}`, MEMBER = `armember_${stamp}`, ORG = `arorg_${stamp}`, ORG2 = `arorg2_${stamp}`;
+  const USERS = [OWNER, OTHER, MEMBER];
   const email = (id: string) => `${id}@fixture.test`;
   for (const id of USERS) await db.user.create({ data: { id, email: email(id), name: `Fixture ${id}`, role: "user" } });
   await db.organization.create({ data: { id: ORG, name: "Sunny Fixture Inc.", code: `ar-${stamp}`, ownerId: OWNER } });
   await db.organization.create({ data: { id: ORG2, name: "Other Fixture Org", code: `ar2-${stamp}`, ownerId: OTHER } });
   await db.organizationMember.create({ data: { orgId: ORG, userId: OWNER, role: "org_admin", status: "active" } });
   await db.organizationMember.create({ data: { orgId: ORG2, userId: OTHER, role: "org_admin", status: "active" } });
+  await db.organizationMember.create({ data: { orgId: ORG, userId: MEMBER, role: "org_member", status: "active" } });
 
   const BUYER = "City of Fixture";
   const projectIds: string[] = [];
@@ -101,7 +117,7 @@ async function main() {
     const rec = await db.awardRecord.create({
       data: { orgId, buyerNameRaw: buyer, buyerNameNormalized: buyer ? normalizeBuyerName(buyer) : null, projectId: o.projectId ?? null, winnerName: winner, winnerNameNormalized: normalizeVendorName(winner), solicitationNumber: `SOL-AR-${aseq}`, contractAmount: 98765.43, currency: "CAD", scopeSummary: "Bedding", awardDate: new Date("2025-03-01T00:00:00Z"), confidence: "HIGH", verificationStatus: o.verificationStatus ?? "HUMAN_CONFIRMED", status: o.status ?? "ACTIVE", createdByType: "user", createdById: OWNER },
     });
-    const keys = o.sourceKeys ?? [`manual:ar-${stamp}-${aseq}`];
+    const keys = o.sourceKeys ?? [`manual:arsrc_${stamp}_${aseq}:winner:${normalizeVendorName(winner)}`];
     for (let i = 0; i < keys.length; i++) {
       await db.awardRecordSource.create({ data: { orgId, awardRecordId: rec.id, sourceType: i === 0 ? "USER_ENTRY" : "CANADABUYS_OPEN_DATA", sourceKey: keys[i], capturedAt: new Date("2025-03-02T00:00:00Z"), createdById: OWNER, createdAt: new Date(Date.UTC(2025, 2, 2, 0, 0, i)) } });
     }
@@ -118,55 +134,67 @@ async function main() {
 
   const cookieOf = async (id: string) => `qy_session=${await createSession({ sub: id, email: email(id), role: "user" })}`;
   const owner = await cookieOf(OWNER);
-  const readWorkspace = async (p: string) => {
-    const res = await workspaceRoute.GET(new NextRequest(`http://localhost/api/projects/${p}/bid-workspace`, { headers: { cookie: owner } }), { params: Promise.resolve({ id: p }) });
+  const readWorkspace = async (p: string, cookie = owner) => {
+    const res = await workspaceRoute.GET(new NextRequest(`http://localhost/api/projects/${p}/bid-workspace`, { headers: { cookie } }), { params: Promise.resolve({ id: p }) });
     const json = (await res.json()) as { view?: View } & Record<string, unknown>;
     return { status: res.status, text: JSON.stringify(json.view ?? null), full: JSON.stringify(json), json, view: json.view };
   };
   const stageOf = (v: View | undefined) => v?.stages.stages.find((s) => s.key === "historical_awards");
   const has = (projectId: string, buyer: string | null = BUYER, orgId = ORG) => hasAwardRecordsForReadiness({ orgId, projectId, buyer });
+  const link = (projectId: string, orgId = ORG) => hasHistoryProcurementLinkForReadiness({ orgId, projectId });
   const strip = (r: { json: Record<string, unknown>; view?: View }) => JSON.stringify({ ...r.json, view: { ...r.view, materials: null, stages: null } });
+  const ar = db.awardRecord as unknown as Record<string, unknown>;
+  const pl = db.procurementTenderLink as unknown as Record<string, unknown>;
+  const orig = { arFirst: ar.findFirst, arMany: ar.findMany, plFirst: pl.findFirst };
 
   try {
     const P = await mkProject(ORG, OWNER, BUYER);
-    const PE = await mkProject(ORG, OWNER, BUYER); // 对照：什么都没有
+    const PE = await mkProject(ORG, OWNER, BUYER); // 同一采购方的另一个项目
     const PN = await mkProject(ORG, OWNER, null); // 没填采购方
-    const PX = await mkProject(ORG, OWNER, BUYER); // 我方另一个项目（结果回灌）
-    const PL = await mkProject(ORG, OWNER, "Another Buyer"); // 只有采购关联
-    const PO = await mkProject(ORG2, OTHER, BUYER); // 别的组织
+    const PX = await mkProject(ORG, OWNER, BUYER); // 我方另一个项目（登记过结果）
+    const PL = await mkProject(ORG, OWNER, "Another Buyer"); // 只有历史合同关联
+    const PT = await mkProject(ORG, OWNER, "The City of  Fixture,"); // 采购方写法不同
+    const PM = await mkProject(ORG, OWNER, BUYER); // 被移出组织的项目成员读
+    await db.projectMember.create({ data: { projectId: PM, userId: MEMBER, role: "operator", status: "active" } });
 
     // —— 1. 什么都没有：没有材料，阶段仅人工 ——
     const w0 = await readWorkspace(P);
-    ok((await has(P)) === false && (await hasHistoryProcurementLinkForReadiness({ orgId: ORG, projectId: P })) === false, "什么都没有：两个判定都是 false");
-    ok(w0.status === 200 && !w0.view!.materials.includes("AWARD_RECORDS") && stageOf(w0.view)?.decision === "MANUAL_ONLY" && w0.view!.stages.lists.notConnected.some((n) => n.stageKey === "historical_awards"), "什么都没有：历史授标与采购阶段仅人工、在未接通或仅人工清单里", stageOf(w0.view));
+    ok((await has(P)) === false && (await link(P)) === false, "什么都没有：两个判定都是 false");
+    ok(w0.status === 200 && !w0.view!.materials.includes("AWARD_RECORDS") && stageOf(w0.view)?.decision === "MANUAL_ONLY" && stageOf(w0.view)!.detailZh.includes("还没有可用的记录") && w0.view!.stages.lists.notConnected.some((n) => n.stageKey === "historical_awards"), "什么都没有：历史授标与采购阶段仅人工、说明还缺什么、在未接通或仅人工清单里", stageOf(w0.view));
 
-    // —— 2. 不算的授标：待复核、AI 抽取、已撤回、别的组织、别的采购方、本项目自己的结果回灌 ——
+    // —— 2. 不算的授标 ——
     await mkAward({ verificationStatus: "NEEDS_REVIEW", status: "NEEDS_REVIEW" });
-    ok((await has(P)) === false, "待复核（如 Alberta 人工录入、疑似重复）：不算");
+    ok((await has(P)) === false, "待人工复核（如 Alberta 人工录入、疑似重复）：不算");
+    await mkAward({ verificationStatus: "NEEDS_REVIEW", status: "ACTIVE" });
+    ok((await has(P)) === false, "核实状态待人工复核、记录状态有效：不算");
     await mkAward({ verificationStatus: "AI_EXTRACTED", status: "ACTIVE" });
-    ok((await has(P)) === false, "AI 抽取未确认：不算");
+    ok((await has(P)) === false, "AI 提取·待确认：不算");
     await mkAward({ verificationStatus: "HUMAN_CONFIRMED", status: "NEEDS_REVIEW" });
     ok((await has(P)) === false, "人工确认但记录状态待复核：不算");
     await retract(await mkAward({}));
     ok((await has(P)) === false, "已撤回：不算");
-    await mkAward({ orgId: ORG2, projectId: PO });
-    await mkAward({ orgId: ORG2 });
-    ok((await has(P)) === false && (await has(PO, BUYER, ORG)) === false, "别的组织的同一采购方授标：不算（拿本组织查别的组织的项目也不算）");
     await mkAward({ buyer: "Region of Elsewhere" });
     ok((await has(P)) === false, "别的采购方：不算");
     await mkAward({ projectId: P, sourceKeys: [`own-result:${P}`] });
+    ok((await has(P)) === false, "本项目登记结果时写的「我方中标」（own-result:本项目）：不算");
     await mkAward({ projectId: P, sourceKeys: [`tender-result-winner:${P}:after:xyz`] });
+    ok((await has(P)) === false, "本项目登记结果时填的中标方、撤回后重记的后继键：不算");
     await mkAward({ projectId: P, sourceKeys: [`own-result:${P}:after:abc`, `canadabuys:AR-${stamp}`] });
-    ok((await has(P)) === false, "本项目自己的结果回灌（我方中标、填的中标方、撤回后重记的后继键、后来又被公开数据观察到）：不算");
+    ok((await has(P)) === false, "本项目的回灌、后来又被公开数据观察到（以最早的来源为准）：不算");
+    // 别的组织的同一采购方授标，而且挂着本项目 id：本组织查本项目仍不算
+    await mkAward({ orgId: ORG2, projectId: P });
+    await mkAward({ orgId: ORG2 });
+    ok((await has(P)) === false, "别的组织的授标（同一采购方、甚至挂着本项目 id）：不算");
     const wNo = await readWorkspace(P);
     ok(stageOf(wNo.view)?.decision === "MANUAL_ONLY" && wNo.full === w0.full, "只有不算的授标：整个读取响应与什么都没有时逐字相同");
 
     // —— 3. 算的授标 ——
     const variant = await mkAward({ buyer: "CITY OF FIXTURE." });
-    ok((await has(P)) === true, "采购方写法不同但规范化相同、人工确认、不挂项目：算");
+    ok((await has(P)) === true, "授标的采购方写法不同但规范化相同、人工确认、不挂项目：算");
+    ok((await has(PT, "The City of  Fixture,")) === true, "项目的采购方写法不同（The、两个空格、逗号）但规范化相同：算");
     const w1 = await readWorkspace(P);
     const s1 = stageOf(w1.view);
-    ok(w1.view!.materials.includes("AWARD_RECORDS") && s1?.decision === "RUN" && s1.detailZh === "只处理人工提供的历史授标或采购记录" && !w1.view!.stages.lists.notConnected.some((n) => n.stageKey === "historical_awards"), "投标工作区：历史授标与采购阶段执行、只处理人工提供的，不在未接通或仅人工清单里", s1);
+    ok(w1.view!.materials.includes("AWARD_RECORDS") && s1?.decision === "RUN" && s1.detailZh === HIST_RUN && !w1.view!.stages.lists.notConnected.some((n) => n.stageKey === "historical_awards"), "投标工作区：历史授标与采购阶段执行、说明逐字，不在未接通或仅人工清单里", s1);
     ok(!w1.view!.stages.lists.missingMaterials.some((m) => m.stageKey === "historical_awards"), "也不在缺材料清单里");
     ok(!/Fixture Winner|SOL-AR-|98765|Bedding/.test(w1.full), "整个读取响应里没有中标方、招标编号、金额、范围");
     ok(strip(w1) === strip(w0), "写入前后：除了手头材料与阶段，整个读取响应逐字相同（不带条数与内容）");
@@ -177,75 +205,105 @@ async function main() {
     ok((await readWorkspace(P)).full === w0.full, "撤回之后：整个读取响应回到写入之前");
 
     const sys = await mkAward({ verificationStatus: "SYSTEM_VERIFIED" });
-    ok((await has(P)) === true, "系统核实：算");
+    ok((await has(P)) === true, "系统核实（自动检索观察到的公开授标）、同一采购方：算");
     await retract(sys);
     const other = await mkAward({ projectId: PX, sourceKeys: [`own-result:${PX}`] });
-    ok((await has(P)) === true, "我方另一个项目的结果回灌、同一采购方：对本项目算");
+    ok((await has(P)) === true, "我方另一个项目登记结果时写的、同一采购方：对本项目算");
     await retract(other);
     const confirmedHere = await mkAward({ projectId: P, sourceKeys: [`canadabuys:AR-here-${stamp}`, `own-result:${P}`] });
-    ok((await has(P)) === true, "挂在本项目上、最早来源是本项目历史授标检索的人工确认：算（按最早来源判定）");
+    ok((await has(P)) === true, "挂在本项目上、最早的来源是本项目历史授标检索的人工确认：算（以最早的来源为准）");
     await retract(confirmedHere);
     ok((await has(P)) === false, "撤回后又只剩本项目的回灌：不算");
-    await mkAward({ buyer: null, projectId: PN, sourceKeys: [`project:${PN}:${stamp}`] });
+    await mkAward({ buyer: null, projectId: PN, sourceKeys: [`manual:${PN}:winner:${normalizeVendorName("Fixture Manual Winner")}`] });
     ok((await has(PN, null)) === true && (await has(P)) === false, "项目没填采购方、授标挂在本项目上：算；对别的项目不算");
-    const wN = await readWorkspace(PN);
-    ok(stageOf(wN.view)?.decision === "RUN", "没填采购方的项目：投标工作区阶段执行");
+    ok(stageOf((await readWorkspace(PN)).view)?.decision === "RUN", "没填采购方的项目：投标工作区阶段执行");
 
-    // —— 4. 采购关联 ——
+    // —— 4. 历史合同关联 ——
     await mkLink(ORG, P, "CURRENT");
-    ok((await hasHistoryProcurementLinkForReadiness({ orgId: ORG, projectId: P })) === false && stageOf((await readWorkspace(P)).view)?.decision === "MANUAL_ONLY", "只关联了「当前」那份：不算，阶段仍仅人工");
+    ok((await link(P)) === false && stageOf((await readWorkspace(P)).view)?.decision === "MANUAL_ONLY", "只关联了「当前」那份：不算，阶段仍仅人工");
     await mkLink(ORG, PL, "PREDECESSOR");
-    ok((await hasHistoryProcurementLinkForReadiness({ orgId: ORG, projectId: PL })) === true && (await hasHistoryProcurementLinkForReadiness({ orgId: ORG, projectId: P })) === false, "「前序」：算；关联在别的项目上：不算");
+    ok((await link(PL)) === true && (await link(P)) === false, "「前序」：算；关联在别的项目上：不算");
     const wL = await readWorkspace(PL);
-    ok(wL.view!.materials.includes("AWARD_RECORDS") && stageOf(wL.view)?.decision === "RUN" && !/AR-/.test(wL.full), "只有采购关联的项目：阶段执行，读取响应里没有采购编号");
+    ok(wL.view!.materials.includes("AWARD_RECORDS") && stageOf(wL.view)?.decision === "RUN" && !/AR-/.test(wL.full), "只有历史合同关联的项目：阶段执行，读取响应里没有采购编号");
     await mkLink(ORG, PE, "RELATED_HISTORY");
-    ok((await hasHistoryProcurementLinkForReadiness({ orgId: ORG, projectId: PE })) === true, "「相关历史」：算");
-    await mkLink(ORG2, PO, "PREDECESSOR");
-    ok((await hasHistoryProcurementLinkForReadiness({ orgId: ORG, projectId: PO })) === false && (await hasHistoryProcurementLinkForReadiness({ orgId: ORG2, projectId: P })) === false, "组织与项目要对上：别的组织的关联不算");
+    ok((await link(PE)) === true, "「相关历史」：算");
+    // 别的组织把关联挂在本项目 id 上：本组织查本项目仍不算
+    await mkLink(ORG2, P, "PREDECESSOR");
+    ok((await link(P)) === false && stageOf((await readWorkspace(P)).view)?.decision === "MANUAL_ONLY", "别的组织的关联（挂着本项目 id）：不算，阶段仍仅人工");
 
-    // —— 5. 开关关：不查、按没有；读取结果与没有记录时相同 ——
-    process.env.T4_AWARD_INTELLIGENCE_SCHEMA_READY = "0";
-    ok((await has(PN, null)) === false && (await has(PE)) === false, "授标情报开关关：库里有已确认的授标也是 false");
+    // —— 5. 被移出组织、项目成员关系还在的人：不看授标那一半 ——
+    await mkAward({ buyer: BUYER }); // 同一采购方、已确认：PM 本来会算
+    const member = await cookieOf(MEMBER);
+    const mIn = await readWorkspace(PM, member);
+    ok(mIn.status === 200 && stageOf(mIn.view)?.decision === "RUN", "本组织有效成员（项目成员）读：阶段执行");
+    await db.organizationMember.updateMany({ where: { orgId: ORG, userId: MEMBER }, data: { status: "removed" } });
+    const mOut = await readWorkspace(PM, member);
+    ok(mOut.status === 200 && stageOf(mOut.view)?.decision === "MANUAL_ONLY" && !mOut.view!.materials.includes("AWARD_RECORDS"), "被移出组织的项目成员读：看不出本组织有这个采购方的授标，阶段仍仅人工", stageOf(mOut.view));
+    ok(stageOf((await readWorkspace(PM)).view)?.decision === "RUN", "同一时刻组织管理员读同一项目：阶段执行");
+    await mkLink(ORG, PM, "PREDECESSOR");
+    ok(stageOf((await readWorkspace(PM, member)).view)?.decision === "RUN", "项目自己关联的历史合同照常算（被移出组织的项目成员也看得到）");
+
+    // —— 6. 只开一个开关 ——
     process.env.PROCUREMENT_RECORDS_SCHEMA_READY = "0";
-    ok((await hasHistoryProcurementLinkForReadiness({ orgId: ORG, projectId: PL })) === false, "采购记录开关关：库里有前序关联也是 false");
+    ok(stageOf((await readWorkspace(PE)).view)?.decision === "RUN" && stageOf((await readWorkspace(PL)).view)?.decision === "MANUAL_ONLY", "只开授标情报开关：靠授标的项目执行，只有历史合同关联的项目仅人工");
+    process.env.PROCUREMENT_RECORDS_SCHEMA_READY = "1";
+    process.env.T4_AWARD_INTELLIGENCE_SCHEMA_READY = "0";
+    ok(stageOf((await readWorkspace(PL)).view)?.decision === "RUN" && stageOf((await readWorkspace(PT)).view)?.decision === "MANUAL_ONLY", "只开采购记录开关：靠历史合同关联的项目执行，只有授标的项目仅人工");
+
+    // —— 7. 两个开关都关：按没有、读取结果与没有记录时相同、不查 ——
+    process.env.PROCUREMENT_RECORDS_SCHEMA_READY = "0";
+    ok((await has(PN, null)) === false && (await has(PE)) === false && (await link(PL)) === false, "两个开关都关：库里有已确认的授标、有前序关联也是 false");
     const wOffL = await readWorkspace(PL);
     const wOffE = await readWorkspace(PE);
     const wOffP = await readWorkspace(P);
     ok(stageOf(wOffE.view)?.decision === "MANUAL_ONLY" && !wOffE.view!.materials.includes("AWARD_RECORDS") && wOffE.text === wOffP.text && wOffL.text === wOffP.text, "两个开关都关：有授标、有关联的项目，读取结果与什么都没有的项目完全相同", [stageOf(wOffE.view), stageOf(wOffL.view)]);
-    process.env.PROCUREMENT_RECORDS_SCHEMA_READY = "1";
-    ok(stageOf((await readWorkspace(PE)).view)?.decision === "RUN", "只开采购记录开关：靠「相关历史」关联仍执行（两个开关各管各的）");
-    process.env.T4_AWARD_INTELLIGENCE_SCHEMA_READY = "1";
-
-    // 开关关时不查对应的表：把两个表的查询换成会报错的假函数，判定照样返回 false
-    process.env.T4_AWARD_INTELLIGENCE_SCHEMA_READY = "0";
-    process.env.PROCUREMENT_RECORDS_SCHEMA_READY = "0";
-    const ar = db.awardRecord as unknown as Record<string, unknown>;
-    const pl = db.procurementTenderLink as unknown as Record<string, unknown>;
-    const orig = { arFirst: ar.findFirst, arMany: ar.findMany, plFirst: pl.findFirst };
     let touched = 0;
-    const boom = () => { touched += 1; throw new Error("should not query"); };
+    const boom = () => { touched += 1; return Promise.reject(new Error("should not query")); };
     ar.findFirst = boom; ar.findMany = boom; pl.findFirst = boom;
     const patched = ar.findFirst === boom && pl.findFirst === boom;
     let offResult: boolean[] = [];
-    let onThrew = 0;
+    let touchedOff = -1;
+    let onResult: boolean[] = [];
+    const realWarn0 = console.warn;
+    console.warn = () => {};
     try {
-      offResult = [await has(PE), await hasHistoryProcurementLinkForReadiness({ orgId: ORG, projectId: PL })];
-      // 对照：开关开着时同样的假函数会被调到（证明上面没被调到不是因为替换没生效）
-      if (touched === 0) {
-        process.env.T4_AWARD_INTELLIGENCE_SCHEMA_READY = "1";
-        process.env.PROCUREMENT_RECORDS_SCHEMA_READY = "1";
-        await has(PE).catch(() => { onThrew += 1; });
-        await hasHistoryProcurementLinkForReadiness({ orgId: ORG, projectId: PL }).catch(() => { onThrew += 1; });
-      }
-    } finally {
-      ar.findFirst = orig.arFirst; ar.findMany = orig.arMany; pl.findFirst = orig.plFirst;
+      offResult = [await has(PE), await link(PL)];
+      touchedOff = touched;
+      // 对照：开关开着时同样的假函数会被调到（证明上面没被调到不是因为替换没生效）；出错按没有
       process.env.T4_AWARD_INTELLIGENCE_SCHEMA_READY = "1";
       process.env.PROCUREMENT_RECORDS_SCHEMA_READY = "1";
+      onResult = [await has(PE), await link(PL)];
+    } finally {
+      ar.findFirst = orig.arFirst; ar.findMany = orig.arMany; pl.findFirst = orig.plFirst;
+      console.warn = realWarn0;
     }
-    ok(patched && offResult.every((x) => x === false) && onThrew === 2 && touched === 2, "开关关时不查授标表与采购关联表（对照：开着时两处都会查）", { patched, touched, onThrew, offResult });
+    ok(patched && touchedOff === 0 && offResult.every((x) => x === false), "开关关时不查授标表与关联表", { patched, touchedOff, offResult });
+    ok(touched === 2 && onResult.every((x) => x === false), "对照：开关开着时两处都会查；查询出错按没有", { touched, onResult });
+
+    // —— 8. 查询出错：读取照常 200，阶段按没有（仅人工），只记一行不带名称与 id 的 warn ——
+    const warns: string[] = [];
+    const realWarn = console.warn;
+    const read = async (p: string, patch: () => void) => {
+      patch();
+      console.warn = (...a: unknown[]) => { warns.push(a.map(String).join(" ")); };
+      try {
+        return await readWorkspace(p);
+      } finally {
+        ar.findFirst = orig.arFirst; pl.findFirst = orig.plFirst;
+        console.warn = realWarn;
+      }
+    };
+    const wErrE = await read(PE, () => { ar.findFirst = () => Promise.reject(new Error(`boom ${PE} ${BUYER}`)); });
+    ok(wErrE.status === 200 && stageOf(wErrE.view)?.decision === "RUN" && warns.length === 0, "授标查询会出错、但项目有「相关历史」关联：读取 200，阶段执行（有关联就不再查授标）");
+    const wErrL = await read(PL, () => { pl.findFirst = () => Promise.reject(new Error(`boom ${PL}`)); });
+    ok(wErrL.status === 200 && stageOf(wErrL.view)?.decision === "MANUAL_ONLY", "关联查询出错：读取 200，阶段按没有（仅人工）", stageOf(wErrL.view));
+    const wErrT = await read(PT, () => { ar.findFirst = () => Promise.reject(new Error(`boom ${PT}`)); });
+    ok(wErrT.status === 200 && stageOf(wErrT.view)?.decision === "MANUAL_ONLY", "只有授标、授标查询出错：读取 200，阶段按没有（仅人工）", stageOf(wErrT.view));
+    ok(warns.length === 2 && warns.every((w) => !w.includes(stamp) && !w.includes("Fixture") && !w.includes("boom")), "出错各记一行 warn，不带名称、id 与错误原文", warns);
 
     ok(outbound === 0, "外部请求次数为 0");
   } finally {
+    ar.findFirst = orig.arFirst; ar.findMany = orig.arMany; pl.findFirst = orig.plFirst;
     globalThis.fetch = realFetch;
     for (const [k, v] of [["T4_AWARD_INTELLIGENCE_SCHEMA_READY", saved.t4], ["PROCUREMENT_RECORDS_SCHEMA_READY", saved.proc], ["TENDER_BID_WORKSPACE_ENABLED", saved.ws]] as const) {
       if (v === undefined) delete process.env[k];
@@ -257,16 +315,32 @@ async function main() {
     await db.awardRecord.deleteMany({ where: { orgId: { in: [ORG, ORG2] } } });
     await db.bidIntelligenceRoom.deleteMany({ where: { projectId: { in: projectIds } } });
     await db.auditLog.deleteMany({ where: { OR: [{ orgId: { in: [ORG, ORG2] } }, { userId: { in: USERS } }, { projectId: { in: projectIds } }] } });
+    await db.projectMember.deleteMany({ where: { projectId: { in: projectIds } } });
     await db.project.deleteMany({ where: { id: { in: projectIds } } });
     await db.organizationMember.deleteMany({ where: { orgId: { in: [ORG, ORG2] } } });
     await db.organization.deleteMany({ where: { id: { in: [ORG, ORG2] } } });
     await db.user.deleteMany({ where: { id: { in: USERS } } });
     await db.$disconnect();
   }
-  finish();
 }
 
-main().catch((e) => {
+(async () => {
+  await staticChecks();
+  const skipWhy = !process.env.DATABASE_URL?.trim()
+    ? "未提供 DATABASE_URL"
+    : process.env.NODE_ENV !== "test"
+      ? "需 NODE_ENV=test"
+      : (process.env.DATABASE_ENVIRONMENT || "").toLowerCase() !== "isolated"
+        ? "需 DATABASE_ENVIRONMENT=isolated"
+        : null;
+  if (skipWhy) {
+    console.log(`⏭  跳过 CHAIN-3d 投标准备度读取授标记录 DB 部分（${skipWhy}）`);
+    finish();
+  }
+  assertSafeTestDatabase({ scriptName: "CHAIN-3d readiness award records DB test" });
+  await dbChecks();
+  finish();
+})().catch((e) => {
   console.error(e);
   process.exit(1);
 });

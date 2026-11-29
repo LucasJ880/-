@@ -43,12 +43,21 @@ export type StageDef = {
   sourceKey?: string;
   /** 来源没接通时，人工提供这份材料也能执行 */
   manualMaterial?: MaterialKey;
+  /** CHAIN-3d：靠人工材料执行时的说明（缺省「只处理人工提供的{材料}」） */
+  manualRunZh?: string;
+  /** CHAIN-3d：仅人工、又没有人工材料时，「{来源}仅支持人工提供；」后面的那半句（缺省「没有人工提供的材料」） */
+  manualMissingZh?: string;
 };
 
 export const TENDER_INTEL_STAGES: readonly StageDef[] = [
   { key: "intake", labelZh: "文件接收", stageClass: "NEEDS_MATERIAL", requires: ["TENDER_DOCUMENTS"] },
   { key: "document_holders", labelZh: "文件领取方分析", stageClass: "NEEDS_MATERIAL", requires: ["DOCUMENT_HOLDER_LIST"] },
-  { key: "historical_awards", labelZh: "历史授标与采购", stageClass: "SOURCE_DEPENDENT", requires: [], sourceKey: "OFFICIAL_AWARDS", manualMaterial: "AWARD_RECORDS" },
+  {
+    key: "historical_awards", labelZh: "历史授标与采购", stageClass: "SOURCE_DEPENDENT", requires: [], sourceKey: "OFFICIAL_AWARDS", manualMaterial: "AWARD_RECORDS",
+    // CHAIN-3d：材料由服务端从授标记录与项目关联的历史合同推导，说明写清用了什么、去哪里看、还缺什么
+    manualRunZh: "只用本组织已确认或系统核实的历史授标（见「历史中标」页）和本项目关联的历史合同（见「情报」页签「历史采购与资料申请」），不是官方来源的全部记录",
+    manualMissingZh: "还没有可用的记录：需要本组织已确认或系统核实的历史授标，或本项目关联的历史合同（前序 / 相关历史）；「待人工复核」「AI 提取·待确认」的不算",
+  },
   { key: "import_leads", labelZh: "进口线索", stageClass: "SOURCE_DEPENDENT", requires: [], sourceKey: "LICENSED_TRADE_DATA", manualMaterial: "IMPORT_LEADS" },
   { key: "supplier_matching", labelZh: "供应商匹配", stageClass: "AUTO", requires: ["TENDER_DOCUMENTS"] },
   { key: "compliance", labelZh: "合规对照", stageClass: "AUTO", requires: ["TENDER_DOCUMENTS"] },
@@ -116,9 +125,9 @@ export function decideStages(input: {
       const sourceZh = source?.labelZh ?? def.sourceKey ?? "";
       if (state === "DISABLED_BY_POLICY") return out("OFF", `${sourceZh}按纪律禁用`);
       if (state === "CONNECTED") return out("RUN", `${sourceZh}已接通`);
-      if (def.manualMaterial && have.has(def.manualMaterial)) return out("RUN", `只处理人工提供的${MATERIAL_ZH[def.manualMaterial]}`);
+      if (def.manualMaterial && have.has(def.manualMaterial)) return out("RUN", def.manualRunZh ?? `只处理人工提供的${MATERIAL_ZH[def.manualMaterial]}`);
       return state === "MANUAL_ONLY"
-        ? out("MANUAL_ONLY", `${sourceZh}仅支持人工提供；没有人工提供的材料`, def.manualMaterial ? [def.manualMaterial] : [])
+        ? out("MANUAL_ONLY", `${sourceZh}仅支持人工提供；${def.manualMissingZh ?? "没有人工提供的材料"}`, def.manualMaterial ? [def.manualMaterial] : [])
         : out("NOT_CONNECTED", `${sourceZh}未接通；这不表示没有记录，而是没有查`);
     }
     if (missing.length > 0) return out("WAIT_MATERIAL", `缺：${missing.map((m) => MATERIAL_ZH[m]).join("、")}`, missing);

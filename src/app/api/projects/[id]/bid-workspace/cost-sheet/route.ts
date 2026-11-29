@@ -28,7 +28,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (!parsed.success) return NextResponse.json({ error: firstIssueZh(parsed.error).replace("保存内容", "成本输入") }, { status: 400 });
 
   const now = new Date();
-  const [stored, ctx] = await Promise.all([loadWorkspace(projectId), loadWorkspaceContext(projectId, orgId, now)]);
+  // CHAIN-3d：核算表与带成本的可投标判定不看阶段表，不必查本组织授标（includeOrgAwards: false）
+  const [stored, ctx] = await Promise.all([loadWorkspace(projectId), loadWorkspaceContext(projectId, orgId, now, { includeOrgAwards: false })]);
   const result = buildCostSheet(stored, parsed.data, ctx);
   if (!result.ok) return NextResponse.json({ error: result.messageZh, code: result.code }, { status: result.status });
   return NextResponse.json({ view: result.view, markdown: result.markdown, readiness: result.readiness });

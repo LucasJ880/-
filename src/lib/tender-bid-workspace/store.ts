@@ -26,7 +26,12 @@ export async function loadWorkspace(projectId: string): Promise<StoredWorkspace 
 }
 
 /** 读取结果要用到的项目事实：截标时间、我方名称、文件数、已报价的供应商行数、提交记录（FLOW-H4c）、有没有导入的进口记录（CHAIN-3b）、有没有历史授标或采购记录（CHAIN-3d）。 */
-export async function loadWorkspaceContext(projectId: string, orgId: string, now: Date): Promise<WorkspaceContext> {
+/**
+ * `includeOrgAwards`：要不要看本组织的授标记录（跨项目的信息）。只有平台超级管理员与本组织有效成员才看——
+ * 已被移出组织、但项目成员关系还在的人照样能读工作区，不能借阶段表看出「本组织有这个采购方的已确认授标」。
+ * 为 false 时不查授标；项目关联的历史合同属于本项目，照常查。
+ */
+export async function loadWorkspaceContext(projectId: string, orgId: string, now: Date, opts: { includeOrgAwards: boolean }): Promise<WorkspaceContext> {
   const [project, org, documentCount, quotedSupplierCount, hasImportLeads, hasHistoryProcurement] = await Promise.all([
     db.project.findUnique({ where: { id: projectId }, select: { closeDate: true, dueDate: true, submittedAt: true, clientOrganization: true } }),
     db.organization.findUnique({ where: { id: orgId }, select: { name: true } }),
@@ -35,8 +40,9 @@ export async function loadWorkspaceContext(projectId: string, orgId: string, now
     hasImportLeadsForReadiness({ orgId, projectId }),
     hasHistoryProcurementLinkForReadiness({ orgId, projectId }),
   ]);
-  // CHAIN-3d：授标那一半要用项目的采购方，所以在项目查询之后；有历史采购关联就不必再查
-  const hasAwardRecords = hasHistoryProcurement || (await hasAwardRecordsForReadiness({ orgId, projectId, buyer: project?.clientOrganization ?? null }));
+  // CHAIN-3d：授标那一半要用项目的采购方，所以在项目查询之后；有历史采购关联、或调用人不该看本组织授标时不查
+  const hasAwardRecords =
+    hasHistoryProcurement || (opts.includeOrgAwards && (await hasAwardRecordsForReadiness({ orgId, projectId, buyer: project?.clientOrganization ?? null })));
   const closing = project?.closeDate ?? project?.dueDate ?? null;
   // FLOW-H4c：截标之后，可投标判定要看提交记录（与项目当前提交时间对得上的那条的回执编号）；截标之前用不到，不查
   const afterClosing = !!closing && now.getTime() >= closing.getTime();

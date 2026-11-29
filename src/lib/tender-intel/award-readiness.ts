@@ -4,7 +4,7 @@
  * 算：本组织、有效（ACTIVE）、已确认（人工确认 / 系统核实）的授标记录，采购方与本项目采购方规范化后相同，或记录挂在本项目上。
  * 不算：待复核、AI 抽取未确认、已撤回；以及由本项目自己的项目结果回灌写入的记录（最早那条来源的键是
  * `own-result:{本项目}` 或 `tender-result-winner:{本项目}`，含撤回后重记的后继键 `…:after:{id}`）——那是这一标自己的结果，不是它的历史。
- * 我方别的项目回灌的结果、我方中标都算（这个采购方过去怎么买）。授标情报开关关时不查库、按没有。
+ * 我方别的项目回灌的结果、我方中标都算（这个采购方过去怎么买）。
  *
  * 这个文件会被投标工作区读取（以及成本核算接口、项目页「下一步」卡）带进去，所以只依赖 @/lib/db、./award-flags 与规范化函数；
  * 两个回灌键前缀写成字面量，测试核对它们与 own-result-backfill.ts 写入的键一致。
@@ -26,8 +26,21 @@ export function isOwnResultKeyOfProject(sourceKey: string, projectId: string): b
   });
 }
 
+/**
+ * 授标情报开关关 → false、不查。查询出错 → 记一行 warn（不带名称与 id）、按没有：这只是阶段表的一个辅助提示，
+ * 不能让投标工作区读写、成本核算、「下一步」卡与投标页摘要因此出错（按没有是安全的方向：阶段照旧「仅人工」）。
+ */
 export async function hasAwardRecordsForReadiness(input: { orgId: string; projectId: string; buyer: string | null }): Promise<boolean> {
   if (!isT4AwardSchemaReady()) return false;
+  try {
+    return await findUsableAward(input);
+  } catch {
+    console.warn("[tender-intel] award readiness unavailable; treated as none");
+    return false;
+  }
+}
+
+async function findUsableAward(input: { orgId: string; projectId: string; buyer: string | null }): Promise<boolean> {
   const usable = { orgId: input.orgId, status: READINESS_AWARD_STATUS, verificationStatus: { in: [...READINESS_AWARD_VERIFIED] } };
   const buyerKey = input.buyer?.trim() ? normalizeBuyerName(input.buyer) : "";
 
