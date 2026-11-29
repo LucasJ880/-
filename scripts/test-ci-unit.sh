@@ -33,6 +33,7 @@ npx tsx src/lib/tender-auto-analysis/__tests__/v2-slice-deadline.test.ts
 npx tsx src/lib/tender-auto-analysis/__tests__/document-units.test.ts
 npx tsx src/lib/tender-auto-analysis/__tests__/alerts.test.ts
 npx tsx src/lib/release/__tests__/drift.test.ts
+npx tsx src/lib/release/__tests__/ci-openspec-gate.test.ts
 npx tsx src/lib/tender-understanding/__tests__/extract-prompt-locator.test.ts
 npx tsx src/lib/tender-auto-analysis/__tests__/worker-budget-guards.test.ts
 npx tsx src/lib/tender-auto-analysis/__tests__/package-coverage.test.ts
@@ -536,6 +537,11 @@ npx tsx src/lib/tender-research-tree/__tests__/research-tree-pure.test.ts
 npx tsx src/lib/web-reader/__tests__/tree2-research-branch.test.ts
 NODE_ENV=test npx tsx src/lib/tender-research-tree/__tests__/research-tree-start-db.isolated.test.ts
 NODE_ENV=test npx tsx src/lib/web-reader/__tests__/tree2-research-tree-job-db.isolated.test.ts
+# 情报调研树（TREE-3）
+npx tsx src/lib/tender-research-tree/__tests__/research-branches-pure.test.ts
+npx tsx src/lib/web-reader/__tests__/tree3-research-branches.test.ts
+NODE_ENV=test npx tsx src/lib/tender-research-tree/__tests__/research-branches-db.isolated.test.ts
+npx tsx src/components/tender-analysis/__tests__/research-clauses-card.test.tsx
 npx tsx src/lib/tender-rfq/__tests__/tracker-pure.test.tsx
 NODE_ENV=test npx tsx src/lib/tender-rfq/__tests__/tracker-db.isolated.test.ts
 npx tsx src/lib/tender-rfq/__tests__/settings-form.test.tsx
