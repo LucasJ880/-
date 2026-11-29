@@ -93,14 +93,20 @@ jobs:
         continue-on-error: true
         run: npm run typecheck
 
-      # CHAIN-4d：主规格严格校验（一条要求超过 500 字等即失败）；版本与 CLAUDE.md 一致，不发使用数据
-      - name: OpenSpec specs (strict)
+      # CHAIN-4d：主规格严格校验。--strict 下 WARNING 也算失败（如一条要求正文超过 500 个字符）；
+      # 原因在本步日志中段的 ✗ 行，requirements[N] 从 0 数。OpenSpec 末尾那行 Details 漏了 --strict，别照抄。
+      # OpenSpec 版本（与 CLAUDE.md 一致）和整棵依赖树锁在 ci/openspec/package-lock.json，不跑安装脚本；关遥测与版本检查（不外发数据）。
+      # 本地复现：npm ci --prefix ci/openspec --ignore-scripts && ci/openspec/node_modules/.bin/openspec validate --specs --strict
+      - name: OpenSpec validate (main specs, strict)
         id: openspec_specs
         continue-on-error: true
+        timeout-minutes: 5
         env:
           OPENSPEC_TELEMETRY: "0"
           DO_NOT_TRACK: "1"
-        run: npx --yes @fission-ai/openspec@1.15.0 validate --specs --strict --no-interactive
+        run: |
+          npm ci --prefix ci/openspec --ignore-scripts --no-audit --no-fund
+          ci/openspec/node_modules/.bin/openspec validate --specs --strict --no-interactive || { echo "::error::OpenSpec 主规格严格校验没过：看本步日志里的 ✗ 行。本地复现：npm ci --prefix ci/openspec --ignore-scripts && ci/openspec/node_modules/.bin/openspec validate --specs --strict"; exit 1; }
 
       - name: Unit tests (CI subset)
         id: test_ci
@@ -135,6 +141,7 @@ jobs:
             echo "::error::One or more CI checks failed. See step logs above."
             echo "Rules: no production DB, no migrate deploy, no auto-fix."
             echo "Lint gate = eslint baseline (not raw error count)."
+            echo "OpenSpec gate = openspec validate --specs --strict (WARNING counts as failure; see the ✗ lines in step 'OpenSpec validate (main specs, strict)')."
             exit 1
           fi
           echo "All required CI checks passed (eslint baseline + typecheck + openspec specs + test:ci + build)."
