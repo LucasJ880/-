@@ -305,9 +305,14 @@ export async function generateProjectDocument(input: {
       strategicRfis?: Array<{ questionZh?: unknown; whyZh?: unknown }>;
       legacyRfisRemoved?: number;
     } | null;
+    // TREE-8：调研树查不到往期中标方或金额时的那一条（开关对该组织关 / 没有调研树 / 不触发 / 过了提问截止日 → null，
+    // 导出与没有本功能时一致）。英文是固定模板，不送去翻译；这一条不写进任何表
+    const { researchBuyerQuestionForRfi } = await import("@/lib/tender-research-tree/buyer-question-read");
+    const researchQuestion = await researchBuyerQuestionForRfi(input.orgId, project.id);
     const items = buildRfiItems({
       memoRfis: memo?.strategicRfis ?? null,
       synthesisClarifications: syn?.clarifications ?? null,
+      researchQuestions: researchQuestion ? [researchQuestion] : null,
     });
     await translateRfiToEn(items, { timeoutMs: 60_000 });
     const cf = (rsj.criticalFacts ?? {}) as Record<string, { status?: string; text?: string | null }>;
