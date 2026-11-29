@@ -4,8 +4,8 @@
 |---|---|
 | TASKFLOW | BIDPAGE-5（Phase F（续）：标书与报价页改版） |
 | 任务书 | `docs/QINGYAN_BIDPAGE_BID_QUOTE_REDESIGN_TASKBRIEF.md` 的「BIDPAGE-5」、判断点 1、验收 6、附录 C 决定 A / C / E、不确定处 6 |
-| OpenSpec change | `openspec/changes/quote-margin-advice-market/`，新能力 `tender/quote-margin-advice`，20 条要求 |
-| 合并 | （合并后填） |
+| OpenSpec change | `openspec/changes/archive/2026-11-29-quote-margin-advice-market/`（已归档），新能力 `tender/quote-margin-advice`，20 条要求 |
+| 合并 | #601，2026-11-29 合并（merge commit `d3d962eb`）；GitHub CI 在 PR 头 `b2866069` 上全绿 |
 | 基线 | 开工时 origin/main 是 `96113ce4`（#589，BIDPAGE-6 归档合并后）。之后合入 main `5f3570c9`：TREE-3 #584 带代码，改了本 change 引用的 `guards.ts`；CHAIN-4d #590 是 CI 改动。见 §3 |
 | 开关 | `TENDER_BID_PAGE_V2_ENABLED` + `TENDER_BID_PAGE_V2_ORG_ALLOWLIST`，默认关，与 BIDPAGE-1 / 3 / 4 / 6 同一组 |
 
