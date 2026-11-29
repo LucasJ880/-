@@ -227,6 +227,7 @@ async function engineErr(p: Promise<unknown>, status: number): Promise<QuoteEngi
       ok(!sourcePriceMatches(priceRaw, snippet) && v.countedEvidence === 0 && v.confidence === "LOW" && !!v.noEvidenceNoteZh?.startsWith(MARGIN_ADVICE_TEXT.noEvidence) && v.sources.length === 1 && !v.sources[0].counted, `摘要「${snippet}」、模型抄「${priceRaw}」：不计入，「低」+ 固定句`, v);
     }
     ok(sourcePriceMatches("CAD 42", "Roller blinds CAD 42 per m²") && sourcePriceMatches("$1,250.00", "now $1,250.00 each") && sourcePriceMatches("45 CAD", "from 45 CAD / m²"), "摘要里那处就是价格写法：核对得上");
+    ok(sourcePriceMatches("CAD 45", "Roller blind, per item CAD 45") && sourcePriceMatches("$45", "bobcat $45 each") && sourcePriceMatches("CAD 45", "Item: blackout blind, CAD 45") && !sourcePriceMatches("CAD 45", "Item no. CAD 45") && !sourcePriceMatches("$300", "Model: $300"), "型号字样按整词、part / item 要跟编号记号：「per item CAD 45」「bobcat $45」照算，「Item no. CAD 45」「Model: $300」不算");
     ok(sourcePriceMatches("CAD 45", "Roller blinds CAD 45-60 per m²") && sourcePriceMatches("$40", "from $40 to $50 per m²") && sourcePriceMatches("$45", "$45/m², ships to Canada"), "价格区间「CAD 45-60」「$40 to $50」不当汇率、不当型号：照样核对得上");
     ok(!sourcePriceMatches("45 CAD", "from CAD 45 per m²"), "原文价格要逐字在摘要里：数字相同、写法不同（「45 CAD」对「CAD 45」）不算（复核变异 R1）");
   }

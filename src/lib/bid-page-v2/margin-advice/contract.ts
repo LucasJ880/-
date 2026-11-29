@@ -280,8 +280,11 @@ const FX_RES = [
   new RegExp(`(?:\\b(?:${CODES})\\s?(?:\\/|to|兑)\\s?(?:${CODES})\\b|(?:美元|加元|人民币|欧元|英镑)兑(?:美元|加元|人民币|欧元|英镑))(?:\\s?${NUM})?`, "g"),
   new RegExp(`(?:${CUR}\\s?${NUM}|${NUM}\\s?${CUR})\\s?per\\s(?:1\\s)?(?:${CODES}|U\\.?S\\.?\\s?[Dd]ollars?|[Cc]anadian\\s[Dd]ollars?|美元|加元)(?![A-Za-z])`, "g"),
 ];
-/** 紧跟在型号、零件号字样后面的（「Model CAD300」「Part no. EUR 2210」「SKU USD 45-RB」）不算价格 */
-const PART_BEFORE_RE = /(?:model|part|sku|item|ref|cat|型号|货号|编号|料号|款号)\.?\s*(?:no\.?|number|#)?\s*[:#：]?\s*$/i;
+/**
+ * 紧跟在型号、零件号字样后面的（「Model CAD300」「Part no. EUR 2210」「SKU USD 45-RB」）不算价格。
+ * part / item / ref / cat 后面要跟 no. / number / # / 冒号才算（「per item CAD 45」照算），都按整词认（「bobcat $45」照算）
+ */
+const PART_BEFORE_RE = /(?:\b(?:model|sku)\b\.?\s*(?:no\.?|number|#)?|\b(?:part|item|ref|cat)\b\.?\s*(?:no\.?|number|#|[:：])|型号|货号|编号|料号|款号)\s*[:#：]?\s*$/i;
 /** 数字后面连着字母的（「USD 45-RB」「$12x」）不算价格；「CAD 45-60」这种区间照算 */
 const NOT_GLUED = "(?![\\w-]*[A-Za-z])";
 const SYMBOL_RE = new RegExp(`(?:C\\$|US\\$|\\$|€|£|¥)\\s?(\\d[\\d,]*(?:\\.\\d+)?)${NOT_GLUED}`, "g");
