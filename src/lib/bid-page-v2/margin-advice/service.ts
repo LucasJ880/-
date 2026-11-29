@@ -28,6 +28,7 @@ import {
   adoptedZh,
   buildSearchQueries,
   costCategoryZh,
+  dropNamedHits,
   goodsKeywords,
   normalizeAdvice,
   notRunSummary,
@@ -122,15 +123,18 @@ async function runSearch(input: LoadedAdviceInput, keywords: string[], deps: Mar
   const env = deps.env ?? process.env;
   if (!isExternalIntelEnabled(env)) return { hits: [], summary: notRunSummary("gate_off") };
   if (!hasWebSearchKey(env)) return { hits: [], summary: notRunSummary("no_key") };
-  const queries = buildSearchQueries(keywords, (deps.now?.() ?? new Date()).getFullYear());
+  const year = (deps.now?.() ?? new Date()).getFullYear();
+  const queries = buildSearchQueries(keywords, year);
   if (queries.length === 0) return { hits: [], summary: notRunSummary("no_keywords") };
-  const { send, blocked } = guardSearchQueries(queries, { internalNumbers: input.internalNumbers, names: input.names });
+  const { send, blocked } = guardSearchQueries(queries, { internalNumbers: input.internalNumbers, names: input.names, year });
   if (send.length === 0) return { hits: [], summary: notRunSummary("blocked") };
   const results = await Promise.all(send.map((q) => tavilySearchDetailed(q, { env, fetchImpl: deps.fetchImpl, snippetMaxChars: MARGIN_ADVICE_SNIPPET_MAX_CHARS })));
   const byUrl = new Map<string, SearchHit>();
   for (const r of results) for (const h of r.hits) if (!byUrl.has(h.url)) byUrl.set(h.url, { title: h.title, url: h.url, snippet: h.snippet });
-  const hits = [...byUrl.values()].slice(0, MARGIN_ADVICE_MAX_HITS);
-  return { hits, summary: summarizeSearch(results.map((r) => ({ status: r.status, hitCount: r.hits.length })), { uniqueHits: hits.length, blockedCount: blocked.length }) };
+  // 提到项目名、报价名或采购方名称的结果不交给模型（spec「不输出与不外发的内容」）
+  const { kept, dropped } = dropNamedHits([...byUrl.values()], input.names);
+  const hits = kept.slice(0, MARGIN_ADVICE_MAX_HITS);
+  return { hits, summary: summarizeSearch(results.map((r) => ({ status: r.status, hitCount: r.hits.length })), { uniqueHits: hits.length, blockedCount: blocked.length, namedHits: dropped }) };
 }
 
 const isBudgetError = (e: unknown) => e instanceof Error && e.message.includes("配额限制");

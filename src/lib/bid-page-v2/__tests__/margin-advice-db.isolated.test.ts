@@ -144,7 +144,12 @@ async function main() {
   }
   function fakeModel(reply: string | (() => never)) {
     let calls = 0;
-    return { complete: (async () => { calls += 1; return typeof reply === "function" ? reply() : reply; }) as never, calls: () => calls };
+    const prompts: string[] = [];
+    return {
+      complete: (async (o: { systemPrompt?: string; userPrompt?: string }) => { calls += 1; prompts.push(`${o.systemPrompt ?? ""}\n${o.userPrompt ?? ""}`); return typeof reply === "function" ? reply() : reply; }) as never,
+      calls: () => calls,
+      prompts,
+    };
   }
   const modelJson = (o: Record<string, unknown> = {}) => JSON.stringify({ category: "STANDARD", marginPct: 12, low: 10, high: 15, confidence: "MEDIUM", rationaleZh: "按成本结构", considerations: ["竞争"], sourceIndexes: [], ...o });
   const allow = async () => ({ allowed: true });
@@ -277,6 +282,10 @@ async function main() {
       const row = (d: string, price: number) => ({ costLineId: null, description: d, quantity: 100, uom: "Each", packCount: null, basis: "PER_TENDER_UOM", unitPrice: price, currency: "CAD", evidenceKind: "ESTIMATE", inquiryItemId: null, supplierId: null, supplierName: null, rowSource: "manual" });
       const pl = json(await lineRoute.PUT(await req(`/api/projects/${Pl}/bid-page/quotes/${QL}/line`, OWNER, { method: "PUT", body: { baseUpdatedAt: lv0.quote.updatedAt, state: { ...lv0.state, rows: [row("遮光卷帘", 750), row("铝合金轨道", 120)], targetMarginPct: 25, presets: { financing: { ...lv0.state.presets.financing, included: false }, admin: { ...lv0.state.presets.admin, included: false }, cashAllowance: { ...lv0.state.presets.cashAllowance, included: false }, commission: { ...lv0.state.presets.commission, included: false } } } } }), pq(Pl, QL)));
       const lv = (await pl).body as unknown as LineView;
+      // 「不写库」的快照在第一次成功取建议之前取（交叉验证应改 3）：报价、成本行、审计、通知、调查室、授标
+      const notifCount = () => db.notification.count({ where: { OR: [{ projectId: { in: projectIds } }, { userId: { in: users } }] } });
+      const dbState = async () => JSON.stringify([await quoteRow(QL), await db.quoteCostLine.findMany({ where: { quoteId: QL }, orderBy: { id: "asc" } }), await auditCount(Pl), await notifCount(), await db.bidIntelligenceRoom.count({ where: { projectId: { in: projectIds } } }), await db.awardRecord.count({ where: { orgId: ORG } })]);
+      const before = await dbState();
       const failS = fakeSearch((q) => (q.includes("wholesale") ? { abort: true } : { results: [] }));
       const failed = await svcAdvice(Pl, QL, lv.quote.updatedAt, { env: SEARCH_ENV, fetchImpl: failS.fetchImpl, complete: fakeModel(modelJson()).complete, precheck: allow });
       ok(failS.queries.length === 2 && failed.advice.search.status === "FAILED" && failed.advice.search.noteZh.startsWith("检索失败") && failed.advice.marginPct === 12, "逐行报价有品名：两条检索；一条超时、一条没结果 → 200，写「检索失败」", failed.advice.search);
@@ -288,11 +297,48 @@ async function main() {
       ok(noKey.advice.marginPct === 12 && noKey.advice.confidence === "LOW" && !!noKey.advice.noEvidenceNoteZh?.startsWith(MARGIN_ADVICE_TEXT.noEvidence) && noKey.advice.search.noteZh === notRunSummary("no_key").noteZh, "断开检索配置、库里没有计入的依据：200，有建议值，把握程度「低」并写那句固定的话", noKey.advice);
 
       // —— 6. 模型失败不写库（spec「模型失败时怎么写」）；取建议不写库（spec「建议不存库，不采用就不变」）——
-      const before = JSON.stringify([await quoteRow(QL), await auditCount(Pl)]);
       const down = await engineErr(svcAdvice(Pl, QL, lv.quote.updatedAt, { env: NO_SEARCH_ENV, complete: fakeModel(() => { throw new Error("upstream down"); }).complete, precheck: allow }));
       const garbled = await engineErr(svcAdvice(Pl, QL, lv.quote.updatedAt, { env: NO_SEARCH_ENV, complete: fakeModel("不是 JSON 的一段话").complete, precheck: allow }));
       ok(down?.status === 502 && down.message === "AI 暂时不可用，请稍后再试；毛利率没有改动" && garbled?.status === 422 && garbled.message === "AI 返回的内容读不懂，请再点一次；毛利率没有改动", "模型出错 502、乱答 422，各带那句话", [down, garbled]);
-      ok(JSON.stringify([await quoteRow(QL), await auditCount(Pl)]) === before, "取建议（包括刚才成功的几次与失败的两次）都没写库：修改时间、目标毛利率、审计条数不变");
+      ok((await dbState()) === before, "取建议（快照在第一次成功之前取；之后成功 3 次、失败 2 次）都没写库：报价修改时间与目标毛利率、成本行、审计、通知、调查室、授标都不变");
+    }
+
+    // —— 6b. 真实组装（getMarginAdvice）：名称与内部数字不进检索词、名称不进模型输入（交叉验证应改 3，spec「不输出与不外发的内容」）——
+    {
+      const BUYER2 = `Second Board ${stamp}`;
+      const Pn = await mkProject({ buyer: BUYER2 });
+      const QNAME = `合成逐行报价 Quote Alpha ${stamp}`;
+      const cl = await create(Pn, { entryMode: "LINE", businessType: "SUPPLY_ONLY", name: QNAME });
+      const QN = String(cl.body.id);
+      const lv0 = (await json(await lineRoute.GET(await req(`/api/projects/${Pn}/bid-page/quotes/${QN}/line`, OWNER), pq(Pn, QN)))).body as unknown as LineView;
+      const row = (d: string, price: number) => ({ costLineId: null, description: d, quantity: 100, uom: "Each", packCount: null, basis: "PER_TENDER_UOM", unitPrice: price, currency: "CAD", evidenceKind: "ESTIMATE", inquiryItemId: null, supplierId: null, supplierName: null, rowSource: "manual" });
+      const saved = await json(await lineRoute.PUT(await req(`/api/projects/${Pn}/bid-page/quotes/${QN}/line`, OWNER, { method: "PUT", body: { baseUpdatedAt: lv0.quote.updatedAt, state: { ...lv0.state, rows: [row("遮光卷帘", 750), row(`${BUYER2} 轨道`, 120), row(`${QNAME} 支架`, 90), row("卷帘 743", 743)], targetMarginPct: 25 } } }), pq(Pn, QN)));
+      if (saved.status !== 200) throw new Error(`保存逐行报价失败 ${saved.status} ${saved.text}`);
+      const lvn = saved.body as unknown as LineView;
+      // 同一采购方他人授标 3 个，授标范围原文里带采购方名称 → 依据里不写范围
+      for (let i = 0; i < 3; i++) {
+        await createOrObserveAwardRecord({ orgId: ORG, actor: { actorType: "system", userId: null }, award: { winnerName: `Fixture Rival C${i} ${stamp}`, buyerNameRaw: BUYER2, scopeSummary: `Window blinds for ${BUYER2}`, solicitationNumber: `MC-${stamp}-${i}`, awardDate: new Date(`2025-0${i + 1}-01T00:00:00Z`), contractAmount: 100000 * (i + 1), currency: "CAD" }, source: { sourceType: "CANADABUYS_OPEN_DATA", sourceKey: `canadabuys:mc-${stamp}-${i}`, capturedAt: new Date() }, confidence: "HIGH", verificationStatus: "SYSTEM_VERIFIED" } as never);
+      }
+      // 市场参考价两条：一条商家名里带采购方名称（不列、不交给模型），一条干净
+      await db.bidIntelligenceRoom.create({ data: { orgId: ORG, projectId: Pn, summaryJson: { marketPricing: { status: "ran", benchmarks: [{ productName: "Roller blind", vendor: `${BUYER2} surplus store`, priceRaw: "CAD 51", currency: "CAD", unit: "each" }, { productName: "Blackout blind", vendor: "ShopZ", priceRaw: "CAD 60", currency: "CAD", unit: "each" }] } } } });
+      const s = fakeSearch(() => ({ results: [{ title: `${BUYER2} awards blinds contract`, url: "https://news.example/n", content: "awarded at CAD 41 each" }, { title: "Blinds", url: "https://shop.example/s", content: "Blackout blinds CAD 58 each" }] }));
+      const m = fakeModel(modelJson({ sourceIndexes: [0], sourcePrices: [{ index: 0, priceRaw: "CAD 58" }] }));
+      const r = await svcAdvice(Pn, QN, lvn.quote.updatedAt, { env: SEARCH_ENV, fetchImpl: s.fetchImpl, complete: m.complete, precheck: allow, now: () => new Date("2026-05-01T00:00:00Z") });
+      const sent = s.queries.join(" | ");
+      const prompt = m.prompts.join("\n");
+      const lower = (x: string) => x.toLowerCase();
+      ok(s.queries.length === 1 && !lower(sent).includes(lower(BUYER2)) && !sent.includes("Quote Alpha") && !sent.includes("743") && sent.includes("遮光卷帘") && r.advice.search.noteZh.includes("另有 1 条检索词因含内部信息没发出"), "检索词：带采购方名称、报价名的关键词剔掉；带单价 743 的那条整条不发，只发 1 条；检索情况写明", { sent, note: r.advice.search.noteZh });
+      ok(m.calls() === 1 && !lower(prompt).includes(lower(BUYER2)) && !prompt.includes("Quote Alpha") && !prompt.includes(`Fixture Tender ${stamp}`) && !prompt.includes("news.example") && prompt.includes("shop.example") && prompt.includes("ShopZ"), "交给模型的输入里没有项目名、报价名、采购方名称：带名称的关键词、授标范围、市场参考价、检索结果都没交给模型", prompt.slice(0, 1500));
+      const award = r.advice.evidence.filter((e) => e.kind === "award");
+      ok(award.length === 1 && !lower(award[0].textZh).includes(lower(BUYER2)) && !award[0].textZh.includes("范围") && !r.advice.evidence.some((e) => lower(e.textZh).includes(lower(BUYER2))) && r.advice.evidence.filter((e) => e.kind === "market").length === 1, "依据列表：授标范围含采购方名称时不写范围；商家名里带采购方名称的市场参考价不列", r.advice.evidence);
+      ok(r.advice.search.noteZh.includes("另有 1 条结果提到了项目、报价或采购方名称，没交给 AI") && r.advice.sources.length === 1 && r.advice.sources[0].url === "https://shop.example/s" && r.advice.sources[0].counted, "检索结果提到采购方名称：那条不交给模型、不进出处，检索情况写明", r.advice);
+
+      // 调查室的组织核对：项目的调查室记在别的组织名下时不读（交叉验证建议 6）
+      const Po = await mkProject();
+      const { Q: Qo, view: vo } = await pricedLump(Po);
+      await db.bidIntelligenceRoom.create({ data: { orgId: `someone_else_${stamp}`, projectId: Po, summaryJson: { pricingInputs: { competitorPriceCad: 260000 }, marketPricing: { status: "ran", benchmarks: [{ productName: "Blind", vendor: null, priceRaw: "CAD 60", currency: "CAD", unit: "each" }] } } } });
+      const ro = await svcAdvice(Po, Qo, vo.quote.updatedAt, { env: NO_SEARCH_ENV, complete: fakeModel(modelJson({ confidence: "HIGH" })).complete, precheck: allow });
+      ok(!ro.advice.evidence.some((e) => e.kind === "competitor" || e.kind === "market" || e.kind === "benchmark") && ro.advice.countedEvidence === 0 && ro.advice.confidence === "LOW", "调查室记在别的组织名下：不读（没有对手价、市场参考价），计入 0、「低」", ro.advice.evidence);
     }
 
     // —— 7. 采用（spec「采用」「采用的审计」）——
@@ -331,6 +377,18 @@ async function main() {
       const q7 = await quoteRow(Q7);
       const fz = await adopt(P7, Q7, { baseUpdatedAt: q7!.updatedAt.toISOString(), marginPct: 15 });
       ok(fz.status === 409 && Number((await quoteRow(Q7))?.pricingRate) === 12, "已批准的报价：采用 409，目标毛利率不变", fz.body);
+    }
+
+    // —— 7a. 两次采用同时发、带同一个修改时间：只有一次写进去，另一次 409（交叉验证建议 6，spec「采用」）——
+    {
+      const Pr = await mkProject();
+      const { Q: Qr, view: vr } = await pricedLump(Pr, 20);
+      const a0 = await auditCount(Pr);
+      const both = await Promise.allSettled([12, 15].map((marginPct) => adoptMarginAdvice({ projectId: Pr, orgId: ORG, userId: OWNER, quoteId: Qr, request: { baseUpdatedAt: vr.quote.updatedAt, marginPct } })));
+      const won = both.filter((x): x is PromiseFulfilledResult<Awaited<ReturnType<typeof adoptMarginAdvice>>> => x.status === "fulfilled");
+      const lost = both.filter((x): x is PromiseRejectedResult => x.status === "rejected");
+      const rowR = await quoteRow(Qr);
+      ok(won.length === 1 && lost.length === 1 && lost[0].reason instanceof QuoteEngineError && lost[0].reason.status === 409 && lost[0].reason.message === MARGIN_ADVICE_TEXT.adoptChanged && Number(rowR?.pricingRate) === won[0].value.marginPct && (await auditCount(Pr)) === a0 + 1, "两次采用同时发：一次写进去，另一次 409「…这次没采用」；库里是写进去的那个数，审计只多 1 条", { won: won.map((w) => w.value.marginPct), lost: lost.map((l) => String(l.reason)), rate: rowR?.pricingRate });
     }
 
     // —— 7b. 不发通知（spec「不输出与不外发的内容」）、算不出 409、非加元 409、组织不在名单里 404 ——

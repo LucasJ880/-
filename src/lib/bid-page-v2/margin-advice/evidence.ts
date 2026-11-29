@@ -6,7 +6,7 @@
  *   - 价格带：现任价格带或联邦合同对标（调查室 summaryJson）；
  *   - 对手价：报价表助手存的（等于价格带中位数时不单列）；
  *   - 市场参考价：外部情报存的（来源原文与原币种，不换汇）。
- * 每类单独兜底：读取出错当作这一类没有，不报错。
+ * 每类单独兜底：读取出错当作这一类没有，不报错。文字里提到项目名、报价名或采购方名称的条目不列（这些文字会交给模型）。
  */
 import { db } from "@/lib/db";
 import { isT4AwardSchemaReady } from "@/lib/tender-intel/award-flags";
@@ -89,5 +89,6 @@ function summaryItems(sj: Record<string, unknown> | null): MarginEvidenceItem[] 
 
 export async function loadMarketEvidence(input: { orgId: string; projectId: string; buyer: string | null; names?: Names; awardsReady?: boolean }): Promise<MarginEvidenceItem[]> {
   const [awards, sj] = await Promise.all([awardItems(input.orgId, input.buyer, input.awardsReady ?? isT4AwardSchemaReady(), input.names ?? []), roomSummary(input.orgId, input.projectId)]);
-  return [...awards, ...summaryItems(sj)].slice(0, MARGIN_ADVICE_MAX_EVIDENCE);
+  // 文字里提到项目名、报价名或采购方名称的（市场参考价的品名 / 商家、价格带的供应商等）不列、不交给模型（spec「不输出与不外发的内容」）
+  return [...awards, ...summaryItems(sj)].filter((item) => !mentionsNames(item.textZh, input.names ?? [])).slice(0, MARGIN_ADVICE_MAX_EVIDENCE);
 }

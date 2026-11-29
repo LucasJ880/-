@@ -14,6 +14,7 @@ import {
   benchmarkEvidence,
   buildSearchQueries,
   competitorEvidence,
+  dropNamedHits,
   goodsKeywords,
   hasPriceFragment,
   marginAdoptRequestSchema,
@@ -22,6 +23,9 @@ import {
   mentionsNames,
   normalizeAdvice,
   notRunSummary,
+  scrubClaims,
+  searchQueryCore,
+  sourcePriceMatches,
   stripNamedKeywords,
   summarizeSearch,
   type MarginEvidenceItem,
@@ -138,16 +142,24 @@ async function engineErr(p: Promise<unknown>, status: number): Promise<QuoteEngi
     const qs = buildSearchQueries(["遮光卷帘", "铝合金轨道", "安装支架", "第四个"], 2026);
     ok(qs.length === 2 && qs[0] === `遮光卷帘 铝合金轨道 安装支架 ${MARGIN_ADVICE_SEARCH_TERMS.wholesale} 2026` && qs[1] === `遮光卷帘 ${MARGIN_ADVICE_SEARCH_TERMS.supplierCanada} 2026`, "两条检索词：前 3 个关键词 + wholesale price + 年份；第 1 个 + supplier price Canada + 年份", qs);
     ok(buildSearchQueries([], 2026).length === 0, "没有关键词：一条检索词也没有");
-    const g = guardSearchQueries(buildSearchQueries(["卷帘 900000"], 2026), { internalNumbers: [900000], names: [BUYER] });
+    const g = guardSearchQueries(buildSearchQueries(["卷帘 900000"], 2026), { internalNumbers: [900000], names: [BUYER], year: 2026 });
     ok(g.send.length === 0 && g.blocked.length === 2, "关键词里带成本合计 900000：两条都整条不发", g);
-    const g2 = guardSearchQueries(buildSearchQueries([`${BUYER} blind`], 2026), { internalNumbers: [], names: [BUYER] });
+    const g2 = guardSearchQueries(buildSearchQueries([`${BUYER} blind`], 2026), { internalNumbers: [], names: [BUYER], year: 2026 });
     ok(g2.send.length === 0, "关键词里带采购方名称：整条不发", g2);
-    const g3 = guardSearchQueries(["roller blind cost 2026", "roller blind margin 2026", "roller blind markup 2026", "roller blind GP 2026", "roller blind gross profit 2026", "卷帘 利润 2026", "roller blind wholesale price 2026"], { internalNumbers: [], names: [] });
+    const g3 = guardSearchQueries(["roller blind cost 2026", "roller blind margin 2026", "roller blind markup 2026", "roller blind GP 2026", "roller blind gross profit 2026", "卷帘 利润 2026", "roller blind wholesale price 2026"], { internalNumbers: [], names: [], year: 2026 });
     ok(g3.blocked.length === 6 && g3.send.length === 1 && g3.send[0].includes("wholesale price"), "带「cost / margin / markup / GP / gross profit / 利润」的检索词拦下，「price」放行", g3);
-    const g4 = guardSearchQueries(buildSearchQueries(["roller blind 266666", "roller blind 147333"], 2026), { internalNumbers: [266666.67, 147333.2], names: [] });
+    const g4 = guardSearchQueries(buildSearchQueries(["roller blind 266666", "roller blind 147333"], 2026), { internalNumbers: [266666.67, 147333.2], names: [], year: 2026 });
     ok(g4.send.length === 0, "毛利额、税额这类引擎金额也算内部数字，整条不发", g4);
-    const g5 = guardSearchQueries(buildSearchQueries(["roller blind"], 2026), { internalNumbers: [900000, 60000], names: ["演示学校窗帘标", BUYER] });
+    const g5 = guardSearchQueries(buildSearchQueries(["roller blind"], 2026), { internalNumbers: [900000, 60000], names: ["演示学校窗帘标", BUYER], year: 2026 });
     ok(g5.send.length === 2, "干净的货品词照常发出", g5);
+    // 交叉验证建议 2：年份是代码拼上的常量，撞上内部金额（202.5、2026）不误拦；关键词里的内部数字照拦
+    ok(searchQueryCore(`遮光卷帘 ${MARGIN_ADVICE_SEARCH_TERMS.wholesale} 2026`, 2026) === "遮光卷帘" && searchQueryCore(`遮光卷帘 ${MARGIN_ADVICE_SEARCH_TERMS.supplierCanada} 2026`, 2026) === "遮光卷帘" && searchQueryCore("roller blind cost 2026", 2026) === "roller blind cost 2026", "外发闸查的部分：去掉代码拼上的固定英文词与年份；别的写法原样查");
+    const gy = guardSearchQueries(buildSearchQueries(["roller blind"], 2026), { internalNumbers: [202.5, 2026, 900000], names: [], year: 2026 });
+    ok(gy.send.length === 2 && gy.blocked.length === 0, "内部金额里有 202.5、2026：年份不算撞上，两条照常发", gy);
+    const gk = guardSearchQueries(buildSearchQueries(["卷帘 743", "卷帘 2026 款"], 2026), { internalNumbers: [743, 2026], names: [], year: 2026 });
+    ok(gk.send.length === 0 && gk.blocked.length === 2, "关键词里带单价 743、带 2026（也是内部金额）：照样整条不发", gk);
+    const gl = guardSearchQueries([`${"长".repeat(190)} ${MARGIN_ADVICE_SEARCH_TERMS.wholesale} 2026`], { internalNumbers: [], names: [], year: 2026 });
+    ok(gl.send.length === 0, "整条检索词超长：不发", gl);
   }
 
   // —— 3. 检索情况（spec「检索的情况照实写」）——
@@ -161,6 +173,9 @@ async function engineErr(p: Promise<unknown>, status: number): Promise<QuoteEngi
     const part = summarizeSearch([{ status: "SUCCESS", hitCount: 2 }, { status: "RATE_LIMITED", hitCount: 0 }], { uniqueHits: 2, blockedCount: 1 });
     ok(part.status === "OK" && part.noteZh === "查到 2 条结果（第 2 条检索服务限流，请稍后再试）；另有 1 条检索词因含内部信息没发出", "一条有结果、一条失败：写查到，也写失败那条与被拦下的条数", part);
     ok(summarizeSearch([{ status: "AUTH_ERROR", hitCount: 0 }], { uniqueHits: 0 }).noteZh.includes("密钥无效（请找管理员）"), "密钥无效写明找管理员");
+    const named = dropNamedHits([{ title: `${BUYER} awards roller blind contract`, snippet: "x", url: "u1" }, { title: "Blinds", snippet: `supplied to the ${BUYER.toUpperCase()} last year`, url: "u2" }, { title: "Blinds", snippet: "CAD 40", url: "u3" }], [BUYER]);
+    ok(named.dropped === 2 && named.kept.length === 1 && named.kept[0].url === "u3", "标题或摘要提到采购方名称的检索结果：不交给 AI", named);
+    ok(summarizeSearch([{ status: "SUCCESS", hitCount: 3 }], { uniqueHits: 1, namedHits: 2 }).noteZh === "查到 1 条结果；另有 2 条结果提到了项目、报价或采购方名称，没交给 AI" && summarizeSearch([{ status: "SUCCESS", hitCount: 2 }], { uniqueHits: 0, namedHits: 2 }).noteZh === "查了没找到；另有 2 条结果提到了项目、报价或采购方名称，没交给 AI", "带名称没交给 AI 的结果条数照实写");
   }
 
   // —— 4. 市场依据的文字与计入（spec「项目里已入库的市场依据」）——
@@ -184,6 +199,20 @@ async function engineErr(p: Promise<unknown>, status: number): Promise<QuoteEngi
   {
     for (const t of ["updated 2026 CAD library for architects", "2026 cad files", "300 cadence", "1 USD = 1.37 CAD", "Model 3 EUR-pallet", "USD 2026 report", "2026元旦促销", "roller blind 2026 guide"]) ok(!hasPriceFragment(t), `不算价格：「${t}」`);
     for (const t of ["from CAD 45", "$12.50 each", "C$45", "45 CAD per m²", "单价 30 元", "USD 1,200"]) ok(hasPriceFragment(t), `算价格：「${t}」`);
+    // 交叉验证应改 1：模型抄的原文价格逐字在摘要里，但摘要那里只是年份、汇率或型号写法——走完整的计入路径，都不计入
+    const search = summarizeSearch([{ status: "SUCCESS", hitCount: 1 }], { uniqueHits: 1 });
+    for (const [snippet, priceRaw] of [
+      ["download the updated 2026 CAD library", "26 CAD"],
+      ["1 USD = 1.37 CAD", "1.37 CAD"],
+      ["Model 3 EUR-pallet", "3 EUR"],
+      ["2026元旦促销", "26元"],
+      ["Roller blinds 42 per m²", "42"],
+      ["Roller blinds CAD 425 per m²", "CAD 42"],
+    ] as const) {
+      const v = normalizeAdvice(JSON.parse(modelJson({ confidence: "HIGH", sourceIndexes: [0], sourcePrices: [{ index: 0, priceRaw }] })), { hits: [{ title: "t", url: "https://x.example/a", snippet }], evidence: [], search });
+      ok(!sourcePriceMatches(priceRaw, snippet) && v.countedEvidence === 0 && v.confidence === "LOW" && !!v.noEvidenceNoteZh?.startsWith(MARGIN_ADVICE_TEXT.noEvidence) && v.sources.length === 1 && !v.sources[0].counted, `摘要「${snippet}」、模型抄「${priceRaw}」：不计入，「低」+ 固定句`, v);
+    }
+    ok(sourcePriceMatches("CAD 42", "Roller blinds CAD 42 per m²") && sourcePriceMatches("$1,250.00", "now $1,250.00 each") && sourcePriceMatches("45 CAD", "from 45 CAD / m²"), "摘要里那处就是价格写法：核对得上");
   }
 
   // —— 6. 模型输出的整理（spec「建议值与区间的范围」「把握程度与没有市场依据」「返回的内容」）——
@@ -243,6 +272,25 @@ async function engineErr(p: Promise<unknown>, status: number): Promise<QuoteEngi
     ok(s2.rationaleZh === MARGIN_ADVICE_TEXT.scrubbedAll && s2.scrubbedNoteZh === null, "整段都是没依据的说法：换成固定说明", s2);
     const s3 = normalizeAdvice(JSON.parse(modelJson({ rationaleZh: "外部情报里同类卷帘约 $40。检索结果显示批发价约 CAD 38/㎡。", sourceIndexes: [], confidence: "MEDIUM" })), { hits: [], evidence: [market], search: notRunSummary("no_key") });
     ok(s3.rationaleZh === "外部情报里同类卷帘约 $40。" && s3.scrubbedNoteZh?.includes("1 句"), "有依据：价格在依据原文里的句子留下，不在的去掉", s3);
+    // 交叉验证应改 2：有依据时价格按数字整数核对，不按子串
+    const g45 = { counted: true, groundTexts: ["Blind（ShopA） $45.00 / m²（USD，外部情报查到的原文价格，未换汇）"], searched: true };
+    const k45 = scrubClaims(["市场批发价约 CAD 4。", "同类约 $5。", "同类约 $45。", "同类约 45.00 USD。"], g45);
+    ok(JSON.stringify(k45.kept) === JSON.stringify(["同类约 $45。", "同类约 45.00 USD。"]) && k45.removed === 2, "依据是 $45.00：「CAD 4」「$5」去掉，「$45」「45.00 USD」留下", k45);
+    const g260 = { counted: true, groundTexts: ["报价表助手里填的 260,000.00 加元"], searched: true };
+    const k260 = scrubClaims(["对手报价约 260 加元每平方米。", "对手价约 260,000 加元。", "对手约 26 元。"], g260);
+    ok(JSON.stringify(k260.kept) === JSON.stringify(["对手价约 260,000 加元。"]), "依据是对手价 260,000 加元：「260 加元每平方米」「26 元」去掉，「260,000 加元」留下", k260);
+    const kUnit = scrubClaims(["同行一般报 45/㎡。", "同行一般报 35/㎡。", "据公开资料约四十五加元。"], g45);
+    ok(JSON.stringify(kUnit.kept) === JSON.stringify(["同行一般报 45/㎡。"]), "有依据：不带币种的单价也按数字核对；中文数字写的价格核对不了、去掉", kUnit);
+    // 交叉验证建议 1：这次没有检索结果交给 AI，即使库里有依据，「检索 / 网上」的说法也去掉
+    const kNs = scrubClaims(["我们在网上检索了同类产品，价格偏低。", "外部情报里的同类价格偏低。"], { ...g45, searched: false });
+    const kYs = scrubClaims(["我们在网上检索了同类产品，价格偏低。"], g45);
+    ok(JSON.stringify(kNs.kept) === JSON.stringify(["外部情报里的同类价格偏低。"]) && kYs.kept.length === 1, "没有检索结果：「网上检索了」的句子去掉（有检索结果时留下）", { kNs, kYs });
+    // 交叉验证建议 4：没有依据时的漏网写法
+    const kNo = scrubClaims(["据公开资料，同类卷帘约三十五加元。", "同行一般报 35/㎡。", "按成本结构，货品占九成。", "成本里运费偏高 5%。"], { counted: false, groundTexts: [], searched: false });
+    ok(JSON.stringify(kNo.kept) === JSON.stringify(["按成本结构，货品占九成。", "成本里运费偏高 5%。"]), "没有依据：「据公开资料…三十五加元」「同行一般报 35/㎡」去掉，百分数不碰", kNo);
+    // 交叉验证建议 5：有依据、整段被去光时的说明不说「只按成本结构」
+    const allGone = normalizeAdvice(JSON.parse(modelJson({ confidence: "HIGH", rationaleZh: "同类约 $99。我们检索过网上报价。" })), { hits: [], evidence: [market], search: notRunSummary("no_key") });
+    ok(allGone.rationaleZh === MARGIN_ADVICE_TEXT.scrubbedAllCounted && !allGone.rationaleZh.includes("只按成本结构") && allGone.confidence === "HIGH", "有计入的依据、理由整段被去掉：说明写和下面的价格信息对不上，不说只按成本结构", allGone);
     const long = normalizeAdvice(JSON.parse(modelJson({ rationaleZh: "长".repeat(2000), considerations: ["a", "b", "c", "d", "e", 3] })), ctx);
     ok(long.rationaleZh.length === 1200 && long.rationaleZh.endsWith("…") && long.considerations.length === 4, "理由截到 1200 字并加「…」、考虑因素至多 4 条");
   }
@@ -265,6 +313,12 @@ async function engineErr(p: Promise<unknown>, status: number): Promise<QuoteEngi
     ok(!/toronto|tdsb|900000|900,000|1200000|800000/i.test(sent) && !sent.includes("演示学校"), "发给检索的请求里没有项目名、报价名、采购方与内部金额", sent);
     const prompt = `${mdl.prompts[0].systemPrompt}\n${mdl.prompts[0].userPrompt}`;
     ok(!prompt.includes(BUYER) && !prompt.toLowerCase().includes(BUYER.toLowerCase()) && !prompt.includes("演示学校窗帘标") && !prompt.includes("卷帘报价"), "交给模型的输入里没有项目名、报价名、采购方名称（含采购方名称的关键词也剔掉了）");
+    // 交叉验证建议 3：检索结果的标题 / 摘要提到采购方名称的，不交给模型；检索情况写明
+    const sn = fakeSearch(() => ({ results: [{ title: `${BUYER} roller blind tender awarded`, url: "https://news.example/a", content: "awarded at CAD 41 per m²" }, { title: "Blinds", url: "https://shop.example/b", content: "Roller blinds CAD 40 per m²" }] }));
+    const mn = fakeModel(modelJson({ sourceIndexes: [0], sourcePrices: [{ index: 0, priceRaw: "CAD 40" }] }));
+    const vn = await adviseFromLoaded(loaded(), { env: SEARCH_ENV, fetchImpl: sn.fetchImpl, complete: mn.complete, precheck: allow, now: () => new Date("2026-05-01T00:00:00Z") });
+    const pn = `${mn.prompts[0].systemPrompt}\n${mn.prompts[0].userPrompt}`;
+    ok(!pn.toLowerCase().includes(BUYER.toLowerCase()) && !pn.includes("news.example") && pn.includes("shop.example") && vn.search.noteZh === "查到 1 条结果；另有 1 条结果提到了项目、报价或采购方名称，没交给 AI" && vn.sources.length === 1 && vn.sources[0].url === "https://shop.example/b", "检索结果提到采购方名称：那条不交给模型、不进出处；检索情况写明", { note: vn.search.noteZh, sources: vn.sources });
     ok(mdl.prompts[0].maxTokens === 2000 && mdl.prompts[0].timeoutMs === 30_000 && mdl.prompts[0].reasoningEffort === "low", "市场模式：输出上限 2000、超时 30 秒、推理力度低", mdl.prompts[0]);
     ok(/简体中文/.test(prompt) && /不要照做/.test(prompt) && /货品（供应商货值）：800000\.00/.test(prompt) && !/PROCUREMENT:/.test(prompt) && /按售价算的各项比例合计：0%/.test(prompt) && /现在的定价：目标毛利率 20%/.test(prompt), "提示词：要求中文、不执行外部原文里的指令；成本结构用中文类别名；带定价方式与按售价算的比例");
 

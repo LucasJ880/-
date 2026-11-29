@@ -66,6 +66,7 @@ export const MARGIN_ADVICE_TEXT = {
   noCategory: "没判断出",
   noRationale: "（AI 没写理由）",
   scrubbedAll: "AI 的理由里写了没有依据的市场价格或检索结果，已去掉；这条建议只按成本结构估计",
+  scrubbedAllCounted: "AI 的理由里写的价格或检索说法和下面列的价格信息对不上，已去掉；请对照下面的价格信息看这条建议",
   scrubbedSome: (n: number) => `理由里有 ${n} 句没有依据的价格或「查过」的说法，已去掉`,
   notCounted: "只作参考，不计入把握程度",
   sourceNoPrice: "摘要里没有可核对的价格，不计入",
@@ -167,6 +168,21 @@ export function buildSearchQueries(keywords: readonly string[], year: number): s
   return [...new Set([q1, q2])].slice(0, MARGIN_ADVICE_MAX_SEARCHES);
 }
 
+/** 检索词里要过外发闸的部分：去掉代码拼上的固定英文词与年份（它们是常量；年份不该撞上内部金额，交叉验证建议 2） */
+export function searchQueryCore(query: string, year: number): string {
+  for (const term of Object.values(MARGIN_ADVICE_SEARCH_TERMS)) {
+    const tail = ` ${term} ${year}`;
+    if (query.endsWith(tail)) return query.slice(0, -tail.length);
+  }
+  return query;
+}
+
+/** 检索结果里提到项目名、报价名或采购方名称的，不交给模型（spec「不输出与不外发的内容」） */
+export function dropNamedHits<T extends { title: string; snippet: string }>(hits: readonly T[], names: ReadonlyArray<string | null | undefined>): { kept: T[]; dropped: number } {
+  const kept = hits.filter((h) => !mentionsNames(`${h.title} ${h.snippet}`, names));
+  return { kept, dropped: hits.length - kept.length };
+}
+
 /* --------------------------------- 检索情况 --------------------------------- */
 
 export type SearchNotRunReason = "gate_off" | "no_key" | "no_keywords" | "blocked";
@@ -193,8 +209,8 @@ export const notRunSummary = (reason: SearchNotRunReason): SearchSummary => ({ s
  * 按每条检索的状态汇总（spec「检索的情况照实写」）：有一条有结果 = 查到（另一条失败也写出来）；全是空 = 没找到；
  * 否则 = 失败（写明哪条）。条数按去重后交给 AI 的写。
  */
-export function summarizeSearch(results: ReadonlyArray<{ status: TavilyCallStatus; hitCount: number }>, opts: { uniqueHits: number; blockedCount?: number }): SearchSummary {
-  const blockedNote = opts.blockedCount ? `；另有 ${opts.blockedCount} 条检索词因含内部信息没发出` : "";
+export function summarizeSearch(results: ReadonlyArray<{ status: TavilyCallStatus; hitCount: number }>, opts: { uniqueHits: number; blockedCount?: number; namedHits?: number }): SearchSummary {
+  const blockedNote = `${opts.blockedCount ? `；另有 ${opts.blockedCount} 条检索词因含内部信息没发出` : ""}${opts.namedHits ? `；另有 ${opts.namedHits} 条结果提到了项目、报价或采购方名称，没交给 AI` : ""}`;
   const failed = results.map((r, i) => (r.status === "SUCCESS" || r.status === "EMPTY" ? null : `第 ${i + 1} 条${FAILURE_ZH[r.status] ?? "检索失败"}`)).filter(Boolean);
   if (opts.uniqueHits > 0) return { status: "OK", noteZh: `查到 ${opts.uniqueHits} 条结果${failed.length ? `（${failed.join("；")}）` : ""}${blockedNote}`, ran: results.length };
   if (failed.length === 0) return { status: "EMPTY", noteZh: `查了没找到${blockedNote}`, ran: results.length };
@@ -246,6 +262,7 @@ export function marketEvidence(m: { productName: string; vendor: string | null; 
 
 /* ------------------------------ 模型输出的整理 ------------------------------ */
 
+const squash = (s: string) => s.replace(/\s+/g, " ").trim();
 const CODES = "CAD|USD|CNY|RMB|EUR|GBP";
 const YEAR = /^(?:19|20)\d{2}$/;
 const FX_RE = new RegExp(`\\d[\\d.,]*\\s?(?:${CODES})\\s?=\\s?\\d[\\d.,]*\\s?(?:${CODES})\\b`, "g");
@@ -269,6 +286,25 @@ export function priceNumbersIn(text: string): string[] {
 }
 /** 带价格（design D5） */
 export const hasPriceFragment = (text: string) => priceNumbersIn(text).length > 0;
+/** 数字的规范写法：去千分位、去小数末尾的 0（「260,000.00」与「260000」相同，「260」不同） */
+const canonNum = (n: string) => {
+  const v = Number(String(n).replace(/,/g, ""));
+  return Number.isFinite(v) ? String(v) : "";
+};
+/** 文字里出现的全部数字（规范写法） */
+const numberSetOf = (texts: readonly string[]) => new Set(texts.flatMap((t) => (String(t ?? "").match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map(canonNum)).filter(Boolean));
+/**
+ * 模型给的原文价格核对得上（spec「把握程度与没有市场依据」）：逐字出现在摘要里，本身是价格写法，且它的每个价格数字
+ * 都是摘要里按价格写法出现的数字——摘要里只是年份、汇率或型号写法时不算（交叉验证应改 1）
+ */
+export function sourcePriceMatches(priceRaw: string | null | undefined, snippet: string): boolean {
+  const pr = squash(String(priceRaw ?? ""));
+  if (!pr || !squash(snippet).includes(pr)) return false;
+  const own = priceNumbersIn(pr).map(canonNum);
+  if (own.length === 0) return false;
+  const inSnippet = new Set(priceNumbersIn(snippet).map(canonNum));
+  return own.every((n) => inSnippet.has(n));
+}
 
 export const isHttpUrl = (url: string) => {
   try {
@@ -285,8 +321,6 @@ const finite = (v: unknown): number | null => {
   const n = typeof v === "number" ? v : typeof v === "string" && v.trim() ? Number(v) : NaN;
   return Number.isFinite(n) ? n : null;
 };
-const squash = (s: string) => s.replace(/\s+/g, " ").trim();
-
 export class MarginAdviceUnreadable extends Error {
   constructor() {
     super(MARGIN_ADVICE_TEXT.unreadable);
@@ -316,22 +350,36 @@ export type MarginAdviceView = {
 
 const CONF_RANK: Record<MarginConfidence, number> = { LOW: 0, MEDIUM: 1, HIGH: 2 };
 /** 说「查过 / 市场价」的话（没有依据时整句去掉） */
-const CLAIM_RE = /市场价|市场调研|市场行情|行情|市价|检索|搜索|查到|查了|查询|调研显示|批发价|零售价|网上|电商/;
+const CLAIM_RE = /市场价|市场调研|市场行情|行情|市价|检索|搜索|查到|查了|查询|调研显示|批发价|零售价|网上|电商|公开资料|据了解|一般报|普遍报/;
+/** 说「上网查过」的话（这次没有检索结果交给 AI 时，不管有没有依据都整句去掉） */
+const SEARCH_CLAIM_RE = /检索|搜索|网上|上网|联网|在线查/;
+/** 中文数字写的价格（核对不了原文，一律当没有依据） */
+const CN_PRICE_RE = /[零〇一二两三四五六七八九十百千万]+\s?(?:元|美元|加元)/;
+/** 不带币种的单价写法（「35/㎡」「120 每米」）：数字也当价格核对 */
+const UNIT_PRICE_RE = /(\d[\d,]*(?:\.\d+)?)\s?(?:\/|每)\s?(?:㎡|m²|m2|平方米|平米|平方|sq\.?\s?ft|sqft|each|个|件|套|幅|樘|米)/gi;
+/** 句子里说的价格数字：价格写法 + 不带币种的单价写法 */
+const claimedPriceNumbers = (t: string) => [...priceNumbersIn(t), ...[...t.matchAll(UNIT_PRICE_RE)].map((m) => m[1]!.replace(/,/g, ""))];
 const splitSentences = (s: string) => s.split(/(?<=[。！？；;!?\n])/).filter((x) => x.trim());
 const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
 
 /**
- * 去掉理由里没有依据的价格说法（design D5，审查 ⑦ 应改 2）：
- * - 没有计入的依据时：提到价格或「市场价 / 检索 / 查到 / 批发价…」的句子整句去掉；
- * - 有依据时：带价格的句子，价格的数字要在某条依据或摘要原文里出现过，否则整句去掉。
+ * 去掉理由里没有依据的价格说法（design D5，审查 ⑦ 应改 2，交叉验证应改 2 / 建议 1、4）：
+ * - 这次没有检索结果交给 AI 时：说「检索 / 搜索 / 网上」的句子整句去掉；
+ * - 用中文数字写价格的句子整句去掉（核对不了）；
+ * - 没有计入的依据时：提到价格（含不带币种的单价写法）或「市场价 / 查到 / 批发价 / 公开资料…」的句子整句去掉；
+ * - 有依据时：带价格的句子，价格的每个数字（规范写法）要与某条计入的依据或摘要原文里的一个数字相同，否则整句去掉。
  * 只看价格与「查过」类说法，不碰百分数。
  */
-export function scrubClaims(texts: readonly string[], opts: { counted: boolean; groundTexts: readonly string[] }): { kept: string[]; removed: number } {
-  const ground = opts.groundTexts.join("\n").replace(/,/g, "");
+export function scrubClaims(texts: readonly string[], opts: { counted: boolean; groundTexts: readonly string[]; searched: boolean }): { kept: string[]; removed: number } {
+  const ground = numberSetOf(opts.groundTexts);
   let removed = 0;
   const kept: string[] = [];
   for (const t of texts) {
-    const bad = opts.counted ? priceNumbersIn(t).some((n) => !ground.includes(n)) : CLAIM_RE.test(t) || hasPriceFragment(t);
+    const prices = claimedPriceNumbers(t);
+    const bad =
+      (!opts.searched && SEARCH_CLAIM_RE.test(t)) ||
+      CN_PRICE_RE.test(t) ||
+      (opts.counted ? prices.some((n) => !ground.has(canonNum(n))) : CLAIM_RE.test(t) || prices.length > 0);
     if (bad) removed += 1;
     else kept.push(t);
   }
@@ -380,8 +428,7 @@ export function normalizeAdvice(raw: MarginMarketRaw, ctx: { hits: readonly Sear
     .map((i) => ({ i, h: ctx.hits[i]! }))
     .filter(({ h }) => isHttpUrl(h.url))
     .map(({ i, h }) => {
-      const pr = priceByIdx.get(i);
-      const counted = !!pr && hasPriceFragment(pr) && squash(h.snippet).includes(pr);
+      const counted = sourcePriceMatches(priceByIdx.get(i), h.snippet);
       return { title: h.title, url: h.url, counted };
     });
   const countedStored = ctx.evidence.filter((e) => e.counted).length;
@@ -395,12 +442,13 @@ export function normalizeAdvice(raw: MarginMarketRaw, ctx: { hits: readonly Sear
   // 理由与考虑因素：没有依据的价格 / 「查过」说法整句去掉
   const groundTexts = [...ctx.evidence.filter((e) => e.counted).map((e) => e.textZh), ...sources.filter((s) => s.counted).map((s) => ctx.hits.find((h) => h.url === s.url)?.snippet ?? "")];
   const rationaleRaw = typeof raw.rationaleZh === "string" && raw.rationaleZh.trim() ? raw.rationaleZh : "";
-  const r = scrubClaims(splitSentences(rationaleRaw), { counted: countedEvidence > 0, groundTexts });
+  const scrub = { counted: countedEvidence > 0, groundTexts, searched: ctx.hits.length > 0 };
+  const r = scrubClaims(splitSentences(rationaleRaw), scrub);
   const considerationsRaw = Array.isArray(raw.considerations) ? (raw.considerations as unknown[]).filter((x): x is string => typeof x === "string" && !!x.trim()) : [];
-  const c = scrubClaims(considerationsRaw, { counted: countedEvidence > 0, groundTexts });
+  const c = scrubClaims(considerationsRaw, scrub);
   const removed = r.removed + c.removed;
   const rationale = r.kept.join("").trim();
-  const rationaleZh = rationale ? clip(rationale, MARGIN_ADVICE_RATIONALE_MAX_CHARS) : rationaleRaw && r.removed ? MARGIN_ADVICE_TEXT.scrubbedAll : MARGIN_ADVICE_TEXT.noRationale;
+  const rationaleZh = rationale ? clip(rationale, MARGIN_ADVICE_RATIONALE_MAX_CHARS) : rationaleRaw && r.removed ? (countedEvidence > 0 ? MARGIN_ADVICE_TEXT.scrubbedAllCounted : MARGIN_ADVICE_TEXT.scrubbedAll) : MARGIN_ADVICE_TEXT.noRationale;
 
   const hasReference = ctx.evidence.length > 0 || sources.length > 0;
   return {
