@@ -34,12 +34,13 @@ TASKFLOW：TREE-6（Phase F（续）— 情报调研树）。任务书 `docs/QIN
 - `tender/research-tree`：发起调研树的第三条路（补页后重算，发起方式 `human_page_intake`）与发起服务的引用方；有补页的第二波分支照跑；新增「补页在分支里当作刚交来的一页」（来源 `manual`、不占读页、不经读网页层、不进读页缓存）。
 - `tender/research-verify`：状态优先级加「人工提供，未复读」；新增「人工提供的记录在提交的文字里核对」（官方网址例外、补页不作印证）。
 - `tender/research-view`：新增「我来补一页」与补页框、书签小工具的入口、每支的补页列表与证据表里补页记录的出处。
+- `navigation/route-gate`：没有侧栏入口的页面清单加 `/research-intake`（随项目详情放行，当前企业有 active 项目成员关系也放行）。
 - 读取接口列出每支的补页写在新能力 `tender/research-intake` 里（`tender/research-branches` 的读取接口条文不变：仍不返回网页正文）。
 
 ## Impact
 
 - 新增：`src/lib/tender-research-tree/{intake,intake-store,intake-pure}.ts`（校验与清洗、存放与读取、提交后重算）、`src/app/api/projects/[id]/research-tree/intake/route.ts`（补页与撤回，含上传）、`src/app/(main)/research-intake/page.tsx` 与它的客户端组件（书签小工具打开的补页页面）、`src/components/tender-intel/research-intake-dialog.tsx`（补页框）；测试 `research-intake-pure.test.ts`、`research-intake-db.isolated.test.ts`、`research-intake-dialog.test.tsx`，都注册进 `scripts/test-all.sh`（单元测试另进 `scripts/test-ci-unit.sh`）。
-- 修改：`src/lib/tender-research-tree/{branch-run,verify,verify-run,awards,fork-rules,types,view,deps,trunk-view}.ts`、`src/components/tender-intel/research-tree-card.tsx`、`src/lib/web-reader/types.ts`（只在 `HUMAN_RESEARCH_TRIGGERS` 已有的 `human_page_intake` 上加注释，不改读页逻辑）。
+- 修改：`src/lib/tender-research-tree/{branch-run,verify,verify-run,verify-prompt,awards,cursor,fork-rules,types,view,deps,trunk-view,start}.ts`、`src/lib/navigation/route-gate-core.ts` 与 `src/lib/navigation/__tests__/route-gate.test.ts`（新页面 `/research-intake` 登记进路由门与页面快照，随项目详情放行）、`src/components/tender-intel/research-tree-card.tsx`、`src/lib/web-reader/types.ts`（只在 `HUMAN_RESEARCH_TRIGGERS` 已有的 `human_page_intake` 上加注释，不改读页逻辑）。
 - 依赖：不加 npm 依赖（PDF 用已有的 unpdf，存放用已有的私有文件存储）。
 - 文档：`docs/QINGYAN_TREE-6_REPORT.md`、TASKFLOW TREE-6 → `[~]`、`docs/QINGYAN_TREE_HANDOFF.md`。
 - 归档顺序：本 change 的 MODIFIED 针对 TREE-3 / 4 / 5 的规格，等 TREE-5 归档后再归档。
