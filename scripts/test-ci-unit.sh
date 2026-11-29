@@ -610,6 +610,7 @@ npx tsx src/components/bid-page-v2/__tests__/margin-advice.test.tsx
 NODE_ENV=test npx tsx src/lib/bid-page-v2/__tests__/margin-advice-db.isolated.test.ts
 npx tsx src/lib/bid-page-v2/__tests__/sourcing.test.ts
 npx tsx src/components/bid-page-v2/__tests__/sourcing-step.test.tsx
+NODE_ENV=test npx tsx src/lib/bid-page-v2/__tests__/sourcing-db.isolated.test.ts
 # FIX-26a（openspec change quote-pdf-no-margin）：报价单 PDF 永远不印利润率
 npx tsx src/lib/quote/__tests__/export-customer-pdf.test.ts
 
