@@ -27,8 +27,10 @@ export type AliasAuditRow = { id: string; action: string; targetId: string | nul
 
 /**
  * CHAIN-3c：一组裁决 / 撤回审计行 → 每对的有效裁决。
- * 被撤回行的 afterData.revokedAuditId 指向的裁决行无效（CHAIN-3e：只认与裁决行同一审计目标的撤回行——项目面板按对读，
- * 本来只读得到同一对的撤回行；组织页一次读全组织，指向别的对的坏撤回行不算）；剩下的里取每对最新的一条（正常情况下每对最多一条：裁决与撤回同一把锁）。
+ * 被撤回行的 afterData.revokedAuditId 指向的裁决行无效；剩下的里取每对最新的一条（正常情况下每对最多一条：裁决与撤回同一把锁）。
+ * CHAIN-3e：只认与裁决行同一审计目标的撤回行。代码写的撤回行一定与被撤回的裁决同一审计目标（`writeAliasRevoke`），
+ * 所以这条只改变坏数据的结果：以前项目面板一次读本项目全部候选对（`loadProjectState` → `loadDecisions`），
+ * 一条审计目标是 D 对、却指向 E 对裁决的坏撤回行会让 E 回到待确认；现在不会，与组织页一次读全组织的结果一致。
  * 不靠撤回行与裁决行的时间先后（应用进程取时间，多实例时钟有偏差）。
  */
 export function effectiveDecisions(rows: readonly AliasAuditRow[], pairKeyOfTarget: ReadonlyMap<string, string>): EffectiveDecision[] {

@@ -136,7 +136,7 @@ async function main() {
     await holdLock(org, pairKey, async (tx) => {
       box.pending = fire();
       for (let i = 0; i < 100 && !box.waited; i++) {
-        const rows = await db.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`;
+        const rows = await db.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`;
         if ((rows[0]?.n ?? 0) > 0) box.waited = true;
         else await sleep(50);
       }
@@ -332,6 +332,9 @@ async function main() {
       await db.organizationMember.create({ data: { orgId: ORG3, userId: POWNER, role: "org_member", status: "active" } });
       await db.organizationMember.create({ data: { orgId: ORG3, userId: INACT, role: "org_admin", status: "inactive" } });
       const owner3 = await cookie(OWNER3);
+      // 第 15 节里的显示名不含用户 id（遍历响应时任何含用户 id 的值都算泄露）
+      await db.user.update({ where: { id: ADMIN }, data: { name: "管理员甲" } });
+      await db.user.update({ where: { id: OWNER3 }, data: { name: "所有者乙" } });
       const B3 = "City of Org Page Fixture";
       const X1 = "Glacier Linen Supply Inc.", Y1 = "Delta Tents Inc.", Z1 = "Echo Blinds Inc.", V1 = "Fjord Mattress Inc.";
       for (const w of [X1, Y1, Z1, V1]) await mkAward(ORG3, B3, w);
@@ -385,6 +388,7 @@ async function main() {
       const hPend = await insertDecision(ORG3, "Hotel Linen", "Hotel Linen Inc.", "CONFIRMED", SUPER, q4);
       const hOther = await insertDecision(ORG3, "India Tents", "India Tents Inc.", "REJECTED", ADMIN, qo);
       const hNoName = await insertDecision(ORG3, "Juliet Blinds", "Juliet Blinds Inc.", "CONFIRMED", ADMIN, null, false);
+      const hGone = await insertDecision(ORG3, "Lima Tents", "Lima Tents Inc.", "CONFIRMED", INACT, null);
       const echoDecision = (await rowsOf(ORG3, kZ, DEC))[0];
       await db.auditLog.create({ data: { userId: ADMIN, orgId: ORG3, projectId: null, action: REV, targetType: "import_lead_alias", targetId: svc.aliasTargetId(hOther.pairKey), afterData: JSON.stringify({ pairKey: hOther.pairKey, revokedAuditId: echoDecision.id, revokedBy: ADMIN, revokedAt: new Date().toISOString(), reason: "坏行" }) } });
 
@@ -393,12 +397,15 @@ async function main() {
       ok(anon.status === 401 && outsider.status === 404 && outsider.json.error === "没有找到这个组织，或你不是它的成员。" && inactive.status === 404 && inactive.json.error === "没有找到这个组织，或你不是它的成员。" && editor.status === 403 && editor.json.code === "NOT_ORG_ADMIN" && editor.json.error === "只有组织管理员能查看和撤回本组织的全部「是不是同一家」裁决。" && adminR.status === 200 && ownerR.status === 200 && superR.status === 200, "组织页权限：未登录 401、别的组织成员 404、已停用的 org_admin 404、项目编辑者 403（NOT_ORG_ADMIN）、组织管理员 / 所有者 / 平台超级管理员 200", [anon.status, outsider.status, inactive.status, editor.status, adminR.status, ownerR.status, superR.status]);
       ok([anon, outsider, inactive, editor, adminR].every((r) => r.cache.includes("no-store")) && !JSON.stringify([anon.json, outsider.json, inactive.json, editor.json]).includes("Glacier"), "组织页 401 / 404 / 403 / 200 都不缓存；401 / 404 / 403 不带任何裁决内容");
       process.env.TENDER_IMPORT_LEADS_ENABLED = "0";
-      const offG = await orgGet(admin), offR = await orgRevoke({ pairKey: kX, decisionId: "x", reason: "x" }, admin), offEditor = await orgGet(powner);
+      const offG = await orgGet(admin), offR = await orgRevoke({ pairKey: kX, decisionId: "x", reason: "x" }, admin), offEditor = await orgGet(powner), offOutsider = await orgGet(admin2);
       process.env.TENDER_IMPORT_LEADS_ENABLED = "1";
       process.env.TENDER_IMPORT_LEADS_ORG_ALLOWLIST = ORG;
       const wlG = await orgGet(admin);
       delete process.env.TENDER_IMPORT_LEADS_ORG_ALLOWLIST;
       ok([offG, offR, offEditor, wlG].every((r) => r.status === 404 && r.json.code === "NOT_ENABLED" && r.json.error === "本组织没有开启进口线索。" && r.cache.includes("no-store")), "开关关、白名单不含本组织：组织管理员读与撤回、项目编辑者读都 404（NOT_ENABLED）", [offG.status, offR.status, offEditor.status, wlG.status, offEditor.json.code]);
+      ok(offOutsider.status === 404 && offOutsider.json.code === undefined && offOutsider.json.error === "没有找到这个组织，或你不是它的成员。", "开关关时不是本组织成员：仍是「没有找到这个组织」那句（成员身份先于开关判）", offOutsider.json);
+      const ghostG = await orgGet(sup, "", `adv_ghost_${stamp}`), ghostR = await orgRevoke({ pairKey: kX, decisionId: "x", reason: "x" }, sup, `adv_ghost_${stamp}`);
+      ok(ghostG.status === 404 && ghostG.json.error === "没有找到这个组织，或你不是它的成员。" && ghostR.status === 404 && ghostG.cache.includes("no-store"), "平台超级管理员读或撤回不存在的组织：404（不回空列表）", [ghostG.status, ghostR.status]);
       const before15 = await aliasRows(ORG3);
       const ed403 = await orgRevoke({ pairKey: kX, decisionId: "x", reason: "x" }, powner), ed403b = await orgRevoke({}, powner);
       ok(ed403.status === 403 && ed403.json.code === "NOT_ORG_ADMIN" && ed403b.status === 403 && (await aliasRows(ORG3)) === before15, "项目编辑者在组织页撤回：403（NOT_ORG_ADMIN），不写（权限在请求完整之前）");
@@ -407,24 +414,34 @@ async function main() {
       const L = adminR.json;
       const byKey = (k: string, page: OrgPage = L) => page.decisions.find((d) => d.pairKey === k);
       const q1Name = (await db.project.findUnique({ where: { id: q1 }, select: { name: true } }))!.name, q2Name = (await db.project.findUnique({ where: { id: q2 }, select: { name: true } }))!.name;
-      ok(L.orgName === "Adv Org3" && L.total === 6 && L.confirmedCount === 4 && L.rejectedCount === 2 && L.page === 1 && L.pageSize === 50 && L.hasMore === false && !byKey(kV) && byKey(kX)?.importerName === "Glacier Linen Supply" && byKey(kX)?.winnerName === X1 && byKey(kX)?.decidedInProject?.id === q1 && byKey(kX)?.decidedInProject?.name === q1Name && byKey(kY)?.decision === "REJECTED" && byKey(kY)?.decidedInProject?.name === q2Name && byKey(kZ)?.decidedInProject === null && byKey(kZ)?.deciderName === `N ${OWNER3}` && /^\d{4}-\d{2}-\d{2}$/.test(byKey(kX)?.decidedOn ?? ""), "组织页：Glacier、Delta（记录已没有）、Echo（项目已删除、坏撤回行不算）等六对，名称是裁决时的写法，项目名称对得上；已撤回的 Fjord 不列", L.decisions.map((d) => [d.importerName, d.decision, d.decidedInProject?.name ?? null]));
+      ok(L.orgName === "Adv Org3" && L.total === 7 && L.confirmedCount === 5 && L.rejectedCount === 2 && L.page === 1 && L.pageSize === 50 && L.hasMore === false && !byKey(kV) && byKey(kX)?.importerName === "Glacier Linen Supply" && byKey(kX)?.winnerName === X1 && byKey(kX)?.decidedInProject?.id === q1 && byKey(kX)?.decidedInProject?.name === q1Name && byKey(kY)?.decision === "REJECTED" && byKey(kY)?.decidedInProject?.name === q2Name && byKey(kZ)?.decidedInProject === null && byKey(kZ)?.deciderName === "所有者乙" && byKey(kX)?.deciderName === "管理员甲" && /^\d{4}-\d{2}-\d{2}$/.test(byKey(kX)?.decidedOn ?? ""), "组织页：Glacier、Delta（记录已没有）、Echo（项目已删除、坏撤回行不算）等七对，名称是裁决时的写法，项目名称对得上；已撤回的 Fjord 不列", L.decisions.map((d) => [d.importerName, d.decision, d.decidedInProject?.name ?? null]));
       ok(byKey(hPend.pairKey)?.decidedInProject === null && byKey(hPend.pairKey, superR.json)?.decidedInProject?.id === q4 && byKey(hOther.pairKey)?.decidedInProject === null && byKey(hOther.pairKey, superR.json)?.decidedInProject === null, "「在哪个项目里裁决」按项目可见性：待分派项目只有平台超级管理员看得到；指向别的组织的项目谁都不写");
       ok(byKey(hNoName.pairKey)?.importerName === hNoName.pairKey && byKey(hNoName.pairKey)?.winnerName === "", "裁决记录里没有名称：名称写这一对的键");
+      ok(byKey(hPend.pairKey)?.deciderName === "本组织以外的人" && byKey(hGone.pairKey)?.deciderName === "本组织以外的人", "裁决人只取本组织现有成员：平台超级管理员（不是本组织成员）、已停用的成员都写「本组织以外的人」", [byKey(hPend.pairKey)?.deciderName, byKey(hGone.pairKey)?.deciderName]);
       const onlyRej = await orgGet(admin, "?decision=REJECTED"), kwR = await orgGet(admin, "?q=glacier%20LINEN"), badPage = await orgGet(admin, "?page=abc"), longQ = await orgGet(admin, `?q=${encodeURIComponent("Glacier Linen Supply" + "x".repeat(130))}`);
-      ok(onlyRej.json.total === 2 && onlyRej.json.decisions.every((d) => d.decision === "REJECTED") && kwR.json.total === 1 && kwR.json.decisions[0]?.pairKey === kX && kwR.json.confirmedCount === 4 && badPage.json.page === 1 && longQ.json.total === 0, "组织页参数：按结论、按名称关键字；合计不受筛选影响；读不出的页码按第 1 页；关键字超过 100 字只按前 100 字比");
+      ok(onlyRej.json.total === 2 && onlyRej.json.decisions.every((d) => d.decision === "REJECTED") && kwR.json.total === 1 && kwR.json.decisions[0]?.pairKey === kX && kwR.json.confirmedCount === 5 && badPage.json.page === 1 && longQ.json.total === 0, "组织页参数：按结论、按名称关键字；合计不受筛选影响；读不出的页码按第 1 页；关键字超过 100 字只按前 100 字比");
 
       // 响应里没有邮箱、用户标识、别的组织的对与记录内容
       const vals: string[] = [];
       const walk = (x: unknown) => { if (Array.isArray(x)) x.forEach(walk); else if (x && typeof x === "object") Object.values(x).forEach(walk); else if (typeof x === "string") vals.push(x); };
       walk(L);
       const org3DecIds = new Set((await db.auditLog.findMany({ where: { orgId: ORG3, action: DEC }, select: { id: true } })).map((r) => r.id));
-      ok(!vals.some((v) => /@/.test(v) || USERS.some((u) => v.includes(u) && v !== `N ${u}`) || /Ningbo|Fuzhou|Xiamen|example\.test/.test(v)) && L.decisions.every((d) => org3DecIds.has(d.decisionId)), "组织页响应：没有邮箱、用户标识（夹具里的显示名本身是「N 用户 id」，只放过这一种）、出口商与来源网址，也没有别的组织的裁决", vals.filter((v) => /@|adv_|Ningbo|example/.test(v)));
+      ok(!vals.some((v) => /@/.test(v) || USERS.some((u) => v.includes(u)) || /Ningbo|Fuzhou|Xiamen|example\.test/.test(v)) && L.decisions.every((d) => org3DecIds.has(d.decisionId)), "组织页响应：没有邮箱、任何含用户标识的值、出口商与来源网址，也没有别的组织的裁决", vals.filter((v) => /@|adv_|Ningbo|example/.test(v)));
 
       // 读不出：500、固定那句、不缓存
       const realFindMany = db.auditLog.findMany;
       (db.auditLog as unknown as { findMany: unknown }).findMany = async () => { throw new Error("boom"); };
       const r500 = await orgGet(admin).finally(() => { (db.auditLog as unknown as { findMany: unknown }).findMany = realFindMany; });
       ok(r500.status === 500 && r500.json.error === "裁决暂时读不出来，请稍后刷新。" && r500.cache.includes("no-store"), "读裁决出错：500，写「裁决暂时读不出来，请稍后刷新。」，不缓存", r500);
+      {
+        const realMember = db.organizationMember.findUnique;
+        (db.organizationMember as unknown as { findUnique: unknown }).findUnique = async () => { throw new Error("boom"); };
+        const g500 = await orgGet(admin).finally(() => { (db.organizationMember as unknown as { findUnique: unknown }).findUnique = realMember; });
+        const before500 = await aliasRows(ORG3);
+        (db.auditLog as unknown as { findMany: unknown }).findMany = async () => { throw new Error("boom"); };
+        const v500 = await orgRevoke({ pairKey: kX, decisionId: "x", reason: "出错" }, admin).finally(() => { (db.auditLog as unknown as { findMany: unknown }).findMany = realFindMany; });
+        ok(g500.status === 500 && g500.json.error === "裁决暂时读不出来，请稍后刷新。" && g500.cache.includes("no-store") && v500.status === 500 && v500.json.error === "撤回没有成功，请稍后再试。" && v500.cache.includes("no-store") && (await aliasRows(ORG3)) === before500, "权限判定出错、撤回出错：都是 500、固定那句、不缓存，不写库", [g500.status, v500.status, v500.json.error]);
+      }
 
       // 组织页撤回：原因 400、别的组织的标识 409、请求不完整 400（都带 code、都不缓存、都不写）
       const dX = byKey(kX)!;
@@ -452,6 +469,18 @@ async function main() {
         ok(waited && result.status === 409 && result.json.code === "NOTHING_TO_REVOKE" && result.cache.includes("no-store") && nowX?.decisionId === colleague && revsX.length === 1, "等锁期间同事撤回又重新裁决：组织页撤回锁内重读、标识对不上 → 409，同事的新裁决还在、只有同事那一行撤回", { waited, status: result.status, now: nowX?.decisionId, colleague, revs: revsX.length });
       }
 
+      // 锁外先比对标识：拿旧标识在组织页撤回时不去排队等锁，锁被占着也直接 409
+      {
+        const beforeStale = await aliasRows(ORG3);
+        const box: { pending?: ReturnType<typeof orgRevoke> } = {};
+        const raced = await holdLock(ORG3, kX, async () => {
+          box.pending = orgRevoke({ pairKey: kX, decisionId: dX.decisionId, reason: "旧标识" }, admin);
+          return Promise.race([box.pending.then((r) => r.status), sleep(4000).then(() => "TIMEOUT" as const)]);
+        });
+        const finalStale = await box.pending!;
+        ok(raced === 409 && finalStale.json.code === "NOTHING_TO_REVOKE" && (await aliasRows(ORG3)) === beforeStale, "组织页拿旧标识撤回：锁被占着时也立即 409（锁外先比对，不排队），不写", { raced, status: finalStale.status });
+      }
+
       // 组织页撤回 Glacier（同事重新确认的那条；记录只在项目甲）：项目甲回到待确认、出口商移出汇总、供应商关联不变；审计形状与项目面板撤回相同、项目为空
       const curX = (await orgGet(admin)).json.decisions.find((d) => d.pairKey === kX)!;
       const okX = await orgRevoke({ pairKey: kX, decisionId: curX.decisionId, reason: "  组织页 撤回  " }, admin);
@@ -469,7 +498,7 @@ async function main() {
       const okY = await orgRevoke({ pairKey: kY, decisionId: dY.decisionId, reason: "否决错了" }, owner3);
       const afterY = await orgGet(admin);
       const reY = await doImport(q2, "Importer,Exporter,URL\nDelta Tents,Fuzhou D Co,https://example.test/d/1\n", admin);
-      ok(okY.status === 200 && okY.json.revokedDecision === "REJECTED" && !afterY.json.decisions.some((d) => d.pairKey === kY) && afterY.json.total === 4 && reY.json.view?.suggestions.some((x) => x.pairKey === kY) === true && (await decide(q2, { pairKey: kY, decision: "CONFIRMED" }, admin)).status === 200, "组织页撤回记录已没有的否决：从组织页消失；重新导入后回到待确认、可以重新裁决", { okY: okY.status, total: afterY.json.total });
+      ok(okY.status === 200 && okY.json.revokedDecision === "REJECTED" && !afterY.json.decisions.some((d) => d.pairKey === kY) && afterY.json.total === 5 && reY.json.view?.suggestions.some((x) => x.pairKey === kY) === true && (await decide(q2, { pairKey: kY, decision: "CONFIRMED" }, admin)).status === 200, "组织页撤回记录已没有的否决：从组织页消失；重新导入后回到待确认、可以重新裁决", { okY: okY.status, total: afterY.json.total });
       const staleV = await orgRevoke({ pairKey: kV, decisionId: dV.decisionId, reason: "旧标识" }, admin);
       ok((await decide(q2, { pairKey: kV, decision: "REJECTED" }, admin)).status === 200 && staleV.status === 409 && staleV.json.code === "NOTHING_TO_REVOKE", "拿项目面板撤回、又重新裁决之前的旧标识在组织页撤回：409");
 

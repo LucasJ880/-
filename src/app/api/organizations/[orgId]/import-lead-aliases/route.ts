@@ -15,12 +15,13 @@ import { ORG_ALIAS_KEYWORD_MAX, ORG_ALIAS_TEXT, orgAliasPageOf } from "@/lib/ten
 type Params = { params: Promise<{ orgId: string }> };
 
 export async function GET(request: NextRequest, { params }: Params) {
-  const { orgId } = await params;
-  const gate = await requireImportLeadsOrgAdmin(request, orgId);
-  if (gate instanceof NextResponse) return gate;
-  const sp = request.nextUrl.searchParams;
-  const d = sp.get("decision");
+  // 权限判定也在 try 里：任何意外都回 500、不缓存、写固定那句
   try {
+    const { orgId } = await params;
+    const gate = await requireImportLeadsOrgAdmin(request, orgId);
+    if (gate instanceof NextResponse) return gate;
+    const sp = request.nextUrl.searchParams;
+    const d = sp.get("decision");
     const page = await listOrgImportLeadAliases({
       orgId: gate.orgId,
       viewer: gate.user,

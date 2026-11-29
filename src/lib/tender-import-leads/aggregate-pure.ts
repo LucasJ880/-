@@ -327,6 +327,8 @@ export const ORG_ALIAS_TEXT = {
   notOrgAdmin: "只有组织管理员能查看和撤回本组织的全部「是不是同一家」裁决。",
   notOrgAdminHint: "要撤回某一对，请联系组织管理员。",
   unreadable: "裁决暂时读不出来，请稍后刷新。",
+  /** 撤回接口出了意外（不是 400 / 409） */
+  revokeFailed: "撤回没有成功，请稍后再试。",
   retry: "重试",
   reading: "正在读取…",
   orgNotFound: "没有找到这个组织，或你不是它的成员。",
@@ -371,6 +373,21 @@ export type OrgDecisionsPage = {
   pageSize: number;
   hasMore: boolean;
 };
+
+/**
+ * 只认最后一次请求的结果（后发先到时，先发的那次回来也不再采用）：每次 `run` 取一个新号，
+ * `fetcher` 的结果回来时号不是最新的就丢掉、不调 `apply`，返回 null。组织页的读取用它。
+ */
+export function createLatestOnly() {
+  let latest = 0;
+  return async function run<T>(fetcher: () => Promise<T>, apply: (value: T) => void): Promise<T | null> {
+    const mine = ++latest;
+    const value = await fetcher();
+    if (mine !== latest) return null;
+    apply(value);
+    return value;
+  };
+}
 
 /** 读接口的响应：这一页 + 组织名称 */
 export type OrgDecisionsResponse = OrgDecisionsPage & { orgName: string };

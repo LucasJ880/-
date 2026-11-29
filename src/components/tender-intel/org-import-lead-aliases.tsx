@@ -15,6 +15,7 @@ import {
   IMPORT_LEAD_REVOKE_REASON_MAX,
   ORG_ALIAS_KEYWORD_MAX,
   ORG_ALIAS_TEXT,
+  createLatestOnly,
   orgAliasKeywordOf,
   orgDecisionLineZh,
   orgDecisionTotalsZh,
@@ -48,43 +49,46 @@ export function OrgImportLeadAliases({ orgIdFromQuery = null }: { orgIdFromQuery
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const seq = useRef(0);
+  // 后发先到的旧响应丢掉（createLatestOnly：只认最后一次请求的结果）
+  const [latestOnly] = useState(createLatestOnly);
   const topRef = useRef<HTMLElement | null>(null);
   const noticeRef = useRef<HTMLParagraphElement | null>(null);
 
   const load = useCallback(
     async (q: Query): Promise<OrgDecisionsResponse | null> => {
       if (!orgId) return null;
-      const mine = ++seq.current;
       setReading(true);
       const qs = new URLSearchParams({ page: String(q.page), decision: q.decision });
       if (q.keyword.trim()) qs.set("q", q.keyword.trim());
-      let next: LoadState;
-      try {
-        const res = await apiFetch(`/api/organizations/${encodeURIComponent(orgId)}/import-lead-aliases?${qs.toString()}`);
-        const json = (await res.json().catch(() => ({}))) as Partial<OrgDecisionsResponse> & { error?: string; code?: string };
-        if (res.status === 403 || res.status === 404) {
-          next =
-            json.code === "NOT_ENABLED"
-              ? { kind: "blocked", messageZh: ORG_ALIAS_TEXT.notEnabled, hintZh: ORG_ALIAS_TEXT.notEnabledHint }
-              : json.code === "NOT_ORG_ADMIN"
-                ? { kind: "blocked", messageZh: ORG_ALIAS_TEXT.notOrgAdmin, hintZh: ORG_ALIAS_TEXT.notOrgAdminHint }
-                : { kind: "blocked", messageZh: json.error || ORG_ALIAS_TEXT.orgNotFound, hintZh: null };
-        } else if (!res.ok || !Array.isArray(json.decisions)) {
+      const fetchState = async (): Promise<LoadState> => {
+        let next: LoadState;
+        try {
+          const res = await apiFetch(`/api/organizations/${encodeURIComponent(orgId)}/import-lead-aliases?${qs.toString()}`);
+          const json = (await res.json().catch(() => ({}))) as Partial<OrgDecisionsResponse> & { error?: string; code?: string };
+          if (res.status === 403 || res.status === 404) {
+            next =
+              json.code === "NOT_ENABLED"
+                ? { kind: "blocked", messageZh: ORG_ALIAS_TEXT.notEnabled, hintZh: ORG_ALIAS_TEXT.notEnabledHint }
+                : json.code === "NOT_ORG_ADMIN"
+                  ? { kind: "blocked", messageZh: ORG_ALIAS_TEXT.notOrgAdmin, hintZh: ORG_ALIAS_TEXT.notOrgAdminHint }
+                  : { kind: "blocked", messageZh: json.error || ORG_ALIAS_TEXT.orgNotFound, hintZh: null };
+          } else if (!res.ok || !Array.isArray(json.decisions)) {
+            next = { kind: "error" };
+          } else {
+            next = { kind: "ok", data: json as OrgDecisionsResponse, query: q };
+          }
+        } catch {
           next = { kind: "error" };
-        } else {
-          next = { kind: "ok", data: json as OrgDecisionsResponse, query: q };
         }
-      } catch {
-        next = { kind: "error" };
-      }
-      // 后发先到：只认最后一次请求的结果
-      if (mine !== seq.current) return null;
-      setState(next);
-      setReading(false);
-      return next.kind === "ok" ? next.data : null;
+        return next;
+      };
+      const next = await latestOnly(fetchState, (s) => {
+        setState(s);
+        setReading(false);
+      });
+      return next?.kind === "ok" ? next.data : null;
     },
-    [orgId],
+    [orgId, latestOnly],
   );
 
   useEffect(() => {

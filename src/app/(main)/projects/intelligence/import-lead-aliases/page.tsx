@@ -7,11 +7,13 @@ import { ORG_ALIAS_TEXT } from "@/lib/tender-import-leads/aggregate-pure";
  * 组织先认地址里的 `?orgId=`（面板链接带上项目所属组织），没有才用当前组织；接口照样按地址里的组织核对成员身份。
  * 只读审计行，不依赖任何项目的进口记录。
  */
-export default async function ImportLeadAliasesPage({ searchParams }: { searchParams: Promise<{ orgId?: string }> }) {
+export default async function ImportLeadAliasesPage({ searchParams }: { searchParams: Promise<{ orgId?: string | string[] }> }) {
   const { orgId } = await searchParams;
+  // 地址里重复写了 orgId（?orgId=a&orgId=b）时取第一个
+  const first = Array.isArray(orgId) ? orgId[0] : orgId;
   return (
     <IntelHubShell title={ORG_ALIAS_TEXT.shellTitle}>
-      <OrgImportLeadAliases orgIdFromQuery={orgId?.trim() || null} />
+      <OrgImportLeadAliases orgIdFromQuery={typeof first === "string" ? first.trim() || null : null} />
     </IntelHubShell>
   );
 }

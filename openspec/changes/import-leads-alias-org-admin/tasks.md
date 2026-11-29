@@ -8,7 +8,7 @@
   
   `aggregate-pure.ts`：
   - 新增类型 `OrgDecidedPairView` / `OrgDecisionsResponse`；
-  - 新增函数 `pageOrgDecisions`（每页 50；按日期新到旧，同日按写入时间再按 id；结论与关键字筛选；合计不受筛选影响）、`orgAliasKeywordOf`（截 100 字、只有标点为空）、`orgAliasPageOf`、`orgAliasPageHref`、`orgPairPhraseZh`、`orgDecisionLineZh`、`orgDecisionTotalsZh`；
+  - 新增函数 `pageOrgDecisions`（每页 50；按日期新到旧，同日按写入时间再按 id；结论与关键字筛选；合计不受筛选影响）、`orgAliasKeywordOf`（截 100 字、只有标点为空）、`orgAliasPageOf`、`orgAliasPageHref`、`orgPairPhraseZh`、`orgDecisionLineZh`、`orgDecisionTotalsZh`、`createLatestOnly`（只认最后一次请求的结果）；
   - 新增 design D8 的全部文字 `ORG_ALIAS_TEXT`。
   
   （verify：`npx tsx src/lib/tender-import-leads/__tests__/import-leads.test.ts` 新用例——坏行与对不上的行被跳过、别的对的坏撤回行不撤、120 对分三页不重不漏、恰好 100 / 101 对的下一页、筛选与关键字截断、只有标点不筛、合计、文字逐字）
@@ -25,10 +25,10 @@
   
   （verify：`NODE_ENV=test npx tsx src/lib/tender-import-leads/__tests__/alias-decisions-db.isolated.test.ts` 的「不依赖项目记录」「项目可见性」「组织页撤回后项目随之改变」「组织页撤回的请求与冲突」「锁内重读与并发」；`import-leads-db.isolated.test.ts` 与 `alias-decisions-db.isolated.test.ts` 里项目面板撤回的既有用例原样通过）
 - [x] 2.2 `api-access.ts` 新增 `requireImportLeadsOrgAdmin(request, orgId)`：
-  - 判定顺序：401 → 非成员 404 → 开关关 404（`NOT_ENABLED`）→ 非组织管理员 403（`NOT_ORG_ADMIN`）；
+  - 判定顺序：401 → 非成员 404（平台超级管理员读不存在的组织也 404）→ 开关关 404（`NOT_ENABLED`）→ 非组织管理员 403（`NOT_ORG_ADMIN`）；
   - 返回 `{ user, userId, orgId, isSuperAdmin }`。
   
-  新增两个路由，每个响应都带 `private, no-store`：
+  新增两个路由，处理函数整个包在 try/catch 里，每个响应（含 500）都带 `private, no-store`：
   - `src/app/api/organizations/[orgId]/import-lead-aliases/route.ts`（GET：参数 `page` / `decision` / `q`，读不出 500）；
   - `…/revoke/route.ts`（POST：先「请求不完整」、再原因）。
   
@@ -40,7 +40,7 @@
   - 组织：先取地址里的 `orgId`，再用 `useCurrentOrgId`；
   - 列表、合计、筛选与「清除筛选」、「筛选出 N 对」、翻页；
   - 撤回：先后果再原因、按裁决标识开、红色确认、`n/200`、Esc 取消、409 后重新读；
-  - 读取带请求序号、只退一页、提示聚焦（design D10）；
+  - 读取经 `createLatestOnly`（后发先到的丢掉）、只退一页、提示聚焦；页面把地址里的 `orgId` 传下去，重复时取第一个（design D10）；
   - 项目面板：`import-leads-panel.tsx` 接收 `orgId`，标题行与「已裁决的」标题行只对 `canDecideAliases` 显示链接 `本组织全部「是不是同一家」裁决 →`（带 `?orgId=`）；`org-award-intel-slots.tsx` 把项目所属组织传给面板；
   - 不改：`IntelHubShell`、导航登记；`route-gate.test.ts` 的页面快照加一行（167 → 168）。
   

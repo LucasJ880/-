@@ -9,6 +9,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireProjectReadAccess, requireProjectWriteAccess, type ProjectAccessContext } from "@/lib/projects/access";
 import { requireAuth } from "@/lib/auth/guards";
+import { db } from "@/lib/db";
 import { getOrgMembership, type AuthUser } from "@/lib/auth";
 import { hasOrgRole, isSuperAdmin } from "@/lib/rbac/roles";
 import { isImportLeadsEnabledForOrg } from "./flags";
@@ -62,6 +63,9 @@ export async function requireImportLeadsOrgAdmin(request: NextRequest, orgId: st
     const membership = orgId ? await getOrgMembership(user.id, orgId) : null;
     if (!membership || membership.status !== "active") return NextResponse.json({ error: ORG_ALIAS_TEXT.orgNotFound }, { status: 404, headers: NO_STORE });
     orgRole = membership.role;
+  } else if (!orgId || !(await db.organization.findUnique({ where: { id: orgId }, select: { id: true } }))) {
+    // 平台超级管理员不看成员身份，但组织不存在时同样 404（不回一个空列表）
+    return NextResponse.json({ error: ORG_ALIAS_TEXT.orgNotFound }, { status: 404, headers: NO_STORE });
   }
   if (!isImportLeadsEnabledForOrg(orgId)) return NextResponse.json({ error: ORG_ALIAS_TEXT.notEnabled, code: "NOT_ENABLED" }, { status: 404, headers: NO_STORE });
   if (!isOrgAdminFor({ user, orgRole })) return NextResponse.json({ error: ORG_ALIAS_TEXT.notOrgAdmin, code: "NOT_ORG_ADMIN" }, { status: 403, headers: NO_STORE });
