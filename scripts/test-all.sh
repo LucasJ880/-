@@ -786,6 +786,7 @@ run_test "BIDPAGE-6 定报价只点一次：主按钮矩阵、不可点原因、
 run_test "BIDPAGE-6 ② 主按钮、确认、我方报价一行、接进两个编辑器与刷新（渲染 + 源码断言）" "npx tsx src/components/bid-page-v2/__tests__/quote-actions.test.tsx"
 run_test "BIDPAGE-6 定报价 DB+HTTP（开关 / 守卫与门 / 0 份、已有另一份、两份没选、跟随新版、已中标 / 审计各一条与台账 / 修改时间与报价合计核对 / 并发 / 同步与镜像失败回滚 / 提交与通知 / 退回 / 另起新版 / 专业模式报价 / 谁定的 / 专业模式状态接口照旧；隔离库执行，否则跳过）" "NODE_ENV=test npx tsx src/lib/bid-page-v2/__tests__/quote-confirm-db.isolated.test.ts"
 run_test "BIDPAGE-5 AI 毛利建议：关键词、检索词与外发闸、检索情况、市场依据计入规则、夹取与区间、把握程度兜底、调用次数、先核对后花钱、专业模式提示词照旧、审计字面量（纯函数 + 假检索 / 假模型 + 源码断言）" "npx tsx src/lib/bid-page-v2/__tests__/margin-advice.test.ts"
+run_test "BIDPAGE-5 AI 毛利建议 DB+HTTP（开关 / 守卫与门 / 别的项目 / 专业模式与旧版报价单 / 先核对后花钱 / 四类市场依据与计入 / 检索情况 / 没配置检索 / 模型失败不写库 / 取建议不写库 / 采用与审计 / 修改时间与算不出；隔离库执行，否则跳过）" "NODE_ENV=test npx tsx src/lib/bid-page-v2/__tests__/margin-advice-db.isolated.test.ts"
 
 # 组织驾驶舱 × FDE 任务书 A-1（openspec change org-cockpit-posts）：岗位注册表穷举——纯逻辑，无 DB
 run_test "组织驾驶舱 岗位注册表（A-1）" "npx tsx src/lib/cockpit/__tests__/posts.test.ts"

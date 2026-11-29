@@ -20,7 +20,7 @@
     - 「返回的内容」（出处）「不输出与不外发的内容」「专业模式的毛利建议照旧」。
   - 把专业模式路径的提示词改一个字的变异体跑这份测试时失败；
   - 照样全过：`npx tsx src/lib/quote-engine/__tests__/quote-ops-contract.test.ts`（SPU-6 / SPU-7 对 `advisors.ts` 的断言）、`npx tsx src/lib/quote-engine/__tests__/quote-engine-contract.test.ts`。
-- [ ] 2. 市场依据与服务（design D2、D4、D6、D7、D8）：
+- [x] 2. 市场依据与服务（design D2、D4、D6、D7、D8）：
   - `src/lib/bid-page-v2/margin-advice/evidence.ts`：
     - 只读四类依据（`listOthersAwardsForBuyer` / `deriveAwardIntelligence` / `buildAwardColumn` / `readPricingBenchmark` / `buildMarketColumn`）；
     - 对手价等于价格带中位数不单列；每条带 `counted`；每类出错当作没有。
@@ -36,7 +36,7 @@
     - `deps` 可换检索的 `fetchImpl`、模型与环境变量。
 
   verify：在任务 3 的隔离库测试里，对服务函数逐条覆盖 spec 这几条的场景：「取建议之前先核对」「项目里已入库的市场依据」「检索的情况照实写」「模型失败时怎么写」「建议不存库，不采用就不变」「采用」「采用的审计」。纯逻辑测试另断言采用审计的两个槽位是对象字面量。
-- [ ] 3. 两个处理函数 `…/{quoteId}/margin-advice` 与 `…/{quoteId}/margin-advice/adopt`（design D8）：
+- [x] 3. 两个处理函数 `…/{quoteId}/margin-advice` 与 `…/{quoteId}/margin-advice/adopt`（design D8）：
   - 第一步 `requireQuoteAccess(…, "edit")` 并紧接着检查；
   - 再 `lineModeGate`，再请求体校验，再服务；取不属于这个项目的报价 404；
   - 取建议 `maxDuration = 60`；
