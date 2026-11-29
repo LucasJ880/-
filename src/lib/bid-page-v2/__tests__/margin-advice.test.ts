@@ -220,6 +220,8 @@ async function engineErr(p: Promise<unknown>, status: number): Promise<QuoteEngi
       ["SKU USD 45-RB", "USD 45"],
       ["Part no. EUR 2210", "EUR 2210"],
       ["Model CAD300", "CAD300"],
+      ["USD 45-RB blind kit", "USD 45"],
+      ["Kit $12x pack", "$12"],
     ] as const) {
       const v = normalizeAdvice(JSON.parse(modelJson({ confidence: "HIGH", sourceIndexes: [0], sourcePrices: [{ index: 0, priceRaw }] })), { hits: [{ title: "t", url: "https://x.example/a", snippet }], evidence: [], search });
       ok(!sourcePriceMatches(priceRaw, snippet) && v.countedEvidence === 0 && v.confidence === "LOW" && !!v.noEvidenceNoteZh?.startsWith(MARGIN_ADVICE_TEXT.noEvidence) && v.sources.length === 1 && !v.sources[0].counted, `摘要「${snippet}」、模型抄「${priceRaw}」：不计入，「低」+ 固定句`, v);
@@ -312,6 +314,7 @@ async function engineErr(p: Promise<unknown>, status: number): Promise<QuoteEngi
     const awardOnly = normalizeAdvice(JSON.parse(modelJson({ rationaleZh: "以往别家中标约 200,000.00 加元。外部情报里约 $40。" })), { hits: [], evidence: [award, awardEvidence({ scope: null, currency: "CAD", sampleSize: 3, min: 100000, median: 200000, max: 300000 }), market], search: notRunSummary("no_key") });
     ok(awardOnly.rationaleZh === "外部情报里约 $40。", "有计入的依据：引用只作参考的授标金额的句子去掉，引用计入依据的留下", awardOnly.rationaleZh);
     // 新补的「查过」类词各自看住（变异 R13 / R14）
+    for (const t of ["我们搜索了同类产品，价格偏低。", "网上同类产品价格偏低。", "联网核对过同类产品。", "在线查过同类产品，价格偏低。", "上网看了同类产品。"]) ok(scrubClaims([t], { counted: true, groundTexts: ["CAD 60"], searched: false }).kept.length === 0 && scrubClaims([t], { counted: true, groundTexts: ["CAD 60"], searched: true }).kept.length === 1, `没有检索结果时「${t}」去掉；有检索结果时留下`);
     for (const t of ["据了解同类产品利润很薄。", "公开资料显示这类货竞争激烈。"]) ok(scrubClaims([t], { counted: false, groundTexts: [], searched: false }).kept.length === 0, `没有依据：「${t}」去掉`);
     // 复核建议 a：不误伤正常理由
     const fine = scrubClaims(["一般报关费用占比很小。", "一般报价会包含国内运费。", "采用统一元件，安装简单。", "货品 800,000 加元、海运 60,000 加元，货品占九成。"], { counted: false, groundTexts: [], searched: false, ownNumbers: [900000, 800000, 60000, 40000] });
