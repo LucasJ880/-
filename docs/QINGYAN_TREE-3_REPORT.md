@@ -1,6 +1,6 @@
 # TREE-3 报告 — 三个子代理（`research-branches-awards`）
 
-PR：[LucasJ880/-#584](https://github.com/LucasJ880/-/pull/584)。任务书：`docs/QINGYAN_TREE_RESEARCH_TREE_TASKBRIEF.md`「TREE-3」（Evan 2026-11-22）。四件套：`openspec/changes/research-branches-awards/`（新能力 `tender/research-branches` 14 条 Requirement；改 `tender/research-tree` 10 条、删 1 条）。交接：`docs/QINGYAN_TREE_HANDOFF.md`。
+PR：[LucasJ880/-#584](https://github.com/LucasJ880/-/pull/584)，2026-11-29 合并（合并提交 `077b5c17`，PR 头 `abde5d4e`）；四件套已归档到 `openspec/changes/archive/2026-11-29-research-branches-awards/`，规格进 `openspec/specs/tender/research-branches/spec.md` 与 `openspec/specs/tender/research-tree/spec.md`。任务书：`docs/QINGYAN_TREE_RESEARCH_TREE_TASKBRIEF.md`「TREE-3」（Evan 2026-11-22）。四件套：`openspec/changes/archive/2026-11-29-research-branches-awards/`（新能力 `tender/research-branches` 14 条 Requirement；改 `tender/research-tree` 10 条、删 1 条）。交接：`docs/QINGYAN_TREE_HANDOFF.md`。
 
 ## 1. 做了什么
 
