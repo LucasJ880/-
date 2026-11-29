@@ -463,7 +463,7 @@ export function OrgAwardIntelSlots({
       </div>
       {importLeadsOpen && projectId && importLeads.state.kind === "ok" ? (
         <div className="mt-3">
-          <ImportLeadsPanel projectId={projectId} view={importLeads.state.view} onView={importLeads.setView} onClose={() => setImportLeadsOpen(false)} />
+          <ImportLeadsPanel projectId={projectId} orgId={orgId} view={importLeads.state.view} onView={importLeads.setView} onClose={() => setImportLeadsOpen(false)} />
         </div>
       ) : null}
     </section>
