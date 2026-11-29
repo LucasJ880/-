@@ -59,7 +59,7 @@
 
 - `src/lib/tender-intel/award-readiness.ts`：`hasAwardRecordsForReadiness({ orgId, projectId, buyer })` → 布尔；只 import `@/lib/db`、`./award-flags`、`@/lib/corporate-memory/normalize`。两个回灌键前缀写成字面量，单测核对它们与 `own-result-backfill.ts` 里的键一致。
 - `src/lib/procurement-records/readiness-links.ts`：`hasHistoryProcurementLinkForReadiness({ orgId, projectId })` → 布尔；只 import `@/lib/db` 与 `./flags`。
-- `loadWorkspaceContext` 的项目查询多选 `clientOrganization`，与其它查询并行调这两个函数，结果取「或」放进 `WorkspaceContext.hasAwardRecords`（可选，缺省按没有）；`deriveMaterials` 为真时加 `AWARD_RECORDS`。出错不另外兜底，与 CHAIN-3b 和 `loadWorkspaceContext` 里其它查询一致。
+- `loadWorkspaceContext` 的项目查询多选 `clientOrganization`；采购那一半与其它查询并行，授标那一半要用项目查询拿到的采购方，排在其后（已有历史采购关联时不再查）；结果取「或」放进 `WorkspaceContext.hasAwardRecords`（可选，缺省按没有；在返回对象里排在 `hasImportLeads` 之前，CHAIN-3b 的源码断言要求 `hasImportLeads` 是最后一个字段）；`deriveMaterials` 为真时加 `AWARD_RECORDS`。出错不另外兜底，与 CHAIN-3b 和 `loadWorkspaceContext` 里其它查询一致。
 
 - 备选 A：直接在 `store.ts` 里查两张表。否决：「什么算一条可用的授标 / 历史采购」是 T4 与 PROC-1 的约定，应留在各自目录。
 - 备选 B：复用 `listAwardsForBuyer` 或 `listOthersAwardsForBuyer`。否决：前者最多取 200 条、不能「或」上本项目；后者口径不同（D1 备选 B），还会带进组织查询。

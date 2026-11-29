@@ -36,7 +36,7 @@ TASKFLOW：CHAIN-3d（新增一行；Phase F（续）— 情报串联的后续�
 ## Impact
 
 - 新增：`src/lib/tender-intel/award-readiness.ts`（只读，只依赖 `@/lib/db`、`./award-flags`、`@/lib/corporate-memory/normalize`）、`src/lib/procurement-records/readiness-links.ts`（只读，只依赖 `@/lib/db` 与 `./flags`）。
-- 修改：`src/lib/tender-bid-workspace/store.ts`（`loadWorkspaceContext` 多读项目采购方、并行多两次「有没有」查询）、`src/lib/tender-bid-workspace/workspace-view.ts`（`deriveMaterials` 多一条、上下文多一个可选字段）。
+- 修改：`src/lib/tender-bid-workspace/store.ts`（`loadWorkspaceContext` 多读项目采购方、多两次「有没有」查询：采购那次与其它查询并行，授标那次在项目查询之后）、`src/lib/tender-bid-workspace/workspace-view.ts`（`deriveMaterials` 多一条、上下文多一个可选字段）。
 - `loadWorkspaceContext` 的其它调用方随之多这两次查询：成本核算接口（不用材料，输出不变）、项目页「下一步」卡（`src/lib/tender-next-step/service.ts`，只用价格表与可投标判定，输出不变）、投标工作区保存（返回的 `view` 里材料与阶段随之变化）。
 - 测试：`workspace-view.test.ts` 加用例；新增隔离库测试 `src/lib/tender-intel/__tests__/award-readiness-db.isolated.test.ts`（登记进 `scripts/test-all.sh`、`scripts/test-ci-unit.sh`）。
 - 零 schema、零依赖、零新增模型调用、零外部请求。
