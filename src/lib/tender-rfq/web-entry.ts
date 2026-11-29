@@ -103,7 +103,21 @@ export type RfqEntryFollowUp = {
 
 const SUPPLIER_LIMIT = 100;
 
-export async function loadRfqWebEntry(input: { projectId: string; orgId: string; userId: string; now?: Date }): Promise<RfqWebEntry> {
+/**
+ * BIDPAGE-2：「本项目的供应商」表里在用、状态正常的供应商（关联卡里不是「不用了」的 ∪ 没取消的询价轮次里的）。
+ * 只在新页面开关开着时由入口接口要（`includeProjectSuppliers`），用来让「向这家询价」勾得上排在最近 100 家之外的那家。
+ */
+async function loadProjectTableSuppliers(orgId: string, projectId: string): Promise<Array<{ id: string; name: string; contactEmail: string | null; status: string }>> {
+  const [links, items] = await Promise.all([
+    db.projectSupplierLink.findMany({ where: { projectId, orgId, role: { not: "rejected" } }, select: { supplierId: true } }),
+    db.inquiryItem.findMany({ where: { inquiry: { projectId, project: { orgId }, status: { not: "canceled" } } }, select: { supplierId: true } }),
+  ]);
+  const ids = [...new Set([...links.map((l) => l.supplierId), ...items.map((i) => i.supplierId)])];
+  if (ids.length === 0) return [];
+  return db.supplier.findMany({ where: { orgId, id: { in: ids }, status: "active" }, select: { id: true, name: true, contactEmail: true, status: true } });
+}
+
+export async function loadRfqWebEntry(input: { projectId: string; orgId: string; userId: string; now?: Date; includeProjectSuppliers?: boolean }): Promise<RfqWebEntry> {
   const now = input.now ?? new Date();
   const project = await db.project.findFirst({
     where: { id: input.projectId, orgId: input.orgId, workDomain: "tender" },
@@ -212,8 +226,10 @@ export async function loadRfqWebEntry(input: { projectId: string; orgId: string;
       })()
     : { locked: false as const };
 
+  // BIDPAGE-2：新页面开着时并进本项目在用的供应商（排序前并入、不截断）；不传 = 不查库，名单与本功能之前相同
+  const projectSupplierRows = input.includeProjectSuppliers ? await loadProjectTableSuppliers(input.orgId, project.id) : [];
   // 去重在 orderEntrySuppliers 里做；没有分组时 groupSupplierRows 为空，结果与本功能之前相同
-  const suppliers = orderEntrySuppliers([...recentSupplierRows, ...groupSupplierRows], prefs.defaultSupplierIds);
+  const suppliers = orderEntrySuppliers([...recentSupplierRows, ...groupSupplierRows, ...projectSupplierRows], prefs.defaultSupplierIds);
 
   const baseState = decideRfqEntryState({
     projectId: project.id,
