@@ -112,7 +112,7 @@
       - A 段不为 0 时另开 change 做一次性修复（Owner Gate），修完再跑一次。
   - `docs/QINGYAN_MUSE_BRIDGE_TASKFLOW.md`：
     - 改写「Phase F（续）— 情报串联」表里已有的 FIX-24 一行（FIX-14 已登记，main `fbacf6bd` 上状态 `[ ]`），写成本 change 的说明，依赖 FIX-14，状态 `[~]`，不另加第二行；
-    - CHAIN-0 一行：核对已有的 ④「FIX-24 已合并部署」，在其后加 ⑤（A 段为 0 行；不为 0 时按 TASKFLOW「FIX-24 后续 4」另开 change 删掉伪造行、重跑核查；剩下的每一行写明为什么是真实行，经 Owner Gate 逐行确认，记在核查表验证表第 7 项）。
+    - CHAIN-0 一行：核对已有的 ④「FIX-24 已合并部署」，在其后加 ⑤（A 段为 0 行；不为 0 时按 TASKFLOW「FIX-24 后续 4」另开 change 删掉伪造行、重跑核查；剩下的每一行写明为什么是真实行，经 Owner Gate 逐行确认；E 段（强制项一栏里同一编号出现两次以上）每一行也经 Owner Gate 对照原回信逐行核对，不是原件写的并入「FIX-24 后续 4」，记在核查表验证表第 7 项）。
   - `docs/QINGYAN_CHAIN-0_ENV_CHECK.md`：
     - 填写顺序与第 7 行「建议值」同样核对 ④、加 ⑤；
     - 「验证」表第 7 项一行写明 ⑤ 的证据：只读核查跑的日期与 A 段行数。

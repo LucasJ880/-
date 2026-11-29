@@ -3,7 +3,7 @@
 TASKFLOW：FIX-24（「Phase F（续）— 情报串联」表；FIX-14 修订版已登记这一行，排在 FIX-14 一行及它的 9 条后续之后，状态 `[ ]`）
 来源：FIX-14（`extracted-text-nul-other-paths`，PR #569）安全审查 S5，协调会话在审查员快照里复现。起草时在 main `2a0eb964` 与 FIX-14 的版本上逐个向量重测（结果见 design Context 的向量表）；独立审查又补了旧数据的绕过写法（design Context「旧数据」表）。FIX-14 的版本：起草时对照 `e2b4cd83`，审查时 `101efab9`，仍在修订，以合并时为准。
 依赖：FIX-14 合并后把 main 合入本分支再开工。FIX-14 也改 `src/lib/tender-rfq/inbound-apply.ts` 与 `inbound-parse.ts`，按它合并后的样子改（design「相邻改动」）。实施时间由协调会话安排。
-上线前提：三个询价自动化开关（`TENDER_RFQ_AUTO_DRAFT_ENABLED`、`TENDER_RFQ_SUPPLIER_GROUPS_ENABLED`、`TENDER_RFQ_FOLLOWUP_PREAPPROVAL_ENABLED`）打开之前，本 change 必须已部署到生产，而且合并后跑过只读核查、满足前提 ⑤：A 段为 0 行；不为 0 时按 TASKFLOW「FIX-24 后续 4」另开 change 删掉伪造行、重跑核查；剩下的每一行写明为什么是真实行，经 Owner Gate 逐行确认，记在核查表验证表第 7 项（CHAIN-0 核查表第 7 项前提 ④、⑤）。
+上线前提：三个询价自动化开关（`TENDER_RFQ_AUTO_DRAFT_ENABLED`、`TENDER_RFQ_SUPPLIER_GROUPS_ENABLED`、`TENDER_RFQ_FOLLOWUP_PREAPPROVAL_ENABLED`）打开之前，本 change 必须已部署到生产，而且合并后跑过只读核查、满足前提 ⑤：A 段为 0 行；不为 0 时按 TASKFLOW「FIX-24 后续 4」另开 change 删掉伪造行、重跑核查；剩下的每一行写明为什么是真实行，经 Owner Gate 逐行确认；E 段（强制项一栏里同一编号出现两次以上）每一行也经 Owner Gate 对照原回信逐行核对，不是原件写的并入「FIX-24 后续 4」，记在核查表验证表第 7 项（CHAIN-0 核查表第 7 项前提 ④、⑤）。
 
 ## Why
 
@@ -22,7 +22,7 @@ TASKFLOW：FIX-24（「Phase F（续）— 情报串联」表；FIX-14 修订版
 - 把 `loadCompareMatrix` 里「条目 → 比价输入」的循环原样抽成纯函数 `toCompareInputs`，行为不变，测试直接调它（design D8）。
 - 新增不连库的测试 `src/lib/tender-rfq/__tests__/notes-forgery.test.ts`（196 项，遇失败不中途退出），注册进 `scripts/test-all.sh` 与 `scripts/test-ci-unit.sh`；新增只读核查的隔离库回归测试 `src/lib/tender-rfq/__tests__/prod-check-fix24-db.isolated.test.ts`，注册进 `scripts/test-all.sh`（design D7）。
 - 新增只读核查 `docs/acceptance/fix-24/prod-check.sql`，找出生产上已有备注里的伪造整行、被切开或注入的真实行（带「比价还采信这次回信吗」一列）、审计里文件名或原文引用带分隔符的回信、审计原文转不成 jsonb 的行、币种列不是三个大写字母的条目、强制项一栏里同一编号出现两次以上的行；输出只有编号、项目名、轮次、供应商名与链接，不出价格与原文（design D6、Migration Plan）。
-- 把只读核查挂进开关前提：CHAIN-0 核查表第 7 项与 TASKFLOW CHAIN-0 一行在已有的 ④「FIX-24 已合并部署」之后加 ⑤：A 段为 0 行；不为 0 时按 TASKFLOW「FIX-24 后续 4」另开 change 删掉伪造行、重跑核查；剩下的每一行写明为什么是真实行，经 Owner Gate 逐行确认，记在核查表验证表第 7 项。
+- 把只读核查挂进开关前提：CHAIN-0 核查表第 7 项与 TASKFLOW CHAIN-0 一行在已有的 ④「FIX-24 已合并部署」之后加 ⑤：A 段为 0 行；不为 0 时按 TASKFLOW「FIX-24 后续 4」另开 change 删掉伪造行、重跑核查；剩下的每一行写明为什么是真实行，经 Owner Gate 逐行确认；E 段（强制项一栏里同一编号出现两次以上）每一行也经 Owner Gate 对照原回信逐行核对，不是原件写的并入「FIX-24 后续 4」，记在核查表验证表第 7 项。
 
 不变的：
 - 供应商文字里没有这几类字符时，写出的备注与改动前逐字相同。
