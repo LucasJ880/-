@@ -433,6 +433,14 @@ async function main() {
     ok(noStore.status === 503 && noStore.body.error === "这个环境没有配置文件存储，暂时不能补页", "没配文件存储：503", noStore);
     __setIntakeFileStoreForTest(memoryStore);
 
+    /* ── 补页页面的项目列表 ── */
+    console.log("\n[补页页面的项目列表]");
+    const { listIntakeProjects, resolveIntakeOrgId } = await import("../intake-store");
+    const listed = await listIntakeProjects({ id: WRITER.id, role: WRITER.role }, ORG);
+    ok(projectIds.filter((id) => id !== pSales).every((id) => listed.some((x) => x.id === id)) && !listed.some((x) => x.id === pSales) && listed.every((x) => Object.keys(x).sort().join() === "id,name"), "能改的人：列出本组织的招投标项目（只给编号与名字），不列别的业务", listed.length);
+    ok((await listIntakeProjects({ id: READER.id, role: READER.role }, ORG)).length === 0, "只读的项目成员：一个都不列（不能补）");
+    ok((await resolveIntakeOrgId({ id: WRITER.id, role: WRITER.role, activeOrgId: null })) === ORG, "只有一家组织：当前组织就是它");
+
     /* ── 整库只多审计行与 Job ── */
     console.log("\n[整库只多审计行与 Job]");
     ok((await db.projectDocument.count()) === docsBefore, "没有建任何项目文件（补页不进标书包）");
