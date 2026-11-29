@@ -290,7 +290,7 @@
     - CHAIN-2e、FIX-26 改 `pricing-control-center.tsx`、`next-step.test.ts`；
     - FIX-26 改 `quote-engine/service.ts`；
     - CHAIN-2e 改 `quote-engine/access.ts`（本 change 依赖它的守卫语义，见 D1 否决 A）和 `quote-engine-contract.test.ts`（本 change 只运行它）；
-    - TREE-3 在 `guards.ts` 里只新增 `cleanFactText`，不影响 D3 用的两个函数。
+    - TREE-3（#584，2026-11-29 已合并 `077b5c17`，本分支已合入）在 `guards.ts` 里新增 `cleanFactText` 与枚举类事实核对，并 import `./awards`（带 `node:crypto`）；D3 用的 `outboundBlockReason`、`internalNumberTokens` 没改。外发闸放在只给服务端用的 `outbound.ts`，前端不会被带进这些模块。
   - 共同改动的只有 `scripts/test-all.sh`、`scripts/test-ci-unit.sh` 的追加行，接在 BIDPAGE-6 的行之后。
 - **FIX-26**：见 D7。上线前置条件与 BIDPAGE-6 相同：FIX-26 先合（交接 §5 第 3a 条）。
 
