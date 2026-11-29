@@ -162,11 +162,15 @@ async function advisoryLock(tx: Tx, key: string): Promise<void> {
 
 export type AddSupplierResult = { supplierId: string; name: string; createdSupplier: boolean; matchedExisting: boolean; alreadyLinked: boolean };
 
+/** 同一项目、同一家供应商的关联卡一次只让一个事务读改（添加与改状态共用；并发连点时后到的等前一个提交后再读） */
+const lockLink = (tx: Tx, projectId: string, supplierId: string) => advisoryLock(tx, `bid-page-link:${projectId}:${supplierId}`);
+
 /** 关联到本项目（在用）；已在本项目且在用 → 不写；是「不用了」→ 改回在用；没有卡 → 建 */
 async function linkInUse(
   tx: Tx,
   input: { orgId: string; projectId: string; userId: string; supplierId: string; createdSupplier: boolean },
 ): Promise<{ alreadyLinked: boolean }> {
+  await lockLink(tx, input.projectId, input.supplierId);
   const existing = await tx.projectSupplierLink.findFirst({ where: { projectId: input.projectId, supplierId: input.supplierId }, select: { id: true, role: true, rejectReason: true } });
   if (existing && inUseOfRole(existing.role)) return { alreadyLinked: true };
   if (existing) {
@@ -244,6 +248,7 @@ async function setInUseOnce(input: { orgId: string; projectId: string; userId: s
   const { orgId, projectId, userId, supplierId, inUse, reason } = input;
   return db.$transaction(async (tx) => {
     const supplier = await tx.supplier.findFirst({ where: { id: supplierId, orgId }, select: { id: true } });
+    if (supplier) await lockLink(tx, projectId, supplierId);
     const link = supplier ? await tx.projectSupplierLink.findFirst({ where: { projectId, supplierId }, select: { id: true, role: true, rejectReason: true } }) : null;
     const inInquiry = supplier && !link ? await tx.inquiryItem.findFirst({ where: { supplierId, inquiry: { projectId, project: { orgId }, status: { not: "canceled" } } }, select: { id: true } }) : null;
     if (!supplier || (!link && !inInquiry)) throw new SourcingError(404, SOURCING_TEXT.errors.notInProject);
@@ -277,7 +282,7 @@ async function setInUseOnce(input: { orgId: string; projectId: string; userId: s
       action: "project_supplier_linked",
       targetType: LINK_TARGET,
       targetId: made.id,
-      afterData: { supplierId, role, via: "bid_page" },
+      afterData: { supplierId, role, rejectReason, via: "bid_page" },
     });
     return { supplierId, inUse, reason: rejectReason, changed: true };
   });

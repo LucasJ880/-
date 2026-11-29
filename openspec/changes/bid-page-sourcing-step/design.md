@@ -118,7 +118,8 @@
   - 状态没变时不写库，返回 200。
 - **审计**：对象字面量（FIX-26 审计守卫只认字面量）：
   - 改卡：`project_supplier_link_updated`，`before {role, rejectReason}`、`after {role, rejectReason, via: "bid_page"}`；
-  - 建卡：`project_supplier_linked`，`after {supplierId, role, via: "bid_page"}`。
+  - 建卡：`project_supplier_linked`，`after {supplierId, role, rejectReason, via: "bid_page"}`（规格「只记状态与原因」）。
+- **并发**：改状态与添加供应商在读关联卡之前，都按（项目 + 供应商）取同一把事务级 advisory lock，并发连点时后到的等前一个提交后再读，不会撞唯一键；改状态另留撞唯一键时重走一遍的兜底。
 - **响应**：`{ supplierId, inUse, reason }`。
 - **否决 E：直接调关联卡的旧接口**。只在询价里出现的供应商没有关联卡，要先建再改，两步之间失败会留半截；旧接口不认两态，审计也写变量（`afterData: data`）。
 
