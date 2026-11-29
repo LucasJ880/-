@@ -70,6 +70,14 @@ export const MARGIN_ADVICE_TEXT = {
 
 export const adoptedZh = (pct: number) => `已采用 AI 建议 ${pct}%`;
 
+/** 「AI 建议毛利率」不可点的原因（spec「按钮的位置与可点条件」）；可点时 null。成本按编辑器上显示的引擎成本合计判 */
+export function marginAdviceBlockZh(input: { dirty: boolean; computedOk: boolean; costTotal: number | null }): string | null {
+  if (input.dirty) return MARGIN_ADVICE_TEXT.dirty;
+  if (!input.computedOk) return MARGIN_ADVICE_TEXT.notComputed;
+  if (!(input.costTotal != null && input.costTotal > 0)) return MARGIN_ADVICE_TEXT.zeroCost;
+  return null;
+}
+
 export type MarginCategory = "BULK" | "STANDARD" | "SPECIALTY";
 export const MARGIN_CATEGORY_ZH: Record<MarginCategory, string> = { BULK: "大宗通用", STANDARD: "常规", SPECIALTY: "特殊定制" };
 export type MarginConfidence = "HIGH" | "MEDIUM" | "LOW";

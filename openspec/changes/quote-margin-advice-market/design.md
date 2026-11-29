@@ -156,9 +156,10 @@
   - 事务里按读取时的修改时间改：`updateMany({ where: { id, updatedAt: base, status ∉ FROZEN } })` 写 `pricingMethod: MARGIN_ON_REVENUE`、`pricingRate`。0 行 → 409，文案与两种保存同一句。
   - 事务后 `snapshotQuote` 重算快照，写审计（D7），返回新的修改时间与目标毛利率。
   - 前端：
-    - 发 `QuoteActionDone` 的新一种 `{ kind: "marginAdopted", quoteId, notice, updatedAt }`；
-    - `QuoteStep` 照 BIDPAGE-6 的做法重新读取列表与视图；
-    - 提示「已采用 AI 建议 X%」只在打开的报价修改时间等于 `updatedAt` 时显示，之后再保存就不显示。
+    - 两种编辑器多一个可选回调 `onMarginAdopted(result)`，由 `QuoteStep` 接住；不改 BIDPAGE-6 的 `quote-actions.tsx` 与它的 `QuoteActionDone`；
+    - `QuoteStep` 照 BIDPAGE-6 的做法重新读取列表与视图，提示放进同一个 `actionNotice`，多带一个 `updatedAt`；
+    - 提示「已采用 AI 建议 X%」由 `noticeForQuote` 判：只在打开的报价修改时间等于 `updatedAt` 时显示，之后再保存就不显示；不带 `updatedAt` 的 BIDPAGE-6 提示照旧只按报价显示。
+    - 既有测试的改动：`src/components/bid-page-v2/__tests__/quote-actions.test.tsx` 有一条源码断言逐字匹配旧写法 `actionNotice={actionNotice?.quoteId === open.view.quote.id ? actionNotice : null}`（两处），改成断言 `actionNotice={noticeForQuote(actionNotice, open.view.quote)}`（两处）且 `noticeForQuote` 里仍有「不是这份报价就返回 null」那一句。被断言的性质（提示只给同一份报价看）不变；`noticeForQuote` 的四种情况另有渲染测试逐条打到。
   - 有没保存的修改时，「AI 建议毛利率」与「采用」都不可点：建议是按库里的成本算的，采用会让编辑器里的改动作废。
 - **否决 A：「采用」只把数填进输入框，等人保存**。
   - 保存时要把「来自 AI」一路带过去才能记审计；

@@ -50,13 +50,14 @@
     - 别的项目的报价 404；
     - 专业模式报价、旧版报价单 409。
   - `npx tsx src/lib/projects/__tests__/project-routes-guard.test.ts` 全过（新路由第一步是守卫）。
-- [ ] 4. 界面（design D6、D9）：
+- [x] 4. 界面（design D6、D9）：
   - `src/components/bid-page-v2/margin-advice.tsx`：
     - 按钮、不可点原因、请求中；
     - 结果面板：品类 / 建议值 / 区间 / 把握程度 / 理由 / 考虑因素 / 出处链接（http / https、新窗口、`rel="noopener noreferrer"`）/ 依据列表（不计入的标明）/ 检索情况 / 无依据句 / 收窄说明；
     - 「采用」「不采用」、报错。
   - `quote-step.tsx` 与 `lump-sum-editor.tsx` 在「目标毛利率」输入框后面挂它。
-  - 采用后发 `marginAdopted`，`QuoteStep` 重新读取；「已采用 AI 建议 X%」只在修改时间等于采用返回值时显示。
+  - 采用后经编辑器的 `onMarginAdopted` 交给 `QuoteStep` 重新读取；「已采用 AI 建议 X%」由 `noticeForQuote` 判，只在修改时间等于采用返回值时显示。
+  - `quote-actions.test.tsx` 那条逐字匹配旧写法的源码断言改成认 `noticeForQuote`（design D6），被断言的性质不变。
   - 新测试 `src/components/bid-page-v2/__tests__/margin-advice.test.tsx` 注册进两个脚本。
 
   verify：
