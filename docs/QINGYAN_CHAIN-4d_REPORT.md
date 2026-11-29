@@ -49,7 +49,7 @@
 | `npm run lint:baseline` | PASS（无新增指纹） |
 | `openspec validate ci-openspec-strict-validate --strict` | valid（三条要求 441 / 431 / 471 个字符） |
 | `git diff origin/main -- prisma/ package.json package-lock.json` | 空 |
-| 本 PR 自己的 GitHub CI | 见 PR |
+| 本 PR 自己的 GitHub CI | LucasJ880/-#590 的 `validate-lint-typecheck-test-build` 通过（head `9bce1469`，合入 main `077b5c17` 后）：日志里五项必过条件都是 success，最后一句是 `All required CI checks passed (eslint baseline + typecheck + openspec specs + test:ci + build).` |
 
 ## 5. 多维审查
 
@@ -82,3 +82,8 @@
 - 锁文件里的传递依赖版本固定在生成时：OpenSpec 的依赖有安全更新时要人重新生成（升级 OpenSpec 时一并做）。
 - CI 既有各步的加固（Actions 钉哈希、`persist-credentials: false`、ESLint baseline 一红后面各步被跳过、`check-test-registry.sh` 把注释掉的注册也算数、npm 缓存键不含 `ci/openspec`）不在本次，TASKFLOW 登记了一行「待定」。
 - 静态断言按行解析 `ci.yml`，约定每一步以 `- name:` 开头、`run:` 用 `|` 块；等价改写会误报红（测试文件头写明，照现有写法改回即可）。
+
+## 8. 合并与归档
+
+- LucasJ880/-#590 于 2026-11-29 合并（`5f3570c9`）。
+- 归档：`openspec/changes/archive/2026-11-29-ci-openspec-strict-validate/`，新主规格 `openspec/specs/qa/spec-validation/spec.md`（3 条要求，带 Purpose）；归档后 `openspec validate --specs --strict` 165 / 165。
