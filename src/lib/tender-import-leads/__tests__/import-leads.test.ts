@@ -8,8 +8,8 @@ import { isImportLeadsEnabledForOrgWithEnv } from "../flags";
 import { BATCH_TEXT, IMPORT_COLUMNS_HINT_ZH, IMPORT_HEADER_NAMES_ZH, groupProblems, importDedupeKey, isHttpUrl, parseDelimited, parseImportText, parseShipmentDate } from "../parse";
 import { MANUAL_SOURCE_NOTE_ZH, importLeadSourceNotesZh, manualPasteProvider } from "../provider";
 import { candidatePairKeys, createCandidatePairFinder, createImporterMatcher, matchImporter, preparedPairKey, prepareName, relatePrepared, uniqueWinnerNames } from "../match-pure";
-import { IMPORT_LEAD_ALIAS_AUDIT_ACTION, IMPORT_LEAD_ALIAS_REVOKE_AUDIT_ACTION, effectiveDecisions } from "../alias-decisions";
-import { IMPORT_LEADS_TEXT, IMPORT_LEAD_REVOKE_REASON_MAX, normalizeRevokeReason, rejectedPairsSummaryZh, decidedCountsZh, countRecordsTouchingRejected, aggregateByExporter, importResultZh, keywordsOf, sharedKeywords, slotSummaryZh, winnersStateMessage, type ImportLeadsView } from "../aggregate-pure";
+import { IMPORT_LEAD_ALIAS_AUDIT_ACTION, IMPORT_LEAD_ALIAS_REVOKE_AUDIT_ACTION, aliasTargetsFromRows, effectiveDecisions } from "../alias-decisions";
+import { IMPORT_LEADS_TEXT, IMPORT_LEAD_REVOKE_REASON_MAX, normalizeRevokeReason, rejectedPairsSummaryZh, decidedCountsZh, countRecordsTouchingRejected, createLatestOnly, ORG_ALIAS_KEYWORD_MAX, ORG_ALIAS_PAGE_PATH, ORG_ALIAS_PAGE_SIZE, ORG_ALIAS_TEXT, decidedOnOf, orgAliasKeywordOf, orgAliasPageHref, orgAliasPageOf, orgDecisionLineZh, orgDecisionTotalsZh, orgPairPhraseZh, pageOrgDecisions, type OrgDecidedPairView, aggregateByExporter, importResultZh, keywordsOf, sharedKeywords, slotSummaryZh, winnersStateMessage, type ImportLeadsView } from "../aggregate-pure";
 import { aliasPairKey, compareCompanyNames, decideAlias } from "@/lib/tender-competition/company-identity";
 import { createImportLead } from "@/lib/tender-competition/import-leads";
 import { platformDisplay, sourceOriginDisplay } from "@/lib/supplier-intel/workspace-labels";
@@ -359,5 +359,106 @@ const parse = (text: string, o: { sourceLabel?: string | null; dateOrder?: "YMD"
 
 }
 
-console.log(`\n结果: ${pass} 通过, ${fail} 失败`);
-if (fail > 0) process.exit(1);
+// ── CHAIN-3e 组织级的全部裁决 ──
+{
+  const tid = (k: string) => `t:${k}`;
+  const dec = (id: string, pairKey: string, extra: Record<string, unknown> = {}, at = "2026-11-01T00:00:00Z", targetId = tid(pairKey)) => ({ id, action: IMPORT_LEAD_ALIAS_AUDIT_ACTION, targetId, createdAt: new Date(at), afterData: JSON.stringify({ pairKey, nameA: "Imp", nameB: "Win", decision: "CONFIRMED", decidedBy: "u1", decidedAt: at, ...extra }) });
+  const revRow = (id: string, targetId: string, revokedAuditId: string) => ({ id, action: IMPORT_LEAD_ALIAS_REVOKE_AUDIT_ACTION, targetId, createdAt: new Date("2026-11-03T00:00:00Z"), afterData: JSON.stringify({ revokedAuditId }) });
+  const rows = [
+    dec("d1", "a ⇄ b"),
+    dec("d2", "c ⇄ d", { decision: "REJECTED" }),
+    dec("d3", "e ⇄ f", {}, "2026-11-01T00:00:00Z", "t:something-else"),
+    { id: "d4", action: IMPORT_LEAD_ALIAS_AUDIT_ACTION, targetId: tid("g ⇄ h"), createdAt: new Date("2026-11-02T00:00:00Z"), afterData: "{not json" },
+    dec("d5", "i ⇄ j"),
+    revRow("r5", tid("i ⇄ j"), "d5"),
+    revRow("r9", tid("k ⇄ l"), "nope"),
+  ];
+  const targets = aliasTargetsFromRows(rows, tid);
+  const eff = effectiveDecisions(rows, targets);
+  ok(targets.size === 3 && targets.get(tid("a ⇄ b")) === "a ⇄ b" && !targets.has("t:something-else") && !targets.has(tid("g ⇄ h")) && !targets.has(tid("k ⇄ l")), "组织级认对：只认键与审计目标对得上的裁决行；坏行、对不上的行、撤回行都不用来认对", [...targets.entries()]);
+  ok(eff.map((d) => d.auditId).sort().join() === "d1,d2", "组织级有效裁决：被撤回的与认不出的都不算", eff.map((d) => d.auditId));
+  // 指向别的对的坏撤回行（审计目标不同）不算：与项目面板按对读的结果一致
+  const corrupt = effectiveDecisions([...rows, revRow("rx", tid("c ⇄ d"), "d1"), revRow("ry", "", "d2")], targets);
+  ok(corrupt.map((d) => d.auditId).sort().join() === "d1,d2" && effectiveDecisions([dec("d1", "a ⇄ b"), revRow("rz", tid("a ⇄ b"), "d1")], targets).length === 0, "撤回行只认同一审计目标：别的对的坏撤回行、没有目标的撤回行都不撤；同一对的照样撤", corrupt.map((d) => d.auditId));
+
+  const mk = (i: number, day: number, decision: "CONFIRMED" | "REJECTED", importerName = `Importer ${i}`, winnerName = `Winner ${i} Inc.`): OrgDecidedPairView & { recordedAt: string } => ({
+    pairKey: `p${i}`, decisionId: `id${String(i).padStart(3, "0")}`, importerName, winnerName, decision, deciderName: "N", decidedOn: `2026-10-${String(day).padStart(2, "0")}`, decidedInProject: null, recordedAt: `2026-10-${String(day).padStart(2, "0")}T0${i % 10}:00:00.000Z`,
+  });
+  const items = Array.from({ length: 120 }, (_, i) => mk(i, (i % 28) + 1, i % 3 === 0 ? "REJECTED" : "CONFIRMED"));
+  const p1 = pageOrgDecisions(items, { page: 1 }), p2 = pageOrgDecisions(items, { page: 2 }), p3 = pageOrgDecisions(items, { page: 3 }), p4 = pageOrgDecisions(items, { page: 4 });
+  const all = [...p1.decisions, ...p2.decisions, ...p3.decisions];
+  const sortedOk = all.every((d, i) => i === 0 || all[i - 1].decidedOn >= d.decidedOn);
+  ok(ORG_ALIAS_PAGE_SIZE === 50 && p1.decisions.length === 50 && p2.decisions.length === 50 && p3.decisions.length === 20 && p4.decisions.length === 0 && new Set(all.map((d) => d.decisionId)).size === 120 && sortedOk && p1.hasMore && p2.hasMore && !p3.hasMore && p1.total === 120 && p3.page === 3 && p3.pageSize === 50, "组织页分页：每页 50、120 对分三页不重不漏、按日期从新到旧、第 4 页为空", { lens: [p1.decisions.length, p2.decisions.length, p3.decisions.length, p4.decisions.length], sortedOk });
+  const at100 = Array.from({ length: 100 }, (_, i) => mk(i, 1, "CONFIRMED")), at101 = Array.from({ length: 101 }, (_, i) => mk(i, 1, "CONFIRMED"));
+  ok(pageOrgDecisions(at100, { page: 1 }).hasMore && !pageOrgDecisions(at100, { page: 2 }).hasMore && pageOrgDecisions(at101, { page: 2 }).hasMore && !pageOrgDecisions(at101, { page: 3 }).hasMore && pageOrgDecisions(at101, { page: 3 }).decisions.length === 1, "是否还有下一页：恰好 100 对时第 2 页没有，101 对时第 2 页还有");
+  ok(!("recordedAt" in p1.decisions[0]) && p1.confirmedCount === 80 && p1.rejectedCount === 40, "组织页：不带写入时间；确认 80 对、否决 40 对", { c: p1.confirmedCount, r: p1.rejectedCount });
+  const sameDay = pageOrgDecisions([mk(1, 5, "CONFIRMED"), { ...mk(2, 5, "CONFIRMED"), recordedAt: "2026-10-05T09:00:00.000Z" }, { ...mk(3, 5, "CONFIRMED"), recordedAt: "2026-10-05T09:00:00.000Z" }]);
+  ok(sameDay.decisions.map((d) => d.decisionId).join() === "id003,id002,id001", "同日按写入时间从新到旧，再按审计行 id", sameDay.decisions.map((d) => d.decisionId));
+  const rej = pageOrgDecisions(items, { decision: "REJECTED" });
+  ok(rej.total === 40 && rej.decisions.every((d) => d.decision === "REJECTED") && rej.confirmedCount === 80 && rej.rejectedCount === 40, "按结论筛选：只剩否决，总数 40；合计不受筛选影响");
+  const kw = pageOrgDecisions([mk(1, 1, "CONFIRMED", "Ningbo Linen Co., Ltd.", "Acme"), mk(2, 2, "REJECTED", "Other", "NINGBO LINEN wholesale"), mk(3, 3, "CONFIRMED", "Nothing", "Here")], { keyword: "  ningbo   LINEN " });
+  ok(kw.total === 2 && kw.decisions.map((d) => d.decisionId).sort().join() === "id001,id002" && pageOrgDecisions(items, { keyword: "   " }).total === 120 && pageOrgDecisions(items, { keyword: "（。、!!）" }).total === 120 && orgAliasKeywordOf("（。、!!）") === "" && orgAliasKeywordOf(" Glacier ") === "glacier", "按名称关键字筛选：两个名称都比、规整后包含（大小写、空白不论）；空白或只有标点的关键字不筛", kw.decisions.map((d) => d.decisionId));
+  const longName = "a".repeat(100);
+  const k150 = `${longName}${"z".repeat(50)}`;
+  ok(pageOrgDecisions([mk(1, 1, "CONFIRMED", `${longName} trading`, "Acme")], { keyword: k150 }).total === 1 && ORG_ALIAS_KEYWORD_MAX === 100, "关键字只取前 100 字：150 字的关键字按前 100 字比");
+  ok(orgAliasPageOf("3") === 3 && orgAliasPageOf("0") === 1 && orgAliasPageOf("-2") === 1 && orgAliasPageOf("abc") === 1 && orgAliasPageOf(null) === 1 && orgAliasPageOf("2.7") === 2, "页码：正整数，读不出按第 1 页");
+  ok(decidedOnOf({ decidedAt: "2026-11-05T10:00:00Z", recordedAt: "2026-11-06T00:00:00Z" }) === "2026-11-05" && decidedOnOf({ decidedAt: "", recordedAt: "2026-11-06T00:00:00Z" }) === "2026-11-06", "裁决日期：读不出时用写入日期");
+  ok(orgDecisionTotalsZh({ confirmedCount: 2, rejectedCount: 1 }) === "本组织：已确认是同一家 2 对，已标为不是同一家 1 对" && orgDecisionTotalsZh({ confirmedCount: 0, rejectedCount: 3 }) === "本组织：已标为不是同一家 3 对" && orgDecisionTotalsZh({ confirmedCount: 4, rejectedCount: 0 }) === "本组织：已确认是同一家 4 对" && orgDecisionTotalsZh({ confirmedCount: 0, rejectedCount: 0 }) === "", "组织页合计：为 0 的不写");
+  ok(orgDecisionLineZh({ pairKey: "k", importerName: "Glacier Linen Supply", winnerName: "Glacier Linen Supply Inc.", decision: "CONFIRMED", deciderName: "王某", decidedOn: "2026-11-05" }) === "进口商「Glacier Linen Supply」和中标者「Glacier Linen Supply Inc.」：已确认是同一家（裁决人：王某，2026-11-05）" && orgDecisionLineZh({ pairKey: "glacier linen ⇄ glacier linen inc", importerName: "glacier linen ⇄ glacier linen inc", winnerName: "", decision: "REJECTED", deciderName: "本组织以外的人", decidedOn: "2026-11-05" }) === "「glacier linen」和「glacier linen inc」（规整后的名称）：已标为不是同一家（裁决人：本组织以外的人，2026-11-05）", "组织页的一对那一句；没有名称时拆开规整后的两个名称（不写「⇄」）");
+  ok(orgAliasPageHref("org 1") === "/projects/intelligence/import-lead-aliases?orgId=org%201" && orgAliasPageHref(null) === ORG_ALIAS_PAGE_PATH && ORG_ALIAS_PAGE_PATH === "/projects/intelligence/import-lead-aliases", "组织页地址带上组织");
+  ok(ORG_ALIAS_TEXT.shellTitle === "进口线索：是不是同一家（组织全部裁决）" && ORG_ALIAS_TEXT.heading("Sunny") === "Sunny：进口线索的「是不是同一家」裁决" && ORG_ALIAS_TEXT.intro === "这里列出本组织现在有效的全部「是不是同一家」裁决（确认和否决都在内，对本组织所有项目生效）。撤回后，各项目里有这两个名称的记录时会重新提示组织管理员确认。" && ORG_ALIAS_TEXT.empty === "本组织还没有「是不是同一家」的裁决。组织管理员在项目「情报」页的进口线索里确认或否决一对后，会出现在这里。" && ORG_ALIAS_TEXT.emptyFiltered === "没有符合筛选条件的裁决。可以换个名称，或点「清除筛选」看全部。" && ORG_ALIAS_TEXT.filteredCount(3) === "筛选出 3 对" && ORG_ALIAS_TEXT.notEnabled === "本组织没有开启进口线索。" && ORG_ALIAS_TEXT.notEnabledHint === "如需使用，请联系平台管理员开启。" && ORG_ALIAS_TEXT.notOrgAdmin === "只有组织管理员能查看和撤回本组织的全部「是不是同一家」裁决。" && ORG_ALIAS_TEXT.notOrgAdminHint === "要撤回某一对，请联系组织管理员。" && ORG_ALIAS_TEXT.unreadable === "裁决暂时读不出来，请稍后刷新。" && ORG_ALIAS_TEXT.retry === "重试" && ORG_ALIAS_TEXT.reading === "正在读取…" && ORG_ALIAS_TEXT.orgNotFound === "没有找到这个组织，或你不是它的成员。" && ORG_ALIAS_TEXT.ambiguousOrg === "你属于多个组织，请先在组织切换器中选择当前组织。" && ORG_ALIAS_TEXT.noOrg === "没有找到你所在的组织。" && ORG_ALIAS_TEXT.clearFilter === "清除筛选" && ORG_ALIAS_TEXT.panelLink === "本组织全部「是不是同一家」裁决 →" && ORG_ALIAS_TEXT.decidedIn("甲") === "在项目「甲」里裁决（去「情报」页看进口线索）" && ORG_ALIAS_TEXT.revokeRejectedPlaceholder === "如：核对后发现其实是同一家（英文名写法不同）" && ORG_ALIAS_TEXT.revokeFailed === "撤回没有成功，请稍后再试。", "组织页文字逐字");
+  const pairZh = orgPairPhraseZh({ pairKey: "k", importerName: "A", winnerName: "B" });
+  ok(pairZh === "进口商「A」和中标者「B」" && ORG_ALIAS_TEXT.confirmRevokeConfirmed(pairZh) === "撤回进口商「A」和中标者「B」是同一家的确认？撤回后这一对从本页移除，回到待确认，靠它对上的进口记录会移出出口商汇总（已加入供应商库的供应商和关联不变）：请到相关项目的「情报」页，点「导入 / 查看进口线索」，在「要确认是不是同一家」里重新判断（这家进口商在那个项目里已和别的中标者对上的，不会再提示）。" && ORG_ALIAS_TEXT.confirmRevokeRejected(pairZh) === "撤回进口商「A」和中标者「B」不是同一家的否决？撤回后这一对从本页移除，回到待确认：请到相关项目的「情报」页，点「导入 / 查看进口线索」，在「要确认是不是同一家」里重新判断（这家进口商在那个项目里已和别的中标者对上的，不会再提示）。撤回否决时，否决期间被跳过的记录要在原项目里重新导入原表。" && ORG_ALIAS_TEXT.revokedConfirmed(pairZh) === "已撤回进口商「A」和中标者「B」的确认，这一对已从本页移除、回到待确认；靠它对上的记录已移出出口商汇总（已加入供应商库的不受影响）。要重新判断，请到相关项目的「情报」页，点「导入 / 查看进口线索」。" && ORG_ALIAS_TEXT.revokedRejected(pairZh) === "已撤回进口商「A」和中标者「B」的否决，这一对已从本页移除、回到待确认。要重新判断，请到相关项目的「情报」页，点「导入 / 查看进口线索」；否决期间被跳过的记录要在原项目里重新导入原表（已导入的不会重复）。", "组织页撤回的后果与结果：写明去哪里重新判断");
+
+  const root = process.cwd();
+  const comp = readFileSync(path.join(root, "src/components/tender-intel/org-import-lead-aliases.tsx"), "utf8");
+  const page = readFileSync(path.join(root, "src/app/(main)/projects/intelligence/import-lead-aliases/page.tsx"), "utf8");
+  const shell = readFileSync(path.join(root, "src/components/bid-workflow/intel-hub-shell.tsx"), "utf8");
+  const panelSrc = readFileSync(path.join(root, "src/components/tender-intel/import-leads-panel.tsx"), "utf8");
+  const slots = readFileSync(path.join(root, "src/components/tender-intel/org-award-intel-slots.tsx"), "utf8");
+  const listRoute = readFileSync(path.join(root, "src/app/api/organizations/[orgId]/import-lead-aliases/route.ts"), "utf8");
+  const revokeRoute = readFileSync(path.join(root, "src/app/api/organizations/[orgId]/import-lead-aliases/revoke/route.ts"), "utf8");
+  const form = comp.slice(comp.indexOf('data-testid="org-revoke-form"'));
+  ok(page.includes("<IntelHubShell title={ORG_ALIAS_TEXT.shellTitle}>") && comp.includes("const orgId = orgIdFromQuery || current.orgId;") && !shell.includes("import-lead-aliases"), "组织页在情报中心，组件先认地址里的组织；情报中心导航不加标签（页面把哪个组织传下去见下面的异步用例）");
+  ok(["ORG_ALIAS_TEXT.heading(d0.orgName", "ORG_ALIAS_TEXT.intro", "ORG_ALIAS_TEXT.empty", "ORG_ALIAS_TEXT.emptyFiltered", "ORG_ALIAS_TEXT.filteredCount(d0.total)", "ORG_ALIAS_TEXT.notEnabledHint", "ORG_ALIAS_TEXT.notOrgAdminHint", "ORG_ALIAS_TEXT.unreadable", "ORG_ALIAS_TEXT.retry", "ORG_ALIAS_TEXT.reading", "ORG_ALIAS_TEXT.ambiguousOrg", "ORG_ALIAS_TEXT.noOrg", "ORG_ALIAS_TEXT.clearFilter", "orgDecisionTotalsZh(d0)", "orgDecisionLineZh(d)", "ORG_ALIAS_TEXT.decidedIn(d.decidedInProject.name)", "?tab=intel", 'className="ml-auto flex shrink-0 gap-2"', "tabIndex={-1}", "noticeRef.current?.focus()"].every((t) => comp.includes(t)) && !comp.includes("您"), "组织页组件用上述文字；「在项目…里裁决」去情报页；提示可聚焦；不用「您」");
+  ok(form.indexOf("ORG_ALIAS_TEXT.confirmRevokeConfirmed(pair)") > 0 && form.indexOf("ORG_ALIAS_TEXT.confirmRevokeConfirmed(pair)") < form.indexOf("<textarea") && ["{IMPORT_LEADS_UI.revokeReasonLabel}", "maxLength={IMPORT_LEAD_REVOKE_REASON_MAX}", "aria-describedby={counterId}", "<p id={counterId}", "{revokeReason.length}/{IMPORT_LEAD_REVOKE_REASON_MAX}", "disabled={locked || !revokeReason.trim()}", "bg-danger", "autoFocus", 'e.key === "Escape"', "ORG_ALIAS_TEXT.revokeRejectedPlaceholder", "IMPORT_LEADS_UI.revokeSubmit", "IMPORT_LEADS_UI.revokeCancel"].every((t) => form.includes(t)) && comp.includes("ORG_ALIAS_TEXT.revokedRejected(pair) : ORG_ALIAS_TEXT.revokedConfirmed(pair)") && comp.includes("{ pairKey: d.pairKey, decisionId: d.decisionId, reason: revokeReason }") && comp.includes("disabled={locked || openRevoke !== null}"), "组织页撤回：先写后果再要原因、没填不能点、Esc 取消、计数与输入框关联、带裁决标识，结果写明去哪里重新判断");
+  ok(comp.includes("const [latestOnly] = useState(createLatestOnly);") && /const next = await latestOnly\(fetchState, \(s\) => \{\s*setState\(s\);\s*setReading\(false\);\s*\}\);/.test(comp) && !/setState\(next\)/.test(comp) && comp.includes("sameQuery(state.query, query) && state.data.decisions.length === 0 && query.page > 1") && /onChange=\{\(e\) => changeQuery\(\{ page: 1, decision: e\.target\.value as Decision, keyword: keywordInput \}\)\}/.test(comp) && comp.includes("orgAliasKeywordOf(query.keyword) !== \"\"") && /<button type="submit" className=\{btn\} disabled=\{locked\}>/.test(comp), "组织页读取：请求带序号（后发先到的丢掉）；退回上一页只在这一页的结果回来后；换结论也带上输入的关键字；只有标点不算筛选；读取或撤回中「筛选」不可点");
+  const linkSrc = /\{view\.canDecideAliases \? \(\s*<Link href=\{orgAliasPageHref\(orgId\)\}[^>]*>\s*\{ORG_ALIAS_TEXT\.panelLink\}\s*<\/Link>\s*\) : null\}/;
+  const headerRow = panelSrc.slice(panelSrc.indexOf("{IMPORT_LEADS_UI.panelTitle}"), panelSrc.indexOf("{IMPORT_LEADS_UI.close}"));
+  const decidedHead = panelSrc.slice(panelSrc.indexOf("{IMPORT_LEADS_UI.decidedTitle}"), panelSrc.indexOf("</p>", panelSrc.indexOf("{IMPORT_LEADS_UI.decidedTitle}")));
+  const decidedBlock = panelSrc.slice(panelSrc.lastIndexOf("{view.decidedPairs.length ? (", panelSrc.indexOf("{IMPORT_LEADS_UI.decidedTitle}")), panelSrc.indexOf("{IMPORT_LEADS_UI.decidedTitle}"));
+  ok(linkSrc.test(headerRow) && linkSrc.test(decidedHead) && decidedBlock.startsWith("{view.decidedPairs.length ? (") && slots.includes("<ImportLeadsPanel projectId={projectId} orgId={orgId}"), "项目面板：标题行与「已裁决的」标题行（有已裁决的对时）各一个「本组织全部裁决」链接，只给组织管理员，带上项目所属组织");
+  const jsonCalls = (src: string) => (src.match(/NextResponse\.json\(/g) ?? []).length;
+  const noStoreCalls = (src: string) => (src.match(/NextResponse\.json\([^;]*headers: NO_STORE[^;]*\)/g) ?? []).length;
+  ok([listRoute, revokeRoute].every((r) => jsonCalls(r) > 0 && jsonCalls(r) === noStoreCalls(r) && r.includes("const gate = await requireImportLeadsOrgAdmin(request, orgId);") && !r.includes("fetch(") && !/openai|anthropic|callModel|generateText/i.test(r)) && revokeRoute.indexOf("requireImportLeadsOrgAdmin(") < revokeRoute.indexOf("readJsonBody(") && revokeRoute.indexOf('"请求不完整"') < revokeRoute.indexOf("normalizeRevokeReason(") && revokeRoute.indexOf("normalizeRevokeReason(") < revokeRoute.indexOf("revokeOrgImportLeadAlias({") && listRoute.includes("viewer: gate.user"), "组织页两个接口：先走组织管理员判定，每个响应都不缓存，不出站、不调模型；撤回先查请求完整、再查原因、再调服务；读按查看人的项目可见性", { jl: jsonCalls(listRoute), nl: noStoreCalls(listRoute), jr: jsonCalls(revokeRoute), nr: noStoreCalls(revokeRoute) });
+}
+
+// ── CHAIN-3e 异步用例：只认最后一次请求的结果；组织页把哪个组织传给组件 ──
+(async () => {
+  {
+    const run = createLatestOnly();
+    const applied: string[] = [];
+    let releaseSlow: (v: string) => void = () => {};
+    const slow = run(() => new Promise<string>((r) => { releaseSlow = r; }), (v) => applied.push(v));
+    const fast = await run(async () => "第二次", (v) => applied.push(v));
+    releaseSlow("第一次");
+    const slowResult = await slow;
+    ok(fast === "第二次" && slowResult === null && applied.join() === "第二次", "只认最后一次请求：后发的先回来就采用，先发的后回来丢掉、不调 apply", { applied, slowResult });
+    const third = await run(async () => "第三次", (v) => applied.push(v));
+    ok(third === "第三次" && applied.join() === "第二次,第三次", "之后的请求照常采用");
+  }
+  {
+    const { default: Page } = await import("@/app/(main)/projects/intelligence/import-lead-aliases/page");
+    const passed = async (orgId: unknown) => {
+      const el = (await Page({ searchParams: Promise.resolve({ orgId } as { orgId?: string | string[] }) })) as unknown as { props: { title: string; children: { props: { orgIdFromQuery: string | null } } } };
+      return { title: el.props.title, org: el.props.children.props.orgIdFromQuery };
+    };
+    const a = await passed("org_1"), b = await passed(["org_1", "org_2"]), c = await passed(undefined), d = await passed("  "), e = await passed(" org_9 ");
+    ok(a.org === "org_1" && b.org === "org_1" && c.org === null && d.org === null && e.org === "org_9" && a.title === ORG_ALIAS_TEXT.shellTitle, "组织页把地址里的 orgId 传给组件：重复写时取第一个、没有或只有空白时为空（组件再用当前组织）", [a, b, c, d, e]);
+  }
+  console.log(`\n结果: ${pass} 通过, ${fail} 失败`);
+  if (fail > 0) process.exit(1);
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
