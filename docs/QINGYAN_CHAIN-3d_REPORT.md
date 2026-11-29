@@ -5,7 +5,8 @@
 | TASKFLOW | CHAIN-3d（Phase F（续）— 情报串联的后续） |
 | 起因 | CHAIN-3b（LucasJ880/-#535）Out of scope：「`AWARD_RECORDS` 这份材料同样没有从授标记录推导」；交接文档 §0.5h「第四十五次之后还有什么」第 2 条 |
 | 拍板 | Lucas 2026-11-29：本会话做三件没人认领的后续；「全部按照你推荐去的做。你全权接管。做好 hand off 和 PR 提交你得要分多个 agent 多层次去审查」 |
-| OpenSpec change | `openspec/changes/bid-readiness-award-records/`（`tender/bid-workspace` 改 1 条、加 3 条；`tender/stage-policy` 改 1 条） |
+| OpenSpec change | `openspec/changes/bid-readiness-award-records/`（已归档到 `openspec/changes/archive/2026-11-29-bid-readiness-award-records/`；`tender/bid-workspace` 改 1 条、加 3 条；`tender/stage-policy` 改 1 条） |
+| PR | LucasJ880/-#596，2026-11-29 合并（`d04af68d`） |
 | 基线 | origin/main `8a866cd8`，开 PR 前合入 `2ece8aac` |
 | 开关 | 没有新开关：授标那一半跟随 `T4_AWARD_INTELLIGENCE_SCHEMA_READY`，历史合同那一半跟随 `PROCUREMENT_RECORDS_SCHEMA_READY`；投标工作区本身在 `TENDER_BID_WORKSPACE_ENABLED` 之后（生产未开） |
 
@@ -103,3 +104,8 @@
 - 「查不出来」「真的没有」「被移出组织的人看不到」用同一句说明。
 - 面板不显示「是授标还是历史合同让它变成执行」（读取结果只带一个材料键）。
 - 投标工作区开关 `TENDER_BID_WORKSPACE_ENABLED` 生产未开，这一变化在生产上目前看不到。
+
+## 8. 合并与归档
+
+- LucasJ880/-#596 于 2026-11-29 合并（`d04af68d`）；PR 自己的 GitHub CI `validate-lint-typecheck-test-build` 通过（含 CHAIN-4d 的主规格严格校验）。
+- 归档：`openspec/changes/archive/2026-11-29-bid-readiness-award-records/`；主规格 `tender/bid-workspace`（「读取返回算出的结果」改写，新增「历史授标或采购记录这份材料的口径」「授标那一半只给本组织有效成员」「查不出来时按没有」）、`tender/stage-policy`（「未接通的来源不询问、不执行」改写）；归档后 `openspec validate --specs --strict` 166 / 166。
