@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { apiFetch } from "@/lib/api-fetch";
-import { IMPORT_LEAD_REVOKE_REASON_MAX, IMPORT_LEADS_TEXT, importResultZh, slotSummaryZh, rejectedPairsSummaryZh, decidedCountsZh, type DecidedPairView, type ExporterSummary, type ImportLeadsView, type PendingSuggestionView } from "@/lib/tender-import-leads/aggregate-pure";
+import { IMPORT_LEAD_REVOKE_REASON_MAX, IMPORT_LEADS_TEXT, ORG_ALIAS_PAGE_PATH, ORG_ALIAS_TEXT, importResultZh, slotSummaryZh, rejectedPairsSummaryZh, decidedCountsZh, type DecidedPairView, type ExporterSummary, type ImportLeadsView, type PendingSuggestionView } from "@/lib/tender-import-leads/aggregate-pure";
 import { IMPORT_HEADER_NAMES_ZH } from "@/lib/tender-import-leads/parse";
 import type { ImportResult } from "@/lib/tender-import-leads/service";
 
@@ -310,9 +310,17 @@ export function ImportLeadsPanel({ projectId, view, onView, onClose }: { project
     <section ref={ref} id={IMPORT_LEADS_PANEL_ID} className="rounded-xl border border-border/70 bg-background/40 p-4 text-xs" data-testid="import-leads-panel">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-sm font-medium text-foreground">{IMPORT_LEADS_UI.panelTitle}</h3>
-        <button type="button" onClick={onClose} className="text-xs text-muted hover:text-foreground">
-          {IMPORT_LEADS_UI.close}
-        </button>
+        <div className="flex items-center gap-3">
+          {/* CHAIN-3e：组织管理员可以去组织页看与撤回本组织全部裁决（本项目没有涉及的那几对也在那里） */}
+          {view.canDecideAliases ? (
+            <Link href={ORG_ALIAS_PAGE_PATH} className="text-xs text-accent underline-offset-2 hover:underline" data-testid="il-org-aliases-link">
+              {ORG_ALIAS_TEXT.panelLink}
+            </Link>
+          ) : null}
+          <button type="button" onClick={onClose} className="text-xs text-muted hover:text-foreground">
+            {IMPORT_LEADS_UI.close}
+          </button>
+        </div>
       </div>
       <p className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900">{view.caveatZh}</p>
       <ul className="mt-2 space-y-0.5 text-muted">

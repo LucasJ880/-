@@ -4,6 +4,7 @@
  * 覆盖：两个组织同一对互不影响（读裁决按组织过滤）；并发撤回 / 并发裁决只成功一个；
  * 加锁后重读、锁内与锁外各自比对裁决标识（「同事撤回后又重新裁决」，用测试自己先拿住同一把锁来造出确定的先后）；
  * 裁决人不是本组织现有成员时写「本组织以外的人」；没有采购方时撤回 422；槽里待确认条数按记录数；各种身份与请求形状。
+ * CHAIN-3e：组织级的全部裁决页（读与撤回）——权限矩阵、不依赖项目记录、撤回后项目随之改变、冲突与并发、响应不带邮箱与用户标识。
  *
  * 运行（隔离库）：
  *   DATABASE_URL=… NODE_ENV=test DATABASE_ENVIRONMENT=isolated JWT_SECRET=… \
@@ -55,6 +56,8 @@ async function main() {
   const leadsRoute = await import("@/app/api/projects/[id]/tender-intel/import-leads/route");
   const aliasesRoute = await import("@/app/api/projects/[id]/tender-intel/import-leads/aliases/route");
   const revokeRoute = await import("@/app/api/projects/[id]/tender-intel/import-leads/aliases/revoke/route");
+  const orgListRoute = await import("@/app/api/organizations/[orgId]/import-lead-aliases/route");
+  const orgRevokeRoute = await import("@/app/api/organizations/[orgId]/import-lead-aliases/revoke/route");
   type View = import("../aggregate-pure").ImportLeadsView;
 
   const CONFLICT = "同事已经撤回或改过这一对的裁决，页面已更新；请看清现在的结论再操作。";
@@ -62,9 +65,10 @@ async function main() {
 
   console.log("CHAIN-3c alias decisions — isolated DB");
   const stamp = Date.now().toString(36);
-  const ADMIN = `adv_admin_${stamp}`, POWNER = `adv_powner_${stamp}`, VIEWER = `adv_viewer_${stamp}`, OP = `adv_op_${stamp}`, INACT = `adv_inact_${stamp}`, ADMIN2 = `adv_admin2_${stamp}`, SUPER = `adv_super_${stamp}`, FORMER = `adv_former_${stamp}`;
-  const ORG = `adv_org_${stamp}`, ORG2 = `adv_org2_${stamp}`;
-  const USERS = [ADMIN, POWNER, VIEWER, OP, INACT, ADMIN2, SUPER, FORMER];
+  const ADMIN = `adv_admin_${stamp}`, POWNER = `adv_powner_${stamp}`, VIEWER = `adv_viewer_${stamp}`, OP = `adv_op_${stamp}`, INACT = `adv_inact_${stamp}`, ADMIN2 = `adv_admin2_${stamp}`, SUPER = `adv_super_${stamp}`, FORMER = `adv_former_${stamp}`, OWNER3 = `adv_owner3_${stamp}`;
+  const ORG = `adv_org_${stamp}`, ORG2 = `adv_org2_${stamp}`, ORG3 = `adv_org3_${stamp}`;
+  const ORGS = [ORG, ORG2, ORG3];
+  const USERS = [ADMIN, POWNER, VIEWER, OP, INACT, ADMIN2, SUPER, FORMER, OWNER3];
   const email = (id: string) => `${id}@fixture.test`;
   for (const id of USERS) await db.user.create({ data: { id, email: email(id), name: `N ${id}`, role: id === SUPER ? "super_admin" : "user" } });
   await db.organization.create({ data: { id: ORG, name: "Adv Org", code: `adv-${stamp}`, ownerId: ADMIN } });
@@ -310,6 +314,112 @@ async function main() {
     const last = (await rowsOf(ORG, k2, REV)).pop();
     ok(long.status === 200 && (JSON.parse(last?.afterData ?? "{}") as { reason?: string }).reason === "错".repeat(200), "原因 200 个汉字：通过，原样写入", long.status);
 
+
+    // —— 15. CHAIN-3e 组织级的全部裁决（新组织 ORG3，干净的数据） ——
+    {
+      await db.organization.create({ data: { id: ORG3, name: "Adv Org3", code: `adv3-${stamp}`, ownerId: OWNER3 } });
+      await db.organizationMember.create({ data: { orgId: ORG3, userId: OWNER3, role: "org_owner", status: "active" } });
+      await db.organizationMember.create({ data: { orgId: ORG3, userId: ADMIN, role: "org_admin", status: "active" } });
+      await db.organizationMember.create({ data: { orgId: ORG3, userId: POWNER, role: "org_member", status: "active" } });
+      const owner3 = await cookie(OWNER3);
+      const B3 = "City of Org Page Fixture";
+      const X1 = "Glacier Linen Supply Inc.", Y1 = "Delta Tents Inc.", Z1 = "Echo Blinds Inc.", V1 = "Fjord Mattress Inc.";
+      for (const w of [X1, Y1, Z1, V1]) await mkAward(ORG3, B3, w);
+      const q1 = await mkProject(ORG3, POWNER, B3), q2 = await mkProject(ORG3, ADMIN, B3), q3 = await mkProject(ORG3, ADMIN, B3);
+      const orgUrl = (org: string) => `http://localhost/api/organizations/${org}/import-lead-aliases`;
+      type OrgPage = import("../aggregate-pure").OrgDecisionsPage & { error?: string; code?: string };
+      const orgGet = async (who: string | null, q = "", org = ORG3) => {
+        const res = await orgListRoute.GET(new NextRequest(`${orgUrl(org)}${q}`, { headers: who ? { cookie: who } : {} }), { params: Promise.resolve({ orgId: org }) });
+        return { status: res.status, cache: res.headers.get("cache-control"), json: (await res.json()) as OrgPage };
+      };
+      const orgRevoke = async (body: unknown, who: string, org = ORG3) => {
+        const res = await orgRevokeRoute.POST(post(`${orgUrl(org)}/revoke`, body, who), { params: Promise.resolve({ orgId: org }) });
+        return { status: res.status, cache: res.headers.get("cache-control"), json: (await res.json()) as { error?: string; code?: string; revokedDecision?: string; importerName?: string; winnerName?: string } };
+      };
+      // 项目甲（q1）有 Glacier 的记录；项目乙（q2）有 Delta、Fjord 的记录；项目丙（q3）有 Echo 的记录（之后删掉项目）
+      const i1 = await doImport(q1, "Importer,Exporter,URL\nGlacier Linen Supply,Ningbo G Co,https://example.test/g/1\n", powner);
+      const i2 = await doImport(q2, "Importer,Exporter,URL\nDelta Tents,Fuzhou D Co,https://example.test/d/1\nFjord Mattress,Qingdao F Co,https://example.test/f/1\n", admin);
+      const i3 = await doImport(q3, "Importer,Exporter,URL\nEcho Blinds,Xiamen E Co,https://example.test/e/1\n", admin);
+      const pk = (v: View | undefined, w: string) => v?.suggestions.find((x) => x.winnerName === w)?.pairKey ?? "";
+      const kX = pk(i1.json.view, X1), kY = pk(i2.json.view, Y1), kV = pk(i2.json.view, V1), kZ = pk(i3.json.view, Z1);
+      ok(!!kX && !!kY && !!kV && !!kZ, "ORG3 三个项目导入：四对待确认", [i1.status, i2.status, i3.status]);
+      ok((await decide(q1, { pairKey: kX, decision: "CONFIRMED" }, admin)).status === 200 && (await decide(q2, { pairKey: kY, decision: "REJECTED" }, admin)).status === 200 && (await decide(q3, { pairKey: kZ, decision: "CONFIRMED" }, owner3)).status === 200 && (await decide(q2, { pairKey: kV, decision: "CONFIRMED" }, admin)).status === 200, "ORG3：确认 Glacier（项目甲）、否决 Delta（项目乙）、确认 Echo（项目丙）、确认 Fjord（项目乙）");
+      // Fjord 在项目面板撤回（不再列）；Delta 否决后项目乙的那条记录没了（模拟否决期间记录没保存）；项目丙被删除（审计行的项目随之清空，与删除接口同一做法）
+      const dV = (await get(q2, admin)).json.decidedPairs.find((d) => d.pairKey === kV)!;
+      ok((await revoke(q2, { pairKey: kV, decisionId: dV.decisionId, reason: "项目面板撤回" }, admin)).status === 200, "Fjord 在项目面板撤回");
+      const projRevokeRow = (await rowsOf(ORG3, kV, REV))[0];
+      const q2Signals = await db.supplierDiscoverySignal.findMany({ where: { orgId: ORG3, projectId: q2 }, select: { id: true, rawMetadataJson: true } });
+      await db.supplierDiscoverySignal.deleteMany({ where: { id: { in: q2Signals.filter((x) => JSON.stringify(x.rawMetadataJson ?? "").includes("Delta Tents")).map((x) => x.id) } } });
+      ok(!(await get(q2, admin)).json.decidedPairs.some((d) => d.pairKey === kY) && (await revoke(q2, { pairKey: kY, decisionId: "x", reason: "x" }, admin)).status === 404, "Delta 的记录没了：项目乙的面板看不到也撤回不了这一对（404）");
+      await db.supplierDiscoverySignal.deleteMany({ where: { projectId: q3 } });
+      await db.auditLog.updateMany({ where: { projectId: q3 }, data: { projectId: null } });
+      await db.project.delete({ where: { id: q3 } });
+
+      // 权限矩阵与开关
+      const anon = await orgGet(null), outsider = await orgGet(admin2), editor = await orgGet(powner), adminR = await orgGet(admin), ownerR = await orgGet(owner3), superR = await orgGet(sup);
+      ok(anon.status === 401 && outsider.status === 404 && editor.status === 403 && editor.json.error === "只有组织管理员能查看和撤回本组织的全部「是不是同一家」裁决。" && adminR.status === 200 && ownerR.status === 200 && superR.status === 200, "组织页权限：未登录 401、别的组织成员 404、项目编辑者 403、组织管理员 / 所有者 / 平台超级管理员 200", [anon.status, outsider.status, editor.status, adminR.status, ownerR.status, superR.status]);
+      ok([anon, outsider, editor, adminR].every((r) => (r.cache ?? "").includes("no-store")) && !JSON.stringify([anon.json, outsider.json, editor.json]).includes("Glacier"), "组织页响应都不缓存；401 / 404 / 403 不带任何裁决内容");
+      process.env.TENDER_IMPORT_LEADS_ENABLED = "0";
+      const offG = await orgGet(admin), offR = await orgRevoke({ pairKey: kX, decisionId: "x", reason: "x" }, admin);
+      process.env.TENDER_IMPORT_LEADS_ENABLED = "1";
+      process.env.TENDER_IMPORT_LEADS_ORG_ALLOWLIST = ORG;
+      const wlG = await orgGet(admin);
+      delete process.env.TENDER_IMPORT_LEADS_ORG_ALLOWLIST;
+      ok(offG.status === 404 && offG.json.code === "NOT_ENABLED" && offR.status === 404 && wlG.status === 404, "开关关、白名单不含本组织：组织页读与撤回都 404", [offG.status, offR.status, wlG.status]);
+      const before15 = await aliasRows(ORG3);
+      ok((await orgRevoke({ pairKey: kX, decisionId: "x", reason: "x" }, powner)).status === 403 && (await orgRevoke({}, powner)).status === 403 && (await aliasRows(ORG3)) === before15, "项目编辑者在组织页撤回：403，不写（权限在请求完整之前）");
+
+      // 不依赖项目记录：三对（Glacier、Delta、Echo）；Fjord 已撤回不列
+      const L = adminR.json;
+      const byKey = (k: string) => L.decisions.find((d) => d.pairKey === k);
+      ok(L.total === 3 && L.confirmedCount === 2 && L.rejectedCount === 1 && !byKey(kV) && byKey(kX)?.importerName === "Glacier Linen Supply" && byKey(kX)?.winnerName === X1 && byKey(kX)?.decidedInProject?.id === q1 && byKey(kY)?.decision === "REJECTED" && byKey(kY)?.decidedInProject?.id === q2 && byKey(kZ)?.decidedInProject === null && byKey(kZ)?.deciderName === `N ${OWNER3}` && /^\d{4}-\d{2}-\d{2}$/.test(byKey(kX)?.decidedOn ?? ""), "组织页：三对（含记录已没有的 Delta、项目已删除的 Echo），名称是裁决时的写法，写着在哪个项目里裁决；已撤回的 Fjord 不列", L.decisions.map((d) => [d.importerName, d.decision, d.decidedInProject?.id ?? null]));
+      const onlyRej = await orgGet(admin, "?decision=REJECTED"), kwR = await orgGet(admin, "?q=glacier%20LINEN");
+      ok(onlyRej.json.total === 1 && onlyRej.json.decisions[0]?.pairKey === kY && kwR.json.total === 1 && kwR.json.decisions[0]?.pairKey === kX && kwR.json.confirmedCount === 2, "组织页筛选：按结论、按名称关键字；合计不受筛选影响");
+
+      // 响应里没有邮箱、用户标识、别的组织的对与记录内容
+      const vals: string[] = [];
+      const walk = (x: unknown) => { if (Array.isArray(x)) x.forEach(walk); else if (x && typeof x === "object") Object.values(x).forEach(walk); else if (typeof x === "string") vals.push(x); };
+      walk(L);
+      const org3DecIds = new Set((await db.auditLog.findMany({ where: { orgId: ORG3, action: DEC }, select: { id: true } })).map((r) => r.id));
+      ok(!vals.some((v) => /@/.test(v) || USERS.some((u) => v.includes(u) && v !== `N ${u}`) || /Ningbo|Fuzhou|Xiamen|example\.test/.test(v)) && L.decisions.every((d) => org3DecIds.has(d.decisionId)), "组织页响应：没有邮箱、用户标识（夹具里的显示名本身是「N 用户 id」，只放过这一种）、出口商与来源网址，也没有别的组织的裁决", vals.filter((v) => /@|adv_|Ningbo|example/.test(v)));
+
+      // 组织页撤回：原因 400、别的组织标识 409、请求不完整 400
+      const dX = byKey(kX)!;
+      const r400 = await orgRevoke({ pairKey: kX, decisionId: dX.decisionId }, admin), rBlank = await orgRevoke({ pairKey: kX, decisionId: dX.decisionId, reason: "   " }, admin), rLong = await orgRevoke({ pairKey: kX, decisionId: dX.decisionId, reason: "错".repeat(201) }, admin);
+      const otherOrgId = (await db.auditLog.findFirst({ where: { orgId: ORG, action: DEC } }))!.id;
+      const rX = await orgRevoke({ pairKey: kX, decisionId: otherOrgId, reason: "跨组织" }, admin), rIncomplete = await orgRevoke({ pairKey: kX }, admin);
+      ok(r400.status === 400 && r400.json.error === "请填写撤回原因。" && rBlank.status === 400 && rLong.status === 400 && rLong.json.error === "撤回原因最多 200 字，请删减后再提交。" && rX.status === 409 && rX.json.error === CONFLICT && rIncomplete.status === 400 && rIncomplete.json.error === "请求不完整" && (await aliasRows(ORG3)) === before15, "组织页撤回：没填 / 空白 / 201 字 400，别的组织的标识 409，请求不完整 400，都不写", [r400.status, rBlank.status, rLong.status, rX.status, rIncomplete.status]);
+      ok((await orgRevoke({ pairKey: kX, decisionId: dX.decisionId, reason: "跨组织" }, admin2, ORG2)).status === 409 && (await aliasRows(ORG3)) === before15, "别的组织的管理员在自己的组织页拿本组织的标识撤回：409");
+
+      // 组织页撤回 Glacier（记录只在项目甲）：项目甲回到待确认、出口商移出汇总；审计形状与项目面板撤回相同、项目为空
+      const okX = await orgRevoke({ pairKey: kX, decisionId: dX.decisionId, reason: "  组织页 撤回  " }, admin);
+      const vq1 = (await get(q1, admin)).json;
+      const orgRevRow = (await rowsOf(ORG3, kX, REV))[0];
+      const decRowX = (await rowsOf(ORG3, kX, DEC))[0];
+      const a = JSON.parse(orgRevRow?.afterData ?? "{}") as Record<string, unknown>, pa = JSON.parse(projRevokeRow.afterData ?? "{}") as Record<string, unknown>;
+      ok(okX.status === 200 && okX.json.revokedDecision === "CONFIRMED" && okX.json.importerName === "Glacier Linen Supply" && okX.json.winnerName === X1 && (okX.cache ?? "").includes("no-store"), "组织页撤回 Glacier 的确认：200，返回结论与两个名称", okX);
+      ok(vq1.suggestions.some((x) => x.pairKey === kX) && !vq1.exporters.some((e) => e.exporterName === "Ningbo G Co") && !vq1.decidedPairs.some((d) => d.pairKey === kX), "项目甲随之改变：这一对回到待确认，出口商移出汇总");
+      ok(orgRevRow?.projectId === null && orgRevRow?.userId === ADMIN && orgRevRow?.beforeData === decRowX.afterData && a.revokedAuditId === dX.decisionId && a.reason === "组织页 撤回" && a.pairKey === kX && Object.keys(a).sort().join() === Object.keys(pa).sort().join() && projRevokeRow.projectId === q2, "组织页撤回的审计：同一种 action、原裁决原样、指向原裁决行、原因已规整、字段与项目面板撤回相同，项目为空", { a, keys: Object.keys(pa) });
+      // 撤回 Delta 的否决（记录已没有）：从组织页消失；重新导入后可以重新裁决
+      const dY = byKey(kY)!;
+      const okY = await orgRevoke({ pairKey: kY, decisionId: dY.decisionId, reason: "否决错了" }, owner3);
+      const afterY = await orgGet(admin);
+      const reY = await doImport(q2, "Importer,Exporter,URL\nDelta Tents,Fuzhou D Co,https://example.test/d/1\n", admin);
+      ok(okY.status === 200 && okY.json.revokedDecision === "REJECTED" && !afterY.json.decisions.some((d) => d.pairKey === kY) && afterY.json.total === 1 && reY.json.view?.suggestions.some((x) => x.pairKey === kY) === true && (await decide(q2, { pairKey: kY, decision: "CONFIRMED" }, admin)).status === 200, "组织页撤回记录已没有的否决：从组织页消失；重新导入后回到待确认、可以重新裁决", { okY: okY.status, total: afterY.json.total });
+      ok((await decide(q2, { pairKey: kV, decision: "REJECTED" }, admin)).status === 200 && (await orgRevoke({ pairKey: kV, decisionId: dV.decisionId, reason: "旧标识" }, admin)).status === 409, "拿项目面板撤回、又重新裁决之前的旧标识在组织页撤回：409");
+
+      // 并发：同一条裁决，6 个组织页撤回 + 1 个项目面板撤回，只成功 1 个、只多 1 行撤回
+      ok((await decide(q1, { pairKey: kX, decision: "CONFIRMED" }, admin)).status === 200, "项目甲重新确认 Glacier");
+      const cur = (await orgGet(admin)).json.decisions.find((d) => d.pairKey === kX)!;
+      const revBefore = (await rowsOf(ORG3, kX, REV)).length;
+      const race = await Promise.all([
+        ...Array.from({ length: 6 }, (_, i) => orgRevoke({ pairKey: kX, decisionId: cur.decisionId, reason: `组织页并发 ${i}` }, i % 2 ? owner3 : admin)),
+        revoke(q1, { pairKey: kX, decisionId: cur.decisionId, reason: "项目面板并发" }, admin),
+      ]);
+      const rs = race.map((r) => r.status).sort();
+      ok(rs.filter((x) => x === 200).length === 1 && rs.filter((x) => x === 409).length === 6 && (await rowsOf(ORG3, kX, REV)).length === revBefore + 1, "6 个组织页撤回与 1 个项目面板撤回同时：1 个 200、6 个 409、只多 1 行撤回", rs);
+      ok(!(await orgGet(admin)).json.decisions.some((d) => d.pairKey === kX) && (await get(q1, admin)).json.suggestions.some((x) => x.pairKey === kX), "并发之后：组织页与项目甲一致（Glacier 回到待确认）");
+    }
     ok(outbound === 0, "整个过程外部请求 0 次", outbound);
   } finally {
     globalThis.fetch = realFetch;
@@ -317,14 +427,14 @@ async function main() {
       if (val === undefined) delete process.env[k];
       else process.env[k] = val;
     }
-    await db.supplierDiscoverySignal.deleteMany({ where: { orgId: { in: [ORG, ORG2] } } });
-    await db.auditLog.deleteMany({ where: { OR: [{ orgId: { in: [ORG, ORG2] } }, { userId: { in: USERS } }, { projectId: { in: projectIds } }] } });
-    await db.awardRecordSource.deleteMany({ where: { orgId: { in: [ORG, ORG2] } } });
-    await db.awardRecord.deleteMany({ where: { orgId: { in: [ORG, ORG2] } } });
+    await db.supplierDiscoverySignal.deleteMany({ where: { orgId: { in: ORGS } } });
+    await db.auditLog.deleteMany({ where: { OR: [{ orgId: { in: ORGS } }, { userId: { in: USERS } }, { projectId: { in: projectIds } }] } });
+    await db.awardRecordSource.deleteMany({ where: { orgId: { in: ORGS } } });
+    await db.awardRecord.deleteMany({ where: { orgId: { in: ORGS } } });
     await db.projectMember.deleteMany({ where: { projectId: { in: projectIds } } });
     await db.project.deleteMany({ where: { id: { in: projectIds } } });
-    await db.organizationMember.deleteMany({ where: { orgId: { in: [ORG, ORG2] } } });
-    await db.organization.deleteMany({ where: { id: { in: [ORG, ORG2] } } });
+    await db.organizationMember.deleteMany({ where: { orgId: { in: ORGS } } });
+    await db.organization.deleteMany({ where: { id: { in: ORGS } } });
     await db.user.deleteMany({ where: { id: { in: USERS } } });
     await db.$disconnect();
   }

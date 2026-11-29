@@ -22,7 +22,7 @@ import { decideAlias, normalizeCompanyName, type AliasDecision } from "@/lib/ten
 import { groupProblems, type DateOrder, type GroupedProblem } from "./parse";
 import { importLeadSourceNotesZh, manualPasteProvider } from "./provider";
 import { candidatePairKeys, createCandidatePairFinder, createImporterMatcher, uniqueWinnerNames } from "./match-pure";
-import { IMPORT_LEAD_ALIAS_AUDIT_ACTION, IMPORT_LEAD_ALIAS_REVOKE_AUDIT_ACTION, effectiveDecisions, type EffectiveDecision } from "./alias-decisions";
+import { IMPORT_LEAD_ALIAS_AUDIT_ACTION, IMPORT_LEAD_ALIAS_REVOKE_AUDIT_ACTION, aliasTargetsFromRows, effectiveDecisions, type EffectiveDecision } from "./alias-decisions";
 import {
   normalizeRevokeReason,
   IMPORT_LEADS_TEXT,
@@ -36,6 +36,11 @@ import {
   type PendingSuggestionView,
   type WinnersState,
   countRecordsTouchingRejected,
+  decidedOnOf,
+  pageOrgDecisions,
+  type OrgDecidedPairView,
+  type OrgDecisionFilter,
+  type OrgDecisionsPage,
 } from "./aggregate-pure";
 
 export const IMPORT_LEAD_PLATFORM = "TRADE_DATA";
@@ -233,7 +238,7 @@ async function loadProjectState(orgId: string, projectId: string, now: Date): Pr
   const names = await loadDeciderNames(orgId, [...decidedAcc.keys()].map((k) => decisionByPair.get(k)!.decidedBy));
   const decidedPairs: DecidedPairView[] = [...decidedAcc.entries()].map(([pairKey, a]) => {
     const d = decisionByPair.get(pairKey)!;
-    const decidedOn = /^\d{4}-\d{2}-\d{2}/.test(d.decidedAt) ? d.decidedAt.slice(0, 10) : d.recordedAt.slice(0, 10);
+    const decidedOn = decidedOnOf(d);
     return { pairKey, decisionId: d.auditId, importerName: a.importerName, winnerName: a.winnerName, decision: d.decision, deciderName: names.get(d.decidedBy) ?? IMPORT_LEADS_TEXT.formerMember, decidedOn, recordCount: a.recordCount };
   }).sort((x, y) => (x.decidedOn < y.decidedOn ? 1 : x.decidedOn > y.decidedOn ? -1 : 0));
   const leads: MatchedLeadInput[] = classified.matched.map((s) => ({
@@ -466,8 +471,19 @@ export async function revokeImportLeadAlias(input: {
   const current = state.decisions.find((d) => d.pairKey === input.pairKey);
   if (!current || current.auditId !== input.decisionId) return { ok: false, status: 409, code: "NOTHING_TO_REVOKE", messageZh: IMPORT_LEADS_TEXT.revokeConflict };
 
+  const revoked = await writeAliasRevoke({ orgId: input.orgId, projectId: input.projectId, userId: input.userId, pairKey: input.pairKey, decisionId: input.decisionId, reason: reason.reason, now });
+  if (!revoked) return { ok: false, status: 409, code: "NOTHING_TO_REVOKE", messageZh: IMPORT_LEADS_TEXT.revokeConflict };
+  return { ok: true, revokedDecision: revoked.decision, view: await loadImportLeadsView({ orgId: input.orgId, projectId: input.projectId, canEdit: input.canEdit !== false, canDecideAliases: true, now }) };
+}
+
+/**
+ * 撤回的写入（项目面板与组织页共用，CHAIN-3e 从 `revokeImportLeadAlias` 抽出，行为不变）：
+ * 拿这一对的锁 → 锁内重读有效裁决 → 标识对不上返回 null（调用方回 409）→ 写一条撤回审计行
+ * （beforeData = 原裁决，afterData = { pairKey, revokedAuditId, revokedBy, revokedAt, reason }）。组织页撤回时 projectId 为空。
+ */
+async function writeAliasRevoke(input: { orgId: string; projectId: string | null; userId: string; pairKey: string; decisionId: string; reason: string; now: Date }): Promise<AliasDecision | null> {
   const targetId = aliasTargetId(input.pairKey);
-  const revoked = await db.$transaction(async (tx) => {
+  return db.$transaction(async (tx) => {
     await advisoryLock(tx, `import-lead-alias:${input.orgId}:${targetId}`);
     const latest = (await loadDecisions(tx, input.orgId, [input.pairKey]))[0];
     if (!latest || latest.auditId !== input.decisionId) return null;
@@ -482,13 +498,74 @@ export async function revokeImportLeadAlias(input: {
         targetType: IMPORT_LEAD_ALIAS_TARGET,
         targetId,
         beforeData: JSON.stringify(decision),
-        afterData: JSON.stringify({ pairKey: input.pairKey, revokedAuditId: auditId, revokedBy: input.userId, revokedAt: now.toISOString(), reason: reason.reason }),
+        afterData: JSON.stringify({ pairKey: input.pairKey, revokedAuditId: auditId, revokedBy: input.userId, revokedAt: input.now.toISOString(), reason: input.reason }),
       },
     });
-    return decision.decision;
+    return decision;
   });
+}
+
+/* ---------------------------------- 组织级的全部裁决（CHAIN-3e） ---------------------------------- */
+
+/** 两个名称：裁决时记下的写法；记录里没有名称时用这一对的键 */
+function orgPairNames(d: Pick<AliasDecision, "pairKey" | "nameA" | "nameB">): { importerName: string; winnerName: string } {
+  const a = d.nameA.trim(), b = d.nameB.trim();
+  return a && b ? { importerName: a, winnerName: b } : { importerName: d.pairKey, winnerName: "" };
+}
+
+/**
+ * 本组织现在有效的全部裁决（调用方已确认是组织管理员）：读本组织两种 action 的全部审计行（不取前 N 条），
+ * 由裁决行本身认出每一对（`aliasTargetsFromRows`），排除被撤回的，再筛选、排序、分页。不读任何项目的进口记录。
+ */
+export async function listOrgImportLeadAliases(input: { orgId: string } & OrgDecisionFilter): Promise<OrgDecisionsPage> {
+  const rows = await db.auditLog.findMany({
+    where: { orgId: input.orgId, targetType: IMPORT_LEAD_ALIAS_TARGET, action: { in: [IMPORT_LEAD_ALIAS_AUDIT_ACTION, IMPORT_LEAD_ALIAS_REVOKE_AUDIT_ACTION] } },
+    select: { id: true, action: true, targetId: true, afterData: true, projectId: true, createdAt: true },
+  });
+  const decisions = effectiveDecisions(rows, aliasTargetsFromRows(rows, aliasTargetId));
+  const projectOfRow = new Map(rows.map((r) => [r.id, r.projectId]));
+  const projectIds = [...new Set(decisions.map((d) => projectOfRow.get(d.auditId)).filter((x): x is string => !!x))];
+  const [names, projects] = await Promise.all([
+    loadDeciderNames(input.orgId, decisions.map((d) => d.decidedBy)),
+    projectIds.length ? db.project.findMany({ where: { orgId: input.orgId, id: { in: projectIds } }, select: { id: true, name: true } }) : Promise.resolve([]),
+  ]);
+  const projectById = new Map(projects.map((p) => [p.id, { id: p.id, name: p.name }]));
+  const items: (OrgDecidedPairView & { recordedAt: string })[] = decisions.map((d) => {
+    const pid = projectOfRow.get(d.auditId);
+    return {
+      pairKey: d.pairKey,
+      decisionId: d.auditId,
+      ...orgPairNames(d),
+      decision: d.decision,
+      deciderName: names.get(d.decidedBy) ?? IMPORT_LEADS_TEXT.formerMember,
+      decidedOn: decidedOnOf(d),
+      decidedInProject: (pid && projectById.get(pid)) || null,
+      recordedAt: d.recordedAt,
+    };
+  });
+  return pageOrgDecisions(items, input);
+}
+
+/**
+ * 在组织页撤回一对的当前裁决（调用方已确认是组织管理员）。没有项目上下文：只有原因 400 与 409（锁外、锁内各比对一次标识）。
+ * 写入与项目面板撤回同一段（`writeAliasRevoke`），审计不填项目。
+ */
+export async function revokeOrgImportLeadAlias(input: {
+  orgId: string;
+  userId: string;
+  pairKey: string;
+  decisionId: string;
+  reason: string;
+  now?: Date;
+}): Promise<{ ok: true; revokedDecision: "CONFIRMED" | "REJECTED"; importerName: string; winnerName: string } | ServiceFailure> {
+  const now = input.now ?? new Date();
+  const reason = normalizeRevokeReason(input.reason);
+  if (!reason.ok) return { ok: false, status: 400, code: reason.code, messageZh: reason.messageZh };
+  const current = (await loadDecisions(db, input.orgId, [input.pairKey]))[0];
+  if (!current || current.auditId !== input.decisionId) return { ok: false, status: 409, code: "NOTHING_TO_REVOKE", messageZh: IMPORT_LEADS_TEXT.revokeConflict };
+  const revoked = await writeAliasRevoke({ orgId: input.orgId, projectId: null, userId: input.userId, pairKey: input.pairKey, decisionId: input.decisionId, reason: reason.reason, now });
   if (!revoked) return { ok: false, status: 409, code: "NOTHING_TO_REVOKE", messageZh: IMPORT_LEADS_TEXT.revokeConflict };
-  return { ok: true, revokedDecision: revoked, view: await loadImportLeadsView({ orgId: input.orgId, projectId: input.projectId, canEdit: input.canEdit !== false, canDecideAliases: true, now }) };
+  return { ok: true, revokedDecision: revoked.decision, ...orgPairNames(revoked) };
 }
 
 /* ---------------------------------- 加入供应商库 ---------------------------------- */

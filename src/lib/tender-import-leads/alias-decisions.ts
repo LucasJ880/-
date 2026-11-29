@@ -52,3 +52,22 @@ export function effectiveDecisions(rows: readonly AliasAuditRow[], pairKeyOfTarg
   }
   return [...out.values()];
 }
+
+/**
+ * CHAIN-3e 组织级：从裁决行的 afterData.pairKey 认出每一对（审计目标 → 这一对的键）。
+ * 只认 `targetIdOf(pairKey) === targetId` 的行（被改过、对不上或内容不是合法格式的跳过）；撤回行不用来认对。
+ * `targetIdOf` 由服务传入（`aliasTargetId`），纯函数本身不依赖加密库。
+ */
+export function aliasTargetsFromRows(rows: readonly AliasAuditRow[], targetIdOf: (pairKey: string) => string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const r of rows) {
+    if (r.action !== IMPORT_LEAD_ALIAS_AUDIT_ACTION || !r.targetId || out.has(r.targetId)) continue;
+    try {
+      const a = JSON.parse(r.afterData ?? "") as { pairKey?: unknown };
+      if (typeof a.pairKey === "string" && a.pairKey && targetIdOf(a.pairKey) === r.targetId) out.set(r.targetId, a.pairKey);
+    } catch {
+      /* 内容不是合法格式的行跳过 */
+    }
+  }
+  return out;
+}

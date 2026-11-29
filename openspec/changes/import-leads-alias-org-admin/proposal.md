@@ -48,6 +48,8 @@ CHAIN-3c 的裁决对本组织所有项目生效，但只能在「本项目现�
   - `src/lib/tender-import-leads/service.ts`：组织级的读与撤回。撤回的写入和项目面板共用一段代码，项目面板的行为不变。
   - `src/lib/tender-import-leads/api-access.ts`：组织级的权限判定。
   - `src/components/tender-intel/import-leads-panel.tsx`：加一个链接。
+  - `src/lib/navigation/registry.ts`：`nav-project-intel` 的 `matchPaths` 加上这一页，侧栏高亮用。
+  - `src/lib/navigation/__tests__/route-gate.test.ts`：页面快照加一行，167 → 168。
 - 新增：
   - `src/app/api/organizations/[orgId]/import-lead-aliases/route.ts`；
   - `src/app/api/organizations/[orgId]/import-lead-aliases/revoke/route.ts`；

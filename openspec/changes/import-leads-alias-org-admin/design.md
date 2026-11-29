@@ -36,6 +36,8 @@
 - 新页 `/projects/intelligence/import-lead-aliases`，用 `IntelHubShell`（标题「进口线索：是不是同一家（本组织全部裁决）」）。
 - `IntelHubShell` 的导航标签不变。
 - 项目进口线索面板对组织管理员（`canDecideAliases`）显示链接「本组织全部裁决」，放在面板标题行。链接不放进「已裁决的」一节里，因为本项目可能一对裁决都没有，限制正发生在这时。
+- 新页在路由门里落在 `/projects/intelligence` 那一条（`nav-project-intel`，与「周期采购」页同一做法），不新增门表条目。要做的登记有两处：`src/lib/navigation/registry.ts` 的 `nav-project-intel.matchPaths` 加上这一页（侧栏高亮），`src/lib/navigation/__tests__/route-gate.test.ts` 的页面快照加一行（167 → 168 个页面）。（实施时补：四件套原稿漏了这两处。）
+- GATE（按推荐定，待 Lucas 确认）：情报中心导航不加标签。
 
 被否决的备选：
 - 备选 A：放进「历史中标」页的一节。否决：那一页讲的是授标记录，已经很长；它的复核权限 `canReview` 是授标的口径。把进口线索的裁决放进去，会把两套东西混在一起。
@@ -77,10 +79,14 @@
 3. 开关（`isImportLeadsEnabledForOrg`）关闭 404；
 4. 不是组织管理员 403，写 `只有组织管理员能查看和撤回本组织的全部「是不是同一家」裁决。`。
 
-「组织管理员」的口径同 CHAIN-3c 的 `isOrgAdminFor`：平台超级管理员；或本组织有效成员且组织角色 ≥ `org_admin`。实现为 `api-access.ts` 里的 `requireImportLeadsOrgAdmin(request, orgId)`。两个接口都带 `Cache-Control: private, no-store`。
+「组织管理员」的口径同 CHAIN-3c 的 `isOrgAdminFor`：平台超级管理员；或本组织有效成员且组织角色 ≥ `org_admin`。实现为 `api-access.ts` 里的 `requireImportLeadsOrgAdmin(request, orgId)`。两个接口都带 `Cache-Control: private, no-store`（401 也补上）。
+
+两种 404 的写法不同（实施时补）：
+- 不是本组织成员：`没有找到这个组织，或你不是它的成员。`；
+- 开关关闭（只有成员走得到这一步）：`本组织没有开启进口线索。`，带 `code: NOT_ENABLED`，页面据此写那一句。
 
 被否决的备选：
-- 备选 A：本组织全体成员只读。否决：这一页的用途是纠正。成员在项目面板里已经看得到本项目涉及的裁决，组织页多带出的只是别的项目的名称与裁决人。留作 GATE 问题。
+- 备选 A：本组织全体成员只读。否决：这一页的用途是纠正。成员在项目面板里已经看得到本项目涉及的裁决，组织页多带出的只是别的项目的名称与裁决人。（GATE：按推荐定为只给组织管理员，待 Lucas 确认。）
 - 备选 B：直接用 `requireOrgRole(…, "org_admin")`。否决：它对非成员与非管理员都回 403，文字里还有英文角色名；与项目接口「非成员 404」的口径不一致。
 
 ### D5：组织页撤回与项目面板撤回共用一段写入；没有项目上下文，所以只有 400 与 409
@@ -114,7 +120,7 @@
 - 裁决人用 `loadDeciderNames`（本组织现有成员的名字；没填写 `本组织成员（未填姓名）`；否则 `本组织以外的人`）。
 - 项目：取裁决行的 `projectId`，用 `db.project.findMany({ where: { id: { in }, orgId } })` 查回本组织现有项目的名称，写 `在项目「{名称}」里裁决`，可点开 `/projects/{id}`。项目不在本组织（已删除）就不写。
 
-被否决的备选：不显示项目。否决：组织管理员判断要不要撤回时，需要知道这一对是在哪里定的，好去那个项目看记录。
+被否决的备选：不显示项目。否决：组织管理员判断要不要撤回时，需要知道这一对是在哪里定的，好去那个项目看记录。（GATE：按推荐定为显示，待 Lucas 确认。）
 
 ### D8：文字
 
