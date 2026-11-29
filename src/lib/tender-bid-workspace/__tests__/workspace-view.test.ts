@@ -80,7 +80,7 @@ console.log("tender-bid-workspace view");
   assert.ok(withAwards.stages.ok && without.stages.ok);
   const hist = withAwards.stages.stages.find((s) => s.key === "historical_awards")!;
   ok("没有这份材料 → 历史授标与采购阶段仅人工、在未接通或仅人工清单里", without.stages.stages.find((s) => s.key === "historical_awards")!.decision === "MANUAL_ONLY" && without.stages.lists.notConnected.some((n) => n.stageKey === "historical_awards"));
-  ok("有这份材料 → 历史授标与采购阶段执行，说明写明只用了哪两类记录、去哪里看", hist.decision === "RUN" && hist.detailZh === "只用本组织已确认或系统核实的历史授标（见「历史中标」页）和本项目关联的历史合同（见「情报」页签「历史采购与资料申请」），不是官方来源的全部记录" && withAwards.materials.includes("AWARD_RECORDS"));
+  ok("有这份材料 → 历史授标与采购阶段执行，说明写明只用了哪两类记录、去哪里看", hist.decision === "RUN" && hist.detailZh === "只用本组织已确认或系统核实、采购方与本项目相同（或挂在本项目上）的历史授标（见「历史中标」页）和本项目关联的历史合同（见「情报」页「历史采购与资料申请」），不是官方来源的全部记录" && withAwards.materials.includes("AWARD_RECORDS"));
   ok("没有这份材料 → 说明写明还缺哪两类记录", without.stages.stages.find((s) => s.key === "historical_awards")!.detailZh.startsWith("官方授标与合同披露仅支持人工提供；还没有可用的记录："));
   ok("有这份材料 → 未接通或仅人工清单里没有历史授标与采购，进口线索照旧在里面；缺材料清单不变", !withAwards.stages.lists.notConnected.some((n) => n.stageKey === "historical_awards") && withAwards.stages.lists.notConnected.some((n) => n.stageKey === "import_leads") && JSON.stringify(withAwards.stages.lists.missingMaterials) === JSON.stringify(without.stages.lists.missingMaterials));
   ok("有这份材料 → 除材料与阶段外，读取结果与没有时逐字相同", JSON.stringify({ ...withAwards, materials: null, stages: null }) === JSON.stringify({ ...without, materials: null, stages: null }));

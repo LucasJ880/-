@@ -114,8 +114,8 @@ export async function loadWebNextStepInput(input: { project: NextStepProject; us
     }),
     round ? loadFollowUpRoundState(orgId, round.id) : Promise.resolve(null),
     isBidWorkspaceEnabledForOrg(orgId)
-      ? // CHAIN-3d：「下一步」卡与投标页摘要只用价格表与可投标判定、不看阶段表，不必查本组织授标
-        Promise.all([loadWorkspace(projectId), loadWorkspaceContext(projectId, orgId, now, { includeOrgAwards: false })]).then(([stored, ctx]) => buildWorkspaceView(stored, ctx))
+      ? // CHAIN-3d：「下一步」卡与投标页摘要只用价格表与可投标判定、不看阶段表，不查授标记录与历史合同
+        Promise.all([loadWorkspace(projectId), loadWorkspaceContext(projectId, orgId, now, { historySources: "none" })]).then(([stored, ctx]) => buildWorkspaceView(stored, ctx))
       : Promise.resolve(null),
   ]);
 

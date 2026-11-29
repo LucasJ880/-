@@ -7,7 +7,8 @@
 - 授标记录（T4，`AwardRecord` / `AwardRecordSource`，开关 `T4_AWARD_INTELLIGENCE_SCHEMA_READY`）：
   - `status` 为 `ACTIVE` / `NEEDS_REVIEW` / `RETRACTED`；`verificationStatus` 为 `AI_EXTRACTED`（界面「AI 提取·待确认」）/ `HUMAN_CONFIRMED` / `SYSTEM_VERIFIED` / `NEEDS_REVIEW`（界面「待人工复核」）。
   - 写入方之一：本项目「历史授标检索」的人工确认（`HUMAN_CONFIRMED`，带 `projectId` 与填写的采购方；来源键 `canadabuys:…` / `web:…` / `manual:{项目}:winner:{中标方}`）。
-  - 写入方之二：外部情报编排自动观察到的公开授标（`src/lib/tender-intel/orchestrate.ts`，`ACTIVE` + `SYSTEM_VERIFIED`，采购方取自检索结果，不挂项目）。
+  - 写入方之二：外部情报编排自动观察到的公开授标（`src/lib/tender-intel/orchestrate.ts`，`ACTIVE` + `SYSTEM_VERIFIED`，采购方取自检索结果，不挂项目，招标编号是 CanadaBuys 的参考号）。它也可能观察到这一标自己的授标。
+  - 项目自己的招标编号存在 `Project.solicitationNumber`；授标的招标编号用 `normalizeSolicitationKey`（大写、去掉标点与空白）比较，与 `awards.ts` 判断「是不是另一次招标」同一规则。
   - 写入方之三：组织「历史中标」页的确认与 CHAIN-1b 的 Alberta 人工录入（录入时「待人工复核」，组织管理员确认后 `HUMAN_CONFIRMED`）。
   - 写入方之四：本项目登记投标结果时的自动写入（`own-result-backfill.ts`）。我方中标写 `own-result:{项目}`，我方没中时填的中标方写 `tender-result-winner:{项目}`；撤回后重记用后继键 `{基础键}:after:{id}`。这些都带该项目的 `projectId`。
 - 采购记录（PROC-1，开关 `PROCUREMENT_RECORDS_SCHEMA_READY`）：项目详情「情报」页签的「历史采购与资料申请」卡读 `ProcurementTenderLink`（`relation` 为 `CURRENT` / `PREDECESSOR` / `RELATED_HISTORY`）。关联由人在采购情报或申请卡里做（`linkInstrumentToTender`），跟随招标公告时自动建 `CURRENT`。所以「采购记录」有自己的数据来源，就是项目关联的历史合同（前序 / 相关历史）。
@@ -22,7 +23,7 @@
 - 不改授标的写入、确认、撤回、去重与寻源取数（`src/lib/tender-intel/awards.ts`、`own-result-backfill.ts`、`orchestrate.ts`、`sourcing-suggestions.ts`）。
 - 不改采购记录既有文件（`src/lib/procurement-records/` 里的关联、监控、申请）。
 - 不改投标工作区面板（`src/components/tender/bid-workspace-panel.tsx`，归 BIDPAGE 会话，别的分支也在改）；面板已按阶段说明与清单渲染。
-- 不改「下一步」卡与投标页摘要的判定（`src/lib/tender-next-step/`、`src/lib/bid-page-v2/`），它们只多传一个 `includeOrgAwards: false`，输出不变。
+- 不改「下一步」卡与投标页摘要的判定（`src/lib/tender-next-step/`、`src/lib/bid-page-v2/`），它们只多传一个 `historySources: "none"`，输出不变。
 - 不改「进口线索」阶段的说明与 CHAIN-3b 的断言。
 
 ## Decisions
@@ -39,17 +40,21 @@
 
 算的范围：采购方规范化后与本项目 `clientOrganization` 相同（`normalizeBuyerName`，与 `listAwardsForBuyer` 同一规范化），或 `projectId` = 本项目。
 
-不算的：**最早那条来源**的键等于 `own-result:{本项目}` 或 `tender-result-winner:{本项目}`，或是这两个基础键后接 `:after:` 的后继键。那是本标自己的结果，不是它的历史。只比基础键与 `{基础键}:after:` 开头，所以 id 以本项目 id 开头的别的项目不会被误认。
+不算的：
+- **最早那条来源**的键等于 `own-result:{本项目}` 或 `tender-result-winner:{本项目}`，或是这两个基础键后接 `:after:` 的后继键。那是本标自己的结果，不是它的历史。只比基础键与 `{基础键}:after:` 开头，所以 id 以本项目 id 开头的别的项目不会被误认。「最早」按来源的写入时间（`createdAt`），同一时间按来源 id。
+- 招标编号与本项目 `solicitationNumber` 规范化后相同的。那是这一标自己的授标：外部情报一旦自动观察到它，阶段就会从「仅人工」跳到「执行」。项目没填招标编号时不做这一项。
 
 查法（找到就停，不数条数）：
-1. 查采购方相同、且 `projectId` 为空或不是本项目的，有一条就算。这些不可能是本项目的结果；Prisma 的 `not` 不含空值，要写成 `OR: [{ projectId: null }, { projectId: { not: 本项目 } }]`。
-2. 否则取 `projectId` = 本项目的有效已确认记录（每个项目只有几条），读它们的来源，按最早来源判定，剩下一条就算。
+1. 查采购方相同、且 `projectId` 为空或不是本项目的，按页取（每页 50 条，按 id），一页里有一条不是本标自己的招标编号就算；整页都是本标自己的才翻下一页。这些不可能是本项目登记的结果；Prisma 的 `not` 不含空值，要写成 `OR: [{ projectId: null }, { projectId: { not: 本项目 } }]`。招标编号只能在取回来以后按规范化比（库里存的是原文）。
+2. 否则取 `projectId` = 本项目的有效已确认记录（每个项目只有几条），剔除本标自己的招标编号，读剩下的来源，按最早来源判定，剩下一条就算。
 
 - 备选 A：只按采购方。否决：没填采购方的项目，在本项目历史授标检索里人工确认的授标就进不来。
 - 备选 B：只按 `projectId`。否决：组织「历史中标」页的确认、CHAIN-1b 录入、系统核实的公开授标都不挂项目。
 - 备选 C：按 `projectId` = 本项目剔除。否决：本项目历史授标检索的人工确认也带本项目的 `projectId`，那是真正的历史。
 - 备选 D：剔除所有登记结果时写入的记录（含我方别的项目）。否决：见 D1 备选 B。
 - 备选 E：只要任一来源是本项目的结果就剔除。否决：一条公开授标先被人工确认、后来本项目登记结果时又挂上，它首先是公开的历史；以最早的来源为准，与 `listOthersAwardsForBuyer` 判定「谁创建的」同一规则。
+- 备选 F：不剔除本标自己的招标编号。否决：外部情报自动观察到这一标的公开授标后，阶段就从「仅人工」跳到「执行」，把这一标自己的结果当成了它的历史。
+- 备选 G：在库里按招标编号原文排除。否决：同一编号的写法不一（大小写、空格、连字符），只能按规范化比。
 
 ### D3：采购记录 = 本项目关联的历史合同（前序 / 相关历史）
 
@@ -67,9 +72,9 @@
 
 ### D5：两个轻量新文件放在各自的模块里，工作区只拿一个布尔
 
-- `src/lib/tender-intel/award-readiness.ts`：`hasAwardRecordsForReadiness({ orgId, projectId, buyer })` → 布尔。只 import `@/lib/db`、`./award-flags`、`@/lib/corporate-memory/normalize`。两个回灌键前缀写成字面量，测试核对它们与 `own-result-backfill.ts` 里的键一致。
+- `src/lib/tender-intel/award-readiness.ts`：`hasAwardRecordsForReadiness({ orgId, projectId, buyer, solicitationNumber })` → 布尔。只 import `@/lib/db`、`./award-flags`、`./awards`（只用 `normalizeSolicitationKey`；`awards.ts` 本身也只依赖这几样，测试锁住）、`@/lib/corporate-memory/normalize`。两个回灌键前缀写成字面量，测试核对它们与 `own-result-backfill.ts` 里的键一致。
 - `src/lib/procurement-records/readiness-links.ts`：`hasHistoryProcurementLinkForReadiness({ orgId, projectId })` → 布尔。只 import `@/lib/db` 与 `./flags`。
-- `loadWorkspaceContext` 的项目查询多选 `clientOrganization`。历史合同那一半与其它查询并行。授标那一半要用项目查询拿到的采购方，排在其后；已有历史合同关联时不再查。
+- `loadWorkspaceContext` 的项目查询多选 `clientOrganization` 与 `solicitationNumber`。历史合同那一半与其它查询并行。授标那一半要用项目查询拿到的采购方，排在其后；已有历史合同关联时不再查。
 - 结果取「或」，放进 `WorkspaceContext.hasAwardRecords`（可选，缺省按没有）。它在返回对象里排在 `hasImportLeads` 之前，因为 CHAIN-3b 的源码断言要求 `hasImportLeads` 是最后一个字段。`deriveMaterials` 为真时加 `AWARD_RECORDS`。
 
 - 备选 A：直接在 `store.ts` 里查两张表。否决：「什么算一条可用的授标 / 历史合同」是 T4 与 PROC-1 的约定，应留在各自目录。
@@ -83,27 +88,28 @@
 - 备选：不兜底，抛错让读取失败（第一版的选择，与 CHAIN-3b 一致）。否决：这只是阶段表的一个辅助提示，却会让五处一起 500——投标工作区读取、保存后的返回、成本核算、「下一步」卡、投标页摘要（BIDPAGE-1 `bid-page-summary`）。按没有是安全的方向：阶段照旧「仅人工」，不会多说「有材料」。
 - 备选：在每个调用方各自兜底。否决：五处重复，漏一处就又会 500。
 
-### D7：授标那一半只给平台超级管理员与本组织有效成员
+### D7：查哪些来源由调用方明确给出（三个取值，必填）
 
-`loadWorkspaceContext` 多一个必填选项 `{ includeOrgAwards: boolean }`，为 false 时不查授标、这一半按没有；历史合同那一半属于本项目，照常查。
+`loadWorkspaceContext` 多一个必填选项 `{ historySources }`：
+- `awards_and_links`：授标记录 + 本项目关联的历史合同。投标工作区读与写，调用人是平台超级管理员或本组织有效成员（`isSuperAdmin(user.role) || access.orgRole !== null`；`access.orgRole` 只在本组织成员关系有效时才有值）。
+- `links_only`：只查历史合同。投标工作区读与写，其他能读项目的人（已被移出组织、但项目成员关系还在的人）。授标记录是本组织跨项目的信息；历史合同是本项目的数据，他本来就能在项目卡上看到。
+- `none`：两类都不查。成本核算、「下一步」（含经它取数的投标页摘要）。它们只用价格表与可投标判定，不读材料与阶段表。
 
-- 投标工作区读与写：`isSuperAdmin(user.role) || access.orgRole !== null`。`access.orgRole` 只在本组织成员关系有效时才有值。
-- 成本核算、「下一步」（含经它取数的投标页摘要）：传 false。它们只用价格表与可投标判定，不看阶段表，查了也用不上。
-
-- 备选 A：不区分调用人。否决：已被移出组织、项目成员关系还在的人能从「执行」看出「本组织有这个采购方的已确认授标」，那是跨项目的信息。
-- 备选 B：调用人不是本组织有效成员时整个阶段都按没有。否决：项目关联的历史合同是本项目的数据，他本来就能在项目卡上看到。
-- 备选 C：成本核算与「下一步」也按调用人算。否决：它们不输出阶段表，算了只多几次查询，输出不变。
-- 备选 D：可选参数、缺省为 true。否决：新调用方一不留神就会漏给不该看的人；必填才逼每个调用方想清楚。
+- 备选 A：不区分调用人。否决：已被移出组织、项目成员关系还在的人能从「执行」看出「本组织有这个采购方的已确认授标」。
+- 备选 B：一个布尔「看不看授标」，历史合同总是查。否决：成本核算与「下一步」读不到材料，查历史合同纯属多余。
+- 备选 C：两个布尔（授标、历史合同各一个）。否决：「只查授标、不查历史合同」这个组合没有调用方要，两个布尔也更容易传反。
+- 备选 D：可选参数、缺省为两类都查。否决：新调用方一不留神就会漏给不该看的人；必填才逼每个调用方想清楚。
 
 ### D8：「历史授标与采购」有自己的说明；其它阶段不变
 
-`StageDef` 多两个可选字段 `manualRunZh`、`manualMissingZh`，只设在「历史授标与采购」上：
-- 靠人工材料执行：`只用本组织已确认或系统核实的历史授标（见「历史中标」页）和本项目关联的历史合同（见「情报」页签「历史采购与资料申请」），不是官方来源的全部记录`
-- 仅人工、没有材料：`官方授标与合同披露仅支持人工提供；还没有可用的记录：需要本组织已确认或系统核实的历史授标，或本项目关联的历史合同（前序 / 相关历史）；「待人工复核」「AI 提取·待确认」的不算`。前半句沿用通用写法，所以照样写明是哪个来源。
+`StageDef` 多两个可选字段 `manualRunZh`、`manualMissingZh`，只设在「历史授标与采购」上。两句都写明「采购方与本项目相同（或挂在本项目上）」：组织里有很多别的采购方的已确认授标、或项目没填采购方时，「历史中标」页上有记录，阶段却说缺——不写这个条件两处就对不上。
+- 靠人工材料执行：`只用本组织已确认或系统核实、采购方与本项目相同（或挂在本项目上）的历史授标（见「历史中标」页）和本项目关联的历史合同（见「情报」页「历史采购与资料申请」），不是官方来源的全部记录`
+- 仅人工、没有材料：`官方授标与合同披露仅支持人工提供；还没有可用的记录：需要本组织已确认或系统核实、采购方与本项目相同（或挂在本项目上）的历史授标，或本项目关联的前序 / 相关历史合同（待人工复核的不算）`。前半句沿用通用写法，所以照样写明是哪个来源。
 
 「未接通」分支不改：缺省来源清单里 `OFFICIAL_AWARDS` 是公开来源，解析为「仅人工」。只有显式配置成未接通时才走到这一支，那时「官方授标与合同披露未接通；这不表示没有记录，而是没有查」照样准确，与进口线索一致。「已接通」分支（`{来源}已接通`）也不改。
 
 - 备选 A：沿用通用的「只处理人工提供的历史授标或采购记录」。否决：系统核实的不是人工提供的；人也不知道这份材料从哪来、去哪里看、为什么没有。
+- 备选 D：去掉前半句「官方授标与合同披露仅支持人工提供；」。否决：主规格要求仅人工时写明是哪个来源；保留后仍在 500 字之内。
 - 备选 B：在面板上加链接或说明。否决：面板归 BIDPAGE 会话，别的分支也在改；写进阶段说明，面板原样显示。
 - 备选 C：把「进口线索」也换成新写法。否决：CHAIN-3b 的规格与断言锁着那两句，不在本 change 范围。
 
@@ -124,14 +130,16 @@
   - `npx tsx src/lib/tender-bid-readiness/__tests__/stage-policy.test.ts`：「历史授标与采购」两句说明逐字；进口线索两句不变；配置成未接通 / 已接通时用通用说明；只有这一个阶段带自己的说明。
   - `npx tsx src/lib/tender-bid-workspace/__tests__/workspace-view.test.ts`：`hasAwardRecords` 缺省 / false / true 时的材料与阶段；缺省与 false 的读取结果 `JSON.stringify` 相同。
 - 隔离库：`NODE_ENV=test npx tsx src/lib/tender-intel/__tests__/award-readiness-db.isolated.test.ts`。
-  - 不连库也跑：两个新文件的 import（认多行写法）；三个回灌键写法逐条与 `own-result-backfill.ts` 一致；`isOwnResultKeyOfProject` 的基础键、后继键、以本项目 id 开头的别的项目；`loadWorkspaceContext` 只有三处调用、各自的 `includeOrgAwards`。
+  - 不连库也跑：两个新文件的 import（认多行写法）；三个回灌键写法逐条与 `own-result-backfill.ts` 一致；`isOwnResultKeyOfProject` 的基础键、后继键、以本项目 id 开头的别的项目；`loadWorkspaceContext` 只有三处调用、各自的 `historySources`。
   - 授标：
     - 不算：「待人工复核」（两种状态组合）、「AI 提取·待确认」、已撤回、别的采购方、别的组织（挂着本项目 id）、本项目登记的结果（基础键、后继键、后来被公开数据观察到）。
     - 算：采购方写法不同（授标一侧、项目一侧 `"The City of  Fixture,"`）、系统核实、我方另一个项目登记的结果、挂在本项目上且最早来源是人工确认、没填采购方的项目；撤回后回到原样。
   - 历史合同：「当前」不算、前序与相关历史算、别的项目与别的组织（挂着本项目 id）不算。
-  - 被移出组织的项目成员读 → 仅人工；同一时刻组织管理员读 → 执行；历史合同照常算。
+  - 被移出组织的项目成员读 → 仅人工、授标两张表 0 次查询、历史合同 1 次；同一时刻组织管理员读 → 执行；历史合同照常算。成本核算与「下一步」：授标与历史合同都是 0 次（对照：组织管理员读工作区时都查）。
+  - 本标自己的招标编号（规范化后相同、超过一页、挂在本项目上）不算；没有招标编号的同采购方项目算；第二页里有别的招标时算。
+  - 以最早的来源为准：来源类型与键前缀一致；写入时间与观察时间故意相反；写入时间相同时按来源 id。
   - 开关：只开一个开关；两个都关时读取结果与什么都没有的项目相同；关时两张表的查询被换成假的 `Promise.reject` 也没被调到（对照：开着时会调到、出错按没有）。
-  - 查询出错：读取 200，阶段按没有，各记一行不带名称、id 与错误原文的 warn。
+  - 查询出错（第 1 步、第 2 步取记录、第 2 步取来源、历史合同，各注入一次 `Promise.reject`）：读取 200，阶段按没有，各记一行不带名称、id 与错误原文的 warn。
   - 经 `GET` 投标工作区读取：除材料与阶段外，写入前后整个响应逐字相同（不带中标方、金额、编号）。
 - 既有不改期望：`stage-policy.test.ts` 与 `workspace-view.test.ts` 的既有断言、`bid-workspace-db.isolated.test.ts`、`readiness-submission-db.isolated.test.ts`、`readiness-count-db.isolated.test.ts`、`import-leads.test.ts`、`web-next-step(-db)`、BIDPAGE-1 `bid-page-summary` 的测试。
 - 全量：`npm test`、`npm run test:ci`、`npm run typecheck`、`npm run lint:baseline`、`openspec validate bid-readiness-award-records --strict`。
@@ -141,7 +149,8 @@
 - 采购方写法不同、规范化后也不同的授标不算（与 CHAIN-2 / CHAIN-3 同一限制）。可以在本项目历史授标检索里确认一条，或把项目采购方改成同一写法。
 - 本标的授标若先被别的路径记下（历史授标检索的人工确认、组织页的人工录入、重复建的项目），之后登记投标结果时又挂到这条记录上，它的最早来源不是本项目的结果，不会被剔除。这只发生在截标之后，那时这一阶段已经用不上。
 - 这里的「有」包括我方过去的中标，所以和进口线索面板「本项目采购方的历史中标者（来自授标记录，不含我方结果）」的口径不同：阶段可能「执行」，而进口线索面板说「本项目采购方还没有他人中标的记录（不含我方结果），没法比对。」
-- 授标记录 `projectId` 没有索引。第 1 步走 `[orgId, buyerNameNormalized]`；第 2 步按 `[orgId, verificationStatus, status]` 走索引再过滤，最多扫本组织有效已确认的授标行；关联表有 `[orgId, projectId]`。只在投标工作区读与写时查（成本核算、「下一步」、投标页摘要不查授标）。
+- 第 2 步用不上 `projectId` 索引：`AwardRecord` 没有这个索引，为了零 schema 不加。它按 `[orgId, verificationStatus, status]` 走索引再过滤，最多扫本组织有效已确认的授标行。第 1 步走 `[orgId, buyerNameNormalized]`；关联表有 `[orgId, projectId]`。只在投标工作区读与写时查（成本核算、「下一步」、投标页摘要两类都不查）。
+- 项目没填招标编号时，外部情报自动观察到的这一标自己的授标会被算成历史（阶段从「仅人工」变「执行」）。招标编号写法规范化后仍不同（例如带修订后缀）时同样。
 - 能读投标工作区的本组织成员能从「执行」看出「这个采购方有已确认的授标，或本项目关联了历史合同」（看不到内容）。同组织成员本来就能在「历史中标」页与项目卡看到这些记录；不是本组织有效成员的人看不到授标那一半（D7）。
-- 查询出错时阶段说「还没有可用的记录」，与真的没有分不出来；只在日志里有一行警告（D6）。
+- 「查不出来」与「真的没有」是同一句「还没有可用的记录」，只在日志里有一行警告（D6）；不是本组织有效成员的人看到的也是这一句（D7）——这一点是有意的，不让他看出差别。
 - 组织管理员撤回授标后，阶段在下次读取时回到「仅人工」。历史合同关联目前没有删除入口（只有建与改关系的 upsert），关联错了只能把关系改成「当前」——这是 PROC-1 既有的限制，不在本 change 范围。

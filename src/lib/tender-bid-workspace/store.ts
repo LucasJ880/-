@@ -27,22 +27,28 @@ export async function loadWorkspace(projectId: string): Promise<StoredWorkspace 
 
 /** 读取结果要用到的项目事实：截标时间、我方名称、文件数、已报价的供应商行数、提交记录（FLOW-H4c）、有没有导入的进口记录（CHAIN-3b）、有没有历史授标或采购记录（CHAIN-3d）。 */
 /**
- * `includeOrgAwards`：要不要看本组织的授标记录（跨项目的信息）。只有平台超级管理员与本组织有效成员才看——
- * 已被移出组织、但项目成员关系还在的人照样能读工作区，不能借阶段表看出「本组织有这个采购方的已确认授标」。
- * 为 false 时不查授标；项目关联的历史合同属于本项目，照常查。
+ * CHAIN-3d「历史授标或采购记录」这份材料查哪些来源（必填，逼每个调用方想清楚）：
+ * - `awards_and_links`：本组织的授标记录（跨项目的信息）+ 本项目关联的历史合同。只给平台超级管理员与本组织有效成员。
+ * - `links_only`：只查本项目关联的历史合同。已被移出组织、但项目成员关系还在的人照样能读工作区，
+ *   不能借阶段表看出「本组织有这个采购方的已确认授标」。
+ * - `none`：都不查（成本核算、「下一步」与投标页摘要不看阶段表，用不上这份材料）。
  */
-export async function loadWorkspaceContext(projectId: string, orgId: string, now: Date, opts: { includeOrgAwards: boolean }): Promise<WorkspaceContext> {
+export type WorkspaceHistorySources = "awards_and_links" | "links_only" | "none";
+
+export async function loadWorkspaceContext(projectId: string, orgId: string, now: Date, opts: { historySources: WorkspaceHistorySources }): Promise<WorkspaceContext> {
   const [project, org, documentCount, quotedSupplierCount, hasImportLeads, hasHistoryProcurement] = await Promise.all([
-    db.project.findUnique({ where: { id: projectId }, select: { closeDate: true, dueDate: true, submittedAt: true, clientOrganization: true } }),
+    db.project.findUnique({ where: { id: projectId }, select: { closeDate: true, dueDate: true, submittedAt: true, clientOrganization: true, solicitationNumber: true } }),
     db.organization.findUnique({ where: { id: orgId }, select: { name: true } }),
     db.projectDocument.count({ where: { projectId } }),
     db.inquiryItem.count({ where: { inquiry: { projectId }, status: "quoted" } }),
     hasImportLeadsForReadiness({ orgId, projectId }),
-    hasHistoryProcurementLinkForReadiness({ orgId, projectId }),
+    opts.historySources === "none" ? Promise.resolve(false) : hasHistoryProcurementLinkForReadiness({ orgId, projectId }),
   ]);
-  // CHAIN-3d：授标那一半要用项目的采购方，所以在项目查询之后；有历史采购关联、或调用人不该看本组织授标时不查
+  // CHAIN-3d：授标那一半要用项目的采购方与招标编号，所以在项目查询之后；已有历史合同关联、或不是 awards_and_links 时不查
   const hasAwardRecords =
-    hasHistoryProcurement || (opts.includeOrgAwards && (await hasAwardRecordsForReadiness({ orgId, projectId, buyer: project?.clientOrganization ?? null })));
+    hasHistoryProcurement ||
+    (opts.historySources === "awards_and_links" &&
+      (await hasAwardRecordsForReadiness({ orgId, projectId, buyer: project?.clientOrganization ?? null, solicitationNumber: project?.solicitationNumber ?? null })));
   const closing = project?.closeDate ?? project?.dueDate ?? null;
   // FLOW-H4c：截标之后，可投标判定要看提交记录（与项目当前提交时间对得上的那条的回执编号）；截标之前用不到，不查
   const afterClosing = !!closing && now.getTime() >= closing.getTime();

@@ -49,8 +49,8 @@ console.log("tender-bid-readiness stage-policy");
 }
 {
   // CHAIN-3d：「历史授标与采购」有自己的说明；进口线索仍用通用说明
-  const HIST_RUN = "只用本组织已确认或系统核实的历史授标（见「历史中标」页）和本项目关联的历史合同（见「情报」页签「历史采购与资料申请」），不是官方来源的全部记录";
-  const HIST_MISSING = "官方授标与合同披露仅支持人工提供；还没有可用的记录：需要本组织已确认或系统核实的历史授标，或本项目关联的历史合同（前序 / 相关历史）；「待人工复核」「AI 提取·待确认」的不算";
+  const HIST_RUN = "只用本组织已确认或系统核实、采购方与本项目相同（或挂在本项目上）的历史授标（见「历史中标」页）和本项目关联的历史合同（见「情报」页「历史采购与资料申请」），不是官方来源的全部记录";
+  const HIST_MISSING = "官方授标与合同披露仅支持人工提供；还没有可用的记录：需要本组织已确认或系统核实、采购方与本项目相同（或挂在本项目上）的历史授标，或本项目关联的前序 / 相关历史合同（待人工复核的不算）";
   const hist = (r: ReturnType<typeof run>) => r.stages.find((s) => s.key === "historical_awards")!;
   const none = run(["TENDER_DOCUMENTS"]);
   ok("历史授标与采购：没有记录 → 仅人工，说明写明来源、还缺哪两类、待复核与 AI 提取的不算", hist(none).decision === "MANUAL_ONLY" && hist(none).detailZh === HIST_MISSING && hist(none).missingMaterials.join() === "AWARD_RECORDS");

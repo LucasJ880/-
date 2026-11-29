@@ -55,8 +55,8 @@ export const TENDER_INTEL_STAGES: readonly StageDef[] = [
   {
     key: "historical_awards", labelZh: "历史授标与采购", stageClass: "SOURCE_DEPENDENT", requires: [], sourceKey: "OFFICIAL_AWARDS", manualMaterial: "AWARD_RECORDS",
     // CHAIN-3d：材料由服务端从授标记录与项目关联的历史合同推导，说明写清用了什么、去哪里看、还缺什么
-    manualRunZh: "只用本组织已确认或系统核实的历史授标（见「历史中标」页）和本项目关联的历史合同（见「情报」页签「历史采购与资料申请」），不是官方来源的全部记录",
-    manualMissingZh: "还没有可用的记录：需要本组织已确认或系统核实的历史授标，或本项目关联的历史合同（前序 / 相关历史）；「待人工复核」「AI 提取·待确认」的不算",
+    manualRunZh: "只用本组织已确认或系统核实、采购方与本项目相同（或挂在本项目上）的历史授标（见「历史中标」页）和本项目关联的历史合同（见「情报」页「历史采购与资料申请」），不是官方来源的全部记录",
+    manualMissingZh: "还没有可用的记录：需要本组织已确认或系统核实、采购方与本项目相同（或挂在本项目上）的历史授标，或本项目关联的前序 / 相关历史合同（待人工复核的不算）",
   },
   { key: "import_leads", labelZh: "进口线索", stageClass: "SOURCE_DEPENDENT", requires: [], sourceKey: "LICENSED_TRADE_DATA", manualMaterial: "IMPORT_LEADS" },
   { key: "supplier_matching", labelZh: "供应商匹配", stageClass: "AUTO", requires: ["TENDER_DOCUMENTS"] },
