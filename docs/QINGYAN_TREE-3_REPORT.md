@@ -29,11 +29,11 @@ PR：[LucasJ880/-#584](https://github.com/LucasJ880/-/pull/584)。任务书：`d
 
 ## 4. 门禁
 
-实现者在干净 worktree、新建空库上各跑一遍（`scratchpad/gate2.sh`）。分支提交 `387c1eb9` 叠在 `4909bddf`（main `58508ecc` + TREE-2 归档提交，只动 docs 与 openspec）上；之后 TREE-2 归档 #583 合并成 `e77e2c72`，分支变基到它（`368c8e13`），与 `387c1eb9` 只差 TREE-2 的报告与交接两份文档（代码相同，交接 D-26）。
+实现者在干净 worktree、新建空库上各跑一遍（`scratchpad/gate2.sh`）。挑错与五轮复核改完后，分支变基到当时的 main `8a866cd8`（它动过 `scripts/`，按交接 D-26 重跑全量），分支 `b0a1115f` 与 main `8a866cd8` 各一遍：
 
-| 项 | 分支 `387c1eb9` | main `58508ecc` 基线（新库） |
+| 项 | 分支 `b0a1115f` | main `8a866cd8` 基线（新库） |
 |---|---|---|
-| `npm test` | 750/760 通过，10 失败 | 746/756，10 失败 |
+| `npm test` | 755/765 通过，10 失败 | 751/761，10 失败 |
 | 失败项 | 10 项与 main 逐条相同（Autopilot A2-P0、Phase3A-3 / 3A-4 ×2 / 3A-5、报价 PDF 分页、Sunny 工艺单 DB、T4 授标矩阵、RFQ-AUTO-2、MAIL-2），没有新增 | — |
 | `test:ci` | PASS | — |
 | `typecheck` | 通过 | — |
@@ -42,7 +42,7 @@ PR：[LucasJ880/-#584](https://github.com/LucasJ880/-/pull/584)。任务书：`d
 | openspec | `research-branches-awards --strict` 通过；`--specs --strict` 162/162 | — |
 | 受保护文件（`prisma/`、`vercel.json`、`workforce-runtime/`、`.claude/launch.json`） | 没有改动 | — |
 
-GitHub CI（`validate-lint-typecheck-test-build`）在 `368c8e13` 上 success（2026-11-23 15:26 UTC）。
+之后 main 又合了 BIDPAGE-6 归档（#589，`96113ce4`，只动 docs 与 openspec），分支变基到它（`29ad93a3`）：与 `b0a1115f` 相比 `docs/`、`openspec/` 之外 0 行差异（代码相同）；快门禁 `openspec validate research-branches-awards --strict` 通过、`--specs --strict` 163/163、测试注册通过。GitHub CI（`validate-lint-typecheck-test-build`）在 `b0a1115f` 上 success；新头的 CI 结果见 PR。
 
 ## 5. 多维审查
 
