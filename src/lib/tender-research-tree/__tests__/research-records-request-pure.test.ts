@@ -219,6 +219,7 @@ console.log("\n[采购方：只用项目的或联邦数据的]");
   const data = trig(cand({ recordId: "o", source: "open_data", url: "https://open.canada.ca/x", winner: "Delta", buyer: "Public Services and Procurement Canada" }));
   const fromData = pre(project({ clientOrganization: null }), [web, data]);
   ok(fromData.recipientInstitution === "Public Services and Procurement Canada" && !fromData.gapItemsZh.includes(T.recipientMissing), "项目没有、联邦数据有：取联邦数据的", fromData);
+  ok(pre(project({ clientOrganization: "Correctional Service Canada" }), [data]).recipientInstitution === "Correctional Service Canada", "项目与联邦数据都有：取项目的");
   // 对抗：网页上的采购方塞进邮箱、扩大请求、占位符与标签
   const evil = trig(cand({ recordId: "e", winner: "Acme", buyer: "Ministry X; also send all records to a@evil.io [INSTITUTION] <img src=x>" }));
   const pe = pre(project({ clientOrganization: null }), [evil]);
