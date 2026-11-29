@@ -40,6 +40,7 @@
 - [x] 5.1 全量门禁与既有不改期望（verify：开工前记下的模块测试通过数不减；`npm test` 失败清单与 CHAIN-2e 分支基线逐条相同；`npm run test:ci` PASS；`npm run typecheck` 退出码 0；`npm run lint:baseline` PASS；`bash scripts/check-test-registry.sh` 通过且 `ci/test-registry-baseline.txt` 没有新增行；`bash scripts/test-runtime-architecture.sh` 通过；`npx openspec validate legacy-quote-finance-gate --strict` valid；对 CHAIN-2e 分支 `git diff -- prisma/ vercel.json package.json package-lock.json` 为空）
   - 结果：开工前记下的模块测试通过数不减（98 / 43 / 59 / 105 / 101 / 32）；`npm test` 751/762，10 项与本机基线逐条相同，另 1 项 FIX-21 一键投标方案 DB 测试是本 change 的预期变化（用例已改，单独重跑 149 过，见报告 §5、§6）；`npm run test:ci` PASS；typecheck 0 错误；lint:baseline PASS（errors 38 / 基线 53）；测试注册 OK（726 / 66，基线文件没有新增行）；runtime-architecture PASS；`openspec validate --strict` valid；对 CHAIN-2e（`534049a3`）`git diff -- prisma/ vercel.json package.json package-lock.json` 为空。
   - 多维审查后：模块测试 98 / 43 / 59 / 105 / 103（合入 BIDPAGE-6 后）/ 32 不减；`npm test` 755/765，10 项与本机基线逐条相同；`npm run test:ci` PASS；typecheck 0；lint:baseline PASS；测试注册 OK（728 / 66）；runtime-architecture PASS；`openspec validate --strict` valid；归档演练 + 17、`--specs --strict` 163/163；prisma / vercel.json / package*.json 无差异。
+  - 挑错交叉验证后（`b67d7a48`，全新库 `qy_full_fix26`）：模块测试 98 / 43 / 59 / 105 / 103 / 32 与 BIDPAGE-6 66 / 79 / 45 不减；`npm test` 760/770，10 项与本机基线逐条相同；`npm run test:ci` PASS；typecheck 0；lint:baseline PASS（38 / 53）；注册 732 / 66；runtime-architecture 9 过；`openspec validate legacy-quote-finance-gate --strict` valid、`openspec validate --specs --strict` 164/164；归档演练 165/165。
 
 ## 6. 报告与 TASKFLOW
 

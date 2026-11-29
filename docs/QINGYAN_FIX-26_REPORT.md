@@ -188,38 +188,40 @@ M 14 个全部抓住；G 12 个抓住 9 个，没抓住的 3 个是预期行为�
 
 审查员变异里另一个没被抓住的 M11（项目成员关系不在用时仍按项目角色算，`legacy-access.ts`）不在协调会话的 X 清单里，本轮没补测试，见 §9。
 
-既有测试（第一轮开工前 `534049a3` / 本轮修订前 `731bc0c5`（合入 BIDPAGE-6 后）/ 本轮改完后）：
+既有测试（第一轮开工前 `534049a3` / 多维审查修订前 `731bc0c5`（合入 BIDPAGE-6 后）/ 多维审查修订后 / 挑错交叉验证修订后 `b67d7a48`）：
 
-| 测试 | 第一轮开工前 | 本轮修订前 | 改完后 |
-|---|---|---|---|
-| `src/lib/projects/__tests__/project-routes-guard.test.ts` | 98 | 98 | 98 |
-| `src/lib/quote-engine/__tests__/quote-engine-contract.test.ts` | 43 | 43 | 43 |
-| `src/lib/project-finance/__tests__/finance-access.test.ts` | 59 | 59 | 59 |
-| `src/lib/mention-gateway/__tests__/m2c-tool-policy.test.ts` | 105 | 105 | 105 |
-| `src/components/bid-page-v2/__tests__/bid-page-v2.test.tsx` | 101 | 103（BIDPAGE-6 多 2 条） | 103 |
-| `src/lib/quote/__tests__/export-customer-pdf.test.ts`（FIX-26a） | 32 | 32 | 32 |
-| BIDPAGE-6：`quote-confirm.test.ts` / `quote-confirm-db.isolated.test.ts` / `quote-actions.test.tsx` | — | — | 66 / 79 / 45 过 |
-| 另跑：`quote-step` / `quote-ops-contract` / `m1-tool-policy` / `marketing-tools-org-isolation` | — | — | 64 / 75 / 124 / 36 过 |
-| 另跑（隔离库）：CHAIN-2e 比价与报价引擎 / BIDPAGE-4 只报总价 / BIDPAGE-3 逐行报价 | — | — | 155 / 72 / 64 过 |
+| 测试 | 第一轮开工前 | 多维审查修订前 | 多维审查修订后 | 挑错交叉验证修订后 |
+|---|---|---|---|---|
+| `src/lib/projects/__tests__/project-routes-guard.test.ts` | 98 | 98 | 98 | 98 |
+| `src/lib/quote-engine/__tests__/quote-engine-contract.test.ts` | 43 | 43 | 43 | 43 |
+| `src/lib/project-finance/__tests__/finance-access.test.ts` | 59 | 59 | 59 | 59 |
+| `src/lib/mention-gateway/__tests__/m2c-tool-policy.test.ts` | 105 | 105 | 105 | 105 |
+| `src/components/bid-page-v2/__tests__/bid-page-v2.test.tsx` | 101 | 103（BIDPAGE-6 多 2 条） | 103 | 103 |
+| `src/lib/quote/__tests__/export-customer-pdf.test.ts`（FIX-26a） | 32 | 32 | 32 | 32 |
+| BIDPAGE-6：`quote-confirm.test.ts` / `quote-confirm-db.isolated.test.ts` / `quote-actions.test.tsx` | — | — | 66 / 79 / 45 过 | 66 / 79 / 45 过 |
+| 另跑：`quote-step` / `quote-ops-contract` / `m1-tool-policy` / `marketing-tools-org-isolation` | — | — | 64 / 75 / 124 / 36 过 | 全量里通过（没单独跑） |
+| 另跑（隔离库）：CHAIN-2e 比价与报价引擎 / BIDPAGE-4 只报总价 / BIDPAGE-3 逐行报价 | — | — | 155 / 72 / 64 过 | 全量里通过（没单独跑） |
 
 安全审查员实测、确实不出成本的出口（S6）：一键投标方案 GET、任务详情 GET、活动流、版本历史、全文搜索、项目详情、`bid-page-summary`。
 
 ## 6. 门禁
 
-本轮（多维审查修订后，`de4d5333` 的源码；全新库 `qy_full_fix26`，`prisma migrate deploy` 后）：
+本轮（挑错交叉验证修订后，`b67d7a48` 的源码；全新库 `qy_full_fix26`：`DROP DATABASE` / `CREATE DATABASE` 后 `prisma migrate deploy`）。最终头在 `b67d7a48` 之上只改了本报告与 `tasks.md`（文档），在最终头上又跑了一遍测试注册校验与两种 `openspec validate`，结果相同：
 
 | 命令 | 结果 |
 |---|---|
-| `npm test`（`< /dev/null`） | **755/765 通过，10 失败，与本机基线 10 项逐条相同**（见下表）；偶发四项都没出现；全量里 typecheck 0 错误；本 change 的四个测试 107 / 28 / 194 / 153 全过 |
-| CI 子集 `npm run test:ci`（CI 同款环境变量） | PASS（含两个新的不连库测试 107 / 28、`check-swc-nullish-logical`、测试注册校验） |
+| `npm test`（`< /dev/null`） | **760/770 通过，10 失败，与本机基线 10 项逐条相同**（见下表）；偶发四项（Supplier Intel S1 T20、网站询盘并发认领、CAL-1、FLOW-H1）都没出现；全量里 typecheck 0 错误；本 change 的四个测试 113 / 42 / 209 / 155 全过（总数比上一轮 765 多 5 条，来自合入的 main `5f3570c9`） |
+| CI 子集 `npm run test:ci`（CI 同款环境变量，`env -u DATABASE_ENVIRONMENT`、`ci` 库地址） | PASS（含两个新的不连库测试 113 / 42、`check-swc-nullish-logical`、测试注册校验） |
 | `npm run typecheck` | 0 错误 |
 | `npm run lint:baseline` | PASS（errors 38 / 基线 53，无新增 fingerprint） |
 | `npx tsx scripts/check-swc-nullish-logical.test.ts` | PASS |
-| `bash scripts/check-test-registry.sh` | OK（已注册 728，基线剩余 66；`ci/test-registry-baseline.txt` 没有改动） |
+| `bash scripts/check-test-registry.sh` | OK（已注册 732，基线剩余 66；`ci/test-registry-baseline.txt` 没有改动；比上一轮 728 多的 4 个来自合入的 main，本轮没有新测试文件） |
 | `bash scripts/test-runtime-architecture.sh` | PASS（9 通过） |
 | `npx openspec validate legacy-quote-finance-gate --strict` | valid |
-| 归档演练（临时副本里 `openspec archive legacy-quote-finance-gate --yes` 后 `openspec validate --specs --strict`） | `projects/legacy-quote-finance-view` + 17 条；163/163 通过；演练只在副本里做 |
-| `git diff 534049a3 -- prisma/ vercel.json package.json package-lock.json` | 空 |
+| `npx openspec validate --specs --strict`（CHAIN-4d 合并后 CI 多的一步） | 164/164 通过 |
+| 归档演练（临时副本里 `openspec archive legacy-quote-finance-gate --yes` 后 `openspec validate --specs --strict`） | `projects/legacy-quote-finance-view` + 17 条（23 个场景）；165/165 通过；演练只在副本里做 |
+| 模块测试（§5 既有测试表） | project-routes-guard 98、quote-engine-contract 43、finance-access 59、m2c-tool-policy 105、bid-page-v2 103、export-customer-pdf 32、BIDPAGE-6 quote-confirm 66 / quote-confirm-db 79 / quote-actions 45，与上一轮相同 |
+| `git diff 1b8ea807 HEAD -- prisma/ vercel.json package.json package-lock.json .claude/launch.json openspec/config.yaml openspec/specs src/lib/quote/export-pdf.ts src/lib/inquiry src/lib/muse-bridge src/lib/bid-page-v2 src/lib/project-finance/access.ts src/lib/project-finance/view-hint.ts src/lib/agent-tasks src/lib/agent-core/skills/flow-runner.ts`（对 PR 的 base：CHAIN-2e 分支） | 空；`docs/` 下没有删文件 |
 | `docs/acceptance/fix-26/prod-check.sql` | 隔离库测试整段执行（10 段 SELECT），输出里没有报价单标题、备注原文 |
 
 全量失败清单与基线逐条对照：
@@ -237,7 +239,7 @@ M 14 个全部抓住；G 12 个抓住 9 个，没抓住的 3 个是预期行为�
 | Quote Operations 客户报价 PDF 分页布局 | 是 |
 | 招标询价 自动起草第 1 轮 DB（RFQ-AUTO-2） | 是 |
 
-第一轮（`1d7019ba` 的源码）：全量 751/762，10 项基线 + FIX-21 一键投标方案 DB 测试（D7 的预期变化，改用例后单独重跑 149 过）；CI 子集 PASS；其余门禁同上。
+多维审查修订那轮（`de4d5333` 的源码）：全量 755/765，10 项与基线相同；CI 子集 PASS；注册 728 / 66；归档演练 163/163；其余同上。第一轮（`1d7019ba` 的源码）：全量 751/762，10 项基线 + FIX-21 一键投标方案 DB 测试（D7 的预期变化，改用例后单独重跑 149 过）；CI 子集 PASS；其余门禁同上。
 
 ## 7. GATE（已定）
 
