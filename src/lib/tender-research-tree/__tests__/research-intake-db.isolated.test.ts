@@ -314,6 +314,10 @@ async function main() {
     console.log("\n[有在查的树]");
     const busy = track(await postJson(WRITER, p1, paste("research_similar")));
     ok(busy.status === 409 && busy.body.error === "调研树还在查，等这一棵查完再补" && (await intakeAudits(p1)).length === 1 && filesOf(p1).length === 1 && (await researchJobs(p1)).length === 1, "同项目的调研树还在运行：409，没有新的审计行、文件与 Job", busy);
+    // 注定被拒的不解析 PDF：一份解析不了的「PDF」在有在查的树时直接 409（不是「读不出来」的 400）
+    const brokenPdf = new Blob([new TextEncoder().encode("%PDF-1.4\n this is not really a pdf")], { type: "application/pdf" });
+    const busyPdf = track(await postForm(WRITER, p1, { branchKey: "research_similar", kind: "pdf", file: brokenPdf }));
+    ok(busyPdf.status === 409 && busyPdf.body.error === "调研树还在查，等这一棵查完再补" && filesOf(p1).length === 1, "有在查的树时上传 PDF：先回 409，不读文件、不解析", busyPdf);
     const wBusy = track(await postJson(WRITER, p1, { action: "withdraw", intakeId: intake1 }));
     ok(wBusy.status === 409 && (await intakeAudits(p1)).length === 1, "有在查的树时撤回：409，不撤", wBusy);
 
@@ -458,6 +462,12 @@ async function main() {
     const inW = ((vW.body.branches as Array<Record<string, unknown>>).find((b) => b.key === "research_prior_awards")!.intakes as Array<Record<string, unknown>>);
     ok(inW.find((x) => x.intakeId === intake1)?.withdrawn === true && inW.find((x) => x.intakeId === intake2)?.withdrawn === false, "补页列表里撤回的那页标已撤回", inW);
     ok((await roomPrior())?.recordCount === 1, "树干结论跟着变：撤回后往期同标回到 1 条（只剩截图那条）");
+    const { intakeViewsOf } = await import("../view");
+    const { loadProjectIntakeIndex } = await import("../intake-store");
+    const idx = await loadProjectIntakeIndex(ORG, p1);
+    const shotEntry = idx.find((e) => e.intakeId === intake2)!;
+    const asWithdrawn = intakeViewsOf([{ ...shotEntry, withdrawn: true, withdrawnAt: new Date().toISOString() }], new Map()).get("research_prior_awards")![0]!;
+    ok(asWithdrawn.fileUrl === null && intakeViewsOf([shotEntry], new Map()).get("research_prior_awards")![0]!.fileUrl !== null, "撤回了的截图不再给原图地址（原文件已删）");
     const again = track(await postJson(WRITER, p1, { action: "withdraw", intakeId: intake1 }));
     ok(again.status === 200 && again.body.changed === false && (await intakeAudits(p1)).filter((a) => a.action === INTAKE_WITHDRAW_AUDIT_ACTION).length === 1, "再撤回一次：不再写、不再重算", again.body);
 
