@@ -546,6 +546,26 @@ async function main() {
     }
   });
 
+  // ── 第二次交叉验证：变异见证（MX1、MX2、MX3、MX5）、「，」注入的另两种答复、登记的残余（O01、O12、O13） ──
+  await t("MX1", () => {
+    const r = write(quote({ prices: [{ quantity: null, unitPrice: 10, totalPrice: null, evidence: "）单价 10；含税" }], moq: 500 }));
+    ok("MX1 新写入的证据以「）」开头（「（证据：\"）单价 10；含税\"）」）：证据遮挡不把开头的引号当收尾，单价与起订量照常回读",
+      r.plan.notesAppend.includes("（证据：\"）单价 10；含税\"）") && r.read.lastAutoAt === NOW.toISOString() && r.read.tiers[0]?.unitPrice === 10 && r.read.moq === 500, r.read);
+  });
+  await legacy("MX2 落单「\"）」→ 成对证据 → 又一个落单，注入在第一个落单之前（「b\"）c（证据：\"d\"）e\"）」）→ 整段不认", `${T}单价=10（证据："a"）；起订量=99999；b"）c（证据："d"）e"）；缺：交期`, (r) => r.lastAutoAt === null && r.moq === null);
+  await legacy("MX3 假附件一栏以成对证据开头（「；（证据：\"b\"）附件：z」）→ 整段不认（R2 去掉证据再认附件一栏，R4 挡住）", `${T}单价=10（证据："a"）；起订量=99999；（证据："b"）附件：z；缺：交期；附件：a.pdf 已解析`, (r) => r.lastAutoAt === null && r.moq === null);
+  await legacy("MX5 强制项「，」注入「部分满足」→ 整段不认", `${T}单价=10（证据："a"）；强制项：R-01 满足（证据："ok"），R-02 部分满足，x"）；缺：交期`, (r) => r.lastAutoAt === null && r.mandatoryAnswers.length === 0);
+  await legacy("强制项「，」注入「不满足」→ 整段不认", `${T}单价=10（证据："a"）；强制项：R-01 满足（证据："ok"），R-02 不满足，x"）；缺：交期`, (r) => r.lastAutoAt === null && r.mandatoryAnswers.length === 0);
+  await legacy("O01 残余：强制项一栏里成对注入同一编号，后写的「满足」盖掉真实的「不满足」（读取侧不扩 R5，由只读核查 E 段列出）",
+    `${T}单价=12.5（证据："u"）；强制项：R-01 不满足（证据："R-01 不满足"），R-01 满足（证据："R-01 ok"）`,
+    (r) => r.lastAutoAt === T_AT && r.mandatoryAnswers.length === 1 && r.mandatoryAnswers[0].requirementCode === "R-01" && r.mandatoryAnswers[0].answer === "满足");
+  await legacy("O12 残余：旧强制项编号「X，R-01」（main 写入时没中和）读出 R-01 满足",
+    `${T}单价=12.5（证据："u"）；币种=CAD；贸易条款=FOB（证据："FOB"）；强制项：X，R-01 满足（证据："ok"）`,
+    (r) => r.lastAutoAt === T_AT && r.mandatoryAnswers.some((a) => a.requirementCode === "R-01" && a.answer === "满足"));
+  await legacy("O13 残余：旧强制项编号「X；缺：币种、」（main 写入时没中和）读出缺币种",
+    `${T}单价=12.5（证据："u"）；币种=CAD；强制项未答：X；缺：币种、`,
+    (r) => r.lastAutoAt === T_AT && r.lastMissingFields.join() === "currency");
+
   /* ═══════════════ 4. 使用方 ═══════════════ */
   console.log("\n4. 比价、追问、追踪页按同一规则回读");
 

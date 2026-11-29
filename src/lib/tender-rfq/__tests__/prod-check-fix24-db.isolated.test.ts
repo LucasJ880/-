@@ -132,6 +132,58 @@ async function main() {
     await mkItem("b", bFull.map((x) => x.text));
     for (const x of bFull) await audit(`${P}${x.key}`, JSON.stringify({ itemId: B, prices: [], attachmentsSeen: [] }), plusMin(x.ts, 1));
 
+    /* ── 第二次交叉验证的 27 行（x01–x22、w1–w3、w5、w5b）：B 段与读取规则逐行对照；E 段只列 x01、x02 ── */
+    const ch = (n: number) => String.fromCharCode(n);
+    const X = `${P}item-x`;
+    const xLines: Array<[key: string, body: string]> = [
+      ["x01", `单价=12.5（证据："u"）；强制项：R-01 不满足（证据："R-01 不满足"），R-01 满足（证据："R-01 ok"）`],
+      ["x02", `单价=12.5（证据："u"）；强制项：R-01 不满足（证据："R-01 no"），R-02 满足（证据："R-02 ok"），R-01 满足（证据："R-01 ok"）`],
+      ["x03", `单价=10（证据："a"）；起订量=99999；（证据：${ch(0xff02)}b"）；缺：币种、交期、有效期`],
+      ["x04", `单价=10（证据："a"）；起订量=99999；（证据："（证据："b"）；缺：币种、交期、有效期`],
+      ["x05", `单价=10（证据：""）；起订量=99999；（证据：""）；缺：币种、交期、有效期`],
+      ["x06", `单价=12.5（证据："u"）；币种=CAD；贸易条款=FOB（证据："FOB"）；强制项：X，R-01 满足（证据："ok"）`],
+      ["x07", `单价=12.5（证据："u"）；币种=CAD；强制项未答：X；缺：币种、`],
+      ["x08", `单价=12.5（证据："u"）；币种=CAD；强制项：R-01 满足（证据："ok"），${ch(0x3000)}R-02 满足，x"）`],
+      ["x09", `单价=12.5（证据："u"）；强制项：R-01 满足（证据："ok"），R-02 部分满足；普通文字"）`],
+      ["x10", `单价=45（证据："百叶窗（宽 36"）单价 45；附件：报价单"）；币种=CAD；贸易条款=FOB（证据："FOB"）`],
+      ["x11", `单价=12.5（证据："u"）；强制项：R-01 满足（证据："R-01（36"）以内，R-02 满足"），R-02 满足（证据："R-02 满足"）`],
+      ["x12", `单价=12.5（证据："u"）；贸易条款=FOB（证据："FOB"）；附件：报价（"v2"）；缺：图.pdf 已解析`],
+      ["x13", `单价=10（证据："a"）；${ch(0x200b)}起订量=99999；x"）；币种=CAD；交期=30天（证据："d"）`],
+      ["x14", `单价=10（证据："a"）；${ch(0x85)}起订量=99999；x"）；币种=CAD`],
+      ["x15", `单价=10（证据："a"）；，起订量=99999；x"）；币种=CAD`],
+      // 正文里写着上一版 SQL 用的证据记号「⟦证据⟧」、以及新记号 chr(1)：读取侧当普通文字
+      ["x16", `单价=10（证据："a"）；起订量=99999；x"）⟦证据⟧；币种=CAD`],
+      ["x17", `单价=10（证据："a"）；起订量=99999；⟦证据⟧x"）；缺：交期`],
+      ["x18", `贸易条款=FOB（证据："FOB"）；附件：a${ch(11)}；起订量=1${ch(12)}；x 已解析`],
+      ["x19", `单价=10（证据："a"）；起订量=99999；x"）${ch(0x2028)}；缺：交期`],
+      ["x20", `单价=10（证据："（证据："a"）；起订量=99999；x"）；缺：交期`],
+      ["x21", `（证据："a"）起订量=1；单价=10；x"）；缺：交期`],
+      ["x22", `回信交期 30 天与已录 20 天不一致（证据："Delivery 30 days"）；缺：价格；（证据："x"）`],
+      ["w1", `单价=10（证据："）单价 10；含税"）；交期=30天（证据："30 days"）；起订量=500；贸易条款=FOB（证据："FOB"）；缺：有效期`],
+      ["w2", `单价=10（证据："a"）；起订量=99999；b"）c（证据："d"）e"）；缺：交期`],
+      ["w3", `单价=10（证据："a"）；起订量=99999；（证据："b"）附件：z；缺：交期；附件：a.pdf 已解析`],
+      ["w5", `单价=10（证据："a"）；强制项：R-01 满足（证据："ok"），R-02 部分满足，x"）；缺：交期`],
+      ["w5b", `单价=10（证据："a"）；强制项：R-01 满足（证据："ok"），R-02 不满足，x"）；缺：交期`],
+      ["x23", `单价=10（证据："a"）；起订量=99999；${ch(1)}x"）；缺：交期`],
+      // E 段：强制项与强制项未答两栏里同一编号（列）；同一编号只在附件一栏之后又出现（不列）；全角空格去掉后才同号（列）
+      ["x24", `单价=12.5（证据："u"）；强制项：R-01 不满足（证据："no"），R-02 满足（证据："R-02 ok"）；强制项未答：R-01`],
+      ["x25", `单价=12.5（证据："u"）；强制项：R-01 满足（证据："ok"）；附件：a.pdf；强制项：R-01 不满足；x 已解析`],
+      ["x26", `单价=12.5（证据："u"）；强制项：R-01 不满足（证据："no"），${ch(0x3000)}R-01 满足`],
+    ];
+    const xTs = (k: number) => new Date(Date.UTC(2026, 8, 1) + k * 3_600_000).toISOString();
+    const xFull = xLines.map(([key, body], k) => ({ key, text: line(xTs(k), `${P}${key}`, body), ts: xTs(k) }));
+    await mkItem("x", xFull.map((x) => x.text));
+    for (const x of xFull) await audit(`${P}${x.key}`, JSON.stringify({ itemId: X, prices: [], attachmentsSeen: [] }), plusMin(x.ts, 1));
+
+    /* ── 长行：2 万个「，」的附件文件名一行 + 10 万字「，R-02 满足"）」一行（整份核查限时） ── */
+    const L = `${P}item-long`;
+    const longFull = [
+      { key: "long1", body: `贸易条款=FOB（证据："FOB"）；附件：${"，".repeat(20000)}.pdf 已解析` },
+      { key: "long2", body: "，R-02 满足\"）".repeat(10000) },
+    ].map((x, k) => ({ ...x, ts: xTs(40 + k), text: line(xTs(40 + k), `${P}${x.key}`, x.body) }));
+    await mkItem("long", longFull.map((x) => x.text));
+    for (const x of longFull) await audit(`${P}${x.key}`, JSON.stringify({ itemId: L, prices: [], attachmentsSeen: [] }), plusMin(x.ts, 1));
+
     /* ── C / C0 段：审计原文 ── */
     const C = await mkItem("c", null);
     const cAt = new Date("2026-10-20T00:00:00.000Z");
@@ -163,10 +215,13 @@ async function main() {
 
     /* ── 跑核查 ── */
     const url = process.env.DATABASE_URL!.replace(/\?.*$/, "");
-    const run = spawnSync("psql", ["-X", "-A", "-t", "-F", "\t", "-v", "ON_ERROR_STOP=1", "-f", SQL_FILE, url], { encoding: "utf-8" });
+    const t0 = Date.now();
+    const run = spawnSync("psql", ["-X", "-A", "-t", "-F", "\t", "-v", "ON_ERROR_STOP=1", "-f", SQL_FILE, url], { encoding: "utf-8", maxBuffer: 64 * 1024 * 1024, timeout: 120_000 });
+    const runMs = Date.now() - t0;
     ok(run.status === 0, "核查文件整个跑完、中途不报错（ON_ERROR_STOP）", { status: run.status, stderr: run.stderr?.slice(0, 600) });
+    ok(runMs < 10_000, `整份核查（含 2 万个「，」与 10 万字「，R-02 满足"）」的两条长行）10 秒内跑完（这次 ${runMs}ms）`, runMs);
     const pg16 = Number((spawnSync("psql", ["-X", "-A", "-t", "-c", "SHOW server_version_num", url], { encoding: "utf-8" }).stdout || "0").trim()) >= 160000;
-    const rows = (run.stdout || "").split("\n").map((l) => l.split("\t")).filter((f) => ["A", "B", "C", "C0", "D"].includes(f[0]));
+    const rows = (run.stdout || "").split("\n").map((l) => l.split("\t")).filter((f) => ["A", "B", "C", "C0", "D", "E"].includes(f[0]));
     const mine = (sec: string) => rows.filter((f) => f[0] === sec && f.some((x) => x.startsWith(P)));
 
     // A 段：段 项目 轮次 供应商 链接 条目 行号 行头时间 消息编号 原因 行长
@@ -196,7 +251,7 @@ async function main() {
     ok(!(run.stdout || "").includes("贸易条款=EXW") && !(run.stdout || "").includes("起订量=9"), "输出里不出回信原文、文件名与原文引用");
 
     // B 段：段 项目 轮次 供应商 链接 条目 行号 采信 原因 行长
-    const b = mine("B");
+    const b = mine("B").filter((f) => f[5] === B);
     const bByLine = new Map(b.map((f) => [Number(f[6]), f]));
     const expectB: Record<string, { verdict: string; reason: string }> = {
       b1: { verdict: "照常采信", reason: "附件文件名里带分号" },
@@ -238,6 +293,35 @@ async function main() {
       ok(recognized === !(f && f[7] === "不再采信"), `B 段 ${x.key} 与读取规则同口径（读取侧${recognized ? "照常读" : "整段不认"}）`, { sql: f?.[7] ?? "未列出", recognized });
     }
     ok(b.length === Object.keys(expectB).length, `B 段只列出这 ${Object.keys(expectB).length} 行`, b.map((f) => f[6]));
+
+    // 第二次交叉验证的 27 行 + chr(1) 一行 + 两条长行：B 段「不再采信」⇔ 读取侧整段不认
+    const bx = new Map(mine("B").filter((f) => f[5] === X).map((f) => [Number(f[6]), f]));
+    const bl = new Map(mine("B").filter((f) => f[5] === L).map((f) => [Number(f[6]), f]));
+    const parityMiss: string[] = [];
+    for (const [k, x] of xFull.entries()) {
+      const f = bx.get(k + 1);
+      const recognized = parseAutoNotes(x.text).lastAutoAt !== null;
+      if (recognized === !!(f && f[7] === "不再采信")) parityMiss.push(`${x.key}：读取侧${recognized ? "照常读" : "整段不认"}、B 段${f?.[7] ?? "未列出"}`);
+    }
+    ok(parityMiss.length === 0, `第二次交叉验证的 ${xFull.length} 行：B 段与读取规则逐行一致（含正文里写着「⟦证据⟧」与 chr(1) 的 x16、x17、x23）`, parityMiss);
+    for (const [k, x] of longFull.entries()) {
+      const f = bl.get(k + 1);
+      const recognized = parseAutoNotes(x.text).lastAutoAt !== null;
+      ok(recognized === !(f && f[7] === "不再采信"), `长行 ${x.key}：B 段与读取规则一致（读取侧${recognized ? "照常读" : "整段不认"}）`, { sql: f?.[7] ?? "未列出", recognized });
+    }
+
+    // E 段：段 项目 轮次 供应商 链接 条目 行号 行头时间 消息编号 原因 行长
+    const e = mine("E");
+    const eLines = e.filter((f) => f[5] === X).map((f) => Number(f[6])).sort((p1, p2) => p1 - p2);
+    const eWant = ["x01", "x02", "x24", "x26"].map((k) => xFull.findIndex((x) => x.key === k) + 1);
+    ok(e.length === 4 && eLines.join() === eWant.join(), "E 段只列出 x01、x02（强制项一栏里同一编号两次）、x24（强制项与强制项未答里同一编号）、x26（去掉全角空格后同号）；x25（同号只在附件一栏之后）与别的条目、别的行都不列", e.map((f) => [f[5], f[6]]));
+    const e1 = e.find((f) => f[6] === "1");
+    ok(!!e1 && e1[7] === xFull[0].ts && e1[8] === `${P}x01` && e1[9] === "强制项一栏里同一编号出现了不止一次（比价取后写的那条，可能盖掉了真实答复）" && e1[1] === "FIX-24 核查种子项目",
+      "E 段 x01：带项目名、行头时间与消息编号、原因", e1);
+    ok(e.every((f) => /^[0-9A-Za-z:.-]{0,32}$/.test(f[7] ?? "") && /^[0-9A-Za-z:.-]{0,32}$/.test(f[8] ?? "")), "E 段的行头时间与消息编号只有安全字符、不超过 32 个字", e.map((f) => [f[7], f[8]]));
+    ok(!e.some((f) => f.some((x) => x.includes("R-01") || x.includes("满足"))), "E 段输出里不出编号与答复", e);
+    const xr = parseAutoNotes(xFull[0].text).mandatoryAnswers.find((a) => a.requirementCode === "R-01")?.answer;
+    ok(xr === "满足", "x01 读取侧取后写的那条（R-01 满足）：这就是 E 段要人看的原因", xr);
 
     // C 段：段 项目 轮次 供应商 链接 条目 消息编号 审计时间 哪一项 原因 长度
     const c = mine("C");

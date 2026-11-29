@@ -20,8 +20,8 @@ TASKFLOW：FIX-24（「Phase F（续）— 情报串联」表；FIX-14 修订版
 - 回读时证据引号配对之后还剩「"）」、它前面一截里有以认得的字段前缀或「附件：」开头的块（强制项一栏里还有以「，」隔开的「编号 满足」块）、且后面一截像写入方收尾证据之后的写法的（证据跳出引号夹带了字段），或附件一栏里、附件一栏之后出现证据引号的，整段不认；证据里合法的英寸记号与旧文件名里的引号照常读；一次扫描，行长线性（design D4 R3、R4）。
 - 回读时要求附件一栏之前认得出的字段按写入顺序出现、除「其它档」外每种至多一次，不满足的整段不认（design D4 R5）。
 - 把 `loadCompareMatrix` 里「条目 → 比价输入」的循环原样抽成纯函数 `toCompareInputs`，行为不变，测试直接调它（design D8）。
-- 新增不连库的测试 `src/lib/tender-rfq/__tests__/notes-forgery.test.ts`（188 项，遇失败不中途退出），注册进 `scripts/test-all.sh` 与 `scripts/test-ci-unit.sh`；新增只读核查的隔离库回归测试 `src/lib/tender-rfq/__tests__/prod-check-fix24-db.isolated.test.ts`，注册进 `scripts/test-all.sh`（design D7）。
-- 新增只读核查 `docs/acceptance/fix-24/prod-check.sql`，找出生产上已有备注里的伪造整行、被切开或注入的真实行（带「比价还采信这次回信吗」一列）、审计里文件名或原文引用带分隔符的回信、审计原文转不成 jsonb 的行、币种列不是三个大写字母的条目；输出只有编号、项目名、轮次、供应商名与链接，不出价格与原文（design D6、Migration Plan）。
+- 新增不连库的测试 `src/lib/tender-rfq/__tests__/notes-forgery.test.ts`（196 项，遇失败不中途退出），注册进 `scripts/test-all.sh` 与 `scripts/test-ci-unit.sh`；新增只读核查的隔离库回归测试 `src/lib/tender-rfq/__tests__/prod-check-fix24-db.isolated.test.ts`，注册进 `scripts/test-all.sh`（design D7）。
+- 新增只读核查 `docs/acceptance/fix-24/prod-check.sql`，找出生产上已有备注里的伪造整行、被切开或注入的真实行（带「比价还采信这次回信吗」一列）、审计里文件名或原文引用带分隔符的回信、审计原文转不成 jsonb 的行、币种列不是三个大写字母的条目、强制项一栏里同一编号出现两次以上的行；输出只有编号、项目名、轮次、供应商名与链接，不出价格与原文（design D6、Migration Plan）。
 - 把只读核查挂进开关前提：CHAIN-0 核查表第 7 项与 TASKFLOW CHAIN-0 一行在已有的 ④「FIX-24 已合并部署」之后加 ⑤：A 段为 0 行；不为 0 时按 TASKFLOW「FIX-24 后续 4」另开 change 删掉伪造行、重跑核查；剩下的每一行写明为什么是真实行，经 Owner Gate 逐行确认，记在核查表验证表第 7 项。
 
 不变的：
@@ -77,7 +77,7 @@ TASKFLOW：FIX-24（「Phase F（续）— 情报串联」表；FIX-14 修订版
   - `src/lib/tender-rfq/notes-parse.ts`：行头、附件一栏、证据引号、附件一栏后的证据、字段顺序五条读取规则，证据引号一条与证据遮挡都是一次扫描；已有导出与返回形状不变，新增只读导出 `AUTO_NOTES_WRITE_ORDER`。
   - `src/lib/tender-rfq/compare-service.ts`：取数循环原样抽成 `toCompareInputs`，行为不变。
 - 测试：
-  - 新 `src/lib/tender-rfq/__tests__/notes-forgery.test.ts`（不连库，188 项），注册进 `scripts/test-all.sh`（`notes-parse.test.ts` 那一条之后）与 `scripts/test-ci-unit.sh`（P1-6G 那一段之后）。
+  - 新 `src/lib/tender-rfq/__tests__/notes-forgery.test.ts`（不连库，196 项），注册进 `scripts/test-all.sh`（`notes-parse.test.ts` 那一条之后）与 `scripts/test-ci-unit.sh`（P1-6G 那一段之后）。
   - 新 `src/lib/tender-rfq/__tests__/prod-check-fix24-db.isolated.test.ts`（隔离库，要 `psql`），注册进 `scripts/test-all.sh`。
   - 既有测试不改断言、照过：`notes-parse.test.ts`、`inbound-apply.test.ts`、`inbound-parse.test.ts`、`chase-pure.test.ts`、`compare.test.ts`、`tracker-pure.test.tsx`、`tracking-notify.test.ts`，以及 FIX-14 的 `src/lib/files/__tests__/extracted-text-other-paths.test.ts`。
 - 行为（只对文件名、证据或币种里带这几类字符的回信，或库里已有的被注入的段）：

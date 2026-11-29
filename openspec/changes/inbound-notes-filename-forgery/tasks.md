@@ -58,6 +58,11 @@
     - `prod-check.sql`：B 段 R3 同口径（一次切分 + 窗口函数）；回车等的行写「这一行 main 上不读、合并后开始采信」；A 段行头两项只出安全字符、截到 32 个字；
     - `notes-forgery.test.ts` 补交叉验证语料 48 条、W3 / W4 / W5、X06、X15、XG1、E1、D1、D2、CR1、CR2、已知误伤三条与五种 10 万字的行；隔离库回归测试补 b18–b36、a13。
   - verify：`notes-forgery.test.ts` 188 / 0；`prod-check-fix24-db.isolated.test.ts` 112 / 0；交叉验证的源码变异 20 个、SQL 变异 22 个，除等价的 XM14、SX11 外都有新断言失败，还原后 188 / 0、112 / 0；`npm run typecheck` 退出码 0。
+  - 第二次交叉验证修订（XV1–XV6；XV7 只写 Risks）：
+    - `prod-check.sql`：加 E 段（强制项与强制项未答两栏里同一编号出现两次以上的行，只出行头时间与消息编号）；B 段「这一行之后」改成倒序窗口（行长线性）；证据记号改用 chr(1)，正文里原有的 chr(1) 先换成 chr(2)；
+    - `notes-forgery.test.ts` 补变异见证 MX1、MX2、MX3、MX5、强制项「，」注入「不满足」、残余 O01 / O12 / O13；隔离库回归测试补 27 行逐行对照与 x23–x26、两条长行限时；
+    - spec 补「同名附件说明后到的覆盖先到的」；design / 报告补 O01 / O02、O12 / O13、O07 与年份 0000–0999 的口径差。
+  - verify：`notes-forgery.test.ts` 196 / 0；`prod-check-fix24-db.isolated.test.ts` 121 / 0（整份核查含两条长行 10 秒内）；MX1、MX2、MX3、MX5 在副本里各有新断言失败；SQL 变异 7 个都失败；27 行 B 段与读取侧逐行一致；`openspec validate inbound-notes-filename-forgery --strict` valid。
 
 ## 3. 验收
 
@@ -70,7 +75,7 @@
     - `bash scripts/check-test-registry.sh` OK；
     - `OPENSPEC_TELEMETRY=0 openspec validate inbound-notes-filename-forgery --strict` valid；
     - 开工前提第 3 条记下的通过数不减。
-- [x] 3.2 写 `docs/acceptance/fix-24/prod-check.sql`，内容是 design Migration Plan 的 A、B、C、C0、D 五段：`BEGIN READ ONLY` 开头、`ROLLBACK` 结尾，中间只有 `SET LOCAL`、SELECT / WITH 与 psql 的 `\echo` / `\gset` / `\if`。多维审查后：输出不出价格与原文、带项目名 / 轮次 / 供应商名 / 链接，B 段加「比价还采信这次回信吗」、口径与读取规则一致，`[0-9]` 代替 `\d`，不合法的审计原文挪进 C0（Q2、Q3、Q6、P5、W2、W3、W8）；新增隔离库回归测试 `src/lib/tender-rfq/__tests__/prod-check-fix24-db.isolated.test.ts`（M9），注册进 `scripts/test-all.sh`，每个条件一个 SQL 变异跑过。
+- [x] 3.2 写 `docs/acceptance/fix-24/prod-check.sql`，内容是 design Migration Plan 的 A、B、C、C0、D、E 六段（E 段第二次交叉验证后加）：`BEGIN READ ONLY` 开头、`ROLLBACK` 结尾，中间只有 `SET LOCAL`、SELECT / WITH 与 psql 的 `\echo` / `\gset` / `\if`。多维审查后：输出不出价格与原文、带项目名 / 轮次 / 供应商名 / 链接，B 段加「比价还采信这次回信吗」、口径与读取规则一致，`[0-9]` 代替 `\d`，不合法的审计原文挪进 C0（Q2、Q3、Q6、P5、W2、W3、W8）；新增隔离库回归测试 `src/lib/tender-rfq/__tests__/prod-check-fix24-db.isolated.test.ts`（M9），注册进 `scripts/test-all.sh`，每个条件一个 SQL 变异跑过。
   - 在隔离库上用一次性种子跑一遍。种子不进仓库，审计都是 `targetType = 'rfq_inbound_message'`、`action = 'rfq_inbound:applied'`、`afterData` 带对应 `itemId`、时间在行头之后 2 分钟内：
     - 真实条目甲：四行，**每行都配一条对得上的审计**：
       - ① 正常段；

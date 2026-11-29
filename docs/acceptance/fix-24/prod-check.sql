@@ -15,6 +15,8 @@
 --   C 段：入站审计里原样记下的文件名带分隔符、或证据带「"）」的回信（备注后来被人整段覆盖也查得到）。
 --   C0 段：审计原文转不成 jsonb、要开发看一眼的行。
 --   D 段：币种列不是三个大写字母的条目。
+--   E 段：强制项一栏里同一编号出现两次以上的真实行（旧数据里成对注入可以这样盖掉真实答复）。开关前提 ⑤ 之前
+--         与 A 段一起交 Owner Gate 看；读取侧不因此整段不认（模型真给出重复编号时不误伤）。
 --
 -- 与读取规则的关系：读取侧行头按原始行严格匹配。A 段先把回车、U+2028、U+2029 换成空格再找行头，
 -- 所以会多列出「行头里夹着回车」的行——读取侧不认它们，列出来是因为它们只可能是伪造的；
@@ -93,7 +95,8 @@ WHERE ts IS NULL OR ts > item_updated_at + interval '1 minute' OR audit_action I
 ORDER BY item_id, line_no;
 
 \echo '── B 段：被切开、被注入或格式被改乱的真实行（按项目交负责人；「不再采信」的要人核对原回信）'
--- 与读取规则同口径：去掉行头；非贪婪地把每条证据换成记号「⟦证据⟧」；按「；」切块，每块按 JS 的 trim() 去掉首尾空白
+-- 与读取规则同口径：去掉行头；非贪婪地把每条证据换成记号 chr(1)（正文里原有的 chr(1) 先换成 chr(2)，记号不会与正文撞上；
+-- 两者都是普通的非空白字符，换了不改判断）；按「；」切块，每块按 JS 的 trim() 去掉首尾空白
 -- （含 U+FEFF、NBSP、全角空格），再去掉记号看块的开头。PG 正则的方括号里不能写 \S，一行里没有换行，用 . 即可。
 WITH ws AS (
   -- cls：JS String.prototype.trim() 去掉的那些空白（也是 JS 正则 \s 认的那些）；
@@ -101,7 +104,8 @@ WITH ws AS (
   SELECT '[' || c.chars || ']' AS cls,
          '^(单价=|总价=|其它档：|多档报价均不对应|币种=|交期=|有效期至=|起订量=|贸易条款=|强制项：|强制项未答：|供应商明确表示不报价'
            || '|回信单价 |回信报价 |回信币种 |回信交期 |回信有效期 |缺：|附件：)' AS pfx,
-         '^[^' || c.chars || ']+ (部分满足|不满足|满足)$' AS shape
+         '^[^' || c.chars || ']+ (部分满足|不满足|满足)$' AS shape,
+         chr(1) AS mk
   FROM (SELECT chr(9) || chr(10) || chr(11) || chr(12) || chr(13) || ' ' || chr(160) || chr(5760) || chr(8192) || '-' || chr(8202)
                || chr(8232) || chr(8233) || chr(8239) || chr(8287) || chr(12288) || chr(65279) AS chars) c
 ),
@@ -134,8 +138,8 @@ valid AS (
              ELSE false END
 ),
 masked AS (
-  SELECT v.*, regexp_replace(v.body0, '（证据：".*?"）', '⟦证据⟧', 'g') AS body
-  FROM valid v
+  SELECT v.*, regexp_replace(translate(v.body0, ws.mk, chr(2)), '（证据：".*?"）', ws.mk, 'g') AS body
+  FROM valid v, ws
 ),
 -- R3（与读取侧 evidenceBrokeOut 同口径）：遮住证据之后剩下「"）」时看它前后两截。一次切分：每个记号是
 --     （分隔，后面到下一个分隔的文字），分隔是行首、「；」「，」「"）」或证据记号。
@@ -144,12 +148,12 @@ masked AS (
 --     且后一截（到下一个剩下的「"）」或行尾，中间的证据记号不截断）全是空白、有这样开头的「；」块、
 --     有形如「编号 满足」的「，」块、或有证据记号，就是证据跳出了引号
 r3_tok AS (
-  SELECT m.item_id, m.line_no, t.k, t.m[1] AS dlm,
+  SELECT m.item_id, m.line_no, t.k, t.m[1] AS dlm, (t.m[1] = ws.mk) AS is_ev,
          regexp_replace(t.m[2], '^' || ws.cls || '+', '') AS txt_l,
          regexp_replace(t.m[2], '^' || ws.cls || '+|' || ws.cls || '+$', '', 'g') AS txt_t
   FROM masked m
-  CROSS JOIN LATERAL regexp_matches(m.body, '(^|；|，|"）|⟦证据⟧)((?:[^；，"⟦]|"(?!）)|⟦(?!证据⟧))*)', 'g') WITH ORDINALITY AS t(m, k)
   CROSS JOIN ws
+  CROSS JOIN LATERAL regexp_matches(m.body, '(^|；|，|"）|' || ws.mk || ')((?:[^；，"' || ws.mk || ']|"(?!）))*)', 'g') WITH ORDINALITY AS t(m, k)
 ),
 r3_blk AS (
   SELECT r.*, count(*) FILTER (WHERE r.dlm = '；') OVER (PARTITION BY r.item_id, r.line_no ORDER BY r.k) AS blk
@@ -164,24 +168,26 @@ r3_open AS (
   ORDER BY b.item_id, b.line_no, b.blk, b.k
 ),
 r3_ev AS (
-  SELECT b.item_id, b.line_no, b.k, b.dlm, b.txt_l,
+  SELECT b.item_id, b.line_no, b.k, b.dlm, b.is_ev, b.txt_l,
          ((b.k = o.open_k AND o.open_recog) OR (b.dlm = '，' AND o.open_mand AND b.txt_t ~ ws.shape)) AS e_inj,
-         ((b.k = o.open_k AND o.open_recog) OR (b.dlm = '，' AND b.txt_t ~ ws.shape) OR b.dlm = '⟦证据⟧') AS e_like
+         ((b.k = o.open_k AND o.open_recog) OR (b.dlm = '，' AND b.txt_t ~ ws.shape) OR b.is_ev) AS e_like
   FROM r3_blk b
   LEFT JOIN r3_open o ON o.item_id = b.item_id AND o.line_no = b.line_no AND o.blk = b.blk
   CROSS JOIN ws
 ),
 r3_win AS (
   SELECT e.*,
-         max(CASE WHEN e.dlm = '⟦证据⟧' THEN e.k END) OVER w_before AS last_reset,
+         max(CASE WHEN e.is_ev THEN e.k END) OVER w_before AS last_reset,
          max(CASE WHEN e.e_inj THEN e.k END) OVER w_before AS last_inj,
-         min(CASE WHEN e.dlm = '"）' THEN e.k END) OVER w_after AS next_stop,
-         min(CASE WHEN e.e_like THEN e.k END) OVER w_after AS next_like,
+         min(CASE WHEN e.dlm = '"）' THEN e.k END) OVER w_after_rev AS next_stop,
+         min(CASE WHEN e.e_like THEN e.k END) OVER w_after_rev AS next_like,
          lead(e.dlm) OVER w AS next_dlm
   FROM r3_ev e
   WINDOW w AS (PARTITION BY e.item_id, e.line_no ORDER BY e.k),
          w_before AS (w ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),
-         w_after AS (w ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING)
+         -- 「这一行之后」用倒序窗口写：与 ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING 结果相同。后者的窗口起点
+         -- 每行都在动，min 没法增量算，每行都要重算到行尾，一行里几万个记号时是平方级；倒序后起点固定，是线性的
+         w_after_rev AS (PARTITION BY e.item_id, e.line_no ORDER BY e.k DESC ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)
 ),
 r3_bad AS (
   SELECT DISTINCT item_id, line_no FROM r3_win
@@ -197,7 +203,7 @@ blocks AS (
   CROSS JOIN ws
 ),
 blocks2 AS (
-  SELECT b.*, replace(b.blk_t, '⟦证据⟧', '') AS blk_s FROM blocks b
+  SELECT b.*, replace(b.blk_t, ws.mk, '') AS blk_s FROM blocks b, ws
 ),
 stops AS (
   SELECT item_id, line_no, min(k) AS stop_k FROM blocks2 WHERE strpos(blk_s, '附件：') = 1 GROUP BY item_id, line_no
@@ -219,7 +225,7 @@ ranked AS (
   LEFT JOIN stops st ON st.item_id = b.item_id AND st.line_no = b.line_no
 ),
 r4_bad AS (
-  SELECT DISTINCT item_id, line_no FROM ranked WHERE stop_k IS NOT NULL AND k >= stop_k AND strpos(blk_t, '⟦证据⟧') > 0
+  SELECT DISTINCT item_id, line_no FROM ranked, ws WHERE stop_k IS NOT NULL AND k >= stop_k AND strpos(blk_t, ws.mk) > 0
 ),
 r5_bad AS (
   SELECT DISTINCT item_id, line_no FROM (
@@ -259,6 +265,91 @@ SELECT 'B' AS "段", project_name AS "项目", round_no AS "轮次", supplier_na
        CASE WHEN dropped THEN '不再采信' ELSE '照常采信' END AS "比价还采信这次回信吗",
        reasons AS "原因", line_len AS "行长"
 FROM flagged WHERE reasons <> '' ORDER BY item_id, line_no;
+
+\echo '── E 段：强制项一栏里同一编号出现两次以上的真实行（后写的盖掉先写的；开关前提 ⑤ 之前与 A 段一起交 Owner Gate 看）'
+-- 口径与读取侧（notes-parse.ts）相同：行头按原始行严格认、时刻真实存在；去掉证据后按「；」切块、去首尾空白，
+-- 只看第一个「附件：」块之前；「强制项：」块按「，」切，每截去首尾空白后是「编号 答复（证据）」才算一条；
+-- 「强制项未答：」块去掉证据后按「、」切、去首尾空白。同一编号在这一行里出现两次以上就列出：读取侧取后写的那条。
+-- 被 R3–R5 整段不认的行（B 段「不再采信」）这里也会列出，那些行的答复本来就不参与回读。
+-- 只出行头时间与消息编号（只留 [0-9A-Za-z:.-]、截到 32 个字），不出编号、答复与原文。
+WITH ws AS (
+  SELECT '[' || c.chars || ']' AS cls, '[^' || c.chars || ']' AS ncls, chr(1) AS mk
+  FROM (SELECT chr(9) || chr(10) || chr(11) || chr(12) || chr(13) || ' ' || chr(160) || chr(5760) || chr(8192) || '-' || chr(8202)
+               || chr(8232) || chr(8233) || chr(8239) || chr(8287) || chr(12288) || chr(65279) AS chars) c
+),
+items AS (
+  SELECT i.id AS item_id, i."quoteNotes" AS notes,
+         p.name AS project_name, pi."roundNumber" AS round_no, s.name AS supplier_name,
+         '/projects/' || pi."projectId" || '?tab=bid#rfq-round-' || pi.id AS link
+  FROM "InquiryItem" i
+  JOIN "ProjectInquiry" pi ON pi.id = i."inquiryId"
+  JOIN "Project" p ON p.id = pi."projectId"
+  LEFT JOIN "Supplier" s ON s.id = i."supplierId"
+  WHERE i."quoteNotes" LIKE '%[auto%'
+),
+auto_lines AS (
+  SELECT it.*, l.n AS line_no, l.line, length(l.line) AS line_len,
+         substring(l.line COLLATE "C" FROM '^\[auto ([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z) msg=[A-Za-z0-9_-]+\] ') AS ts_raw,
+         substring(l.line COLLATE "C" FROM '^\[auto [0-9TZ:.-]+ msg=([A-Za-z0-9_-]+)\] ') AS msg_id,
+         substring(l.line COLLATE "C" FROM '^(\[auto [0-9TZ:.-]+ msg=[A-Za-z0-9_-]+\] )') AS head
+  FROM items it
+  CROSS JOIN LATERAL regexp_split_to_table(it.notes, E'\n') WITH ORDINALITY AS l(line, n)
+),
+valid AS (
+  SELECT a.*, translate(substr(a.line, length(a.head) + 1), chr(13) || chr(8232) || chr(8233), '   ') AS body0
+  FROM auto_lines a
+  WHERE a.ts_raw IS NOT NULL
+    AND CASE WHEN a.ts_raw COLLATE "C" ~ '^[1-9][0-9]{3}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\.[0-9]{3}Z$'
+             THEN substr(a.ts_raw, 9, 2)::int
+                  <= extract(day FROM make_date(substr(a.ts_raw, 1, 4)::int, substr(a.ts_raw, 6, 2)::int, 1) + interval '1 month' - interval '1 day')
+             ELSE false END
+),
+blocks AS (
+  SELECT v.item_id, v.line_no, b.k,
+         regexp_replace(b.blk, '^' || ws.cls || '+|' || ws.cls || '+$', '', 'g') AS blk_t
+  FROM valid v
+  CROSS JOIN ws
+  CROSS JOIN LATERAL regexp_split_to_table(
+    regexp_replace(translate(v.body0, ws.mk, chr(2)), '（证据：".*?"）', ws.mk, 'g'), '；') WITH ORDINALITY AS b(blk, k)
+),
+stops AS (
+  SELECT b.item_id, b.line_no, min(b.k) AS stop_k
+  FROM blocks b, ws WHERE strpos(replace(b.blk_t, ws.mk, ''), '附件：') = 1 GROUP BY b.item_id, b.line_no
+),
+field_blocks AS (
+  SELECT b.* FROM blocks b
+  LEFT JOIN stops st ON st.item_id = b.item_id AND st.line_no = b.line_no
+  WHERE st.stop_k IS NULL OR b.k < st.stop_k
+),
+codes AS (
+  SELECT b.item_id, b.line_no,
+         substring(regexp_replace(p.part, '^' || ws.cls || '+|' || ws.cls || '+$', '', 'g')
+                   FROM '^(' || ws.ncls || '+) (部分满足|不满足|满足)' || ws.mk || '?$') AS code
+  FROM field_blocks b
+  CROSS JOIN ws
+  CROSS JOIN LATERAL regexp_split_to_table(substr(b.blk_t, 5), '，') AS p(part)
+  WHERE strpos(b.blk_t, '强制项：') = 1
+  UNION ALL
+  SELECT b.item_id, b.line_no, regexp_replace(p.part, '^' || ws.cls || '+|' || ws.cls || '+$', '', 'g') AS code
+  FROM field_blocks b
+  CROSS JOIN ws
+  CROSS JOIN LATERAL regexp_split_to_table(substr(replace(b.blk_t, ws.mk, ''), 7), '、') AS p(part)
+  WHERE strpos(b.blk_t, '强制项未答：') = 1
+),
+dup AS (
+  SELECT DISTINCT item_id, line_no FROM codes
+  WHERE code IS NOT NULL AND code <> ''
+  GROUP BY item_id, line_no, code HAVING count(*) >= 2
+)
+SELECT 'E' AS "段", v.project_name AS "项目", v.round_no AS "轮次", v.supplier_name AS "供应商", v.link AS "链接",
+       v.item_id AS "条目", v.line_no AS "行号",
+       left(regexp_replace(v.ts_raw COLLATE "C", '[^0-9A-Za-z:.-]', '', 'g'), 32) AS "行头时间",
+       left(regexp_replace(v.msg_id COLLATE "C", '[^0-9A-Za-z:.-]', '', 'g'), 32) AS "消息编号",
+       '强制项一栏里同一编号出现了不止一次（比价取后写的那条，可能盖掉了真实答复）' AS "原因",
+       v.line_len AS "行长"
+FROM valid v
+JOIN dup d ON d.item_id = v.item_id AND d.line_no = v.line_no
+ORDER BY v.item_id, v.line_no;
 
 \echo '── C 段：入站审计里文件名带分隔符、或报价原文引用带「"）」的回信（交负责人对照原回信）'
 -- 早期审计可能带 \u0000 转义，jsonb 不收：先把转义的反斜杠「\\」换成「/」（免得把「\\u0000」误当转义），再把「\u0000」换成空格
