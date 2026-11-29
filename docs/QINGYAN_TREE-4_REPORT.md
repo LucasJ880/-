@@ -1,6 +1,6 @@
 # TREE-4 报告 — 交叉验证（`research-cross-verify`）
 
-PR：（开 PR 后填）。任务书：`docs/QINGYAN_TREE_RESEARCH_TREE_TASKBRIEF.md`「TREE-4」（Evan 2026-11-22）。四件套：`openspec/changes/research-cross-verify/`（新能力 `tender/research-verify` 13 条 Requirement；改 `tender/research-tree` 5 条、`tender/research-branches` 1 条）。交接：`docs/QINGYAN_TREE_HANDOFF.md`。
+PR：[LucasJ880/-#594](https://github.com/LucasJ880/-/pull/594)。任务书：`docs/QINGYAN_TREE_RESEARCH_TREE_TASKBRIEF.md`「TREE-4」（Evan 2026-11-22）。四件套：`openspec/changes/research-cross-verify/`（新能力 `tender/research-verify` 13 条 Requirement；改 `tender/research-tree` 5 条、`tender/research-branches` 1 条）。交接：`docs/QINGYAN_TREE_HANDOFF.md`。
 
 ## 1. 做了什么
 
@@ -34,7 +34,18 @@ TREE-2 / TREE-3 的测试在 7 步下照旧全过（纯函数 160、分支循环
 
 ## 4. 门禁
 
-（变基到含 TREE-2、TREE-3 与其归档的 main 之后，在干净 worktree、新建空库上跑；结果补在这里。）
+每一遍都在干净 worktree、新建空库上跑（`prisma migrate deploy` → `npm test` → 去掉库变量的 `npm run test:ci` → typecheck → `lint:baseline` → 测试注册 → 运行时架构 → `openspec validate research-cross-verify --strict` 与 `openspec validate --specs --strict`）。比法按交接 D-27：分支的失败项逐条都在同一 main 的失败项里。
+
+| 一遍 | 提交 | `npm test` | 失败项 | 其余各项 |
+|---|---|---|---|---|
+| 分支（变基到 main `0a851330`） | `1f68e4b4` | 761/771 | 10 | 全过；主规格严格校验 165 |
+| main 基线 | `0a851330` | 758/768 | 10 | 全过 |
+| 分支（变基到 main `e9a3f209`，CHAIN-3d / 3e 动过 `scripts/` 与代码） | `dca7436b` | 762/772 | 10（与上两遍逐条相同） | 全过；主规格 166 |
+| 分支（变基到 main `6caa3a99`，BIDPAGE-5 动过 `scripts/` 与代码） | `7af6194a` | 765/775 | 10（同上） | 全过；主规格 167 |
+
+10 项失败都是 main 上原有的（Autopilot A2-P0、Phase3A-3、Phase3A-4 ×2、Phase3A-5、报价 PDF 分页、Sunny 工艺单 DB、T4 授标矩阵、RFQ-AUTO-2、MAIL-2），与本 change 无关。
+
+main 后两次移动没有动本 change 的任何文件（重叠只有 TASKFLOW 与两个测试注册脚本的相邻行），按交接 D-28：分支变基后重跑全量（上表后两行）；main 一侧不重跑全量，而是在新 main 上逐个跑它这次新增或改过的测试——`e9a3f209` 的 6 个（路由门 145、阶段策略 31、工作区视图 42、别名决定 DB 72、导入线索 178、授标就绪 DB 78）与 `6caa3a99` 的 4 个（毛利建议纯函数 159、毛利建议渲染 44、报价操作 46、毛利建议 DB 46）全过。
 
 ## 5. 多维审查
 
