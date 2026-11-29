@@ -5,6 +5,8 @@
  * 不等树干）。条款结果只有标书文件名、页码、标书摘录与答案枚举；核对结果有每条授标记录的显示字段（金额与单价照
  * 授标历史的口径对项目读者可见）、核对状态与原因，来源网址只给 http / https 的；不给网页正文与我方成本。
  * 人工剔除即刻生效：按审计行重算每条的状态与建议区间（exclusions.ts），不改步骤结果。
+ * TREE-6：每支列出本项目给这一支的人工补页（不含正文与抄录）；补页来的记录带「人工提供（提交人，日期）」的出处，截图来的另标
+ * 「截图，人工抄录」并给经 /api/files 读的原图地址。
  */
 
 import { db } from "@/lib/db";
@@ -19,7 +21,10 @@ import {
   statusLineZh,
   unchasedLeadsOf,
 } from "./fork-rules";
-import { BRANCH_ROW_KEYS, branchRowOf, headlineOf as treeHeadlineOf, leadLabelZh, rangePhraseZh, usageTotal, type BranchRowView } from "./trunk-view";
+import { BRANCH_ROW_KEYS, branchRowOf, headlineOf as treeHeadlineOf, leadLabelZh, rangePhraseZh, usageTotal, type BranchRowView, type ResearchIntakeView } from "./trunk-view";
+import { toProxyUrl } from "@/lib/files/blob-url";
+import { INTAKE_KIND_ZH } from "./intake-pure";
+import { loadIntakeUserNames, loadProjectIntakeIndex, type IntakeIndexEntry } from "./intake-store";
 import { baseJobIdOf, inheritFromOf, previousFromOf, rerunBranchOf } from "./rerun";
 import { loadInheritedOutputsFromDb } from "./deps";
 import { RESEARCH_TREE_LIMITS } from "./limits";
@@ -27,7 +32,7 @@ import { OPEN_RESEARCH_STATUSES, researchJobWhere } from "./start";
 import { exclusionInfoOf, loadProjectExclusionRows, recordKeyOf, verifyItemKeyOf, type ExclusionInfo, type ExclusionKey } from "./exclusions";
 import { priceRangesOf, type PriceRange } from "./range";
 import { VERIFY_STATUS_ZH, awardKeysOf, finalVerdicts, verifySummaryZh, type RereadCheck, type VerifyItem, type VerifyStatus } from "./verify";
-import type { AwardComparability, BranchStatus, ClauseFindingsV1, RecordFieldKey, ResearchAwardRecordV1, ResearchHandoffV1, ScopeBasisTag } from "./types";
+import type { AwardComparability, BranchStatus, ClauseFindingsV1, IntakeKind, RecordFieldKey, ResearchAwardRecordV1, ResearchHandoffV1, ScopeBasisTag } from "./types";
 import { SCOPE_BASIS_ZH } from "./awards";
 
 export type ResearchClausesView =
@@ -49,7 +54,7 @@ export type ResearchRecordView = {
   recordId: string;
   branchKey: string;
   branchLabelZh: string;
-  source: "web" | "open_data";
+  source: "web" | "open_data" | "manual";
   /** 只给 http / https 的来源网址；别的为 null */
   url: string | null;
   referenceNumber: string | null;
@@ -72,6 +77,11 @@ export type ResearchRecordView = {
   exclusion: { byZh: string | null; at: string; reasonZh: string | null } | null;
   /** 出处的原文摘录（网页上逐字的那一段 / 联邦数据按原始字段拼的一行；每段 ≤200 字，最多 6 段；纯文本） */
   excerpts: Array<{ labelZh: string; text: string }>;
+  /**
+   * 人工补页来的记录（TREE-6）：提交人、提交时间、方式；截图来的 screenshot 为 true（「截图，人工抄录」）；原文件地址由读取
+   * 接口按补页填（经 /api/files，要项目读权限；读不到为 null）。别的记录为 null（旧的调用方没有这一项，按 null 处理）
+   */
+  manual?: { intakeId: string; byZh: string | null; at: string; kind: IntakeKind; kindZh: string; screenshot: boolean; fileUrl: string | null } | null;
 };
 
 const FIELD_LABEL_ZH: Readonly<Record<RecordFieldKey, string>> = Object.freeze({
@@ -260,6 +270,22 @@ function recordView(
     excluded: exclusion !== null,
     exclusion,
     excerpts: recordExcerptsOf(rec),
+    manual: manualViewOf(item),
+  };
+}
+
+/** 人工补页来的记录的出处（文件地址由 loadResearchTreeView 按补页填） */
+function manualViewOf(item: VerifyItem): NonNullable<ResearchRecordView["manual"]> | null {
+  if (item.source !== "manual" || !item.intake) return null;
+  const kind = item.intake.kind;
+  return {
+    intakeId: item.intake.intakeId,
+    byZh: item.intake.byName && item.intake.byName.trim() ? item.intake.byName.trim().slice(0, 80) : null,
+    at: item.intake.at,
+    kind,
+    kindZh: INTAKE_KIND_ZH[kind] ?? "人工提供",
+    screenshot: kind === "screenshot",
+    fileUrl: null,
   };
 }
 
@@ -276,6 +302,7 @@ function itemOfRecord(r: ResearchAwardRecordV1, branchKey: string): VerifyItem {
     source: r.source,
     url: r.url,
     referenceNumber: r.referenceNumber,
+    ...(r.source === "manual" && r.intake ? { intake: { ...r.intake } } : {}),
     values: v,
     amount: r.amount,
     quantity: r.quantity,
@@ -536,6 +563,52 @@ async function loadUserNames(ids: ReadonlyArray<string>): Promise<Map<string, st
 
 const TREE_STOPPED_STATUSES: ReadonlySet<string> = new Set(["cancelled", "failed", "needs_human", "awaiting_approval"]);
 
+/**
+ * 本项目的人工补页 → 每支的列表（TREE-6）：有效的与撤回的，最新的在前；不含正文与抄录；网址只给 http / https 的；截图与
+ * PDF 给经 /api/files 读的原文件地址。
+ */
+export function intakeViewsOf(entries: ReadonlyArray<IntakeIndexEntry>, userNames: ReadonlyMap<string, string>): Map<string, ResearchIntakeView[]> {
+  const out = new Map<string, ResearchIntakeView[]>();
+  const sorted = entries.slice().sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+  for (const e of sorted) {
+    const v: ResearchIntakeView = {
+      intakeId: e.intakeId,
+      kind: e.kind,
+      kindZh: INTAKE_KIND_ZH[e.kind] ?? "人工提供",
+      url: e.url ? httpUrlOrNull(e.url) : null,
+      title: e.title ? e.title.slice(0, 200) : null,
+      byZh: e.userId ? userNames.get(e.userId) ?? null : null,
+      at: e.at,
+      chars: e.chars,
+      pages: e.pages,
+      withdrawn: e.withdrawn,
+      withdrawnAt: e.withdrawnAt,
+      urlCleaned: e.urlCleaned,
+      fileUrl: e.filePath ? toProxyUrl(e.filePath) : null,
+    };
+    out.set(e.branchKey, [...(out.get(e.branchKey) ?? []), v]);
+  }
+  return out;
+}
+
+/** 补页列表与原文件地址（读不出来 → 空，不连累调研结果的其余部分） */
+async function loadIntakeLookup(orgId: string, projectId: string): Promise<{ views: Map<string, ResearchIntakeView[]>; fileUrlOf: Map<string, string> }> {
+  try {
+    const entries = await loadProjectIntakeIndex(orgId, projectId);
+    const names = await loadIntakeUserNames(entries.map((e) => e.userId));
+    const fileUrlOf = new Map<string, string>();
+    for (const e of entries) if (e.filePath) fileUrlOf.set(e.intakeId, toProxyUrl(e.filePath));
+    return { views: intakeViewsOf(entries, names), fileUrlOf };
+  } catch {
+    return { views: new Map(), fileUrlOf: new Map() };
+  }
+}
+
+/** 证据表里补页来的记录：填上原文件地址（截图与 PDF） */
+function withIntakeFiles(records: ResearchRecordView[], fileUrlOf: ReadonlyMap<string, string>): ResearchRecordView[] {
+  return records.map((r) => (r.manual ? { ...r, manual: { ...r.manual, fileUrl: fileUrlOf.get(r.manual.intakeId) ?? null } } : r));
+}
+
 export async function loadResearchTreeView(orgId: string, projectId: string): Promise<ResearchTreeView> {
   const job = await db.agentRun.findFirst({
     where: researchJobWhere(orgId, projectId),
@@ -555,6 +628,8 @@ export async function loadResearchTreeView(orgId: string, projectId: string): Pr
     const s = stepFor(key);
     if (s && s.status === "completed") branchOutputs[key] = s.outputJson;
   }
+  // 人工补页（TREE-6）：每支的列表与证据表里的原文件地址
+  const intakes = await loadIntakeLookup(orgId, projectId);
   // 核对视图单独兜底：它出错不连累条款卡片。剔除按本项目所有调研树读（D11），按内容指纹认显示的这几条
   let verify: ResearchVerifyView;
   try {
@@ -566,6 +641,7 @@ export async function loadResearchTreeView(orgId: string, projectId: string): Pr
     const verifySource = shown.sourceOf(RESEARCH_STEP_IDS.verify);
     const verifyFromEarlier = verifySource !== null && verifySource !== (shown.fellBack ? baseJobId : job.id);
     verify = verifyViewFor(job.status, verifyStep, branchOutputs, { info, userNames }, verifyStep ? "current" : planned ? "legacy" : "none", verifyFromEarlier ? NOT_CHECKED_ZH.newAfterRerun : undefined);
+    verify = { ...verify, records: withIntakeFiles(verify.records, intakes.fileUrlOf) };
   } catch {
     verify = { state: "stopped", messageZh: "核对结果暂时读不出来，请稍后再试", records: [] };
   }
@@ -583,8 +659,9 @@ export async function loadResearchTreeView(orgId: string, projectId: string): Pr
         inherited: isInherited(key),
         absent: key === RESEARCH_STEP_IDS.verify && planned && !stepFor(key),
       });
-      // 核对一行的条数按剔除重算（与顶上一句话一致）
-      return key === RESEARCH_STEP_IDS.verify && done && !done.legacy ? { ...row, status: done.status, statusZh: done.statusZh } : row;
+      // 核对一行的条数按剔除重算（与顶上一句话一致）；授标四支挂上本项目给它的人工补页
+      const withIntakes = row.acceptsIntake ? { ...row, intakes: intakes.views.get(key) ?? [] } : row;
+      return key === RESEARCH_STEP_IDS.verify && done && !done.legacy ? { ...withIntakes, status: done.status, statusZh: done.statusZh } : withIntakes;
     });
     const handoffs = BRANCH_STEP_IDS.map((k) => handoffFromOutput(branchOutputs[k]));
     summary = {
