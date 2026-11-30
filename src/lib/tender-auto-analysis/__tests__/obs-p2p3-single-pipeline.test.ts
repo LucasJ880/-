@@ -55,7 +55,8 @@ ok(
 
 const svc = code("src/lib/tender-workforce/analysis-run-service.ts");
 ok(
-  (svc.match(/notifyTenderRunSucceeded\(input\.analysisRunId\)/g) ?? []).length === 2,
+  // FIX-20：canonical V2 路径多传一个可选的「综合汇总未生成」那一句，第一个参数仍是 analysisRunId
+  (svc.match(/notifyTenderRunSucceeded\(\s*input\.analysisRunId[,)]/g) ?? []).length === 2,
   "P2-01: 两条终态化路径（canonical V2 + V1 兼容）均接完成通知",
 );
 ok(
