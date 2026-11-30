@@ -5,6 +5,7 @@
 
 import { db } from "@/lib/db";
 import { readBlobBuffer } from "@/lib/files/blob-access";
+import { isTenderPackageDocument } from "@/lib/files/document-source";
 import type { DocumentRole } from "./constants";
 import { computePackageFingerprintFromPairs, sha256Content } from "./hash";
 import { isAnalyzableFileType } from "./enqueue-helpers";
@@ -128,6 +129,9 @@ export class MissingPackageContentHashError extends Error {
 
 /**
  * 当前 Project 有效投标文件包。
+ * 只从招标文件包认的文件里选（FIX-19，src/lib/files/document-source.ts：上传 + 旧数据兜底）：
+ * 系统生成的文件、客户报价、报价导入、投标准备清单、没有内容的外部链接一律跳过，不读存储、不补写指纹，
+ * 强制纳入（forceIncludeDocumentIds）也越不过这一条。
  * 默认：parseStatus∈{done,pending,parsing} 的 PDF，有 contentHash，非 ADDENDUM-only。
  * 不用 filename 作为身份；缺 hash 不得生成弱 fingerprint。
  *
@@ -153,6 +157,8 @@ export async function getTenderPackageDocuments(
       parseStatus: true,
       createdAt: true,
       blobUrl: true,
+      url: true,
+      source: true,
     },
     orderBy: { createdAt: "asc" },
   });
@@ -160,6 +166,8 @@ export async function getTenderPackageDocuments(
   const candidates: PackageDocument[] = [];
   const skippedMissingHash: string[] = [];
   for (const row of rows) {
+    // FIX-19：第一步按来源判定，放在读存储补写指纹之前
+    if (!isTenderPackageDocument(row)) continue;
     if (!isAnalyzableFileType(row.fileType)) continue;
     if (row.parseStatus === "failed") continue;
     // 观察期包4：解析层放行到 400 页后，包分析（legacy 管线）仍守 80 页/文件

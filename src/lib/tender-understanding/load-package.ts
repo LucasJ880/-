@@ -22,6 +22,8 @@ type DocumentRow = {
   createdAt: Date;
   source: string;
   contentHash: string | null;
+  blobUrl: string | null;
+  url: string;
 };
 
 type PageRow = {
@@ -52,6 +54,8 @@ export async function loadAllProjectDocuments(
           createdAt: true,
           source: true,
           contentHash: true,
+          blobUrl: true,
+          url: true,
         },
         orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }, { id: "asc" }],
         take,
@@ -117,6 +121,8 @@ export async function loadTenderPackageInventory(
       createdAt: row.createdAt,
       source: row.source,
       contentHash: row.contentHash,
+      blobUrl: row.blobUrl,
+      url: row.url,
       pages: docPages,
       contentText: row.contentText,
     };

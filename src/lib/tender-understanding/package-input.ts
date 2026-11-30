@@ -14,6 +14,7 @@ import type {
   AnalyzerPage,
   DocumentSourceRole,
 } from "./contract";
+import { isTenderPackageDocument } from "@/lib/files/document-source";
 import { buildSectionWindows } from "./manifest";
 
 export const TENDER_PACKAGE_INCOMPLETE = "TENDER_PACKAGE_INCOMPLETE" as const;
@@ -105,6 +106,9 @@ export type InventoryDocument = {
   createdAt: Date;
   source: string;
   contentHash: string | null;
+  /** 存储地址与文件链接：来源判定的旧数据兜底要用（FIX-19，src/lib/files/document-source.ts） */
+  blobUrl?: string | null;
+  url?: string | null;
   pages: AnalyzerPage[];
   contentText: string | null;
 };
@@ -272,8 +276,6 @@ const PROCUREMENT_CONTENT_RE =
 
 const MANDATORY_SIGNAL_RE =
   /\b(must|shall|mandatory|required\s+to)\b|必须|应当/;
-
-const SYSTEM_SOURCES = new Set(["ai_checklist"]);
 
 export function estimateTokens(characterCount: number): number {
   return Math.ceil(Math.max(0, characterCount) / CHARS_PER_TOKEN_ESTIMATE);
@@ -527,7 +529,8 @@ function decideExclusion(input: {
   analysisStatus: TenderPackageManifestEntry["analysisStatus"];
 } {
   const { doc, role, pages } = input;
-  if (SYSTEM_SOURCES.has(doc.source)) {
+  // FIX-19：不属于招标文件包的文件（系统生成的文件、客户报价、报价导入、投标准备清单、没有内容的外部链接）一律排除
+  if (!isTenderPackageDocument(doc)) {
     return { included: false, reason: "SYSTEM_GENERATED", analysisStatus: "EXCLUDED" };
   }
   if (role === "NON_TENDER") {
@@ -647,11 +650,14 @@ export function computeCompletenessGate(pkg: {
   chunks: EvidenceChunk[];
   includedDocuments: AnalyzerDocument[];
 }): CompletenessGate {
-  const relevant = pkg.manifest.filter((m) => m.documentRole !== "NON_TENDER");
+  // FIX-19：被判为系统文件（不属于招标文件包）的不算相关文档、不算补遗，不让结论变「不完整」；
+  // 总文件数与排除数照实计入它们
+  const packageEntries = pkg.manifest.filter((m) => m.exclusionReason !== "SYSTEM_GENERATED");
+  const relevant = packageEntries.filter((m) => m.documentRole !== "NON_TENDER");
   const analyzed = pkg.manifest.filter((m) => m.includedForAnalysis);
   const excluded = pkg.manifest.filter((m) => !m.includedForAnalysis);
   const partially = pkg.manifest.filter((m) => m.analysisStatus === "PARTIALLY_READ");
-  const addenda = pkg.manifest.filter(
+  const addenda = packageEntries.filter(
     (m) =>
       m.addendumStatus === "ADDENDUM" ||
       m.addendumStatus === "AMENDMENT" ||

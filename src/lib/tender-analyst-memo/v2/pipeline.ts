@@ -7,6 +7,7 @@
  */
 
 import { db } from "@/lib/db";
+import { isTenderPackageDocument } from "@/lib/files/document-source";
 import { patchRoomSummary } from "@/lib/tender-room/summary-json";
 import { callStructured, createUnifiedRuntimeInvoker, type LlmInvoker } from "@/lib/tender-understanding/llm";
 import {
@@ -34,7 +35,15 @@ type Deps = { invoker?: LlmInvoker; env?: NodeJS.ProcessEnv; fetchImpl?: typeof 
 async function loadPages(runId: string): Promise<Array<{ docTitle: string; pageNumber: number; unitLabel: string | null; contentText: string }>> {
   const run = await db.tenderAnalysisRun.findUnique({ where: { id: runId }, select: { projectId: true } });
   if (!run) return [];
-  const docs = await db.projectDocument.findMany({ where: { projectId: run.projectId }, select: { id: true, title: true }, orderBy: { createdAt: "asc" } });
+  // FIX-19：语料只读招标文件包认的文件的页面（src/lib/files/document-source.ts）；已被页级解析过的
+  // 生成文件（包括上一版备忘录）与报价导入不再进语料
+  const docs = (
+    await db.projectDocument.findMany({
+      where: { projectId: run.projectId },
+      select: { id: true, title: true, source: true, blobUrl: true, url: true, contentHash: true },
+      orderBy: { createdAt: "asc" },
+    })
+  ).filter(isTenderPackageDocument);
   const pages = await db.projectDocumentPage.findMany({
     where: { documentId: { in: docs.map((d) => d.id) }, parseStatus: "done" },
     orderBy: [{ documentId: "asc" }, { pageNumber: "asc" }],
