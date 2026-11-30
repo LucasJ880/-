@@ -3,11 +3,11 @@
 | 项 | 值 |
 |---|---|
 | change | `workforce-invocation-deadline`（新能力 `agents/workforce-invocation-budget`，11 条要求、35 个场景；每条要求正文 ≤ 500 字，最长 373 字；Purpose 288 字） |
-| TASKFLOW | FIX-15（Phase F（续）— 情报串联表，接在表尾；2026-11-22 立项）；同时登记 15 条后续（`待定`，见 §12） |
+| TASKFLOW | FIX-15（Phase F（续）— 情报串联表，接在表尾；2026-11-22 立项；状态 `[x]`（#614 合并、归档 PR ARCHIVE_PR 后））；同时登记 15 条后续（`待定`，见 §12） |
 | 来源 | FIX-12 报告 §7 第 1 条（其「另记」把不带超时的调用更正为四处）、#540 合并前的第二轮独立审计、Evan 2026-11-22「t8 的模型调用纳入 FIX-15 的整次调用截止时间（synthesis.ts 现在不带超时）」 |
 | 拍板 | G1 A、G2 A、G4 C（Lucas 2026-11-22）；**G3 A：协调会话 2026-11-29 按推荐定，Lucas「按照你的推荐来做」授权——不等生产耗时分布**，`docs/acceptance/fix-15/prod-check.sql` 改为合并后跑（§1、§10） |
-| 分支 | `claude/zen-turing-azudvx-fix15`（已推送）：四件套 `45ea769f` → 合入 main `ddedf833`（合并提交 `91a4358a`，含 FIX-12、FIX-20 等 644 个提交，无冲突）→ 实现 `9a178473` → 报告 `ab0655ad` → 协调会话合入 main `400c7187`（`bc71287f`，审查快照）并推送 → 合入 main `8566742c`（`c3e7c257`，含 BIDPAGE-2 #608 及其归档 #613，无冲突）→ 多维审查修订（§13）→ 协调会话合入 main `5c9fc938`（`00bb313d`，带进 TREE-5 #615 / 归档 #616；挑错复核快照）→ 协调会话合入 main `51da1df7`（`f90bea6c`，带进 FIX-19 #610；TASKFLOW 冲突按「FIX-19 一组在前、FIX-15 一组在后」两份都留）→ 合入 main `25b98d7d`（`fbb3aa1e`，FIX-19 归档 #618，无冲突）→ 挑错复核修订（§13.6）→ 协调会话合入 main `cffd9572`（`e494749d`，带进 TREE-6 #617 与交接第五十八次 #619，无冲突；§5.x） |
-| PR | **#614**（2026-11-30 合并前由协调会话转 Ready）。FIX-19 已合并（#610 `51da1df7`，归档 #618），见 §8 |
+| 分支 | `claude/zen-turing-azudvx-fix15`（已推送）：四件套 `45ea769f` → 合入 main `ddedf833`（合并提交 `91a4358a`，含 FIX-12、FIX-20 等 644 个提交，无冲突）→ 实现 `9a178473` → 报告 `ab0655ad` → 协调会话合入 main `400c7187`（`bc71287f`，审查快照）并推送 → 合入 main `8566742c`（`c3e7c257`，含 BIDPAGE-2 #608 及其归档 #613，无冲突）→ 多维审查修订（§13）→ 协调会话合入 main `5c9fc938`（`00bb313d`，带进 TREE-5 #615 / 归档 #616；挑错复核快照）→ 协调会话合入 main `51da1df7`（`f90bea6c`，带进 FIX-19 #610；TASKFLOW 冲突按「FIX-19 一组在前、FIX-15 一组在后」两份都留）→ 合入 main `25b98d7d`（`fbb3aa1e`，FIX-19 归档 #618，无冲突）→ 挑错复核修订（§13.6）→ 协调会话合入 main `cb5f912b`（`e494749d`，带进 TREE-6 #617 及其归档 #620、交接第五十八次 #619，无冲突；§5.x） |
+| PR | **#614**（2026-11-30 合并，合并提交 `a4844014`）；archive `2026-11-30-workforce-invocation-deadline`（归档小 PR ARCHIVE_PR；归档后主规格 176 / 176）。FIX-19 已合并（#610 `51da1df7`，归档 #618），见 §8 |
 | 性质 | 改冻结区 `agent-runtime-v2` 里已有的 6 个文件（不新增冻结区文件、不新增被禁止方向的引用，冻结区不引用 openai 包）、新增 `src/lib/ai/abort-error.ts`（冻结区外）、`workforce-runtime` 的处理器 / 综合汇总 / 自触发、`tender-workforce/tools.ts` 的风险分析旧分支与 `job-failure-surfacing.ts` 的一条已知标记、cron 路由。零 schema、零新模型调用点、没有新出站、没有新事件类型、运行时架构基线一行不改（`computeBaseline` 清单修订前后逐项相同）。**没有开关——合并即在生产生效** |
 
 ## 0. 一句话
@@ -262,7 +262,7 @@ C4  （inv1 开始时刻） | schedule | 0 | 1 | 1 | 0 | true
 | `git diff origin/main...HEAD -- prisma/ vercel.json src/lib/runtime-architecture/runtime-architecture-baseline.json src/lib/ai/client.ts openspec/config.yaml openspec/specs docs/QINGYAN_TENDER_FLOW_HANDOFF.md` | 空 |
 | `docs/acceptance/fix-15/prod-check.sql` 在隔离库上整份跑一遍（`psql -v ON_ERROR_STOP=1`） | 语法与列名都对（各段 0 行；生产才有数据） |
 
-### 5.x 最后一次合入 main（`cffd9572`：TREE-6 #617、交接第五十八次 #619）后重跑（协调会话，合并提交 `e494749d`）
+### 5.x 最后一次合入 main（`cb5f912b`：TREE-6 #617 及其归档 #620、交接第五十八次 #619）后重跑（协调会话，合并提交 `e494749d`）
 
 | 门禁 | 结果 |
 |---|---|
@@ -328,7 +328,7 @@ C4  （inv1 开始时刻） | schedule | 0 | 1 | 1 | 0 | true
 - **FIX-20b**（`tender-job-continue-from-failed`，四件套在 main，未实施）：它的 design 写「继续时清掉失败步骤的 `evidenceJson`，同时清掉 FIX-15 记的截断次数」，与本 change 的落点一致。
 - **FIX-12**（已合并）：t3 的切片让出理由仍是 `TIME_BUDGET_YIELD`，不计入截断次数；剩 60–80 秒时开的 t3 轮会以 `TIME_BUDGET_YIELD` 让出、不发请求（design D7）。
 - **BIDPAGE-2**（#608，本轮合入的 main 里）：没有相邻的文件。
-- **TREE-6**（#617）与交接第五十八次（#619）：协调会话在 `e494749d` 把 main `cffd9572` 合入，无冲突。**调研树（TREE-2…6）的作业也是数字员工作业**（`src/lib/tender-research-tree/job-query.ts` 按 `WORKFORCE_JOB_RUN_TYPE` 查），认领与开轮门槛、因截止交还与链式自触发对它们同样适用；四类请求的超时只加在综合、规划、核验、风险旧分支四处，调研树各支自己的模型请求不在本 change 范围。合入后在隔离库上重跑调研树的 6 个测试：`research-branches-db` 15、`research-tree-start-db` 25、`research-verify-db` 33、`tree2-research-tree-job-db` 40、`tree5-research-trunk-view-db` 93、`tree6-research-intake-db` 118，全 0 失败；全量见 §5 末尾。
+- **TREE-6**（#617，归档 #620）与交接第五十八次（#619）：协调会话在 `e494749d` 把 main `cb5f912b`（含 TREE-6 归档 #620）合入，无冲突。**调研树（TREE-2…6）的作业也是数字员工作业**（`src/lib/tender-research-tree/job-query.ts` 按 `WORKFORCE_JOB_RUN_TYPE` 查），认领与开轮门槛、因截止交还与链式自触发对它们同样适用；四类请求的超时只加在综合、规划、核验、风险旧分支四处，调研树各支自己的模型请求不在本 change 范围。合入后在隔离库上重跑调研树的 6 个测试：`research-branches-db` 15、`research-tree-start-db` 25、`research-verify-db` 33、`tree2-research-tree-job-db` 40、`tree5-research-trunk-view-db` 93、`tree6-research-intake-db` 118，全 0 失败；全量见 §5 末尾。
 
 ## 9. 行为变化（评审要知道的）
 
