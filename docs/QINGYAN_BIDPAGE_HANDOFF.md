@@ -34,7 +34,7 @@
 | `quote-margin-advice-market` | BIDPAGE-5 | 已合并、已归档 | #601（合并 `d3d962eb`）；归档 #604（合并 `6caa3a99`） | `claude/laughing-curie-2b9s1v` |
 | `bid-page-sourcing-step` | BIDPAGE-2 | 已合并、已归档 | #608（合并 `959a6352`）；归档 #613（合并 `8566742c`） | `claude/laughing-curie-2b9s1v` |
 | `bid-page-documents-step` | BIDPAGE-7 | 已合并、已归档 | #622（合并 `ede98fde`）；归档 #623（合并 `be7f6ebb`） | `claude/laughing-curie-2b9s1v` |
-| `bid-page-zh-copy` | BIDPAGE-8 | 已合并、已归档 | #627（合并 `0dcbb457`）；归档 PR 待开 | `claude/laughing-curie-2b9s1v` |
+| `bid-page-zh-copy` | BIDPAGE-8 | 已合并、已归档 | #627（合并 `0dcbb457`）；归档 #634 | `claude/laughing-curie-2b9s1v` |
 
 上线顺序：1 → 3 → 4 → 6 → 5 → 2 → 7 → 8。
 
