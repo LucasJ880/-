@@ -10,7 +10,7 @@ import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import type { LineModeView, QuoteListView } from "@/lib/bid-page-v2/quote-line/contract";
-import { ExportBar, LINE_TABLE_HEADERS, LineQuoteEditor, LineTotals, PRESET_EXPLAIN_ZH, QUOTE_STEP_TEXT, QuoteListPanel, QuoteStep, frozenNoteZh } from "../quote-step";
+import { ExportBar, LINE_TABLE_HEADERS, LineQuoteEditor, LineTotals, PRESET_EXPLAIN_ZH, QUOTE_STEP_TEXT, QuoteListPanel, QuoteStep, exportHrefOf, exportStateOfList, frozenNoteZh } from "../quote-step";
 
 let pass = 0;
 let fail = 0;
@@ -166,6 +166,14 @@ console.log("\n━━━ 3. 导出 ━━━");
   const on = render(<ExportBar projectId="p1" availability={{ available: true, quoteId: "q1", version: 2 }} />);
   ok(on.includes('href="/api/projects/p1/bid-page/quotes/q1/export"') && on.includes("download"), "已定且是逐行报价：链到导出接口");
   ok(on.includes(QUOTE_STEP_TEXT.exportNote) && off.includes(QUOTE_STEP_TEXT.exportNote), "导出处写明导出的是逐行表里的行、交出去前与招标方价格表核对");
+  // BIDPAGE-7：② 底部与 ③ 用同一个导出地址；② 把列表的状态报给 ③（spec tender/bid-page-documents「看得到金额的人在 ③ 里按招标方价格表导出」）
+  ok(exportHrefOf("p1", "q1") === "/api/projects/p1/bid-page/quotes/q1/export" && exportHrefOf("p 1", "q/1") === "/api/projects/p%201/bid-page/quotes/q%2F1/export", "导出地址：与改动前 ② 底部的写法相同（两段都编码）");
+  const st = (l: Parameters<typeof exportStateOfList>[0]) => JSON.stringify(exportStateOfList(l));
+  ok(st({ kind: "loading" }) === '{"kind":"loading"}' && st({ kind: "disabled" }) === '{"kind":"disabled"}' && st({ kind: "error", messageZh: "x" }) === '{"kind":"error"}', "列表读取中 / 未开通 / 出错 → 原样报给 ③（出错的说明不带过去）");
+  ok(st({ kind: "ready", view: LIST }) === JSON.stringify({ kind: "ready", availability: LIST.export }), "列表读到了 → 报的是同一份可用性");
+  const qsrc = read("src/components/bid-page-v2/quote-step.tsx").replace(/\/\*[\s\S]*?\*\//g, "");
+  ok(/useEffect\(\(\) => \{\s*onExportChange\?\.\(exportStateOfList\(list\)\);\s*\}, \[list, onExportChange\]\);/.test(qsrc), "列表状态一变就报（定 / 退回 / 另起新版之后重读的列表也会报）；页面不传就不报");
+  ok((qsrc.match(/\/export`/g) ?? []).length === 1 && /href=\{exportHrefOf\(projectId, availability\.quoteId\)\}/.test(qsrc), "导出地址只在一处拼，② 底部用它");
 }
 
 console.log("\n━━━ 4. 容器与源码 ━━━");
@@ -187,7 +195,7 @@ console.log("\n━━━ 4. 容器与源码 ━━━");
   ok((src.match(/supplierId: null, supplierName: null/g) ?? []).length >= 4, "改价、改币种、改口径、取消点选时，供应商名字和 id 一起清掉");
   ok(src.includes("QUOTE_STEP_TEXT.conflictHint") && QUOTE_STEP_TEXT.conflictHint.includes("修改还在框里"), "保存冲突：写明这次的修改还在框里、怎么看最新内容");
   const page = read("src/components/bid-page-v2/bid-page-v2.tsx");
-  ok(/<div id="bid-quote-area" className="scroll-mt-4">\s*<QuoteStep projectId=\{projectId\} onBidChanged=\{onBidChanged\} \/>/.test(page), "② 里的报价区挂在 #bid-quote-area 里（项目页「下一步」卡照常跳得过来）");
+  ok(/<div id="bid-quote-area" className="scroll-mt-4">\s*<QuoteStep projectId=\{projectId\} onBidChanged=\{onBidChanged\} onExportChange=\{setPriceExport\} \/>/.test(page), "② 里的报价区挂在 #bid-quote-area 里（项目页「下一步」卡照常跳得过来）");
 }
 
 console.log(`\n${pass} 通过，${fail} 失败`);

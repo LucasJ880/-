@@ -24,6 +24,8 @@ export type BidPageAccess = {
   quoteAvailable: boolean;
   /** 同时有报价内部成本权限与财务查看权 */
   canViewAmounts: boolean;
+  /** 能在 ① 起草询价（与 ① 的编辑权同一判定；BIDPAGE-7） */
+  canDraftRfq: boolean;
 };
 
 export async function loadBidPageFacts(input: { project: NextStepProject; userId: string; access: BidPageAccess; now: Date }): Promise<BidPageFacts> {
@@ -96,6 +98,7 @@ export async function loadBidPageFacts(input: { project: NextStepProject; userId
     quote: { available: access.quoteAvailable, bid, openDraft, approvedUnselected },
     documents: { canGenerate: access.canManage, generatedKinds },
     canViewAmounts: access.canViewAmounts,
+    canDraftRfq: access.canDraftRfq,
   };
 }
 

@@ -12,6 +12,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { isBidPageV2EnabledForOrg } from "@/lib/bid-page-v2/flags";
 import { canViewBidAmounts } from "@/lib/bid-page-v2/next-step";
+import { canEditSourcing } from "@/lib/bid-page-v2/sourcing/amounts-gate";
 import { loadBidPageView } from "@/lib/bid-page-v2/service";
 import { resolveFinancePrivilege } from "@/lib/project-finance/access";
 import { requireProjectReadAccess } from "@/lib/projects/access";
@@ -63,7 +64,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       supplierQuotedAt: project.supplierQuotedAt ?? null,
     },
     userId: user.id,
-    access: { canManage, quoteAvailable, canViewAmounts },
+    // 能不能在 ① 起草询价：与 ① 的编辑权同一个判定（BIDPAGE-7；只用来算「下一步」顺带的那句）
+    access: { canManage, quoteAvailable, canViewAmounts, canDraftRfq: canEditSourcing(access) },
   });
   return NextResponse.json({ enabled: true, view });
 }

@@ -5,7 +5,8 @@
  *
  * - 三个分区先挂既有组件（不改它们），由 BIDPAGE-2 / 3 / 4 / 6 / 7 替换；② 已由 BIDPAGE-3 换成新的报价区（`quote-step.tsx`），
  *   不再挂投标工作区面板与改版前的报价区；① 已由 BIDPAGE-2 换成「本项目的供应商」表（`sourcing-step.tsx`），
- *   不再挂采购工作台链接卡与关联供应商卡，询价区只在能看金额时挂在表下方（新页面模式）。
+ *   不再挂采购工作台链接卡与关联供应商卡，询价区只在能看金额时挂在表下方（新页面模式）；③ 已由 BIDPAGE-7 换成按用途分组的
+ *   文件表（`documents-step.tsx`），不再挂改版前的「一键生成文档」菜单。
  * - 金额（任务书附录 C 决定 C）：带金额的区块（询价轮次里的供应商报价、我方报价一行与报价区、旧版报价单、
  *   「更多」里的版本历史）只给看得到金额的人挂；其余人在那里看到一句说明。新页面自己写的字只用汇总接口给的金额。
  *   这只是「不挂组件」，不是数据保护：旧接口的口径照旧（决定 C 留给 CHAIN-2e）。
@@ -17,12 +18,13 @@
 import { useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, ChevronDown, Compass, History, Lock, MoreHorizontal } from "lucide-react";
-import { ProjectGenerateMenu } from "@/components/project-generate/project-generate-menu";
 import { VersionHistoryDrawer } from "@/components/project-detail/version-history-drawer";
 import { ProjectQuoteSection } from "@/components/quote/project-quote-section";
 import type { BidTab } from "@/components/project-detail/tabs/bid-tab";
 import { BID_PAGE_SECTIONS, BID_PAGE_SECTION_TITLES_ZH, type BidPageSection, type BidPageTarget, type BidPageView } from "@/lib/bid-page-v2/next-step";
+import { DOCUMENTS_TEXT, type PriceExportState } from "@/lib/bid-page-v2/documents/contract";
 import { cn } from "@/lib/utils";
+import { DocumentsStep } from "./documents-step";
 import { SECTION_ANCHOR, sectionForAnchor } from "./entry-mode";
 import { QuoteStep } from "./quote-step";
 import { SourcingStep } from "./sourcing-step";
@@ -35,7 +37,7 @@ export type BidPageV2Props = ComponentProps<typeof BidTab> & { view: BidPageView
  * ① 的那句在 `sourcing/contract.ts` 的 `SOURCING_TEXT.roundsHidden`（BIDPAGE-2：表人人可用，只藏轮次明细）
  */
 export const QUOTE_AMOUNTS_HIDDEN_ZH = "报价的金额与成本只给项目负责人和有财务查看权的同事看。要做报价或查看金额，请找他们。";
-export const DOCUMENTS_NO_EDIT_ZH = "生成文件需要项目编辑权限，请找项目负责人。";
+export const DOCUMENTS_NO_EDIT_ZH = DOCUMENTS_TEXT.noPermission;
 
 /** 打开时展开哪个：#位置 落在某个分区 → 它；否则「下一步」指向的那个 */
 export function initialOpenSection(hash: string | null | undefined, view: BidPageView): BidPageSection {
@@ -50,6 +52,8 @@ export function BidPageV2({ projectId, orgId, canManage, view, onRefresh }: BidP
   );
   const userTouched = useRef(false);
   const showAmounts = view.viewer.canViewAmounts;
+  // ② 报来的价格表导出状态，③ 用同一份（BIDPAGE-7 design D5）；看不到金额的人不挂 ②，③ 也不看它
+  const [priceExport, setPriceExport] = useState<PriceExportState>({ kind: "loading" });
 
   // 「下一步」换了指向（如回到页面时刷新了状态），人还没自己开合过、地址里也没有 #位置 → 跟着展开
   useEffect(() => {
@@ -93,6 +97,12 @@ export function BidPageV2({ projectId, orgId, canManage, view, onRefresh }: BidP
     onRefresh?.();
   }, [onRefresh]);
 
+  // ③ 里生成成功后刷新汇总（③ 标题那句「已生成 N 种文件」）；同样算自己开合过（BIDPAGE-7）
+  const onDocumentsChanged = useCallback(() => {
+    userTouched.current = true;
+    onRefresh?.();
+  }, [onRefresh]);
+
   const toggle = useCallback((section: BidPageSection) => {
     userTouched.current = true;
     setOpen((prev) => ({ ...prev, [section]: !prev[section] }));
@@ -121,7 +131,7 @@ export function BidPageV2({ projectId, orgId, canManage, view, onRefresh }: BidP
         {/* 改版前的我方报价卡并入 ② 最上面的「我方报价」一行（BIDPAGE-6，在 QuoteStep 里）；投标工作区面板与改版前的报价区不进新页面（BIDPAGE-3 design D10） */}
         {/* 项目页「下一步」卡滚动到投标价的位置 */}
         <div id="bid-quote-area" className="scroll-mt-4">
-          <QuoteStep projectId={projectId} onBidChanged={onBidChanged} />
+          <QuoteStep projectId={projectId} onBidChanged={onBidChanged} onExportChange={setPriceExport} />
         </div>
         <details className="rounded-xl border border-border/60 bg-card-bg/60" data-testid="bid-page-legacy-quote">
           <summary className="cursor-pointer px-4 py-2 text-xs text-muted">旧版报价单（外贸标准报价，点开查看）</summary>
@@ -136,8 +146,9 @@ export function BidPageV2({ projectId, orgId, canManage, view, onRefresh }: BidP
         <AmountsHiddenNote textZh={QUOTE_AMOUNTS_HIDDEN_ZH} testId="bid-page-quote-hidden" />
       </div>
     ),
+    // BIDPAGE-7：按用途分三组的文件表；内部项目分析与价格表导出按金额门
     documents: view.viewer.canGenerate ? (
-      <ProjectGenerateMenu projectId={projectId} canManage={canManage} />
+      <DocumentsStep projectId={projectId} canViewAmounts={showAmounts} priceExport={priceExport} onChanged={onDocumentsChanged} />
     ) : (
       <AmountsHiddenNote textZh={DOCUMENTS_NO_EDIT_ZH} testId="bid-page-documents-no-edit" />
     ),

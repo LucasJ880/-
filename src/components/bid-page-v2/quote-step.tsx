@@ -46,6 +46,7 @@ import { LumpSumEditor } from "./lump-sum-editor";
 import { OurBidLineView, QuoteActionBar, type QuoteActionDone, type QuoteActionNotice } from "./quote-actions";
 import { MarginAdvice } from "./margin-advice";
 import type { MarginAdoptResult } from "@/lib/bid-page-v2/margin-advice/contract";
+import type { PriceExportState } from "@/lib/bid-page-v2/documents/contract";
 import { frozenNoteZh as frozenNoteText, quoteIdFromHash, type OurBidLine, type ReviseResult } from "@/lib/bid-page-v2/quote-confirm/contract";
 
 export { PRESET_EXPLAIN_ZH };
@@ -188,11 +189,22 @@ export function QuoteListPanel({ view, onOpen, onCreate, creating, createError }
   );
 }
 
+/** 按招标方价格表导出的地址：② 底部与 ③（BIDPAGE-7）同用 */
+export const exportHrefOf = (projectId: string, quoteId: string) => `/api/projects/${encodeURIComponent(projectId)}/bid-page/quotes/${encodeURIComponent(quoteId)}/export`;
+
+/** ② 的报价列表 → 报给 ③ 的价格表导出状态（BIDPAGE-7 design D5） */
+export function exportStateOfList(list: ListState): PriceExportState {
+  if (list.kind === "loading") return { kind: "loading" };
+  if (list.kind === "disabled") return { kind: "disabled" };
+  if (list.kind === "error") return { kind: "error" };
+  return { kind: "ready", availability: list.view.export };
+}
+
 export function ExportBar({ projectId, availability }: { projectId: string; availability: ExportAvailability }) {
   return (
     <div id="bid-page-export" className="flex flex-wrap items-center gap-3 rounded-xl border border-border/60 px-4 py-3 text-sm" data-testid="quote-step-export">
       {availability.available ? (
-        <a className="rounded bg-accent px-3 py-1 text-[color:var(--on-accent)] hover:bg-accent-hover" href={`/api/projects/${encodeURIComponent(projectId)}/bid-page/quotes/${encodeURIComponent(availability.quoteId)}/export`} download>
+        <a className="rounded bg-accent px-3 py-1 text-[color:var(--on-accent)] hover:bg-accent-hover" href={exportHrefOf(projectId, availability.quoteId)} download>
           {QUOTE_STEP_TEXT.exportButton}
         </a>
       ) : (
@@ -710,7 +722,8 @@ export function noticeForQuote(n: StepNotice | null, quote: { id: string; update
   return n.updatedAt && n.updatedAt !== quote.updatedAt ? null : n;
 }
 
-export function QuoteStep({ projectId, onBidChanged = () => undefined }: { projectId: string; onBidChanged?: () => void }) {
+/** onExportChange：报价列表的状态变了就把价格表导出的状态报给页面，③ 用同一份（BIDPAGE-7；页面不传时不报） */
+export function QuoteStep({ projectId, onBidChanged = () => undefined, onExportChange }: { projectId: string; onBidChanged?: () => void; onExportChange?: (state: PriceExportState) => void }) {
   const router = useRouter();
   const [list, setList] = useState<ListState>({ kind: "loading" });
   const [open, setOpen] = useState<{ kind: "line"; view: LineModeView } | { kind: "lump"; view: LumpView } | null>(null);
@@ -735,6 +748,9 @@ export function QuoteStep({ projectId, onBidChanged = () => undefined }: { proje
   useEffect(() => {
     void loadList();
   }, [loadList]);
+  useEffect(() => {
+    onExportChange?.(exportStateOfList(list));
+  }, [list, onExportChange]);
 
   const openQuote = useCallback(
     async (quoteId: string, entryMode: "LINE" | "LUMP_SUM" = "LINE") => {

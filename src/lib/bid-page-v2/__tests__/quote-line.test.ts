@@ -513,6 +513,7 @@ console.log("\n━━━ 7a. 「已定」按我方报价的做法去 ② / ③ �
     quote: { available: true, bid: { status: "AUTHORITATIVE", version: 2, amount: null, ...(lineMode === undefined ? {} : { lineMode }) }, openDraft: null, approvedUnselected: 0 },
     documents: { canGenerate: true, generatedKinds: 0 },
     canViewAmounts: true,
+    canDraftRfq: true,
   });
   const yes = decideBidPageNextStep(factsOf(true));
   const hidden = decideBidPageNextStep({ ...factsOf(true), canViewAmounts: false });
