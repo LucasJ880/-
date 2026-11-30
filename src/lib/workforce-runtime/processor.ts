@@ -25,7 +25,7 @@ import {
   INVOCATION_DEADLINE_PHASE_CUT,
   INVOCATION_DEADLINE_PHASE_SKIP,
   INVOCATION_DEADLINE_REASON,
-  INVOCATION_DEADLINE_REPEATED_ERROR,
+  INVOCATION_DEADLINE_REPEATED_PLANNER_ERROR,
   nextInvocationDeadlineCuts,
 } from "@/lib/agent-runtime-v2/flags";
 import { PLAN_SOURCE } from "./server-plan";
@@ -410,6 +410,10 @@ export async function processWorkforceJobSlice(
   const sliceBudgetMs = opts?.sliceBudgetMs ?? WORKFORCE_SLICE_BUDGET_MS;
   const maxRounds = opts?.maxRounds ?? WORKFORCE_MAX_ROUNDS_PER_SLICE;
 
+  // FIX-15（S1 / C4）：本时间片有没有进展——写过计划，或开始过至少一轮。
+  // 一点进展都没有就因整次调用的截止交还时，任务尝试次数回到认领前（不清零、不多算）。
+  let progressed = false;
+
   try {
     // 首个 slice：规划（planner 只产出计划，不执行工具）
     if (!run.planJson) {
@@ -464,9 +468,9 @@ export async function processWorkforceJobSlice(
         // FIX-15 D3：规划的模型请求不越过整次调用的截止（server-only）
         executionBudget: opts?.executionBudget,
       });
-      // FIX-15 D3：规划被整次调用的截止中止或没有发出——不写计划、不跑轮次，走下方既有的交还队列
-      // （任务尝试次数置 0）。累计次数以认领后读到的 metadata 为底，随同一次带防栅栏的交还写入；
-      // 已满 3 次再被截止就抛错，走既有的任务级重试。
+      // FIX-15 D3：规划被整次调用的截止中止或没有发出——不写计划、不跑轮次，走下方既有的交还队列。
+      // 这一时间片没有进展：任务尝试次数回到认领前（S1）。累计次数以认领后读到的 metadata 为准，
+      // 在同一次带防栅栏的交还写入里重读 metadata 合并进去（C3）；已满 3 次再被截止就抛错，走既有任务级重试。
       if (!planned.ok && planned.invocationDeadline) {
         const cut = planned.invocationDeadline === "cut";
         const cuts = nextInvocationDeadlineCuts({
@@ -474,12 +478,14 @@ export async function processWorkforceJobSlice(
           reason: INVOCATION_DEADLINE_REASON,
           phase: cut ? INVOCATION_DEADLINE_PHASE_CUT : INVOCATION_DEADLINE_PHASE_SKIP,
         });
-        if (cuts.fail) throw new Error(INVOCATION_DEADLINE_REPEATED_ERROR);
-        return requeueAsContinuation({
+        if (cuts.fail) throw new Error(INVOCATION_DEADLINE_REPEATED_PLANNER_ERROR);
+        // await：交还写入出错时仍落到下方 catch 的既有任务级重试（与改动前内联写法一致）
+        return await requeueAsContinuation({
           yielded: false,
           invocationDeadline: true,
+          noProgress: true,
           // 没有发出不计次数，也就不写 metadata
-          metadata: cut ? { ...meta, plannerDeadlineCuts: cuts.cuts } : undefined,
+          metadataPatch: cut ? { plannerDeadlineCuts: cuts.cuts } : undefined,
         });
       }
       if (!planned.ok) {
@@ -571,6 +577,7 @@ export async function processWorkforceJobSlice(
       // "刚 renew 过所以安全"：renew 与 persist 之间若租约易主，
       // fence.guard 抛 LostLeaseError，零写入、不发 plan.created。
       await persistPlanAndSteps({ orgId, runId, plan: adapted.plan, fence });
+      progressed = true;
     }
 
     const { processAgentRuntimeV2Run } = await import(
@@ -585,13 +592,16 @@ export async function processWorkforceJobSlice(
     let roundDeadline = false;
 
     for (let round = 0; round < maxRounds; round++) {
-      // per-slice 时间预算：超出即交还队列，绝不因 Job 年龄判失败
-      if (Date.now() - processingStartedAt > sliceBudgetMs) break;
-      // FIX-15 D7：整次调用剩余不足 60 秒（预算本身小于 60 秒时为 10 秒）不开新一轮，交还队列
+      // FIX-15 D7：整次调用剩余不足 60 秒（预算本身小于 60 秒时为 10 秒）不开新一轮，交还队列。
+      // 排在 per-slice 预算之前（C2）：时间片 45 秒用满的那一刻剩余也不足时，同样按「因截止交还」计，
+      // 路由据此安排链式自触发，留下的工作不用等下一次定时触发。
       if (!hasInvocationTimeFor("round", opts?.executionBudget)) {
         roundDeadline = true;
         break;
       }
+      // per-slice 时间预算：超出即交还队列，绝不因 Job 年龄判失败
+      if (Date.now() - processingStartedAt > sliceBudgetMs) break;
+      progressed = true;
 
       // §10：每个 V2 round 前续租（fenced）；失败=租约被接管，立即放弃
       const renewed = await renewRunLease({
@@ -743,7 +753,12 @@ export async function processWorkforceJobSlice(
     }
 
     // 时间片/轮次用尽但仍可继续 → fenced 交还队列（checkpoint 已由 V2 每轮持久化）
-    return requeueAsContinuation({ yielded: sawYield, invocationDeadline: roundDeadline });
+    return await requeueAsContinuation({
+      yielded: sawYield,
+      invocationDeadline: roundDeadline,
+      // 第 0 轮就被开轮门槛挡下、这一时间片也没写计划：没有进展（C4）
+      noProgress: roundDeadline && !progressed,
+    });
   } catch (error) {
     // fence 丢失（如 persistPlanAndSteps 的 fenced path）≠ retryable failure：
     // 本 worker 零写入，新 worker 已接管，不消耗 attempts、不 requeue
@@ -770,33 +785,65 @@ export async function processWorkforceJobSlice(
    * attempts = consecutive retry/crash/recovery budget，不是 total slices：
    * 正常长 Job 可推进任意多个 slice；crash reclaim / retryable failure
    * 不走本分支，attempts 继续累计。
-   * FIX-15：开轮门槛结束的时间片、规划被截止中止或没有发出也走这里（invocationDeadline），
-   * 规划的累计截断次数（metadata）随这同一次带防栅栏的写入落库，不另调 mergeAgentRunMetadata。
+   * FIX-15：开轮门槛结束的时间片、规划被截止中止或没有发出也走这里（invocationDeadline）。
+   * - noProgress：这一时间片一点进展都没有（规划没发出 / 被截止中止、第 0 轮就被开轮门槛挡下）——
+   *   任务尝试次数回到认领前，不清零也不多算（S1 / C4）；有进展的交还照旧置 0。
+   * - metadataPatch：规划的累计截断次数，在同一次带防栅栏的写入里重读 metadata 再合并（C3），
+   *   不另调 mergeAgentRunMetadata，也不拿认领时的读数整份盖回去。
    */
   async function requeueAsContinuation(input: {
     yielded: boolean;
     invocationDeadline: boolean;
-    metadata?: Record<string, unknown>;
+    noProgress?: boolean;
+    metadataPatch?: Record<string, unknown>;
   }): Promise<WorkforceSliceResult> {
-    const requeued = await fencedRunUpdate({
-      lease: holder.lease,
-      allowedFromStatuses: ACTIVE_STATUSES,
-      data: {
-        status: "queued",
-        leaseExpiresAt: null,
-        nextAttemptAt: new Date(Date.now() + CONTINUATION_DELAY_MS),
-        attempts: 0,
-        ...(input.metadata
-          ? { metadata: JSON.parse(JSON.stringify(input.metadata)) as Prisma.InputJsonValue }
-          : {}),
-      },
-    });
+    const data: Prisma.AgentRunUpdateManyMutationInput = {
+      status: "queued",
+      leaseExpiresAt: null,
+      nextAttemptAt: new Date(Date.now() + CONTINUATION_DELAY_MS),
+      attempts: 0,
+      // run.attempts 是认领后读到的值（认领时 +1），回到认领前即减 1
+      ...(input.noProgress ? { attempts: Math.max(0, run.attempts - 1) } : {}),
+    };
+    let requeued: boolean;
+    if (input.metadataPatch) {
+      const patch = input.metadataPatch;
+      requeued = await fence
+        .guard(async (tx) => {
+          const cur = await tx.agentRun.findUnique({
+            where: { id: runId },
+            select: { status: true, metadata: true },
+          });
+          if (!cur || !(ACTIVE_STATUSES as string[]).includes(cur.status)) return false;
+          await tx.agentRun.update({
+            where: { id: runId },
+            data: {
+              ...data,
+              metadata: JSON.parse(JSON.stringify({ ...metaOf(cur.metadata), ...patch })) as Prisma.InputJsonValue,
+            },
+          });
+          return true;
+        })
+        .catch((err: unknown) => {
+          if (err instanceof LostLeaseError) return false;
+          throw err;
+        });
+    } else {
+      requeued = await fencedRunUpdate({
+        lease: holder.lease,
+        allowedFromStatuses: ACTIVE_STATUSES,
+        data,
+      });
+    }
     if (requeued) {
       await appendAgentRunEvent({
         orgId,
         runId,
         eventType: "job.queued",
-        title: "本时间片结束，交还队列继续",
+        // U11：内部事件标题看得出原因（不对用户显示）
+        title: input.invocationDeadline
+          ? "整次调用剩余时间不够，交还队列继续"
+          : "本时间片结束，交还队列继续",
         // 包1：yielded 落事件 payload，供包0 观察（让出→再认领间隔）直接量
         payload: {
           continuation: true,

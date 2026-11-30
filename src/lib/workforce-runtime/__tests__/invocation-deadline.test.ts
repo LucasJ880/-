@@ -10,12 +10,15 @@
  *   源码断言（门槛位置、预算透传、累计次数跨让出保留、核验回退、路由写元数据）
  *
  * 运行：NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline.test.ts
- * 不连库、不调模型（综合汇总与规划走 NODE_ENV=test 的注入口）、零出站。
+ * 不连库、不调模型（综合汇总与规划走 NODE_ENV=test 的注入口）、零出站：main() 开头删掉 OPENAI_API_KEY、
+ * 把 OPENAI_BASE_URL 指到本机关着的端口（与隔离库测试同一道防线），万一有一处没走注入口也不出本机。
+ * 真实 SDK 链路（不装注入口）见 invocation-deadline-real-sdk.test.ts。
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { APIConnectionTimeoutError, APIUserAbortError, RateLimitError, BadRequestError } from "openai";
 import * as flagsMod from "@/lib/agent-runtime-v2/flags";
+import * as selfTriggerModAll from "@/lib/workforce-runtime/self-trigger";
 import * as synthesisMod from "@/lib/workforce-runtime/synthesis";
 import * as plannerMod from "@/lib/agent-runtime-v2/planner";
 import * as selfTriggerMod from "@/lib/workforce-runtime/self-trigger";
@@ -47,7 +50,7 @@ type Budget = { deadlineAt: number; tickBudgetMs: number };
 type CallPlan = { send: false } | { send: true; timeoutMs: number | undefined; deadlineBound: boolean };
 const hasInvocationTimeFor = fn<(kind: "claim" | "round", budget: Budget | undefined, now?: number) => boolean>("hasInvocationTimeFor");
 const planInvocationModelCall = fn<(kind: string, budget: Budget | undefined, now?: number) => CallPlan>("planInvocationModelCall");
-const isInvocationAbortError = fn<(err: unknown) => boolean>("isInvocationAbortError");
+let isInvocationAbortError = fn<(err: unknown) => boolean>("isInvocationAbortError");
 const nextInvocationDeadlineCuts = fn<(input: { prior: unknown; reason?: string; phase?: string }) => { cuts: number; fail: boolean }>("nextInvocationDeadlineCuts");
 const readInvocationDeadlineCuts = fn<(evidenceJson: unknown) => number>("readInvocationDeadlineCuts");
 
@@ -57,6 +60,11 @@ const NOW = 1_800_000_000_000;
 const budget = (tickS: number, remainingS: number, now = NOW): Budget => ({ deadlineAt: now + remainingS * S, tickBudgetMs: tickS * S });
 
 async function main() {
+  // S3：万一有一处没走注入口，请求只会打到本机关着的端口（不出本机、不带 key）
+  delete process.env.OPENAI_API_KEY;
+  process.env.OPENAI_BASE_URL = "http://127.0.0.1:9/v1";
+  const abortMod = (await import("@/lib/ai/abort-error").catch(() => null)) as { isInvocationAbortError?: (e: unknown) => boolean } | null;
+  if (typeof abortMod?.isInvocationAbortError === "function") isInvocationAbortError = abortMod.isInvocationAbortError;
   console.log("FIX-15 invocation deadline — pure / seams / source");
 
   // ═══════════ 门槛与超时 ═══════════
@@ -126,7 +134,8 @@ async function main() {
 
   // ═══════════ 被中止 ═══════════
   section("被中止");
-  ok(!!isInvocationAbortError, "flags.ts 导出「被中止」判定");
+  ok(typeof abortMod?.isInvocationAbortError === "function", "「被中止」的判定在 src/lib/ai/abort-error.ts（冻结区外，S2）");
+  ok(typeof F.isInvocationAbortError !== "function", "冻结区 flags.ts 不再自己判定「被中止」（不引用 openai 包）");
   if (isInvocationAbortError) {
     const named = (name: string, message: string) => Object.assign(new Error(message), { name });
     ok(isInvocationAbortError(new APIUserAbortError()), "SDK 的 APIUserAbortError 实例（本方计时器到点）→ 被中止");
@@ -170,7 +179,20 @@ async function main() {
     ok(cut("x").cuts === 1 && cut(-2).cuts === 1, "已有次数不是非负整数 → 按 0 起算");
   }
   const repeated = F.INVOCATION_DEADLINE_REPEATED_ERROR as string | undefined;
-  ok(typeof repeated === "string" && repeated.startsWith("INVOCATION_DEADLINE_REPEATED") && repeated.includes("这一步已累计 3 次因单次处理时间不够被中断"), "转为失败时的错误信息以 INVOCATION_DEADLINE_REPEATED 开头并写明累计 3 次", repeated);
+  ok(repeated === "INVOCATION_DEADLINE_REPEATED: 此前已 3 次因整次调用剩余时间不够被中断，这次再被中断，按失败计一次尝试", "步骤转为失败时的错误信息（U7 措辞）", repeated);
+  const repeatedPlanner = F.INVOCATION_DEADLINE_REPEATED_PLANNER_ERROR as string | undefined;
+  ok(typeof repeatedPlanner === "string" && repeatedPlanner.startsWith("INVOCATION_DEADLINE_REPEATED: ") && repeatedPlanner.includes("规划") && !repeatedPlanner.includes("这一步"), "规划满 3 次后的错误单独一句（说规划、不说「这一步」）", repeatedPlanner);
+
+  // ═══════════ 停止原因白话（U8） ═══════════
+  section("停止原因白话");
+  {
+    const { tenderJobStopReason } = await import("@/lib/tender-workforce/job-failure-surfacing");
+    const step = (errorMessage: string) => ({ stepKey: "t5_risk_analysis", title: "Canonical 风险投影", status: "failed", errorCode: "tool_failed", errorMessage });
+    const reason = (msg: string) => tenderJobStopReason({ steps: [step(msg)], jobStatus: "needs_human", jobErrorCode: "blocked_graph", jobErrorMessage: null })?.reasonZh;
+    ok(reason(String(repeated ?? "INVOCATION_DEADLINE_REPEATED: x")) === "单次调用超时", "招投标停止原因：INVOCATION_DEADLINE_REPEATED → 「单次调用超时」（与 SDK 超时同一句）", reason(String(repeated)));
+    ok(reason("MODEL_FAILED: 风险分析模型调用失败（ETIMEDOUT）") === "单次调用超时", "既有：ETIMEDOUT 仍是「单次调用超时」");
+    ok(reason("MODEL_FAILED: 风险分析模型调用失败（400 Invalid）") !== "单次调用超时", "不带标记的失败不说成超时");
+  }
 
   // ═══════════ 综合汇总（直接调用 + 注入口） ═══════════
   section("综合汇总");
@@ -299,11 +321,25 @@ async function main() {
   ok(!shouldFire({ yieldedContinuations: 0, deadlineLeftovers: 2, depth: 0, env: { CRON_SECRET: "s" } }), "开关未配置 → 不安排");
   ok(!shouldFire({ yieldedContinuations: 0, deadlineLeftovers: Number.NaN, depth: 0, env: ENV_OK }), "留下工作数不是整数 → 不算");
   ok(shouldFire({ yieldedContinuations: 1, depth: 0, env: ENV_OK }), "既有：有让出 → 安排（不传新输入时行为不变）");
+  {
+    const T = selfTriggerModAll as unknown as Record<string, unknown>;
+    const toInput = typeof T.continuationTriggerInputFrom === "function"
+      ? (T.continuationTriggerInputFrom as (w: { yieldedContinuations: number; skippedForBudget: number; deadlineContinuations: number }) => Record<string, unknown>)
+      : null;
+    ok(!!toInput, "路由算「留下的工作」那一段是纯函数（T6）");
+    if (toInput) {
+      const onlyDeadline = toInput({ yieldedContinuations: 0, skippedForBudget: 0, deadlineContinuations: 1 });
+      const onlySkipped = toInput({ yieldedContinuations: 0, skippedForBudget: 2, deadlineContinuations: 0 });
+      ok(onlyDeadline.deadlineLeftovers === 1 && onlyDeadline.yieldedContinuations === 0 && shouldFire({ ...onlyDeadline, depth: 0, env: ENV_OK }), "只有「因截止交还」的时间片（例如时间片 45 秒用满、剩余也不足 60 秒）→ 安排自触发", onlyDeadline);
+      ok(onlySkipped.deadlineLeftovers === 2 && shouldFire({ ...onlySkipped, depth: 0, env: ENV_OK }), "只有「因时间不足未认领」→ 安排自触发", onlySkipped);
+      ok(!shouldFire({ ...toInput({ yieldedContinuations: 0, skippedForBudget: 0, deadlineContinuations: 0 }), depth: 0, env: ENV_OK }), "什么都没留下 → 不安排");
+    }
+  }
 
   // ═══════════ 源码断言 ═══════════
   section("源码断言");
   const root = process.cwd();
-  const raw = (f: string) => readFileSync(path.join(root, f), "utf8");
+  const raw = (f: string) => (existsSync(path.join(root, f)) ? readFileSync(path.join(root, f), "utf8") : "");
   const code = (f: string) => raw(f).replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
   const between = (s: string, from: string, to: string, fromAt = 0) => {
     const a = s.indexOf(from, fromAt);
@@ -316,7 +352,7 @@ async function main() {
   const batchLoop = between(proc, "export async function processQueuedWorkforceJobs(", "\n}\n");
   const sliceAt = batchLoop.indexOf("processWorkforceJobSlice(");
   const claimLoop = sliceAt > 0 ? batchLoop.slice(batchLoop.lastIndexOf("for (", sliceAt), sliceAt) : "";
-  ok(/hasInvocationTimeFor\("claim", opts\?\.executionBudget\)/.test(claimLoop), "认领门槛在候选循环里、processWorkforceJobSlice 之前");
+  ok(/hasInvocationTimeFor\("claim",/.test(claimLoop), "认领门槛在候选循环里、processWorkforceJobSlice 之前（行为见隔离库 [1] [8]）");
   ok(/skippedForBudget/.test(batchLoop) && /deadlineContinuations/.test(batchLoop), "队列处理返回 skippedForBudget 与 deadlineContinuations");
   const roundHead = between(proc, "for (let round = 0; round < maxRounds; round++) {", "renewRunLease(");
   ok(/hasInvocationTimeFor\("round", opts\?\.executionBudget\)/.test(roundHead), "开轮门槛在轮次循环开头、续租之前");
@@ -352,30 +388,50 @@ async function main() {
   const legacyAt = riskFn.indexOf("db.tenderExtractedRequirement.findMany");
   ok(/planInvocationModelCall\("risk_legacy", ctx\.executionBudget\)/.test(riskFn.slice(legacyAt)), "风险分析旧分支用 ctx.executionBudget");
   ok(legacyAt > 0 && !/createCompletion|planInvocationModelCall/.test(riskFn.slice(0, legacyAt)), "风险分析的 canonical 投影分支不调模型（与现在相同）");
-  ok(/continuation: \{\s*reason: INVOCATION_DEADLINE_REASON/.test(riskFn) && /isInvocationAbortError\(err\)/.test(riskFn), "风险旧分支被截止中止或没发出时返回 continuation");
+  ok(/INVOCATION_DEADLINE_PHASE_SKIP/.test(riskFn) && /INVOCATION_DEADLINE_PHASE_CUT/.test(riskFn) && /call\.deadlineBound && isInvocationAbortError\(err\)/.test(riskFn), "风险旧分支被截止中止或没发出时返回 continuation（行为见隔离库 [7]）");
 
   const ver = code("src/lib/agent-runtime-v2/verifier.ts");
   const modelVerify = between(ver, "async function modelVerify(", "export async function verifyRuntimeV2Run(");
-  ok(/planInvocationModelCall\("verifier", input\.executionBudget\)/.test(modelVerify) && /if \(!call\.send\) return input\.deterministic;/.test(modelVerify), "核验：时间不够不发复核请求，按确定性结论");
+  ok(/planInvocationModelCall\("verifier", input\.executionBudget\)/.test(modelVerify) && /if \(!call\.send\)\s*\{?\s*return input\.deterministic;/.test(modelVerify), "核验：时间不够不发复核请求，按确定性结论（行为见隔离库 [6]）");
   ok(/catch \{\s*return input\.deterministic;\s*\}/.test(modelVerify), "核验：复核出错（含被中止）仍退回确定性结论");
   ok(/executionBudget: input\.executionBudget/.test(between(ver, "export async function verifyRuntimeV2Run(", "applyDeterministicHardFloor(deterministic")), "verifyRuntimeV2Run 把预算交给模型复核");
 
   const syn = code("src/lib/workforce-runtime/synthesis.ts");
-  ok(/planInvocationModelCall\("synthesis", input\.executionBudget\)/.test(syn) && /timeoutMs: call\.timeoutMs/.test(syn), "综合汇总按预算算超时并带给 createCompletion");
+  ok(/planInvocationModelCall\("synthesis", input\.executionBudget\)/.test(syn), "综合汇总按预算算这次请求发不发、超时多少");
   ok(!/deadlineAt/.test(syn) && !/workflow:/.test(syn), "综合汇总不读 deadlineAt、不加调用日志类别（G4 = C）");
   const plannerCode = code("src/lib/agent-runtime-v2/planner.ts");
-  ok(/planInvocationModelCall\("planner", input\.executionBudget\)/.test(plannerCode) && /timeoutMs: call\.timeoutMs/.test(plannerCode), "规划按预算算超时并带给 createCompletion");
+  ok(/planInvocationModelCall\("planner", input\.executionBudget\)/.test(plannerCode), "规划按预算算这次请求发不发、超时多少");
+  // P1：真实请求那一段（createCompletion({ … })）里把超时带给统一 Model Runtime——不让注入口那一行满足断言。
+  // 行为另见 invocation-deadline-real-sdk.test.ts（综合 / 规划）与隔离库 [6] [7]（核验 / 风险旧分支，本机假服务）。
+  const realCall = (src: string) => {
+    const at = src.indexOf("createCompletion({");
+    return at < 0 ? "" : src.slice(at, src.indexOf("});", at));
+  };
+  for (const [label, src] of [
+    ["综合汇总 synthesis.ts", syn],
+    ["规划 planner.ts", plannerCode],
+    ["核验 verifier.ts", ver],
+    ["风险分析旧分支 tools.ts", riskFn],
+  ] as const) {
+    const call = realCall(src);
+    ok(call.length > 0 && /\.\.\.\(call\.timeoutMs !== undefined \? \{ timeoutMs: call\.timeoutMs \} : \{\}\)/.test(call), `${label}：真实请求 createCompletion({…}) 里带 timeoutMs`, call.slice(0, 120));
+  }
 
   const flagsCode = code("src/lib/agent-runtime-v2/flags.ts");
   const flagImports = [...flagsCode.matchAll(/from\s+"([^"]+)"/g)].map((m) => m[1]);
-  ok(flagImports.length === 1 && flagImports[0] === "openai", "flags.ts 只新增对 openai 包的一处引用（不引用 src/lib 下任何模块）", flagImports);
+  ok(flagImports.length === 0, "冻结区 flags.ts 不引用任何模块（「被中止」的判定挪到 src/lib/ai/abort-error.ts，S2）", flagImports);
+  const abortCode = code("src/lib/ai/abort-error.ts");
+  ok(/from "openai"/.test(abortCode) && /export function isInvocationAbortError\(/.test(abortCode), "src/lib/ai/abort-error.ts 只取 openai 的错误类做判定");
+  for (const f of ["src/lib/agent-runtime-v2/planner.ts", "src/lib/workforce-runtime/synthesis.ts", "src/lib/tender-workforce/tools.ts"]) {
+    ok(/import \{ isInvocationAbortError \} from "@\/lib\/ai\/abort-error";/.test(code(f)), `${path.basename(f)} 从 src/lib/ai/abort-error 取「被中止」判定`);
+  }
   const adapters = code("src/lib/agent-runtime-v2/adapters.ts");
   ok(/reason: "TIME_BUDGET_YIELD" \| "INVOCATION_DEADLINE"/.test(adapters), "continuation 的理由多一个取值 INVOCATION_DEADLINE（TIME_BUDGET_YIELD 保留）");
 
   const route = code("src/app/api/cron/agent-runs/route.ts");
   ok(/workforceSkippedForBudget: workforce\.skippedForBudget/.test(route) && /workforceDeadlineContinuations: workforce\.deadlineContinuations/.test(route), "路由把两个计数写进自动化运行记录元数据");
   ok(/workforceYieldedContinuations: workforce\.yieldedContinuations/.test(route), "既有 workforceYieldedContinuations 不变（只计让出）");
-  ok(/shouldFireContinuationTrigger\(\{[\s\S]*deadlineLeftovers: workforce\.skippedForBudget \+ workforce\.deadlineContinuations[\s\S]*\}\)/.test(route), "路由把两类剩余工作之和交给自触发判定");
+  ok(/shouldFireContinuationTrigger\(\{\s*\.\.\.continuationTriggerInputFrom\(workforce\),/.test(route), "路由用同一个纯函数算「留下的工作」，交给自触发判定（纯函数行为见「自触发」组）");
   ok(/data: \{ \.\.\.result, workforce \}/.test(route), "响应的 workforce 对象整体带出（含 skippedForBudget / deadlineContinuations）");
 
   console.log(`\n结果: ${pass} 通过, ${fail} 失败`);

@@ -10,8 +10,6 @@
  * 6. 否则关（Phase 1 不做百分比灰度，避免误开）
  */
 
-import { APIUserAbortError } from "openai";
-
 function envBool(v: string | undefined): boolean {
   if (!v) return false;
   const s = v.trim().toLowerCase();
@@ -82,8 +80,9 @@ export function getRuntimeV2Limits(env: RuntimeV2FlagEnv = process.env) {
 /* ══════════════ FIX-15：一次调用守住整次调用的截止时间（纯函数，零副作用） ══════════════
  *
  * 时间预算（RuntimeExecutionBudget）由 cron 路由从 HTTP 请求开始算出：deadlineAt = 开始 + 240 秒。
- * 下面的门槛、单次模型请求的超时与「被中止」判定、被截止截断的累计次数只在这一处定，
+ * 下面的门槛、单次模型请求的超时、被截止截断的累计次数只在这一处定（不引用任何模块），
  * 处理器（认领 / 开轮 / 规划交还）、执行器（批路径让出）、综合汇总、规划、核验、风险分析旧分支都只用它们。
+ * 「这次请求是不是被中止」要认 openai 包的错误类，放在冻结区外的 `src/lib/ai/abort-error.ts`。
  * 不带时间预算的调用方（脚本、同步入口、审批后的恢复）一律「行为与以前相同」。
  */
 
@@ -116,8 +115,10 @@ export const INVOCATION_DEADLINE_REASON = "INVOCATION_DEADLINE" as const;
 export const INVOCATION_DEADLINE_PHASE_CUT = "deadline_cut";
 /** 可用时间不足开工门槛，没有发出请求 */
 export const INVOCATION_DEADLINE_PHASE_SKIP = "deadline_skip";
-/** 累计满上限后再被截止：按失败计次时的错误信息 */
-export const INVOCATION_DEADLINE_REPEATED_ERROR = `INVOCATION_DEADLINE_REPEATED: 这一步已累计 ${INVOCATION_DEADLINE_CUT_LIMIT} 次因单次处理时间不够被中断，按失败计一次尝试`;
+/** 步骤累计满上限后再被截止：按失败计一次尝试时的错误信息（写进步骤 errorMessage，读模型不透出原文） */
+export const INVOCATION_DEADLINE_REPEATED_ERROR = `INVOCATION_DEADLINE_REPEATED: 此前已 ${INVOCATION_DEADLINE_CUT_LIMIT} 次因整次调用剩余时间不够被中断，这次再被中断，按失败计一次尝试`;
+/** 规划累计满上限后再被截止：走任务级重试时的错误信息（写进任务 errorMessage，错误码 model_failed） */
+export const INVOCATION_DEADLINE_REPEATED_PLANNER_ERROR = `INVOCATION_DEADLINE_REPEATED: 规划此前已 ${INVOCATION_DEADLINE_CUT_LIMIT} 次因整次调用剩余时间不够被中断，这次再被中断，按失败走任务级重试`;
 
 type InvocationBudgetLike = { deadlineAt: number; tickBudgetMs: number };
 
@@ -173,18 +174,6 @@ export function planInvocationModelCall(
     timeoutMs: Math.min(maxMs, Math.floor(available)),
     deadlineBound: available < maxMs,
   };
-}
-
-/**
- * 一次请求是不是被本方计时器中止：只按错误类型判定，不看错误文案。
- * - 发请求 / 等响应头时被中止：SDK 抛 APIUserAbortError（这个类没有设置 name，只能按类判断）；
- * - 已收到响应头、读响应体时被中止：抛名为 AbortError 的 DOMException（测试注入口抛同名错误模拟）。
- * SDK 自己的连接超时（APIConnectionTimeoutError）、429 限流与余额不足、费用预检拒绝都不算。
- */
-export function isInvocationAbortError(err: unknown): boolean {
-  if (err instanceof APIUserAbortError) return true;
-  if (typeof err !== "object" || err === null) return false;
-  return (err as { name?: unknown }).name === "AbortError";
 }
 
 function nonNegativeInt(v: unknown): number {

@@ -56,19 +56,20 @@
 
 ## Decisions
 
-### D1 门槛、超时、「被中止」与累计次数的判定放在一处纯函数，在 `agent-runtime-v2/flags.ts`
+### D1 门槛、超时与累计次数的判定放在一处纯函数，在 `agent-runtime-v2/flags.ts`；「被中止」的判定在 `src/lib/ai/abort-error.ts`
 
-`flags.ts` 里新增常量（安全余量 15 秒、认领门槛 80 秒、开轮门槛 60 秒、退化门槛 10 秒、四类调用的上限与开工门槛、截断次数上限 3）和四个纯函数：
+`flags.ts` 里新增常量（安全余量 15 秒、认领门槛 80 秒、开轮门槛 60 秒、退化门槛 10 秒、四类调用的上限与开工门槛、截断次数上限 3、两句满次数后的错误信息）和四个纯函数，`flags.ts` 仍不引用任何模块：
 
-- 剩余时间够不够做某件事（含「预算本身小于门槛时退为 10 秒」）；
-- 这次模型请求发不发、超时多少、是不是截止在起作用（含开工门槛的退化：预算 − 15 秒小于开工门槛时用 10 秒）；
-- 一次请求是不是被中止：错误是 SDK 的 `APIUserAbortError` 实例，或是名为 `AbortError` 的错误（读响应体时被中止的 DOMException、测试注入口抛的错误），两种形态都算，不看错误文案；
-- 累计截断次数怎样记：给定已有次数与这次让出的理由、阶段，回答写回多少、要不要转为失败（见 D6）。
+- 剩余时间够不够做某件事（`hasInvocationTimeFor`，含「预算本身小于门槛时退为 10 秒」）；
+- 这次模型请求发不发、超时多少、是不是截止在起作用（`planInvocationModelCall`，含开工门槛的退化：预算 − 15 秒小于开工门槛时用 10 秒）；
+- 累计截断次数怎样记：从步骤 `evidenceJson` 读出已有次数（`readInvocationDeadlineCuts`），给定已有次数与这次让出的理由、阶段，回答写回多少、要不要转为失败（`nextInvocationDeadlineCuts`，见 D6）。
 
-四处调用点、执行器与处理器都只用它们。
+第五个纯函数「一次请求是不是被中止」（`isInvocationAbortError`）在冻结区外的 `src/lib/ai/abort-error.ts`：错误是 SDK 的 `APIUserAbortError` 实例，或是名为 `AbortError` 的错误（读响应体时被中止的 DOMException、测试注入口抛的错误），两种形态都算，不看错误文案。它要认 openai 包的错误类，放在统一 Model Runtime 一侧（多维审查·安全 S2）；规划、综合汇总、风险分析旧分支从这里取（`agent-runtime-v2 → ai` 不是禁止方向）。两种形态由 `invocation-deadline-real-sdk.test.ts` 对真实 SDK 核对过。
+
+四处调用点、执行器与处理器都只用这五个函数。`INVOCATION_MODEL_CALL_LIMITS` 的键名保留 `synthesis` / `risk_legacy` / `planner` / `verifier`：它们就是这四处调用点，换成通用名反而要另写一张对照表。
 
 - 依据：`agent-runtime-v2` 是冻结区，新文件要过基线评审（`src/lib/runtime-architecture/runtime-architecture-baseline.json` 的 `frozenAreaFiles`）；`agent-runtime-v2 → workforce-runtime` 的引用只许减不许增（`src/lib/runtime-architecture/guards.ts:138、259–271`）。`flags.ts` 现在不引用 `src/lib` 下任何模块，规划、核验、执行器、处理器已经引用它（`planner.ts:3`、`verifier.ts:8`、`executor.ts:20`、`processor.ts:21`）；综合（`workforce-runtime → agent-runtime-v2`）与风险工具（`tender-workforce → agent-runtime-v2`）新增引用不在禁止方向里（`guards.ts:137–172`）。它也是 `getRuntimeV2Limits` 所在的地方，这些门槛属于同一类运行时限额。
-- 新增的一处 `openai` 引用只取错误类，是第三方包，不在守卫的引用方向表里；`agent-runtime-v2/index.ts` 转出 `flags.ts`，但仓库里没有任何文件引用这个 index。
+- 第一版把「被中止」也放在 `flags.ts`（引一处 `openai` 错误类）；多维审查后挪到 `src/lib/ai/abort-error.ts`，冻结区不再引用 openai 包，运行时架构清单（`computeBaseline`）前后逐项相同。`agent-runtime-v2/index.ts` 转出 `flags.ts`，但仓库里没有任何文件引用这个 index。
 - 否决：新建 `src/lib/workforce-runtime/invocation-budget.ts`。规划、核验、`process.ts` 引用它会新增被禁止方向的边，`bash scripts/test-runtime-architecture.sh` 失败。
 - 否决：各调用点各自算、各自判定「被中止」。四处口径会漂移（例如只认 SDK 的类、漏掉读响应体时的 `AbortError`），纯函数单测也测不到。
 - 否决：「被中止」放进 `src/lib/ai/client.ts`。`client.ts` 是本次的 Non-Goal；它的签名与抛错方式不变时，调用方仍要自己判定。
@@ -79,7 +80,7 @@
 - 请求以「被中止」结束（D1 的判定）且开工时截止在起作用：返回 continuation（理由 `INVOCATION_DEADLINE`，阶段 `deadline_cut`，`ok` 为 true，与 t3 让出 `tools.ts:1422–1437` 同形），不返回错误。批路径既有的让出分支（`executor.ts:1637–1683`）把步骤放回 ready、尝试次数不变；处理器按既有的「有让出」交还队列、自触发。下一次调用从这一步重新发请求。
 - 180 秒上限在起作用时被中止、模型返回错误、输出不合格：照旧返回 `SYNTHESIS_MODEL_FAILED` / `SYNTHESIS_INVALID_OUTPUT`（`synthesis.ts:248–282`），按既有失败规则计次。
 - 判定「截止在起作用」在开工时就定下，不在中止时再量剩余时间（避免上限与可用时间相近时误判）。
-- 数值依据：唯一的实测是 T1B 端到端（15 页文件、旧模型）综合 19.7 秒（`docs/QINGYAN_TENDER_T1B_WORKFORCE_INTEGRATION_REPORT.md:202–204`）。180 秒约为它的 9 倍，60 秒约 3 倍。G3 = A 不等生产数据（协调会话 2026-11-29）；合并后用 `prod-check.sql` B 段核对一次（Migration Plan「合并后」）：B1 里 t8 成功那一行的 p95 超过 180 秒时另开小 change 调值（只改常量与一条测试），本节与 Risks 里由 180 秒推出的数（「开工时剩余 195 秒以上」「180 到约 285 秒」）随那个 change 一并改。上线一周后再用 B 段复核一次。
+- 数值依据：唯一的实测是 T1B 端到端（15 页文件、旧模型）综合 19.7 秒（`docs/QINGYAN_TENDER_T1B_WORKFORCE_INTEGRATION_REPORT.md:202–204`）。180 秒约为它的 9 倍，60 秒约 3 倍。G3 = A 不等生产数据（协调会话 2026-11-29）；合并后用 `prod-check.sql` B 段核对一次（Migration Plan「合并后」）：一周后那一次看被 180 秒上限截掉的次数与 `INVOCATION_DEADLINE_REPEATED` 的次数，任一大于 0 就由协调会话开小 change 调值（只改常量与一条测试），本节与 Risks 里由 180 秒推出的数（「开工时剩余 195 秒以上」「180 到约 285 秒」）随那个 change 一并改。上线一周后再用 B 段复核一次。
 - 结果类型加可选 continuation（与工具的 `ToolContinuation` 同一个类型）；`adapters.ts` 的理由多一个取值 `INVOCATION_DEADLINE`，原有 `TIME_BUDGET_YIELD` 字样保留（`t5-p11-resumability.test.ts:65–68` 的断言不变）。
 - 后果：截止在起作用要求开工时剩余不到 195 秒。开工早（剩余 195 秒以上）的 t8 模型一直不返回，被 180 秒上限按失败计次；开工晚的按截断记，不按失败记。定时触发的调用先跑 `processQueuedAgentRuns`：旧队列为空时只是两次查询（`src/lib/agent-runtime/queue.ts:288–323`）；有任务时路由注释记着实测约 48 秒（`route.ts:45`），那时首个任务的 t8 开工时剩余已不到 195 秒，模型一直不返回只会按截断记。
 - 否决：只靠认领 / 开轮门槛，不给综合加超时。门槛只保证开工时有 60 秒以上，综合本身没有上限。
@@ -88,21 +89,24 @@
 
 ### D3 规划：被截止中止时走处理器里的正常交还队列
 
-- 处理器在 `processor.ts:441–450` 把预算传给规划；上限 90 秒，可用时间不足 40 秒（预算 − 15 秒小于 40 秒时用 10 秒）不发。没有发出或被截止中止时，规划返回带「截止」标记的失败；处理器不在 `:485` 抛错，跳过轮次循环，改走 `:703–729` 那段既有的交还队列（任务尝试次数置 0、2 秒后可再认领、不写计划），事件 payload 加 `invocationDeadline: true`。其它失败照旧走 `:730–748` 的任务级重试。
+- 处理器在 `processor.ts:441–450` 把预算传给规划；上限 90 秒，可用时间不足 40 秒（预算 − 15 秒小于 40 秒时用 10 秒）不发。没有发出或被截止中止时，规划返回带「截止」标记的失败；处理器不在 `:485` 抛错，跳过轮次循环，改走 `:703–729` 那段既有的交还队列（2 秒后可再认领、不写计划），事件 payload 加 `invocationDeadline: true`。其它失败照旧走 `:730–748` 的任务级重试。
+- 任务尝试次数回到认领前（`Math.max(0, run.attempts − 1)`，与执行器步骤让出回滚同一写法），不清零（多维审查·安全 S1 / 正确性 C4）：第一版写 0，规划的普通失败与截断交替时，每次截断都把普通失败累计的尝试次数清掉，任务级重试的上限被反复绕过（审查实验 20 次规划请求还没停）。现在同一个任务的规划请求最多 3（截断）+ 5（任务级尝试）= 8 次；「没发出」既不计截断次数、也不多算尝试次数。时间片结尾那条原有交还（有进展：写过计划或跑过一轮）照旧清零——那是 2A BLOCKER 2 的「有效进展」语义，有意为之。
 - 实现：把 `:703–729` 那段交还队列收成时间片内的一个局部函数，时间片结尾与规划被截止两处调用同一段带防栅栏的写入（OBS-P1 断言的 `status: "queued" … attempts: 0` 与 `yielded: sawYield` 原样在）。
-- 累计次数 `plannerDeadlineCuts` 写进这同一次带防栅栏的交还写入：以 `processor.ts:275–277` 认领后读到的 metadata 为底，加上新的次数一起写回；不另调 `mergeAgentRunMetadata`（它不过防栅栏，`src/lib/agent-runtime/run.ts:269–285`）。规划被截止时任务还没有计划、步骤与审批，审批时记审批人的那处 metadata 写入（`src/lib/agent-runtime-v2/principal.ts:111–136`）不会发生；以认领后的读数为底，丢别人写入的窗口只剩这一次时间片之内。
+- 累计次数 `plannerDeadlineCuts` 写进这同一次带防栅栏的交还写入：已有次数取认领后读到的 metadata（`processor.ts:275–277`），写入时在 `fence.guard` 的事务里重读一次 metadata、只合并这一个键再写回（多维审查·正确性 C3；第一版拿认领时的读数整份盖回，规划期间别处写进 metadata 的键会丢）；不另调 `mergeAgentRunMetadata`（它不过防栅栏，`src/lib/agent-runtime/run.ts:269–285`）。租约被接管时 `fence.guard` 抛 `LostLeaseError`，交还整笔不写，`plannerDeadlineCuts` 不落库（隔离库 [9]）。
+- 满 3 次后再被截止：处理器抛 `INVOCATION_DEADLINE_REPEATED: 规划此前已 3 次因整次调用剩余时间不够被中断，这次再被中断，按失败走任务级重试`，任务错误码照既有任务级重试写 `model_failed`。这句只写进任务的 `errorMessage`（内部可见），读模型与卡片不透出原文，不在规格保证之内（多维审查·一致性 P11）。
 - 数值依据：T1B 规划 20.1 秒（同一报告 `:201`）。合并后用 `prod-check.sql` B3 核对一次，结果写进报告（B3 是从第一次认领算起的上界，做法见 Migration Plan「合并后」）。
 - 后果：
-  - 这类任务没有计划也没有步骤，任务列表按既有规则显示为「排队中」（`src/lib/workforce-runtime/read-model/projection.ts:107–111` 投影为 QUEUED：交还时尝试次数置 0、没有计划与步骤，不算重试也不算续跑，`src/app/(main)/workforce/presentation.ts:39` 显示为「排队中」），与尚未开始的任务相同。
+  - 这类任务没有计划也没有步骤，任务列表按既有规则显示为「排队中」（`src/lib/workforce-runtime/read-model/projection.ts:107–111` 投影为 QUEUED：没有计划与步骤；尝试次数回到认领前，前面没有重试过就是 0，不算重试也不算续跑，`src/app/(main)/workforce/presentation.ts:39` 显示为「排队中」），与尚未开始的任务相同。
   - 开工时剩余 105 秒以上的规划（例如一次调用里第一个被认领的任务），耗时 90 秒以上今天能成功，本 change 之后按失败走任务级重试（G3）。
 - 否决：按既有失败走任务级重试。每次截止都累计任务尝试次数（上限 5）并退避 15 秒起。
+- 否决：交还时任务尝试次数置 0（第一版）。见上，普通失败与截断交替时任务级重试的上限失效。
 - 否决：不给规划加超时。认领门槛只保证开工时有 80 秒，规划本身没有上限。
 
 ### D4 风险分析旧分支：直接用 `ctx.executionBudget`
 
 - `tools.ts:850` 之后的旧分支从 `ctx.executionBudget` 取预算（工具上下文已经带着，`executor.ts:1615`），上限 180 秒，可用时间不足 60 秒（预算 − 15 秒小于 60 秒时用 10 秒）不发；没发出或被截止中止时返回 continuation（同 D2，`ok` 为 true，与 t3 让出 `tools.ts:1422–1437` 同形）。投影分支（`:801–848`）不调模型，不变。
 - 旧分支在模型调用之前只读库（`:850–883`），中止后重做不会重复写入。
-- 数值依据：T1B 风险分析 12.1 秒。合并后用 `prod-check.sql` B1 的 `t5_legacy_or_unknown` 核对，规则同 D2（p95 超过 180 秒另开小 change）。
+- 数值依据：T1B 风险分析 12.1 秒。合并后用 `prod-check.sql` B1 的 `t5_legacy_or_unknown` 核对，规则同 D2（见 Migration Plan「合并后」第 2、3 条）。
 - 否决：删掉旧分支。确定性计划开关关上时（回滚路径）仍要用，不在本次范围。
 
 ### D5 核验：保持既有的确定性回退，不新增让出信号
@@ -123,6 +127,8 @@
   - 其它任何让出（`deadline_skip`、`TIME_BUDGET_YIELD`）：次数不变。
 - **所有让出写 `evidenceJson.continuation` 时都原样带上已有的 `deadlineCuts`**：让出分支会整块改写 `evidenceJson`（`executor.ts:1655–1661`），不带上就会把次数清零，「截断 → 没发出 → 截断」交替出现时上限会被反复绕过。失败分支不动 `evidenceJson`（`:1685–1722`），按失败计次之后次数仍是 3，下一次再被截止仍按失败计次。
 - 规划：次数记在任务的 `metadata.plannerDeadlineCuts`（写法见 D3）；没发出不计；满 3 次后再被截止就走既有任务级重试。
+- 错误信息（多维审查·文案 U7）：步骤为 `INVOCATION_DEADLINE_REPEATED: 此前已 3 次因整次调用剩余时间不够被中断，这次再被中断，按失败计一次尝试`；规划单独一句（见 D3，不说「这一步」）。招投标停止原因的已知标记认这个前缀，写「单次调用超时」（与 SDK 超时同一句，`job-failure-surfacing.ts`）。第 8 步因此失败后被 FIX-20 降级时，卡片的降级说明按错误码 `synthesis_failed` 仍写「AI 没有返回可用的结果」——改它会牵动 FIX-20 的规格，本 change 不动。
+- 降级后的残留（多维审查·安全 S6 / 正确性 C5，保留）：FIX-20 把第 8 步改为「已跳过」时只写 `status` / `completedAt` / `outputJson`，`evidenceJson.continuation`（最后一次让出的记录，例如累计 3 次）原样留着。保留：它记下这一步为什么失败过；读模型、作业页与卡片都不读 `evidenceJson`；FIX-20b「从失败的这一步继续」本来就会清掉失败步骤的 `evidenceJson`。
 - 与既有源码断言共存：计数放在 `if (batchContinuation)` 之前，块内回滚尝试次数、不写 completedAt 的写法与位置不变（`t5-p11-resumability.test.ts:73–112` 的 600 / 900 字符窗口）；`deadlineCuts` 加在 `continuation` 对象里 `ticks` 之后，在两个窗口的终点之后；执行器里不出现 `ok: false, continuation` 字样（`:69–71`）。FIX-20 的 `step-failure-visibility.test.ts` 另看让出分支三处（块外 `yieldErrorCode`、块内 `errorCode: yieldErrorCode`、600 字符窗口），同样不变。转为失败的写法：在读 `batchContinuation` 之前把这次结果换成 `{ ok: false, error: INVOCATION_DEADLINE_REPEATED… }`，于是走的就是既有失败分支本身（错误码由 FIX-20 的归类回调给出）。
 - 否决：把次数并进既有的步骤尝试次数（G1 的 C）。步骤尝试上限是 2，两次截止就失败。
 - 否决：给步骤或任务加一个专门的计数字段。违反硬纪律第 1 条；既有的 `evidenceJson` / `metadata` 已经够用。
@@ -132,7 +138,9 @@
 ### D7 认领门槛 80 秒、开轮门槛 60 秒，预算不足时退为 10 秒
 
 - 认领：`processor.ts:872–878` 的循环里，每次调用 `processWorkforceJobSlice` 之前判断；不足 80 秒就停止循环，这个任务和其后的都不认领，计 `skippedForBudget`；不写任何状态或事件。
-- 开轮：`processor.ts:552` 既有的 45 秒判断旁边加一条（在续租与 FIX-20 的降级调用之前）；不足 60 秒就结束时间片，走 `:703–729` 的交还队列（任务尝试次数置 0），事件 payload 加 `invocationDeadline: true`，时间片结果标 `deadlineRequeued`。
+- 开轮：`processor.ts:552` 既有的 45 秒判断之前加一条（在续租与 FIX-20 的降级调用之前）；不足 60 秒就结束时间片，走 `:703–729` 的交还队列，事件 payload 加 `invocationDeadline: true`、内部事件标题写「整次调用剩余时间不够，交还队列继续」，时间片结果标 `deadlineRequeued`。
+- 排在 45 秒判断之前（多维审查·正确性 C2）：第一版排在后面，时间片 45 秒用满的那一刻整次调用也不足 60 秒时，时间片按普通「用满」结束、不计 `deadlineContinuations`，路由不安排自触发，留下的工作要等下一次定时触发（最多 2 分钟）。现在先看整次调用，再看时间片。
+- 任务尝试次数：这一时间片已写过计划或开始过一轮（有进展）时置 0；第 0 轮之前就被挡下、也没写计划（没有进展）时回到认领前（多维审查·正确性 C4，与 D3 同一口径）。
 - 80 秒与 FIX-12 的窗口开批门槛对齐（`src/lib/tender-auto-analysis/v2-cursor.ts:217`），并高于开轮门槛：认领到第 0 轮之间还有身份校验、清扫回收、事件写入，刚过门槛的认领不会在第 0 轮前就被打回。80 − 15 = 65 秒也够 t8 的 60 秒开工门槛。
 - 退化：预算本身小于门槛时门槛退为 10 秒，与 FIX-12 的阶段门槛同一做法（`v2-cursor.ts:229–251` 的 `HARD_MIN_PHASE_MS`、`canStartPhase`），预算很小的测试或脚本不会永远不认领。四类调用的开工门槛同样退化（预算 − 15 秒小于开工门槛时用 10 秒），规格四条调用要求各有一个场景。
 - 与 FIX-12 门槛的关系：开轮门槛 60 秒低于 t3 的窗口开批 80 秒、Analyst 第一遍 180 秒，在剩 60–80 秒时开的 t3 轮会立刻以 `TIME_BUDGET_YIELD` 让出，不发请求；与 PERSIST 的 60 秒相同，PERSIST 自身的越界见 proposal「Out of scope」。
@@ -160,7 +168,8 @@
   - t8 被截止后交还、下一次接着做完；
   - 累计：截断 2 次 → 没发出 1 次 → 再截断，库里 `deadlineCuts` 为 3、步骤仍 ready、尝试次数不变；再截断一次按失败计次，错误以 `INVOCATION_DEADLINE_REPEATED` 开头；
   - 规划被截止后交还，`plannerDeadlineCuts` 随交还写入。
-  - 风险分析旧分支要整套招标夹具，不进这个测试：它与 t8 共用批路径的让出分支（隔离库里由 t8 覆盖），自己的那一段由 CI 单测的纯函数与源码断言覆盖。
+  - 多维审查后补的：认领前已有尝试次数时的三种「没有进展的交还」、规划请求次数上限（全截断 / 普通失败与截断交替 / 截断与没发出交替）、规划期间别处写 metadata 后的合并、风险分析旧分支一组（t3 不带 canonical 标记、预置一条已提取要求）、核验两处调用各一条、时间流逝（在注入口里改测试手里同一个预算对象的 `deadlineAt`）、租约被接管时规划交还不落库、开工时定下「截止是否起作用」（中途时间被用掉再中止仍按失败）。
+- 真实 SDK 链路（多维审查·测试 T2 / 一致性 P1）：新增 `invocation-deadline-real-sdk.test.ts`（不连库，进 CI 子集，约 15 秒），起一个只监听 127.0.0.1 的假模型服务（`__tests__/fake-model-server.ts`），不装注入口：`createCompletion` 带超时的两种中止形态；综合汇总、规划各走一次真实路径（预算本身 30 秒、剩 27 秒，超时约 12 秒）。核验与风险分析旧分支的真实路径要连库，放在隔离库测试里用同一个假服务；隔离库测试默认让假服务立刻回 400，最后断言除这两次之外没有请求打到假服务。
 - 不注入时钟：用 `executionBudget.deadlineAt = Date.now() + N` 造出临近截止；开工时就定下「截止是否起作用」，注入口立刻抛错即可，不用真等。处理器与认领都直接用 `Date.now()` / `new Date()`，注入时钟要改的地方太多。
 - 注入口：
   - 综合（`synthesis.ts:160–181`）与风险（`tools.ts:517–541`）的注入口参数加 `timeoutMs`，既有注入口不读它就行（`p0-execution-alignment`、`t1b-integration` 不变）。
@@ -168,6 +177,8 @@
   - 注入口拿不到 signal：`createCompletion` 自己建 AbortController（`client.ts:191–194`），`client.ts` 不改；注入口用「抛出名为 `AbortError` 的错误」模拟被计时器中止。
 - 否决：全部用隔离库。工作队列的夹具（`helpers.ts:15–32`）只在没有 `DATABASE_URL` 时跳过，CI 给了占位连接串（`.github/workflows/ci.yml:26–30`）却不起数据库，注册进 CI 子集会连库失败。
 - 否决：注入时钟。见上。
+- 规划 / 核验的测试注入口保留（多维审查·安全 S5）：与风险分析注入口同一做法，只在 `NODE_ENV=test` 下读、非测试环境调用设置函数即抛错，生产构建里是不会走到的分支（审查员实测）。
+- 否决：规划 / 核验不加注入口、全部用本机假服务走真实路径。每个用例都要等一次真实超时（最少 10 秒的退化门槛），隔离库测试会从约 40 秒涨到几分钟；真实路径各留一条用例已经足够核对超时透传。
 
 ## 与八条硬纪律的关系
 
@@ -202,7 +213,7 @@
 
 ## Risks / Trade-offs
 
-- [180 秒上限把一部分今天的成功变成失败] → 只在开工时剩余 195 秒以上时起作用（调用一开始就轮到 t8 的情形，例如链式自触发的调用、旧队列为空的定时调用）：耗时 180 到约 285 秒的综合与风险旧分支请求今天能在 300 秒内返回，本 change 之后按失败计次，两次就以 `synthesis_failed` 失败；耗时 90 秒以上的规划改走任务级重试。上限现在只依据一次 T1B 测量；G3 = A 不等生产数据（协调会话 2026-11-29），合并后用 `prod-check.sql` B 段核对一次，t8 或风险旧分支的 p95 超过 180 秒就另开小 change 调值（Migration Plan「合并后」）。
+- [180 秒上限把一部分今天的成功变成失败] → 只在开工时剩余 195 秒以上时起作用（调用一开始就轮到 t8 的情形，例如链式自触发的调用、旧队列为空的定时调用）：耗时 180 到约 285 秒的综合与风险旧分支请求今天能在 300 秒内返回，本 change 之后按失败计次，两次就以 `synthesis_failed` 失败；耗时 90 秒以上的规划改走任务级重试。上限现在只依据一次 T1B 测量；G3 = A 不等生产数据（协调会话 2026-11-29），合并后用 `prod-check.sql` 核对：一周后那一次看被 180 秒上限截掉的次数（`over_180s`）与 `INVOCATION_DEADLINE_REPEATED` 的次数，任一大于 0 就由协调会话另开小 change 调值（Migration Plan「合并后」）。
 - [被截止中止的请求多调一次] → 今天在 t+225 到 t+300 秒之间返回的请求，本 change 之后被中止、下一次重发；已经产生的输出照常计费。开工门槛与 D6 的上限限制了次数。
 - [旧队列有任务时，定时触发里的 t8 多按截断记] → 路由先跑 `processQueuedAgentRuns`，有任务时实测约 48 秒，首个任务的 t8 开工时剩余不到 195 秒，模型一直慢时按截断记、不按失败记；没有链式自触发时，要先截断 3 次才开始按失败计次（G1）。旧队列为空时这一段只有两次查询，与链式调用相同。
 - [排队头阻塞] → 候选按 `createdAt` 升序（`processor.ts:865`）。较老的任务每次都用满 160 秒以上时，第二个任务在这些调用里一直排第二、不被认领。最坏情况：第二个任务要等第一个任务整个跑完才开始。两个项目可以同时发起，实际仍按先后一个一个跑。
@@ -210,6 +221,7 @@
 - [没发出的请求不计次数] → 一个任务若每次都在剩余 80 秒左右被认领、下一步恰好是综合，每次都可能因门槛不发而让出、不前进。条件是它每次都排第二、而第一个任务每次都恰好用掉约 160 秒，概率低。另有一种必然出现的情形：开轮门槛 60 秒低于 t8 与风险旧分支实际需要的 75 秒（60 + 15），在剩 60–75 秒时开的这一轮必然 `deadline_skip`，不发请求、无害，下一次调用接着做。上线后看 `tool.yielded` 里同一步连续 `deadline_skip` 超过 2 次的情况，前一种情形才算异常。
 - [核验在晚到时跳过模型复核] → D5 的后果，只影响 LLM 规划的任务；要模型判断的完成标准这一次没人看过。
 - [2026-11-22「12-3」那次 t8 失败不是超时] → 原因是模型账户余额不足（Vercel 日志 16:40:31 多伦多起全部是 OpenAI 429「no credits remaining」，见 Context）。本 change 不修这次失败：之后同类失败（余额不足、400、输出不合格）照旧按失败计次，结果不变；失败降级、失败通知写那一步自己的原因、「从失败的这一步继续」归 FIX-20。
+- [SDK 按 `retry-after` 等待时不理会中止信号] → openai 6.32 遇到 429 / 5xx 会按应答头的 `retry-after` 睡眠再重试，睡眠没有上限、也不看本方的 `signal`（`node_modules/openai/client.js:437–465`），审查员实测会越过「截止 − 15 秒」。本方计时器到点时 SDK 正在睡眠，要到睡醒、发下一次请求前才抛 `APIUserAbortError`；`retry-after` 超过约 70 秒（开工时最多剩 75 秒可用、再加一轮请求）就可能被平台 300 秒强制结束。概率：只在模型服务限流或 5xx 且给了很长 `retry-after` 时；观察方法：合并后 `prod-check.sql` 的 C 段（同一步连续让出、t+160 秒后的认领）与 Vercel 日志里 300 秒的 504。不改 `client.ts`（Non-Goal），与 proposal「Out of scope」的 SDK 等待一项并做。
 - [其它仍可能越过 300 秒的路径] → 见 proposal「Out of scope」（PERSIST、写检查点的事务、SDK 等待、费用预检、旧管线、即时推进的预算起点、旧队列、t9 外部情报、t2 首次解析），本次不保证；每一条在 TASKFLOW 各登记一行（tasks 3.2）。
 
 ## Migration Plan
@@ -220,23 +232,26 @@
 
 G3 不等数据（协调会话 2026-11-29 按推荐定，Lucas「按照你的推荐来做」授权）：上限与开工门槛按 180 / 60 秒（规划 90 / 40、核验 60 / 20 秒）直接实施。原因：生产只读查询一直拿不到结果；等数据期间 t8 的模型请求继续不带超时留在生产上；180 秒约为唯一实测（T1B 19.7 秒）的 9 倍，由成功变失败只发生在开工时剩余 195 秒以上的那一次。原定「合并前跑 B 段、按写死规则确认再合并」的前提取消。
 
-合并后（只读，由有生产库只读权限的人跑；本会话没有生产库权限）：
+合并后（只读，由有生产库只读权限的人跑——Lucas 或 Evan；本会话没有生产库权限；结果贴回协调会话，由协调会话补进 FIX-15 报告 §1）：
 
-1. 跑一次 `docs/acceptance/fix-15/prod-check.sql`（不改它；全文在 `BEGIN READ ONLY; … ROLLBACK;` 里，只有 SELECT），A、B 两段结果原样贴回，补进 FIX-15 报告。
-2. B 段核对规则：
-   - B1 里 `kind = t8_synthesis`、`outcome = completed` 那一行，或 `kind = t5_legacy_or_unknown`、`outcome = completed` 那一行的 `p95_s` 超过 180 秒 → 另开小 change 调值（只改 `flags.ts` 的常量与一条测试，同步改规格里写这个数的要求与场景）；不超过 → 维持。没有 `t5_legacy_or_unknown` 成功行时，报告写明「生产上没有风险旧分支的成功记录」。
-   - 规划：B3 结果照写进报告。B3 是上界（从第一次认领算起，规划前被交还或重试过的 Job 还含等待时间），某个域的 `p90_s` 超过 90 秒时，先另写一条只读 SELECT 看那个 Job 的 `job.claimed` → `plan.created`（`persist.ts:113`），确认是一次规划的耗时，再决定要不要另开 change；SELECT 原文写进报告。
-   - B2 只用来看最长的 20 次落在哪些 Job、哪几天，不用来定上限。
-3. A 段：确认「12-3」那次 t8 的失败原因（预期见 Context「2026-11-22 生产上 t8 失败的原因」），写进报告；与预期不同时照实更正原因。
+1. 合并前的历史分布（现在就有的 120 天数据）：`docs/acceptance/fix-15/prod-check.sql` 的 B 段照原样跑一次，看 t8、风险旧分支、规划改动前的成功耗时分布（`p95_s`、`p99_s`、`max_s`），只作参考。
+2. 一周后那一次（G3 的复核）：把 B1–B4 的时间窗从 `now() - INTERVAL '120 days'` 换成「部署时刻（UTC）之后」（文件里每段都标了替换处），看三样：
+   - B1 里 `t8_synthesis | failed` 那一行的 `over_180s`：被 180 秒上限截掉、按失败计的次数；
+   - B1 里 `t8_synthesis | yielded` 那一行的 `n`：被整次调用截止打断（`deadline_cut` / `deadline_skip`）的次数，只作观察；
+   - C 段的 `tool.failed` 里错误以 `INVOCATION_DEADLINE_REPEATED` 开头的次数：同一步被截断满 3 次后按失败计的次数。
+   部署后超过 180 秒的请求一律被中止、记 `tool.failed`，所以「成功耗时 p95 > 180 秒」按设计不可能出现，不能再用它当触发条件（多维审查·文案 U1）。
+3. 阈值：一周内 `over_180s > 0`，或 `INVOCATION_DEADLINE_REPEATED` 次数 > 0，就考虑调值。触发后由协调会话开小 change（只改 `flags.ts` 常量与一条测试，同步改规格里写这个数的要求与场景）；新值取部署后成功耗时的 `p99_s` 向上取整到 10 秒；上限约 220 秒（240 − 15 再减认领、事件等开销）——超过它说明一次调用装不下这次请求，要换做法另议，不再调这个数（多维审查·文案 U2）。风险旧分支同一条规则看 `t5_legacy_or_unknown`；规划看 B3（上界）：某个域 `p90_s` 超过 90 秒时，先用 B3 带出的 Job ID 另看 `job.claimed` → `plan.created`，确认是一次规划的耗时再定。
+4. A 段：确认「12-3」那次 t8 的失败原因（预期见 Context「2026-11-22 生产上 t8 失败的原因」与 FIX-15 报告 §1），写进报告；与预期不同时照实更正原因。A 段 A3 只出错误码与「是否像余额不足 / 限流」的布尔列，不出错误原文（多维审查·安全 S4）。FIX-20 报告 §11 也看这一次 A 段，同一次跑完即可。
+5. C 段（多维审查·文案 U12）：t+160 秒之后有没有新的认领、同一步连续 `deadline_skip` 超过 2 次的任务、自动化运行记录元数据里的两个新计数，用法见 FIX-15 报告 §11。
 
 上线后观察：
 - `/api/cron/agent-runs` 不再出现 300 秒的 504；
 - 一次调用里 t+160 秒之后没有新的 `job.claimed`，t+180 秒之后没有新的 `job.lease_renewed`（每轮开头一条）；
 - t8 被截止时有理由为 `INVOCATION_DEADLINE` 的 `tool.yielded`，下一次调用接着做完；
-- 上线一周后再跑一次 `prod-check.sql` B 段（只读），对照合并后那一次的结果复核四类上限（G3）；要调就另开小 change。
+- 上线一周后按上面第 2、3 条跑一次 B、C 段（时间窗换成部署时刻之后），复核四类上限（G3）；要调就由协调会话另开小 change。
 
 合并后要人做的事（报告照写，tasks 3.2）：
-- 合并部署后跑一次 `prod-check.sql`（A、B 两段，见上「合并后」）；上线一周后再跑一次 B 段。
+- 合并部署后跑一次 `prod-check.sql`（A、B、C 三段，见上「合并后」）；上线一周后按第 2 条把时间窗换成部署时刻之后再跑一次 B、C 段。
 - 本 change 不重跑已经失败的分析。要重新分析的项目名单来自 `prod-check.sql`：A1 的「12-3」，加上 B1 里 t8 有 `no_end_event` 时、B2 里 t8 `end_type` 为空的 Job 所属、当前分析仍失败的项目。「12-3」要先确认 OpenAI 账户余额已补上，否则会以同样的原因再失败。
 - Lucas 在项目页「AI 数字员工 · 投标分析」卡片上点「重新分析」。
 
@@ -268,7 +283,7 @@ FIX-12 报告 §6 让「两个项目一个一个地重新分析」。本 change 
 
 ### G3 四类调用的上限与开工门槛取值
 
-**已定：A（协调会话 2026-11-29 按推荐定，Lucas「按照你的推荐来做」授权）。** Lucas 2026-11-22 定的前提（合并前跑 `docs/acceptance/fix-15/prod-check.sql` B 段、按写死的规则确认 180 / 60 秒与规划 90 / 40 秒再合并）取消：生产只读查询拿不到结果，不再等。改为合并后跑一次 `prod-check.sql`（A、B 两段）核对；B 段显示 t8 或风险分析旧分支的 p95 超过 180 秒时，另开小 change 调值（只改常量与一条测试）。做法见 Migration Plan「合并后」，tasks 3.1。
+**已定：A（协调会话 2026-11-29 按推荐定，Lucas「按照你的推荐来做」授权）。** Lucas 2026-11-22 定的前提（合并前跑 `docs/acceptance/fix-15/prod-check.sql` B 段、按写死的规则确认 180 / 60 秒与规划 90 / 40 秒再合并）取消：生产只读查询拿不到结果，不再等。改为合并后跑 `prod-check.sql` 核对：一周后那一次把时间窗换成部署时刻之后，看被 180 秒上限截掉的次数（`over_180s`）与 `INVOCATION_DEADLINE_REPEATED` 的次数，任一大于 0 就由协调会话开小 change 调值（只改常量与一条测试；新值取部署后成功耗时的 p99 向上取整到 10 秒，上限约 220 秒）。第一版写的「p95 超过 180 秒」在部署后按设计不可能成立，多维审查（文案 U1）改掉。做法见 Migration Plan「合并后」，tasks 3.1。
 
 - 本稿取值（上限 / 开工最少）：综合 180 / 60 秒、风险旧分支 180 / 60 秒、规划 90 / 40 秒、核验 60 / 20 秒。
 - 共同的后果：上限只在开工时剩余「上限 + 15 秒」以上时起作用。综合与风险旧分支耗时 180 到约 285 秒、规划耗时 90 秒以上的请求，今天能在 300 秒内成功，本 change 之后按失败计次。

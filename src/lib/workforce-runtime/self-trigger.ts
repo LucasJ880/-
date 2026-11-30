@@ -48,6 +48,21 @@ export function resolveSelfTriggerBaseUrl(
   return raw.replace(/\/+$/, "");
 }
 
+/**
+ * 路由用（T6）：从本批数字员工队列的处理结果算出自触发判定的两项输入——
+ * 让出数原样；「留下的工作」= 因整次调用剩余不足 80 秒没认领的 + 因整次调用截止交还的（FIX-15，G2 = A）。
+ */
+export function continuationTriggerInputFrom(workforce: {
+  yieldedContinuations: number;
+  skippedForBudget: number;
+  deadlineContinuations: number;
+}): { yieldedContinuations: number; deadlineLeftovers: number } {
+  return {
+    yieldedContinuations: workforce.yieldedContinuations,
+    deadlineLeftovers: workforce.skippedForBudget + workforce.deadlineContinuations,
+  };
+}
+
 /** 是否应链式自触发下一 tick（纯判定，零副作用） */
 export function shouldFireContinuationTrigger(input: {
   yieldedContinuations: number;

@@ -31,9 +31,9 @@ import {
   INVOCATION_DEADLINE_PHASE_CUT,
   INVOCATION_DEADLINE_PHASE_SKIP,
   INVOCATION_DEADLINE_REASON,
-  isInvocationAbortError,
   planInvocationModelCall,
 } from "@/lib/agent-runtime-v2/flags";
+import { isInvocationAbortError } from "@/lib/ai/abort-error";
 import { parseDocumentPagesAndStore } from "@/lib/tender-auto-analysis/page-parse";
 import { MAX_TENDER_PACKAGE_PAGES } from "@/lib/tender-auto-analysis/package";
 import {

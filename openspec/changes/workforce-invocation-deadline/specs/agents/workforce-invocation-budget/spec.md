@@ -2,7 +2,7 @@
 
 ## Purpose
 
-规定数字员工队列在一次带时间预算的调用里怎样使用时间：综合汇总、规划、风险分析旧分支、核验四类模型请求带上不越过整次调用截止时间的超时，可用时间不够时不发请求；被截止中止的工作交还队列、下一次调用接着做，累计次数有上限、中间的让出不清零；临近截止时不再认领任务、不再开新一轮；处理结果报告留下的工作并按既有的链式自触发接续。PERSIST 落库、模型 SDK 按限流应答的等待、费用预检、收尾步骤的外部情报不在本能力的保证之内。
+规定数字员工队列在一次带时间预算的调用里怎样使用时间：综合汇总、规划、风险分析旧分支、核验四类模型请求带上不越过整次调用截止时间的超时，可用时间不够时不发请求；被截止中止的工作交还队列、下一次调用接着做，累计次数有上限、中间的让出不清零；临近截止时不再认领任务、不再开新一轮；处理结果报告留下的工作并按既有的链式自触发接续。PERSIST 落库与写检查点的事务、模型 SDK 按限流应答的等待、费用预检、收尾步骤的外部情报、t2 第一次解析大文件、即时推进的预算起点、定时触发先跑的旧队列、旧自动分析管线等不在本能力的保证之内，见 change 的 Out of scope。
 
 ## ADDED Requirements
 
@@ -52,21 +52,26 @@
 #### Scenario: 读响应时被中止
 - **WHEN** 整次调用还剩 100 秒时开始综合，模型已开始返回、读响应的途中到了 85 秒的超时
 - **THEN** 与请求被中止的处理相同：这一步回到待执行、尝试次数不变，工具让出事件的阶段为 `deadline_cut`
-- **AND** 测试 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline.test.ts` 通过
+- **AND** 测试 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline.test.ts` 通过；测试 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline-real-sdk.test.ts` 通过（真实 SDK 的两种中止形态）
 
 ### Requirement: 规划的模型请求不越过整次调用的截止时间
 
-带时间预算时，任务首个时间片发起规划的模型请求之前，可用时间不足开工门槛时系统 SHALL NOT 发出请求；否则超时 SHALL 取可用时间与 90 秒中较小的一个。开工门槛 SHALL 为 40 秒；时间预算本身减 15 秒小于 40 秒时，开工门槛 SHALL 为 10 秒。请求因可用时间到点被中止、或没有发出时，系统 SHALL 把任务交还队列（任务尝试次数置 0），SHALL NOT 写入计划或步骤，SHALL NOT 记为失败，「交还队列」事件 SHALL 标明是因整次调用的截止；任务列表里这类任务 SHALL 显示为「排队中」（与尚未开始的任务相同）。其它失败 SHALL 按既有规则（任务级重试）处理。
+带时间预算时，还没有计划的时间片发起规划的模型请求之前，可用时间不足开工门槛时系统 SHALL NOT 发出请求；否则超时 SHALL 取可用时间与 90 秒中较小的一个。开工门槛 SHALL 为 40 秒；时间预算本身减 15 秒小于 40 秒时，开工门槛 SHALL 为 10 秒。请求因可用时间到点被中止、或没有发出时，系统 SHALL 把任务交还队列，任务尝试次数 SHALL 回到认领前（不清零、不累计），SHALL NOT 写入计划或步骤，SHALL NOT 记为失败，「交还队列」事件 SHALL 标明是因整次调用的截止；任务列表里这类任务 SHALL 显示为「排队中」。其它失败 SHALL 按既有规则（任务级重试）处理。
 
 #### Scenario: 剩余 70 秒时规划，模型一直不返回
 - **WHEN** 一个需要规划的任务被认领，规划开始时整次调用还剩 70 秒，模型一直不返回
-- **THEN** 这次请求的超时是 55 秒，到点被中止后任务回到队列、任务尝试次数为 0、没有计划与步骤，交还事件标明是因整次调用的截止
-- **AND** 隔离库上 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline-db.isolated.test.ts` 通过
+- **THEN** 这次请求的超时是 55 秒，到点被中止后任务回到队列、任务尝试次数回到认领前（认领前为 0 就是 0）、没有计划与步骤、任务列表显示为「排队中」，交还事件标明是因整次调用的截止
+- **AND** 隔离库上 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline-db.isolated.test.ts` 通过；测试 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline-real-sdk.test.ts` 通过（不装注入口的真实请求）
 
 #### Scenario: 剩余时间不够规划
 - **WHEN** 时间预算为 240 秒，规划开始时整次调用还剩 50 秒
-- **THEN** 不发出规划的模型请求，任务交还队列、任务尝试次数为 0
+- **THEN** 不发出规划的模型请求，任务交还队列、任务尝试次数回到认领前
 - **AND** 测试 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline.test.ts` 通过；隔离库上 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline-db.isolated.test.ts` 通过
+
+#### Scenario: 认领前已有尝试次数时规划被截止
+- **WHEN** 一个任务此前已有 2 次任务级尝试（例如重试过），这一次规划被截止中止、下一次又因可用时间不够没有发出
+- **THEN** 两次交还之后任务尝试次数都仍为 2，不清零、也不多算
+- **AND** 隔离库上 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline-db.isolated.test.ts` 通过
 
 #### Scenario: 时间预算本身很小时规划
 - **WHEN** 时间预算只有 50 秒，规划开始时还剩 40 秒
@@ -79,8 +84,18 @@
 
 #### Scenario: 剩余 100 秒时做风险分析旧分支
 - **WHEN** 整次调用还剩 100 秒时轮到风险分析旧分支，模型一直不返回
-- **THEN** 这次请求的超时是 85 秒，到点后被中止，这一步回到待执行、尝试次数不变，任务交还队列
-- **AND** 测试 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline.test.ts` 通过
+- **THEN** 这次请求的超时是 85 秒，到点后被中止，这一步回到待执行、尝试次数不变，有一条理由为 `INVOCATION_DEADLINE`、阶段为 `deadline_cut` 的工具让出事件，任务交还队列
+- **AND** 隔离库上 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline-db.isolated.test.ts` 通过
+
+#### Scenario: 剩余时间不够做风险分析旧分支
+- **WHEN** 时间预算为 240 秒，整次调用还剩 70 秒时轮到风险分析旧分支
+- **THEN** 不发出模型请求，工具让出事件的阶段为 `deadline_skip`
+- **AND** 隔离库上 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline-db.isolated.test.ts` 通过
+
+#### Scenario: 调用刚开始不久做风险分析旧分支，180 秒上限到点
+- **WHEN** 整次调用还剩 230 秒时开始风险分析旧分支，请求到 180 秒上限被中止
+- **THEN** 按既有失败规则计一次尝试，不按截断记
+- **AND** 隔离库上 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline-db.isolated.test.ts` 通过
 
 #### Scenario: 时间预算本身很小时做风险分析旧分支
 - **WHEN** 时间预算只有 50 秒，轮到风险分析旧分支时还剩 40 秒
@@ -92,7 +107,7 @@
 带时间预算时，需要模型复核的核验在发出复核请求之前，可用时间不足开工门槛时系统 SHALL NOT 发出请求；否则超时 SHALL 取可用时间与 60 秒中较小的一个。开工门槛 SHALL 为 20 秒；时间预算本身减 15 秒小于 20 秒时，开工门槛 SHALL 为 10 秒。没有发出或请求被中止时，系统 SHALL 采用确定性核验的结论（与模型复核出错时的既有处理相同），SHALL NOT 因此把任务交还队列、重新核验或记为失败。全部完成标准都能确定性核验的计划（现行一键分析）SHALL NOT 发出复核请求（与现在相同）。
 
 #### Scenario: 剩余 30 秒时需要模型复核
-- **WHEN** 时间预算为 240 秒，一个 LLM 规划的任务最后一步完成时整次调用还剩 30 秒，核验需要模型复核
+- **WHEN** 时间预算为 240 秒，一个 LLM 规划的任务最后一步完成时（或任务已在核验中）整次调用还剩 30 秒，核验需要模型复核
 - **THEN** 不发出复核请求，按确定性核验的结论收尾
 - **AND** 测试 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline.test.ts` 通过；隔离库上 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline-db.isolated.test.ts` 通过
 
@@ -103,11 +118,16 @@
 
 ### Requirement: 被截止中止的累计次数有上限
 
-同一步的模型请求被整次调用的截止中止累计满 3 次之后，再一次被截止中止时，系统 SHALL 按既有失败规则计一次尝试，错误信息 SHALL 以 `INVOCATION_DEADLINE_REPEATED` 开头，并写明「这一步已累计 3 次因单次处理时间不够被中断」；按失败计次之后累计次数 SHALL 保持，之后再被截止中止 SHALL 仍按失败计次。因可用时间不够而没有发出的请求 SHALL NOT 计入次数；中间任何一次让出（包括没有发出、其它原因的让出）SHALL NOT 清零已有次数。同一个任务的规划被截止中止累计满 3 次之后，再一次 SHALL 按既有的任务级重试处理。
+同一步的模型请求被整次调用的截止中止累计满 3 次之后，再一次被截止中止时，系统 SHALL 按既有失败规则计一次尝试，错误信息 SHALL 以 `INVOCATION_DEADLINE_REPEATED` 开头，并写明此前已 3 次因整次调用剩余时间不够被中断、这次再被中断；按失败计次之后累计次数 SHALL 保持，之后再被截止中止 SHALL 仍按失败计次。因可用时间不够而没有发出的请求 SHALL NOT 计入次数；中间任何一次让出（包括没有发出、其它原因的让出）SHALL NOT 清零已有次数。同一个任务的规划被截止中止累计满 3 次之后，再一次 SHALL 按既有的任务级重试处理；同一个任务的规划请求 SHALL 最多 8 次（截断 3 次加任务级尝试 5 次）。
 
 #### Scenario: 综合第 4 次被截止中止
 - **WHEN** 一个任务的综合汇总已经被截止中止 3 次，这一次又被截止中止
 - **THEN** 这一步按既有失败规则计一次尝试，错误信息以 `INVOCATION_DEADLINE_REPEATED` 开头；尝试用尽后这一步以 `synthesis_failed` 失败（在招投标确定性计划里，与其它执行失败一样按既有规则降级为「综合汇总未生成」）
+- **AND** 隔离库上 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline-db.isolated.test.ts` 通过
+
+#### Scenario: 规划的普通失败与截断交替
+- **WHEN** 一个任务的规划先因输出不合格失败 4 次，之后每次都被截止中止
+- **THEN** 规划请求最多 8 次，之后任务失败；截断不把已有的任务尝试次数清零
 - **AND** 隔离库上 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline-db.isolated.test.ts` 通过
 
 #### Scenario: 截断 2 次、没发出 1 次、再截断
@@ -136,12 +156,22 @@
 
 ### Requirement: 整次调用剩余不足 60 秒不开新一轮
 
-一个任务的时间片里，开始每一轮之前系统 SHALL 检查整次调用的剩余时间；不足 60 秒时 SHALL 结束本时间片、把任务交还队列（任务尝试次数置 0），SHALL NOT 记为失败，「交还队列」事件 SHALL 标明是因整次调用的截止。时间预算本身小于 60 秒时，这个门槛 SHALL 为 10 秒。
+一个任务的时间片里，开始每一轮之前（包括时间片本身的用时已到上限时）系统 SHALL 检查整次调用的剩余时间；不足 60 秒时 SHALL 结束本时间片、把任务交还队列，SHALL NOT 记为失败，「交还队列」事件 SHALL 标明是因整次调用的截止。这一时间片已写过计划或开始过一轮时，任务尝试次数 SHALL 置 0；一轮都没开始时，任务尝试次数 SHALL 回到认领前。时间预算本身小于 60 秒时，这个门槛 SHALL 为 10 秒。
 
-#### Scenario: 开始下一轮时只剩 59 秒
-- **WHEN** 一个任务被认领后，开始下一轮时整次调用只剩 59 秒，任务还有后续步骤
-- **THEN** 不开始这一轮，任务回到队列，任务尝试次数为 0，没有失败事件，交还事件标明是因整次调用的截止
+#### Scenario: 第 0 轮之前只剩 59 秒
+- **WHEN** 一个任务被认领时此前已有 2 次任务级尝试，第 0 轮开始前整次调用只剩 59 秒
+- **THEN** 不开始这一轮，任务回到队列，任务尝试次数仍为 2，没有失败事件，交还事件标明是因整次调用的截止
 - **AND** 隔离库上 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline-db.isolated.test.ts` 通过
+
+#### Scenario: 做完一轮后只剩 59 秒
+- **WHEN** 第 0 轮做完综合汇总后整次调用只剩 59 秒，任务还有后续步骤
+- **THEN** 不开始第 1 轮，任务回到队列，任务尝试次数为 0，交还事件标明是因整次调用的截止
+- **AND** 隔离库上 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline-db.isolated.test.ts` 通过
+
+#### Scenario: 时间片用时到上限时剩余也不足
+- **WHEN** 第 0 轮的综合汇总在时间片用时到上限时才返回，整次调用也只剩 50 秒
+- **THEN** 时间片按「因整次调用截止交还」结束，计入处理结果的「因截止交还」，并按链式自触发的规则安排下一次调用
+- **AND** 隔离库上 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline-db.isolated.test.ts` 通过；测试 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline.test.ts` 通过
 
 ### Requirement: 处理结果报告因时间留下的工作
 
@@ -152,14 +182,19 @@
 - **THEN** 响应的 `workforce.skippedForBudget` 为 2，自动化运行记录元数据的 `workforceSkippedForBudget` 为 2
 - **AND** 隔离库上 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline-db.isolated.test.ts` 通过（处理结果的计数）；测试 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline.test.ts` 通过（路由把两项写进响应与元数据）
 
+#### Scenario: 规划被截止交还、第二个任务没认领
+- **WHEN** 一次调用里第一个任务的规划被截止中止交还队列，之后只剩 70 秒，第二个任务因时间不足未认领
+- **THEN** 处理结果的「因截止交还」为 1、「因时间不足未认领」为其后的候选数、让出数为 0（两类不混入让出）
+- **AND** 隔离库上 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline-db.isolated.test.ts` 通过
+
 ### Requirement: 留下工作时沿用链式自触发
 
 一次调用的处理结果里，因时间不足未认领或因截止交还的数大于 0 时，系统 SHALL 按与「有任务让出」相同的条件安排一次链式自触发（同一个开关、同一个深度上限、每次调用至多一次），SHALL NOT 新增任何调度或队列。
 
 #### Scenario: 有未认领、没有让出
-- **WHEN** 一次调用里第一个任务完成（没有让出），第二个任务因时间不足未认领，链式自触发已开启且未到深度上限
+- **WHEN** 一次调用里第一个任务用掉时间后（没有让出），第二个任务因时间不足未认领，链式自触发已开启且未到深度上限
 - **THEN** 本次调用结束后安排一次链式自触发
-- **AND** 测试 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline.test.ts` 通过
+- **AND** 隔离库上 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline-db.isolated.test.ts` 通过（处理结果与同一个判定）；测试 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline.test.ts` 通过（路由算「留下的工作」的纯函数）
 
 #### Scenario: 已到深度上限
 - **WHEN** 同样留下了未认领的任务，但本次调用已在深度上限
@@ -168,7 +203,7 @@
 
 ### Requirement: 不带时间预算的调用方行为不变
 
-不带时间预算时（脚本、同步入口、审批后的恢复），这四类模型请求 SHALL 不带超时、SHALL 照常发出，认领与开轮 SHALL NOT 受上述门槛影响，行为 SHALL 与以前相同。时间预算本身（截止时刻、预算毫秒数）SHALL NOT 写进计划、步骤输出、交接、事件负载或任务元数据。
+不带时间预算时（脚本、同步入口、旧 runtime_v2 审批后的同步续跑），这四类模型请求 SHALL 不带超时、SHALL 照常发出，认领与开轮 SHALL NOT 受上述门槛影响，行为 SHALL 与以前相同。时间预算本身（截止时刻、预算毫秒数）SHALL NOT 写进计划、步骤输出、交接、事件负载或任务元数据。
 
 #### Scenario: 不带时间预算做综合
 - **WHEN** 不带时间预算的调用方推进到综合汇总

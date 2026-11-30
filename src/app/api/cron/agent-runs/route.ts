@@ -14,6 +14,7 @@ import {
   WORKFORCE_CONTINUATION_MAX_DEPTH,
 } from "@/lib/workforce-runtime/constants";
 import {
+  continuationTriggerInputFrom,
   shouldFireContinuationTrigger,
   fireContinuationTrigger,
   logContinuationTriggerResult,
@@ -66,8 +67,7 @@ export async function GET(request: NextRequest) {
     // （accepted / http_rejected / unknown_after_timeout / send_failed），
     // 两者都不代表下一轮已认领——那由 child 自己的 AutomationRun 证明。
     const continuationScheduled = shouldFireContinuationTrigger({
-      yieldedContinuations: workforce.yieldedContinuations,
-      deadlineLeftovers: workforce.skippedForBudget + workforce.deadlineContinuations,
+      ...continuationTriggerInputFrom(workforce),
       depth,
     });
     if (continuationScheduled) {

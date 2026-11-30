@@ -36,6 +36,8 @@ const KNOWN_TENDER_MARKERS: ReadonlyArray<[(text: string) => boolean, string]> =
   [(t) => /\bANALYSIS_EMPTY\b/.test(t), "模型调用全部失败，未产出有效分析"],
   [(t) => /(?:HTTP|status|code)[\s:=]*429\b|\b429 Too Many Requests|\brate[\s_-]?limit(?:ed|_exceeded)?\b/i.test(t), "模型调用被限流"],
   [(t) => /\bETIMEDOUT\b|\b(?:request|call|model|LLM) timed out\b/i.test(t), "单次调用超时"],
+  // FIX-15（U8）：同一步此前已 3 次因整次调用剩余时间不够被中断、这次再被中断而按失败计的
+  [(t) => /\bINVOCATION_DEADLINE_REPEATED\b/.test(t), "单次调用超时"],
 ];
 
 export type TenderStopStep = StopReasonStep & { errorMessage: string | null };

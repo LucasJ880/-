@@ -4,7 +4,8 @@
 
 - 合并顺序 FIX-17 → FIX-21 → FIX-19 → …，FIX-15 的**合并**排在 FIX-19 之后；**实现**不等 FIX-19（协调会话 2026-11-29，Lucas「按照你的推荐来做」），已在合入 main `ddedf833`（含 FIX-12、FIX-20）之后做完，design 引用的行号已按新的 main 重新核对（只改行号，结论不变）。FIX-19 合并后由协调会话再把 main 合入本分支一次。
 - 开工时 `grep -c "| 待定 |" docs/QINGYAN_MUSE_BRIDGE_TASKFLOW.md` = 46（M），3.2 的 verify 要用。
-- `docs/acceptance/fix-15/prod-check.sql` 不再是合并前提（G3 = A，不等生产耗时分布）：合并部署后跑一次 A、B 两段核对，见 3.2「合并后要人做的事」与 design Migration Plan「合并后」。
+- `docs/acceptance/fix-15/prod-check.sql` 不再是合并前提（G3 = A，不等生产耗时分布）：合并部署后跑一次 A、B、C 三段，一周后把时间窗换成部署时刻之后再跑 B、C 段，见 3.2「合并后要人做的事」与 design Migration Plan「合并后」。
+- 多维审查（五路，审查快照 `bc71287f`，Draft PR #614）后按协调会话的修订清单做了一轮：先补测试、确认该红的红，再改代码与文档；各 task 下「修订」一行是这一轮的结果，逐条处理见报告 §13 草稿。
 
 ## 1. 测试先行
 
@@ -17,12 +18,14 @@
   - `src/lib/workforce-runtime/__tests__/invocation-deadline-db.isolated.test.ts`：隔离库，包括认领与开轮门槛、t8 截止交还与接续、累计次数跨让出保留与上限、规划截止；只注册进 `scripts/test-all.sh`。
 
   verify：`bash scripts/check-test-registry.sh` 输出 OK；改动前的代码上运行 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline.test.ts` 失败（纯函数不存在、综合请求不带超时），输出贴进报告。
-  - 结果：注册校验 OK（已注册 744 个）；改动前（`91a4358a`）CI 单测 20 过 35 不过、隔离库 10 过 37 不过（报告 §4 有摘录）；隔离库测试另加了核验一组与 FIX-20 协调一条。
+  - 结果：注册校验 OK（第一轮已注册 744 个）；改动前（`91a4358a`）CI 单测 20 过 35 不过、隔离库 10 过 37 不过（报告 §4 有摘录）；隔离库测试另加了核验一组与 FIX-20 协调一条。
+  - 修订：新增第三个测试 `invocation-deadline-real-sdk.test.ts`（本机假模型服务，不连库，注册进两份脚本、带 `NODE_ENV=test`）与测试辅助 `__tests__/fake-model-server.ts`；CI 单测与隔离库测试按清单补了用例。合入 main `8566742c` 后注册校验 OK、已注册 747 个（审查员在 `bc71287f` 测得 746，加上新测试 1 个）。补完测试后在第一轮的代码上：CI 单测 113 过 11 不过、真实 SDK 12 项 11 过 1 不过、隔离库 63 过 13 不过——不过的都是本轮要改的（S1 / C4 / C2 / C3 / S2 / U7 / U8 / U11 / T6），其余新用例（风险旧分支、时间流逝、防栅栏、两处核验、真实路径）本来就过，用来抓存活的变异。
 
 ## 2. 实现
 
 - [x] 2.1 在 `src/lib/agent-runtime-v2/flags.ts` 加门槛常量与四个纯函数：剩余时间够不够；单次模型请求发不发、超时多少、截止是否起作用（含开工门槛退为 10 秒）；一次请求是不是被中止（SDK 中止错误的实例、名为 `AbortError` 的错误都算，不看文案）；累计截断次数写回多少、要不要转为失败。四类调用的上限按 180 / 180 / 90 / 60 秒写（G3 = A，不等生产数据）。verify：CI 单测「门槛与超时」「被中止」「累计次数」三组通过；`npm run typecheck` 退出码 0。
   - 结果：三组全过；typecheck 退出码 0。累计次数拆成读 / 算两个函数（`readInvocationDeadlineCuts`、`nextInvocationDeadlineCuts`），共五个纯函数。
+  - 修订（S2 / U7）：「被中止」的判定挪到冻结区外的 `src/lib/ai/abort-error.ts`，`flags.ts` 不再引用任何模块，运行时架构清单前后逐项相同；满 3 次后的错误信息改成「此前已 3 次因整次调用剩余时间不够被中断，这次再被中断」，规划另有一句。
 - [x] 2.2 t8 综合（首要）：
   - `synthesis.ts`：接收预算、带超时、被截止中止或没发出时返回 continuation（`ok` 为 true）；结果类型加 continuation；注入口参数加 `timeoutMs`。
   - `adapters.ts`：理由加 `INVOCATION_DEADLINE`。
@@ -39,6 +42,7 @@
 
   verify：CI 单测「规划 / 风险 / 核验」组与隔离库「规划」组通过；隔离库上的 `t1b-integration.test.ts` 通过数不变；`npm run typecheck` 退出码 0。
   - 结果：都过（隔离库另有「核验」一组也过）；`t1b-integration` 40 → 40；typecheck 退出码 0。交还队列收成时间片内的局部函数，两处共用（design D3）。
+  - 修订（S1 / C4 / C3 / U8 / U11）：规划被截止或没发出的交还把任务尝试次数回到认领前（规划请求最多 8 次）；交还时在防栅栏写入里重读 metadata 合并 `plannerDeadlineCuts`；招投标停止原因认 `INVOCATION_DEADLINE_REPEATED`（「单次调用超时」）；截止交还的内部事件标题改成看得出原因。
 - [x] 2.4 `processor.ts`：
   - 认领前的 80 秒门槛（不足就停止循环，计 `skippedForBudget`，不写状态与事件）。
   - 每轮前的 60 秒门槛（结束时间片，走既有交还队列，事件 payload 加 `invocationDeadline: true`）。
@@ -46,12 +50,14 @@
 
   verify：隔离库「认领 / 开轮」组通过；隔离库上 `phase2a-*.test.ts` 通过数不变；`obs-p1-latency-self-trigger.test.ts` 通过数不变。
   - 结果：都过；`phase2a-*` 七个通过数不变（26 / 16 / 7 / 13 / 31 / 10 / 16）；`obs-p1-latency-self-trigger` 27 → 27。开轮门槛在 FIX-20 的降级调用与续租之前。
+  - 修订（C2 / C4）：开轮门槛排到时间片 45 秒判断之前；第 0 轮之前就被挡下、也没写计划时，任务尝试次数回到认领前。
 - [x] 2.5 路由与自触发（G2 已定 A）：
   - `api/cron/agent-runs/route.ts`：两个计数进元数据，交给自触发判定。
   - `self-trigger.ts`：判定多一个可选输入，改写注释里第 1 层的含义。
 
   verify：CI 单测「自触发」组通过；`obs-p1-latency-self-trigger.test.ts` 通过数不变。
   - 结果：都过（新输入名 `deadlineLeftovers`）；`obs-p1-latency-self-trigger` 27 → 27。
+  - 修订（T6）：路由算「留下的工作」那一段抽成 `self-trigger.ts` 的纯函数 `continuationTriggerInputFrom`，单测与隔离库都对它断言；OBS-P1 报告 §「防风暴五层」第 ① 条后补一句（P9）。
 
 ## 3. 验收
 
@@ -67,7 +73,7 @@
 - [x] 3.2 写 `docs/QINGYAN_FIX-15_REPORT.md`，并更新 TASKFLOW 状态列。
   - 报告写：
     - 改前 / 改后测试输出；
-    - 四类调用上限与开工门槛的依据：G3 = A 不等数据的理由，`prod-check.sql` 合并后跑、按 p95 规则核对（结果待补进 §1）；
+    - 四类调用上限与开工门槛的依据：G3 = A 不等数据的理由，`prod-check.sql` 合并后跑、一周后按「被 180 秒上限截掉的次数 / `INVOCATION_DEADLINE_REPEATED` 次数」核对（结果待补进 §1；第一版的 p95 规则在部署后不可能成立，多维审查 U1 改掉）；
     - `prod-check.sql` A 段：「12-3」那次 t8 的失败原因（预期是 OpenAI 429 模型账户余额不足，Vercel 日志 2026-11-22 16:40:31 多伦多起，归 FIX-20，本 change 不修它）——合并后跑，结果待补；
     - 与今天比多调、少调、由成功变失败的三种情形；
     - G1–G4 的拍板结果：G1 A、G2 A、G3 A（协调会话 2026-11-29 按推荐定，不等数据）、G4 C；
@@ -87,12 +93,15 @@
     9. 收尾步骤 t9 的外部情报（`src/lib/tender-intel/orchestrate.ts` 的 `runExternalIntelForProject`）内部多次 60–150 秒的固定超时调用，没有总时限，60 秒开轮门槛挡不住。
     10. t2 第一次解析大文件（`src/lib/tender-workforce/tools.ts` 里调用的 `parseDocumentPagesAndStore`）没有时限，60 秒开轮门槛挡不住。
     11. 调用日志里给综合、核验、风险旧分支的 `createCompletion` 标类别（G4 已定 C），与 FIX-12 报告 §7「另记」的 `ai.call` `retryCount` 口径一起做。
-    12. 四类调用上限的上线后复核：FIX-15 合并后跑一次 `docs/acceptance/fix-15/prod-check.sql`，上线一周后再跑一次 B 段，t8 或风险旧分支的 p95 超过 180 秒就开小 change（G3）。
+    12. 四类调用上限的上线后复核：FIX-15 合并后跑一次 `docs/acceptance/fix-15/prod-check.sql`，上线一周后把时间窗换成部署时刻之后再跑 B、C 段，被 180 秒上限截掉的次数或 `INVOCATION_DEADLINE_REPEATED` 次数大于 0 就由协调会话开小 change（G3）。
+    13. （多维审查 U9）规划反复被截止、最终按任务级重试失败的任务，停止原因显示「系统未记录原因」。
+    14. （多维审查 U10）等待中的招标作业卡片「AI 分析中 · 0/9」没有排队说明。
   - 已有归属、不另登记（报告里列出）：「12-3」那次余额不足的失败降级与失败通知写那一步自己的原因、t8 失败后的受阻显示 → FIX-20；「从失败的这一步继续」→ FIX-20b；降级结果怎样告诉用户 → FIX-16。
   - 某条在开工时 TASKFLOW 已有一行的（别的 change 先登记了），不重复登记，报告写明是哪一行。
 
   verify：报告存在；`grep -n "^| FIX-15 |" docs/QINGYAN_MUSE_BRIDGE_TASKFLOW.md` 恰好一行；`grep -c "| 待定 |" docs/QINGYAN_MUSE_BRIDGE_TASKFLOW.md` 不少于 M + 12（M 见「0.」；不重复登记的条数从 12 里减掉）。
   - 结果：报告 `docs/QINGYAN_FIX-15_REPORT.md` 已写；`^| FIX-15 |` 恰好一行（状态 `[~]`）；`| 待定 |` 46 → 58（12 条都是新登记，开工时表里没有）。
+  - 修订：报告按清单改（§0 白话与术语、§1 / §11 的 A 段预期与谁来跑、§10 核对规则、§13 多维审查草稿）；TASKFLOW 的 FIX-15 一行改为 Draft PR #614 与新的测试数，后续 10、12 改写，加 13、14 两条（`| 待定 |` 58 → 60）。
 
 ## Workflow follow-up
 

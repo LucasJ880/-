@@ -1,10 +1,7 @@
 import { createCompletion } from "@/lib/ai/client";
 import { asLegacyReasoningEffort, resolveModelPolicy } from "@/lib/ai/model-policy";
-import {
-  getRuntimeV2Limits,
-  isInvocationAbortError,
-  planInvocationModelCall,
-} from "./flags";
+import { isInvocationAbortError } from "@/lib/ai/abort-error";
+import { getRuntimeV2Limits, planInvocationModelCall } from "./flags";
 import type { RuntimeExecutionBudget } from "./adapters";
 import {
   PlannerOutputSchema,
