@@ -15,6 +15,7 @@ import {
   toggleSelection,
 } from "@/lib/tender-auto-analysis/requirement-batch-confirm";
 import { TenderAnalysisAgentCard } from "@/components/tender-analysis/agent-card";
+import { buildPanelEntryView } from "@/lib/tender-workforce/agent-card-view";
 import { StatementKindBadge } from "./statement-kind-badge";
 import { SourceSnippetDialog } from "./source-snippet-dialog";
 import {
@@ -269,6 +270,17 @@ export function TenderAnalysisPanel({
   const [source, setSource] = useState<Source | null>(null);
   const [editingSectionId, setEditingSectionId] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
+  // FIX-18（design D2）：面板自己的列表请求带回组织开没开一键分析；卡片回报当前用户能不能用卡片发起。
+  // 两路信号决定旧按钮、空态说明与「还没纳入」那句（纯函数 buildPanelEntryView）。
+  const [listState, setListState] = useState<"loading" | "loaded" | "failed">("loading");
+  const [agentCardEnabled, setAgentCardEnabled] = useState<boolean | null>(null);
+  const [cardCanStart, setCardCanStart] = useState<boolean | null>(null);
+  const entry = buildPanelEntryView({
+    listState,
+    agentCardEnabled,
+    cardReport: cardCanStart,
+    hasCard: showRunControls,
+  });
 
   const load = useCallback(async () => {
     try {
@@ -276,6 +288,12 @@ export function TenderAnalysisPanel({
         `/api/projects/${projectId}/tender-analysis/runs?latest=1`,
       );
       const list = await listRes.json();
+      if (listRes.ok) {
+        setAgentCardEnabled(list.agentCardEnabled === true);
+        setListState("loaded");
+      } else {
+        setListState("failed");
+      }
       if (!list.run) {
         setData(null);
         setError(null);
@@ -289,6 +307,7 @@ export function TenderAnalysisPanel({
       setData(body);
       setError(null);
     } catch (e) {
+      setListState((s) => (s === "loading" ? "failed" : s));
       setError(e instanceof Error ? e.message : String(e));
     }
   }, [projectId]);
@@ -425,6 +444,7 @@ export function TenderAnalysisPanel({
           <TenderAnalysisAgentCard
             projectId={projectId}
             onAnalysisFinished={load}
+            onCanStartChange={setCardCanStart}
           />
         ) : null}
         <h2 className="text-lg font-semibold">招标文件自动分析</h2>
@@ -437,16 +457,19 @@ export function TenderAnalysisPanel({
             ? error
             : notice
               ? notice
-              : "暂无分析记录。可对当前项目已上传的投标 PDF 包发起分析（无需重新上传）。"}
+              : entry.emptyText}
         </p>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void enqueuePackage("enqueue")}
-          className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs text-white disabled:opacity-50"
-        >
-          {busy ? "正在发起…" : "分析投标文件"}
-        </button>
+        {/* FIX-18：能用卡片发起的人只看到卡片上的发起按钮（design D2） */}
+        {entry.showLegacyEntry ? (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void enqueuePackage("enqueue")}
+            className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs text-white disabled:opacity-50"
+          >
+            {busy ? "正在发起…" : "分析投标文件"}
+          </button>
+        ) : null}
       </section>
     );
   }
@@ -473,7 +496,11 @@ export function TenderAnalysisPanel({
       {/* T1B：一键 AI 分析（Workforce）。仅主挂载点（showRunControls）渲染，
           避免 T1A 5-Tab 的次要挂载点（如提交 tab）重复出现；flag 关闭时组件自渲染 null */}
       {showRunControls ? (
-        <TenderAnalysisAgentCard projectId={projectId} onAnalysisFinished={load} />
+        <TenderAnalysisAgentCard
+          projectId={projectId}
+          onAnalysisFinished={load}
+          onCanStartChange={setCardCanStart}
+        />
       ) : null}
       {showRunControls ? (
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--border)] pb-3">
@@ -515,7 +542,8 @@ export function TenderAnalysisPanel({
                   {PARSE_FAILED_NEXT_STEP_HINT}
                 </p>
               ) : null}
-              {notYetHint ? (
+              {/* FIX-18：能用卡片发起的人在卡片上看到这句，面板不重复（design D13） */}
+              {entry.showNotYetHint && notYetHint ? (
                 <p className="text-amber-700" data-testid="not-yet-analyzed-hint">
                   {notYetHint}
                 </p>
@@ -558,7 +586,7 @@ export function TenderAnalysisPanel({
               {approveHintZh(reviewCounts.pending)}
             </p>
           ) : null}
-          {data.run.status !== "SUPERSEDED" ? (
+          {data.run.status !== "SUPERSEDED" && entry.showLegacyEntry ? (
             <button
               type="button"
               disabled={busy}

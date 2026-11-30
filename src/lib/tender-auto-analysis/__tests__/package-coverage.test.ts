@@ -273,8 +273,8 @@ console.log("tender-auto-analysis package-coverage");
   ok(
     hintCalls.length === 1 &&
       /const notYetHint = data\.coverage \? notYetAnalyzedHint\( ?data\.coverage\.eligible, ?data\.coverage\.analyzed ?\)/.test(panel) &&
-      /\{ ?notYetHint \? \(?[^]{0,200}\{ ?notYetHint ?\}/.test(panel),
-    "接线：分析面板只算一次「还没纳入」的提醒（能读的、纳入的两个参数不颠倒），有就显示这一句",
+      /\{ ?entry\.showNotYetHint && notYetHint \? \(?[^]{0,200}\{ ?notYetHint ?\}/.test(panel),
+    "接线：分析面板只算一次「还没纳入」的提醒（能读的、纳入的两个参数不颠倒），按纯函数的结果显示这一句（FIX-18：能用卡片发起的人改在卡片上看到）",
   );
   ok(/currentParseErrors=\{ ?data\.coverage \? parseErrorsByFilename\( ?data\.coverage\.excludedFiles ?\)/.test(panel), "接线：分析面板把现算的「文件名 → 原文」交给综合解读视图");
   const synth = src("src/components/tender-analysis/analyst-synthesis-view.tsx");

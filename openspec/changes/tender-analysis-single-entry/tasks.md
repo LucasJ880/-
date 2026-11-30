@@ -65,7 +65,7 @@
     - 「查看执行详情」那一行不动。
   - `job-failure-surfacing.test.ts:122-125` 的三条卡片断言（连同 FIX-20 加的卡片断言 `:129-133`）改为对纯函数做用例，意思不变。
   - verify：`single-entry.test.ts` 的纯函数、颜色类、卡片接线部分通过；`job-failure-surfacing.test.ts`、`src/lib/navigation/__tests__/entry-visibility.test.ts` 通过。
-- [ ] 4.2 改面板 `analysis-panel.tsx`：收下列表带回的 `agentCardEnabled` 与卡片的回报。
+- [x] 4.2 改面板 `analysis-panel.tsx`：收下列表带回的 `agentCardEnabled` 与卡片的回报。
   - 两个旧按钮（442–449、561–570 行）、空态说明（:436-440）、覆盖清单里「还没纳入」那句（518–522 行）只按纯函数的结果渲染；「还没纳入」仍只算一次。
   - 改写 FIX-13 `package-coverage.test.ts:272-277` 那条接线断言：只算一次、参数不颠倒、按纯函数的结果显示；其余断言不动。
   - 其余操作（批准、批量确认、编辑）与 `id="tender-analysis"` 不动。
