@@ -33,7 +33,12 @@ export async function GET(
   const orgId = orgIdOf(access);
   if (!orgId) return missingOrgResponse();
 
-  const status = await getTenderWorkforceAnalysisStatus({ orgId, projectId });
+  // FIX-18：把当前用户传进状态函数，算 canStart / packageHint（design D1 / D13）
+  const status = await getTenderWorkforceAnalysisStatus({
+    orgId,
+    projectId,
+    viewer: { userId: access.user.id, role: access.user.role },
+  });
   return NextResponse.json({ agent: status });
 }
 

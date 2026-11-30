@@ -28,7 +28,7 @@
 
 ## 2. 服务端互斥
 
-- [ ] 2.1 新增 `single-entry-rules.ts` 与 `single-entry.ts`，改一键分析的发起、卡片接口与列表接口。
+- [x] 2.1 新增 `single-entry-rules.ts` 与 `single-entry.ts`，改一键分析的发起、卡片接口与列表接口。
   - `src/lib/tender-workforce/single-entry-rules.ts`（不连库）：四句文案（D7）；两条流程「在跑」的判定（D5，输入是查出来的行与组织开关）；活跃阻断集常量，由 `trigger-service.ts` 转导出，`t1b-pure.test.ts` 的引用不用改。
   - `src/lib/tender-workforce/single-entry.ts`（连库）：按 D4 不变式拿锁（第一条 `SET LOCAL lock_timeout = '10s'`、第二条拿锁、55P03 转成「正在启动」）；一条语句的试拿锁（D10）；查两边在跑；能不能用卡片发起（D1，调用 `job.ts` 用的同一组函数）。
   - `trigger-service.ts` 的发起：requestId 重放之后、拿锁之前判能不能用卡片发起，过不了返回 403、不碰任何记录；事务写明 `{ maxWait: 5_000, timeout: 20_000 }`；拿锁之后、取消旧单之前先查旧管线；按 D6 停掉失败待重试的那一单；旧管线在跑或等锁超时时返回 `ACTIVE_JOB_EXISTS` 与对应文案；锁内新加的读写走事务连接。
