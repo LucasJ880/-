@@ -53,7 +53,7 @@
 | 其余读到改动文件的既有测试（next-step、sourcing、sourcing-step、documents-step、quote-line、lump-sum、margin-advice、quote-engine 的 calc / contract / ops / import / customer、web-next-step、web-progress、web-entry-pure、tracking-notify-wiring、route-gate、project-routes-guard、audit-detail-redaction、performance） | 全过 |
 | 全量门禁 `npm test`（隔离库，单独的工作区） | 审查前 `787c8c3a`：794 / 804，10 项失败与 main 基线逐项相同；`test:ci`、`lint:baseline`、注册校验都过。最终 `1f0f9452`（审查与交叉验证前的全部修改之后）：**794 / 804**（注册 760），10 项失败与 main 基线逐项相同；`test:ci`（CI 同款环境变量）通过、`lint:baseline` 没有新增、注册校验通过 |
 | `npm run typecheck`、ESLint（改动与新增的文件）、`openspec validate bid-page-zh-copy --strict`、注册校验 | 通过（注册 760） |
-| `next build --webpack` | 待填 |
+| `next build --webpack` | 通过（`1f0f9452`；警告只有既有的 Sentry / OpenTelemetry 依赖与 `html-to-pdf.ts` 的动态 require）。第一次构建与交叉验证子代理的全量门禁同时跑、没设堆上限，被容器的内存上限停掉；按 `npm run build` 同样的 `--max-old-space-size=7168` 重跑通过 |
 | 开关关：main `9b7ad503` 与分支，同一份合成数据 | 审查前 `9e841d77` 与最终 `1f0f9452` 各比一次：专业模式页三份报价（新页面新建且已批准、改版前模板且已中标、长期供货协议草稿）、改版前的标书页签、工作台「下一步」卡，HTML 与截图都逐字节相同（`docs/acceptance/bidpage-8/bp8-off-*`）。审查 ④ 自己另比了一次（开关没设、开着但组织不在名单里），也相同 |
 | 开关开：本机合成数据浏览器抽检（`1f0f9452`，截图 `docs/acceptance/bidpage-8/bp8-on-*`） | 专业模式页三份报价整页（`pro-q1` / `pro-q2` / `pro-q3`）：界面文字里没有附录 A 左列的写法，剩下的英文只有给客户看的合计一行（Subtotal / Taxable / 税名 / Total）、旧报价里存的英文行说明（旁边有中文类别名）与演示数据；指标卡（`pro-q1-kpi`：税前报价 / 成本合计 / 利润…）、我方报价（`pro-q1-our-bid`）、给客户的报价单编辑区（`pro-q1-customer-quote`）与预览（`pro-q1-customer-preview`，表头照旧英文）、中标与项目预算（`pro-q2-award`）、情景对比（`pro-q2-scenarios-analysis`：进攻 / 推荐 / 目标）、成本构成、长期供货协议单位经济（`pro-q3-standing-offer`）；新页面三步（`bidpage-three-steps`）、「更多」里的版本历史与旧版报价单（`bidpage-more-menu`、`bidpage-legacy-quotes`）、② 下面不再有旧版报价单；起草询价抽屉与表上方的不投提醒「投标决定是不投（2026年11月19日定的）：照常可以询价，请确认是否还要起草询价」（`rfq-drawer-no-go`）。没有点任何送审、批准、发送 |
 

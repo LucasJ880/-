@@ -31,7 +31,7 @@
 
   verify：`npx tsx src/lib/bid-page-v2/__tests__/zh-guard.test.ts` 全过；在临时副本里往新页面一句文案写进「Pricing Method」与「No-Go」各一次，守卫失败并指出文件与那一句。注册同上。
 
-- [ ] 6. 门禁与开关关：
+- [x] 6. 门禁与开关关：
   - `npm test`：失败名单与 main 基线逐项相同；
   - `npm run test:ci`、`npm run typecheck`、`npm run lint:baseline`、`scripts/check-test-registry.sh`；
   - `openspec validate bid-page-zh-copy --strict` 与归档预演；
@@ -40,7 +40,7 @@
 
   verify：命令输出与对比结果写进报告 §3。
 
-- [ ] 7. 浏览器抽检（开关开，本机合成数据），截图进 `docs/acceptance/bidpage-8/`：新页面三步、专业模式页（报价测算、导入成本、给客户的报价单、我方报价、中标与建项目预算）、「更多」里的旧版报价单、询价入口的不投提醒；页面文字里找不到附录 A 左列的写法。
+- [x] 7. 浏览器抽检（开关开，本机合成数据），截图进 `docs/acceptance/bidpage-8/`：新页面三步、专业模式页（报价测算、导入成本、给客户的报价单、我方报价、中标与建项目预算）、「更多」里的旧版报价单、询价入口的不投提醒；页面文字里找不到附录 A 左列的写法。
 
   verify：截图在该目录，报告 §3 列出每张对应哪一步。
 
