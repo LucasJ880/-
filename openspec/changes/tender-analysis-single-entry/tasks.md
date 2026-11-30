@@ -35,7 +35,7 @@
   - 卡片的状态函数多一个可选的当前用户参数，多返回 `canStart`、`starting`、`packageHint`（D13）：组织没开一键分析时直接 `false` / `false` / `null`；三项各自兜底。FIX-20 已加的字段保留。
   - `agent/route.ts` 的 GET 把当前用户传进状态函数，仍然不直接连数据库；`runs/route.ts` 在 `?latest=1` 的响应里加 `agentCardEnabled`（D2）。两个接口第一步调守卫、下一条语句检查结果的写法不动，新加的代码都在检查之后（FIX-21 目录守卫测试）。
   - verify：隔离库测试第 1、2、5、6、10 组与第 8 组里卡片接口、列表接口的断言通过；`npx tsx src/lib/tender-workforce/__tests__/t1b-pure.test.ts` 与 `npx tsx src/lib/projects/__tests__/project-routes-guard.test.ts` 通过；`single-entry.test.ts` 的发起、锁、试拿锁、卡片接口短路与兜底的接线断言通过。
-- [ ] 2.2 改旧管线的发起，让它拿同一把锁、查一键分析。
+- [x] 2.2 改旧管线的发起，让它拿同一把锁、查一键分析。
   - `enqueue-package.ts` 的重新分析：事务写明 `{ maxWait: 5_000, timeout: 20_000 }`；按 D4 先拿共享锁再锁 Project 行；锁内按 D5 查一键分析在跑，在跑返回 `active_run` 与组织开着或关着的那句；等锁超时返回 `active_run` 与「正在启动」那句；持锁段全部走事务连接。
   - 入队：把「查对方 → 按指纹查本方 → 新建」包进同样写法的短事务，在跑返回 `workforce_active` 并带对应文案、不带任何记录号；等锁超时返回 `start_in_progress`；去掉撞唯一键后再查的那段；「替换飞行中的旧单」留在锁外。原来的回落兜底并入这一判定。
   - `enqueue-outcome.ts`：码表补 `workforce_active`、`start_in_progress`（`ACTIVE_RUN_EXISTS` / 409）；入队失败结果自带文案时优先用它；文案从 `single-entry-rules.ts` 引用。
@@ -44,7 +44,7 @@
 
 ## 3. 自动入队（做法 B）
 
-- [ ] 3.1 让开了一键分析的组织上传后不自动发起。
+- [x] 3.1 让开了一键分析的组织上传后不自动发起。
   - `enqueueTenderPackageIfReady`：自动开关开且组织开了一键分析时，返回 `agent_card_manual`；删掉改派一键分析的代码和固定 requestId；`EnqueuePackageResult.pipeline` 字段一并去掉。
   - `enqueue.ts`：上传逐文件入队在组织开了一键分析时返回 `agent_card_manual`，内容指纹照写。
   - 码表补 `agent_card_manual`（`AUTO_DISABLED` / 200 / ok / 文案）。

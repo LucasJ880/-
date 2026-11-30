@@ -1,7 +1,13 @@
 /**
  * Phase 1.1.1 — 以 Tender Package 为单位入队 FULL Run
+ *
+ * FIX-18（openspec change tender-analysis-single-entry）：旧管线的两个发起（入队、重新分析）与一键分析拿同一把
+ * 项目级事务锁（src/lib/tender-workforce/single-entry.ts），锁内查一键分析在不在跑，在跑就不新建
+ * （原因 workforce_active / 码 active_run，带组织开着或关着的那句）；等锁超过 10 秒回「正在启动」。
+ * 开了一键分析的组织，上传 / 文件处理完后的自动入队不再发起任何分析（原因 agent_card_manual，做法 B）。
  */
 
+import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import {
   ANALYSIS_VERSION,
@@ -31,6 +37,14 @@ import {
   isTenderAutoPackageAnalysisEnabledWithEnv,
   type TenderAutoFlagEnv,
 } from "./auto-flags";
+import {
+  isTenderWorkforceAnalysisEnabled,
+  isTenderWorkforceAnalysisEnabledWithEnv,
+} from "@/lib/tender-workforce/flags";
+import { findWorkforceBlocking, runWithTenderStartLock } from "@/lib/tender-workforce/single-entry";
+import { SINGLE_ENTRY_TEXT } from "@/lib/tender-workforce/single-entry-rules";
+
+type Client = Prisma.TransactionClient | typeof db;
 
 export type EnqueuePackageInput = {
   projectId: string;
@@ -50,8 +64,8 @@ export type EnqueuePackageResult = {
   runId?: string;
   status?: TenderAnalysisStatus | string;
   reason?: string;
-  /** 包3 双管线收敛：本次自动分析被改派到哪条管线（缺省=legacy） */
-  pipeline?: "workforce";
+  /** FIX-18：入队没成时给用户看的那句（一键分析在跑 / 正在启动）；规范化时优先用它 */
+  message?: string;
   documentCount?: number;
   packageFingerprint?: string;
   classificationWarning?: string | null;
@@ -59,12 +73,12 @@ export type EnqueuePackageResult = {
   suggestion?: "mark_as_tender";
 };
 
-async function findActiveByFingerprint(input: {
+async function findActiveByFingerprint(client: Client, input: {
   projectId: string;
   fingerprint: string;
   idempotencyKey: string;
 }) {
-  return db.tenderAnalysisRun.findFirst({
+  return client.tenderAnalysisRun.findFirst({
     where: {
       projectId: input.projectId,
       status: { in: [...ACTIVE_RUN_STATUSES] },
@@ -83,8 +97,8 @@ async function findActiveByFingerprint(input: {
   });
 }
 
-async function resolveLineageRunId(projectId: string): Promise<string | null> {
-  const latest = await db.tenderAnalysisRun.findFirst({
+async function resolveLineageRunId(client: Client, projectId: string): Promise<string | null> {
+  const latest = await client.tenderAnalysisRun.findFirst({
     where: {
       projectId,
       status: { in: ["REVIEW_REQUIRED", "APPROVED", "FAILED"] },
@@ -223,31 +237,32 @@ export async function enqueueTenderPackageAnalysis(
     analysisVersion: ANALYSIS_VERSION,
   });
 
-  if (!input.forceNewRun) {
-    const existing = await findActiveByFingerprint({
-      projectId: input.projectId,
-      fingerprint,
-      idempotencyKey,
-    });
-    if (existing) {
-      return {
-        enqueued: false,
-        runId: existing.id,
-        status: existing.status,
-        reason: "idempotent_reuse",
-        documentCount: docs.length,
-        packageFingerprint: fingerprint,
-        classificationWarning: detectMultiplePrimaryWarning(docs),
-      };
-    }
-  }
-
-  const lineageId = await resolveLineageRunId(input.projectId);
   const warning = detectMultiplePrimaryWarning(docs);
+  const orgEnabled = isTenderWorkforceAnalysisEnabled({ orgId });
 
-  let run: { id: string; status: string; createdAt: Date };
-  try {
-    run = await db.tenderAnalysisRun.create({
+  // FIX-18（design D4）：「查对方 → 按指纹查本方 → 新建」包进持锁的短事务；文件清单、指纹、页数都已在锁外算好。
+  // 持锁之后不会再有两个入队并发撞唯一键，原来撞键后再查的兜底删掉（同一事务里撞键后再查会报 25P02）。
+  const locked = await runWithTenderStartLock(orgId, input.projectId, async (tx) => {
+    const workforce = await findWorkforceBlocking(tx, {
+      orgId,
+      projectId: input.projectId,
+      orgEnabled,
+    });
+    if (workforce.blocked) {
+      return { kind: "workforce_active" as const, message: workforce.message };
+    }
+
+    if (!input.forceNewRun) {
+      const existing = await findActiveByFingerprint(tx, {
+        projectId: input.projectId,
+        fingerprint,
+        idempotencyKey,
+      });
+      if (existing) return { kind: "reuse" as const, existing };
+    }
+
+    const lineageId = await resolveLineageRunId(tx, input.projectId);
+    const created = await tx.tenderAnalysisRun.create({
       data: {
         orgId,
         projectId: input.projectId,
@@ -282,26 +297,42 @@ export async function enqueueTenderPackageAnalysis(
       },
       select: { id: true, status: true, createdAt: true },
     });
-  } catch (err) {
-    if (!input.forceNewRun) {
-      const raced = await findActiveByFingerprint({
-        projectId: input.projectId,
-        fingerprint,
-        idempotencyKey,
-      });
-      if (raced) {
-        return {
-          enqueued: false,
-          runId: raced.id,
-          status: raced.status,
-          reason: "idempotent_reuse",
-          documentCount: docs.length,
-          packageFingerprint: fingerprint,
-        };
-      }
-    }
-    throw err;
+    return { kind: "created" as const, run: created };
+  });
+
+  if (!locked.ok) {
+    // 等锁超过 10 秒：不新建，回「正在启动」
+    return {
+      enqueued: false,
+      reason: "start_in_progress",
+      message: SINGLE_ENTRY_TEXT.startInProgress,
+      documentCount: docs.length,
+      packageFingerprint: fingerprint,
+    };
   }
+  const outcome = locked.value;
+  if (outcome.kind === "workforce_active") {
+    // 一键分析在跑：不新建，不带对方记录的号（design D7）
+    return {
+      enqueued: false,
+      reason: "workforce_active",
+      message: outcome.message,
+      documentCount: docs.length,
+      packageFingerprint: fingerprint,
+    };
+  }
+  if (outcome.kind === "reuse") {
+    return {
+      enqueued: false,
+      runId: outcome.existing.id,
+      status: outcome.existing.status,
+      reason: "idempotent_reuse",
+      documentCount: docs.length,
+      packageFingerprint: fingerprint,
+      classificationWarning: warning,
+    };
+  }
+  const run = outcome.run;
 
   const supersededIds = await supersedeInFlightRuns({
     projectId: input.projectId,
@@ -350,6 +381,8 @@ export type ReanalyzePackageResult =
  * 对当前 tender package 重新分析（不要求重传 PDF）。
  * 事务内锁飞行中 Run，避免并发留下多个 active FULL；
  * 仅在新 Run 创建成功后才 SUPERSEDE REVIEW_REQUIRED。
+ * FIX-18：事务先拿与一键分析共用的锁（第一把锁），再锁 Project 行；锁内一键分析在跑就回 active_run
+ * （组织开着 / 关着各一句），等锁超时回 active_run 与「正在启动」。持锁段全部走事务连接。
  */
 export async function reanalyzeTenderPackage(
   input: ReanalyzePackageInput,
@@ -401,9 +434,10 @@ export async function reanalyzeTenderPackage(
 
   const fingerprint = computePackageFingerprint(docs);
   const warning = detectMultiplePrimaryWarning(docs);
+  const orgEnabled = isTenderWorkforceAnalysisEnabled({ orgId: input.orgId });
 
   try {
-    const created = await db.$transaction(async (tx) => {
+    const locked = await runWithTenderStartLock(input.orgId, input.projectId, async (tx) => {
       // 锁 Project 行（非空集）：冷启动时飞行中 Run 为 0，FOR UPDATE 空集无法串行化
       await tx.$executeRaw`
         SELECT id FROM "Project" WHERE id = ${input.projectId} FOR UPDATE
@@ -419,6 +453,16 @@ export async function reanalyzeTenderPackage(
       });
       if (otherActive) {
         return { blocked: "active_run" as const };
+      }
+
+      // FIX-18（design D5）：一键分析在跑就不新建
+      const workforce = await findWorkforceBlocking(tx, {
+        orgId: input.orgId,
+        projectId: input.projectId,
+        orgEnabled,
+      });
+      if (workforce.blocked) {
+        return { blocked: "workforce_active" as const, message: workforce.message };
       }
 
       const project = await tx.project.findUnique({
@@ -502,6 +546,14 @@ export async function reanalyzeTenderPackage(
       return { blocked: null, runId: run.id };
     });
 
+    if (!locked.ok) {
+      return { ok: false, error: SINGLE_ENTRY_TEXT.startInProgress, code: "active_run" };
+    }
+    const created = locked.value;
+    if (created.blocked === "workforce_active") {
+      const message = "message" in created ? created.message : undefined;
+      return { ok: false, error: message || SINGLE_ENTRY_TEXT.blockedByWorkforceOrgOn, code: "active_run" };
+    }
     if (created.blocked === "active_run") {
       return {
         ok: false,
@@ -552,9 +604,11 @@ export type EnqueueIfReadyInput = {
  *
  * 语义：
  *   - flag OFF → 返回 reason:"auto_disabled"（生产默认；不改行为，调用方视为 no-op）；
+ *   - FIX-18（做法 B）：组织开了一键分析 → 返回 reason:"agent_card_manual"，不发起任何分析
+ *     （两条流程都不发起；由人在「AI 数字员工 · 投标分析」卡片上点）；
  *   - package 未就绪（仍在解析 / 缺 hash / 无文件）→ 返回对应 not-ready reason，不入队；
  *   - 就绪 → 委托 enqueueTenderPackageAnalysis（沿用 fingerprint/idempotencyKey/supersede，
- *     保证"一个包一个活跃 run"；重复触发/刷新/effect 重跑均幂等复用）。
+ *     保证"一个包一个活跃 run"；重复触发/刷新/effect 重跑均幂等复用；一键分析在跑由那里的共享判定挡住）。
  *
  * 不做 forceNewRun：同一 fingerprint 已有活跃 run 即复用，不产生 churn。
  */
@@ -570,82 +624,20 @@ export async function enqueueTenderPackageIfReady(
     return { enqueued: false, reason: "auto_disabled" };
   }
 
+  // FIX-18（design D9 做法 B）：开了一键分析的组织不自动发起
+  if (
+    input.orgId &&
+    isTenderWorkforceAnalysisEnabledWithEnv({ orgId: input.orgId }, input.env ?? process.env)
+  ) {
+    return { enqueued: false, reason: "agent_card_manual" };
+  }
+
   const readiness = await getTenderPackageReadiness(input.projectId);
   if (!readiness.ready) {
     return {
       enqueued: false,
       reason: readinessReason(readiness.code),
       documentCount: readiness.documentCount,
-    };
-  }
-
-  // ── 包3 双管线收敛：org 命中 workforce flag → 自动分析改派 workforce ──
-  // （canonical 单管线；legacy 仅在 flag 未命中或改派失败时 fallback——
-  //   legacy queue 不 retire，手动 reanalyze 入口不经此函数、原样保留）。
-  // startTenderWorkforceAnalysis 自带三层幂等（requestId 重放 / advisory lock /
-  // 活跃集 reuse）；restart:false = 自动路径绝不取代已有分析。
-  try {
-    const { isTenderWorkforceAnalysisEnabled } = await import(
-      "@/lib/tender-workforce/flags"
-    );
-    if (input.orgId && isTenderWorkforceAnalysisEnabled({ orgId: input.orgId })) {
-      const [project, user] = await Promise.all([
-        db.project.findUnique({
-          where: { id: input.projectId },
-          select: { name: true },
-        }),
-        db.user.findUnique({
-          where: { id: input.userId },
-          select: { role: true },
-        }),
-      ]);
-      const { startTenderWorkforceAnalysis } = await import(
-        "@/lib/tender-workforce/trigger-service"
-      );
-      const started = await startTenderWorkforceAnalysis({
-        orgId: input.orgId,
-        projectId: input.projectId,
-        projectName: project?.name ?? "投标项目",
-        userId: input.userId,
-        role: user?.role ?? null,
-        requestId: `auto-enqueue:${input.projectId}`,
-        restart: false,
-      });
-      if (started.ok) {
-        return {
-          enqueued: true,
-          pipeline: "workforce",
-          runId: started.jobId,
-          reason: started.reused ? "workforce_active" : "dispatched_workforce",
-        };
-      }
-      console.warn(
-        `[tender-auto-analysis] workforce 改派失败（${started.code}），回落 legacy: project=${input.projectId}`,
-      );
-    }
-  } catch (e) {
-    console.warn(
-      `[tender-auto-analysis] workforce 改派异常，回落 legacy: project=${input.projectId} err=${e instanceof Error ? e.name : "unknown"}`,
-    );
-  }
-
-  // ── 包3(c) 幂等兜底：存在活跃 workforce 域分析（flag 中途关闭/竞态）→
-  // 视为该包已有活跃分析，不再起 legacy（双倍模型花费的根源）──
-  const { TENDER_WORKFORCE_ANALYSIS_VERSION, TENDER_AGENT_RUN_STATUS } =
-    await import("@/lib/tender-workforce/analysis-run-service");
-  const activeWorkforce = await db.tenderAnalysisRun.findFirst({
-    where: {
-      projectId: input.projectId,
-      analysisVersion: TENDER_WORKFORCE_ANALYSIS_VERSION,
-      status: TENDER_AGENT_RUN_STATUS.running,
-    },
-    select: { id: true },
-  });
-  if (activeWorkforce) {
-    return {
-      enqueued: false,
-      reason: "workforce_active",
-      runId: activeWorkforce.id,
     };
   }
 

@@ -26,12 +26,15 @@ export async function POST(
   });
 
   if (!result.ok) {
+    // FIX-18（GATE 第 3 条）：已有一单在进行（旧管线自己、一键分析在跑、等锁超时）回 409，码值仍是 active_run
     const status =
       result.code === "not_found"
         ? 404
         : result.code === "invalid_status"
           ? 422
-          : 400;
+          : result.code === "active_run"
+            ? 409
+            : 400;
     return NextResponse.json({ error: result.error, code: result.code }, { status });
   }
 

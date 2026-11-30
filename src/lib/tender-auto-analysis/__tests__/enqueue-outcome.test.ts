@@ -183,6 +183,37 @@ for (const c of reFail) {
   );
 }
 
+// —— FIX-18：一键分析在跑 / 等锁超时 / 开了一键分析的组织上传后不自动发起 ——
+{
+  const ORG_ON = "AI 数字员工正在分析这个项目（或在等人处理），进度见「AI 数字员工 · 投标分析」卡片；那一单结束后再发起。";
+  const ORG_OFF = "AI 数字员工还有一单分析没跑完，跑完后再发起。";
+  const STARTING = "这个项目正有一单分析在启动，过几秒再看。";
+  const wfDefault = normalizeEnqueueResult({ enqueued: false, reason: "workforce_active" } as EnqueuePackageResult);
+  ok(
+    wfDefault.ok === false && wfDefault.code === "ACTIVE_RUN_EXISTS" && wfDefault.httpStatus === 409 && wfDefault.message === ORG_ON,
+    "FIX-18：workforce_active → 409/ACTIVE_RUN_EXISTS，结果没带文案时用组织开着那句（不再落成 UNKNOWN/400）",
+  );
+  const wfOwn = normalizeEnqueueResult({ enqueued: false, reason: "workforce_active", message: ORG_OFF } as EnqueuePackageResult);
+  ok(wfOwn.code === "ACTIVE_RUN_EXISTS" && wfOwn.httpStatus === 409 && wfOwn.message === ORG_OFF && wfOwn.runId === undefined, "FIX-18：入队失败结果自带文案时优先用它（组织关着那句），不带对方记录号");
+  const starting = normalizeEnqueueResult({ enqueued: false, reason: "start_in_progress", message: STARTING } as EnqueuePackageResult);
+  ok(starting.code === "ACTIVE_RUN_EXISTS" && starting.httpStatus === 409 && starting.message === STARTING, "FIX-18：start_in_progress → 409/ACTIVE_RUN_EXISTS/「正在启动」");
+  ok(mapReasonToOutcome("start_in_progress").message === STARTING, "FIX-18：码表里 start_in_progress 的默认文案是「正在启动」那句");
+  const manual = normalizeEnqueueResult({ enqueued: false, reason: "agent_card_manual" } as EnqueuePackageResult);
+  ok(
+    manual.ok === true &&
+      manual.code === "AUTO_DISABLED" &&
+      manual.httpStatus === 200 &&
+      manual.message === "已开通 AI 数字员工分析：上传后不自动分析，请在「AI 数字员工 · 投标分析」卡片上发起",
+    "FIX-18：agent_card_manual → AUTO_DISABLED/200/ok（良性不发起）与说明",
+  );
+  const okWithMessage = normalizeEnqueueResult({ enqueued: true, runId: "r", reason: "tender_domain", message: "不该出现" } as EnqueuePackageResult);
+  ok(okWithMessage.message === "已发起招标分析", "FIX-18：只有失败时才用结果自带的文案；成功仍用码表");
+  const legacyNoMessage = normalizeEnqueueResult({ enqueued: false, reason: "no_package_documents" } as EnqueuePackageResult);
+  ok(legacyNoMessage.message === "暂无有效的招标 PDF 文件，请先上传投标文件", "FIX-18：既有原因（结果不带文案）输出不变");
+  const reBlocked = normalizeReanalyzeResult({ ok: false, code: "active_run", error: ORG_ON } as ReanalyzePackageResult);
+  ok(reBlocked.httpStatus === 409 && reBlocked.code === "ACTIVE_RUN_EXISTS" && reBlocked.message === ORG_ON, "FIX-18：重新分析被一键分析挡住 → 409/ACTIVE_RUN_EXISTS，带后端那句");
+}
+
 // —— 码表自洽 ——
 {
   ok(mapReasonToOutcome("").code === "UNKNOWN", "空 reason → UNKNOWN");
