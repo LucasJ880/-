@@ -177,6 +177,8 @@ const VARIABLE_CALLS: Record<string, number> = {
   "src/lib/supplier-intel/signal-service.ts afterData 展开": 1,
   "src/lib/tender-bid-workspace/store.ts afterData 嵌套变量": 1,
   "src/lib/tender-research-tree/deps.ts afterData 展开": 1,
+  // TREE-4（#594，归档 #605）调研记录排除 / 恢复：只展开 `{ reason }`（排除原因，已清洗），另有 recordId；不带成本与毛利
+  "src/lib/tender-research-tree/exclusions.ts afterData 展开": 1,
   "src/lib/tender-rfq/auto-draft-service.ts afterData 变量": 1,
   "src/lib/tender-rfq/chase-service.ts afterData 嵌套变量": 1,
   "src/lib/tender-rfq/followup-service.ts afterData 嵌套变量": 1,
