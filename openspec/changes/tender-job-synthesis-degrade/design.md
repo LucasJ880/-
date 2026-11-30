@@ -14,42 +14,42 @@
 
 第 8 步确切的 `errorCode` / `errorMessage` 要跑附录里的两条只读 SQL 才能确定。容器里没有生产连接，这一步在 GATE 前由有权限的人做，见「留给 GATE」G1。
 
-### 现状（main `2ef4f9c8`，逐条读代码）
+### 现状（初稿读的是 main `2ef4f9c8`，逐条读代码；2026-11-29 合入 main `6caa3a99` 之后，括注行号按合并提交 `909e9e55` 的代码重新核对：只是位置移动的改成新行号；本 change 自己改写过的那几处写「改动前 `:旧`，现 `:新`」，改动前的写法到 `2ef4f9c8` 看）
 
 **计划与第 8、9 步**
 - 第 8 步只做 Job 级汇总，不调业务工具（`taskKind = synthesis`、无 `preferredTool`），依赖 t2–t7（`src/lib/tender-workforce/deterministic-plan.ts:184-208`）。
-- 第 9 步依赖 t1、t3、t8（`:209-222`），测试 V2-CONV-14 断言这一点（`t5-seg3-v2-convergence.test.ts:196-212`）。
+- 第 9 步依赖 t1、t3、t8（`:209-222`），测试 V2-CONV-14 断言这一点（`t5-seg3-v2-convergence.test.ts:197-213`）。
 - 完成标准只绑 t3、t7、t9，不含 t8（`:239-261`）。
 
 **第 8 步的产出没人看**
 - `src/app/` 与 `src/components/` 里没有任何代码读综合结果（搜 `synthesisOf` / `jobSummary` / `t8_synthesis` 无结果）。
-- 处理器写的 `job.completed` 只带 `status`、`correlation`（`processor.ts:534-541`），所以作业页「最终结果」永远是占位文字（`page.tsx:494-506`）。
-- 第 9 步在 canonical V2 模式下只把 `synthesis.summary.slice(0,480)` 放进自己的返回值（`tools.ts:1116`），不写回分析记录。
+- 处理器写的 `job.completed` 只带 `status`、`correlation`（`processor.ts:621-628`），所以作业页「最终结果」永远是占位文字（改动前 `page.tsx:494-506`，现 `:530-548`）。
+- 第 9 步在 canonical V2 模式下只把 `synthesis.summary.slice(0,480)` 放进自己的返回值（`tools.ts:1179`），不写回分析记录。
 
 **第 9 步怎样卡住**
-- 第 9 步没找到综合结果就报 `INPUT_MISSING`（`tools.ts:1053-1060`）。
+- 第 9 步没找到综合结果就报 `INPUT_MISSING`（改动前 `tools.ts:1053-1060`，现 `:1116-1122`）。
 - 依赖只认完成、跳过、部分完成三种状态（`agent-runtime-v2/persist.ts:139-161`）。
-- 第 8 步一失败，第 9 步就停在待开始。下一轮执行器把 Job 写成 `needs_human` / `blocked_graph`（`executor.ts:266-296`）。
-- 收尾钩子随后把分析记录改为「AI 分析未完成」，错误码取 Job 的 `blocked_graph`（`job-failure-surfacing.ts:83`），并发失败通知，日志就是 `[tender-alert] … code=blocked_graph`（`alerts.ts:119-121`）。
+- 第 8 步一失败，第 9 步就停在待开始。下一轮执行器把 Job 写成 `needs_human` / `blocked_graph`（`executor.ts:280-310`）。
+- 收尾钩子随后把分析记录改为「AI 分析未完成」，错误码取 Job 的 `blocked_graph`（改动前 `job-failure-surfacing.ts:83`，现 `:99-102`），并发失败通知，日志就是 `[tender-alert] … code=blocked_graph`（`alerts.ts:119-121`）。
 
 **通知为什么写成「前置步骤没有完成」**
-- 停止原因先查步骤错误码：`synthesis_failed` 不在表里，于是回落到 Job 的 `blocked_graph`，得出「前置步骤没有完成」（`read-model/stop-reason.ts:29-43,63-69`）。
-- 收尾的已知标记表只认 `ANALYSIS_EMPTY`、429 限流、超时（`job-failure-surfacing.ts:30-34`）。OpenAI 余额不足的报错不命中：SDK 把消息拼成「`429 You exceeded your current quota…`」（`node_modules/openai/core/error.js:21-34`），429 前面没有 `HTTP` / `status` / `code`，也不含 `rate limit`。
+- 停止原因先查步骤错误码：`synthesis_failed` 不在表里，于是回落到 Job 的 `blocked_graph`，得出「前置步骤没有完成」（改动前 `read-model/stop-reason.ts:29-43,63-69`，现 `:29-59`、`:106-117`）。
+- 收尾的已知标记表只认 `ANALYSIS_EMPTY`、429 限流、超时（改动前 `job-failure-surfacing.ts:30-34`，现 `:34-39`）。OpenAI 余额不足的报错不命中：SDK 把消息拼成「`429 You exceeded your current quota…`」（`node_modules/openai/core/error.js:21-34`），429 前面没有 `HTTP` / `status` / `code`，也不含 `rate limit`。
 - 所以通知正文推断是「卡在第 8 步〈Workforce 执行汇总〉：前置步骤没有完成」。
 
 **重试与回收不留痕**
-- 步骤失败后还会再试时，只写 `errorMessage`，不写 `errorCode`（`executor.ts:1662-1667`）。
-- 处理器回收遗留的「执行中」步骤时只改状态，不写任何东西（`processor.ts:251-261`）。
-- 批量路径的让出把错误码清成 `null`（`executor.ts:1615-1650`，`:1628`）。第 3 步一次分析要让出很多次，所以重试那次执行在第一次让出之后就看不出是重试。
-- 成功写入不清错误码（`executor.ts:1797-1806`），之前失败过的步骤完成后，错误码还留在行上。
-- 读模型的步骤查询没有 `attemptCount` / `maxAttempts`（`read-model/service.ts:170-185`）。
-- 读模型、停止原因模块、详情查询被源码断言禁止读 `errorMessage`（`stop-reason.test.ts:98-111`）。
+- 步骤失败后还会再试时，只写 `errorMessage`，不写 `errorCode`（改动前 `executor.ts:1662-1667`，现 `:1698-1699`）。
+- 处理器回收遗留的「执行中」步骤时只改状态，不写任何东西（改动前 `processor.ts:251-261`，现 `:313-339`）。
+- 批量路径的让出把错误码清成 `null`（改动前 `executor.ts:1615-1650`，`:1628`；现 `:1639-1683`，`:1654`）。第 3 步一次分析要让出很多次，所以重试那次执行在第一次让出之后就看不出是重试。
+- 成功写入不清错误码（`executor.ts:1828-1837`），之前失败过的步骤完成后，错误码还留在行上。
+- 读模型的步骤查询没有 `attemptCount` / `maxAttempts`（改动前 `read-model/service.ts:170-185`，现 `:172-191`）。
+- 读模型、停止原因模块、详情查询被源码断言禁止读 `errorMessage`（`stop-reason.test.ts:123-139`）。
 - 步骤没有 `nextAttemptAt` 列（`prisma/schema.prisma:5519-5555`），失败后在下一轮立即重试。
 
 **停止原因只在 Job 停下时才算**
-- 只在 Job 为 failed / needs_human 时算停止原因（`projection.ts:600-607`）。既有测试断言「已完成的 Job 不带停止原因」「等待审批不算停下」，用的步骤里有一个失败步骤（`stop-reason.test.ts:92-95`）。
-- 项目卡片在「进行中」时只写「AI 分析中 · x/y 个任务完成」（`agent-card.tsx:167-169`）。
-- 作业页只写「N 项受阻」（`page.tsx:376-378`）。
+- 只在 Job 为 failed / needs_human 时算停止原因（改动前 `projection.ts:600-607`，现 `:658-670`）。既有测试断言「已完成的 Job 不带停止原因」「等待审批不算停下」，用的步骤里有一个失败步骤（`stop-reason.test.ts:105-108`）。
+- 项目卡片在「进行中」时只写「AI 分析中 · x/y 个任务完成」（改动前 `agent-card.tsx:167-169`，现 `:173-175`，重试句与受阻句在 `:210-220`）。
+- 作业页只写「N 项受阻」（改动前 `page.tsx:376-378`，现 `:391-397`）。
 
 **运行时架构门禁**（`scripts/test-runtime-architecture.sh`）
 - `agent-runtime-v2 → workforce-runtime` 是禁止方向（`runtime-architecture/guards.ts:137-138`）。基线按「文件 => 引用路径」逐条冻结，只许减少；多一条就报 `FORBIDDEN_IMPORT_DIRECTION_GROWTH`（`guards.ts:452-463`，基线 `runtime-architecture-baseline.json:346-361`）。`executor.ts => @/lib/workforce-runtime/constants` 已在基线里（`:348`）。
@@ -62,12 +62,12 @@
 - 本组织月度费用预检失败时，报错是「配额限制：月 AI 费用已达 hard limit」（`ai/client.ts:181-183`）。默认 base URL 是 OpenAI（`ai/config.ts:88`），生产的 `OPENAI_BASE_URL` 待核对。
 
 **第 9 步终态化之后的既有动作**
-- 完成通知（`analysis-run-service.ts:349-357`）、Muse `analysis.ready`（`tools.ts:1083-1089`）、外部情报自动检索（`tools.ts:1093-1100`）。
+- 完成通知（`analysis-run-service.ts:353-364`）、Muse `analysis.ready`（`tools.ts:1144-1150`）、外部情报自动检索（`tools.ts:1154-1161`）。
 - 外部情报包括公开数据检索与 AI 分析师 / 策略草案，受开关控制（`tender-intel/orchestrate.ts:1-21`），失败不影响终态化。
 
 ### 推断：为什么用户看到「进行中」「1 项受阻」「无通知」
 
-「进行中」只对应 queued（已有计划）、planning、executing 等状态（`projection.ts:58-116`）。「1 项受阻」只数失败步骤（`:131-134`）。重试期间第 8 步是「待开始」，不计入受阻。
+「进行中」只对应 queued（已有计划）、planning、executing 等状态（`projection.ts:66-124`）。「1 项受阻」只数失败步骤（`:139-142`）。重试期间第 8 步是「待开始」，不计入受阻。
 
 所以看到「进行中 + 1 项受阻」的那一刻，第 8 步已经最终失败，而 Job 还没开始下一轮。可能的情形是：失败所在时间片超过 45 秒，交还队列等下一次定时触发（每 2 分钟一次，`vercel.json:67-69`）。
 
@@ -82,7 +82,7 @@
    - 是 `配额限制：月 AI 费用已达 hard limit`：不改设计，命中 `org_ai_budget_exhausted`；报告把「AI 账户余额不足」更正为「本组织本月 AI 费用已达上限」。
    - 是 `SYNTHESIS_INVALID_OUTPUT` / `SYNTHESIS_NO_UPSTREAM`：降级与显示照做，余额不足的识别照加，报告写明这次不是余额问题。
 3. Job 仍是 queued / running / executing：与 16:44:29 的收尾日志矛盾，说明有 Job 没被重新认领的另一类问题。本设计不变，另开任务查认领。
-4. Job 是 `needs_human` / `blocked_graph`，但分析记录仍是 `AGENT_ANALYZING`：与日志矛盾（日志只在分析记录改成 `AGENT_FAILED` 之后才打，`analysis-run-service.ts:450-471`）。本设计不变，另查钩子日志「[workforce] job stopped hook failed」。
+4. Job 是 `needs_human` / `blocked_graph`，但分析记录仍是 `AGENT_ANALYZING`：与日志矛盾（日志只在分析记录改成 `AGENT_FAILED` 之后才打，`analysis-run-service.ts:455-476`）。本设计不变，另查钩子日志「[workforce] job stopped hook failed」。
 
 按日志推断的实际结果是：Job `needs_human` / `blocked_graph`、分析记录 `AGENT_FAILED` / `blocked_graph`。
 
@@ -100,7 +100,7 @@
 - `src/lib/workforce-runtime/synthesis.ts`：第 8 步的超时、截止让出归 FIX-15，本 change 不改这个文件。
 - `src/lib/tender-workforce/deterministic-plan.ts`：计划不变，第 9 步仍依赖第 8 步。
 - `src/lib/agent-runtime-v2/verifier.ts`、`persist.ts`、`planner.ts`；`src/lib/agent-runtime-v2/` 下不新增文件。`process.ts` 只多透传一个可选的归类回调（多维审查后，见 D6），不改别的。
-- `executor.ts` 里旧的单步执行路径（`:331-900`，只服务旧 runtime_v2）。
+- `executor.ts` 里旧的单步执行路径（`:346-915`，只服务旧 runtime_v2）。
 - `src/lib/workforce-runtime/resume.ts`、`lease-heartbeat.ts`。
 - `src/lib/runtime-architecture/runtime-architecture-baseline.json`：不改。
 - `src/lib/ai/**`：`classifyModelError` 把 429 判为可重试（`model-policy/retry.ts:56-58`）不改。
@@ -119,21 +119,21 @@
 
 这一个状态能同时通过三道门：
 - 依赖推进认 `skipped`（`persist.ts:139-161`）；
-- 交接收集认 `skipped`，但要求带交接数据（`handoff.ts:139-143`、`:580-618`）；
+- 交接收集认 `skipped`，但要求带交接数据（`handoff.ts:140-144`、`:608-646`）；
 - 验证器把 `skipped` 算作完成（`verifier.ts:115-125`），失败必需项只数 `failed` / `blocked`（`:37-59`）。
 
-产出里**不写** `degraded: true`：验证器见到它会判「存在 PARTIAL/degraded 分析证据」，不能 PASS（`verifier.ts:127-138`）；交接数据也会加一条「上游证据为降级结果」的警告（`handoff.ts:472-474`）。
+产出里**不写** `degraded: true`：验证器见到它会判「存在 PARTIAL/degraded 分析证据」，不能 PASS（`verifier.ts:127-138`）；交接数据也会加一条「上游证据为降级结果」的警告（`handoff.ts:500-502`）。
 
 写入是条件更新：只在这一步仍为 `failed` 时改，命中一行才写事件，所以同一步至多降级一次、至多一条事件。上游交接数据收不齐、交接数据构建失败时，这一步保持失败，Job 按既有规则走 `blocked_graph`，停止原因写这一步自己的错误码。
 
 跳过的综合汇总，交接数据里的话要改：
-- 摘要由「任务未执行（skipped）：…」（`handoff.ts:367-370`）改为「综合汇总未生成」；
-- 警告由「该任务未产生业务写入（审批拒绝或无可写对象）」（`:460-462`）改为「综合汇总未生成：〈原因白话〉」，原因按 `reasonCode` 查停止原因白话表（`read-model/stop-reason.ts`，同属 workforce-runtime，不涉及门禁）。
+- 摘要由「任务未执行（skipped）：…」（改动前 `handoff.ts:367-370`，现 `:388-396`）改为「综合汇总未生成」；
+- 警告由「该任务未产生业务写入（审批拒绝或无可写对象）」（改动前 `:460-462`，现 `:485-490`）改为「综合汇总未生成：〈原因白话〉」，原因按 `reasonCode` 查停止原因白话表（`read-model/stop-reason.ts`，同属 workforce-runtime，不涉及门禁）。
 
 判定条件是「综合汇总任务、已跳过、产出带 `synthesisNotGenerated`」。其它跳过的任务保持原话。
 
 被否决的备选：
-- **保持 `failed`，让第 9 步与验证器忽略它。** 要改依赖推进、交接收集、验证器三处共用的运行时规则。验证器见到失败会走修复：只重置状态、不重置次数（`verifier.ts:400-429`），下一轮被预检判为耗尽（`executor.ts:1119-1127`），最后仍是 `needs_human`。
+- **保持 `failed`，让第 9 步与验证器忽略它。** 要改依赖推进、交接收集、验证器三处共用的运行时规则。验证器见到失败会走修复：只重置状态、不重置次数（`verifier.ts:400-429`），下一轮被预检判为耗尽（`executor.ts:1136-1144`），最后仍是 `needs_human`。
 - **写成 `completed` 加一段拼出来的「综合结果」。** 违反综合汇总的设计法则「禁止字符串拼接冒充综合」（`synthesis.ts:17-18`），第 9 步也会把假摘要当真放进返回值。
 - **把第 8 步从第 9 步的依赖里拿掉。** 要改计划契约与 V2-CONV-14。第 8 步失败仍会让验证器转人工，旧 Job 也不受益。
 
@@ -142,32 +142,32 @@
 **多维审查后（2026-11-23）改在处理器一侧：** 处理器每轮驱动执行器（`processAgentRuntimeV2Run({ maxRounds: 1 })`）之前做这件事，总开关关闭时不做，只对招投标确定性计划的 Job 做；执行器里不再有降级与任何业务域判断（冻结区「只许减少」，见 D6）。处理器的一轮正好对应执行器的一轮，所以「这一轮的依赖推进就能把第 9 步提成待开始」不变。
 
 - 符合 D3 的失败综合汇总步骤，先按与执行前同一道任务校验（执行者有效、上游交接数据按声明序收得齐）构建跳过的交接数据（纯函数 `workforce-runtime/synthesis-degrade.ts`），再由处理器在 Run 租约 fence 下做条件更新改成 D1 的终态（处理器是 AgentRunStep 的已登记写入方）。
-- 然后写一条用户可见的 `step.completed` 事件：标题「〈步骤名〉（综合汇总未生成，已跳过）」，payload `{ stepKey, skipped: true, synthesisNotGenerated: true }`；事件类型沿用既有的（`executor.ts:1747-1752`）。
+- 然后写一条用户可见的 `step.completed` 事件：标题「〈步骤名〉（综合汇总未生成，已跳过）」，payload `{ stepKey, skipped: true, synthesisNotGenerated: true }`；事件类型沿用既有的（`executor.ts:1778-1783`）。
 
 第 8 步会在三处被写成失败，统一放在轮首就都覆盖了：
-- 执行失败且次数用尽（`executor.ts:1668-1674`）；
-- 预检发现次数已尽（`:1119-1127`）；
-- 处理器回收时次数已尽（`processor.ts:262-275`）。
+- 执行失败且次数用尽（`executor.ts:1700-1705`）；
+- 预检发现次数已尽（`:1136-1144`）；
+- 处理器回收时次数已尽（`processor.ts:340-353`）。
 
 同一轮里随后的依赖推进会把第 9 步提成待开始并执行它，不必再等一个时间片。
 
 被否决的备选：
 - **留在执行器每轮开头**（初版做法）。多维审查（安全维度）指出：执行器为此从 `workforce-runtime/constants` 多取了 3 个名字、带进 `workDomain === "tender"` 的判断；守卫按引用路径冻结所以看不出，但违背冻结区「只许减少」与 R2-C3（执行策略下移）。
 - **在三处写失败的地方各做一次。** 漏一处就回到今天的样子（与 CHAIN-0c D1 同理）。
-- **在收尾钩子里做，再把 Job 重新排队。** 钩子的纪律与主规格都写明「只做收尾，不重试、不排队」（`domain-hooks.ts:7-8`）。而且那时处理器已经发出用户可见的 `job.failed`（`processor.ts:551-565`），还要多等一次定时触发（≤ 2 分钟）。
+- **在收尾钩子里做，再把 Job 重新排队。** 钩子的纪律与主规格都写明「只做收尾，不重试、不排队」（`domain-hooks.ts:7-8`）。而且那时处理器已经发出用户可见的 `job.failed`（`processor.ts:638-652`），还要多等一次定时触发（≤ 2 分钟）。
 
 ### D3 降级范围：招投标确定性计划里的原生综合汇总，且只降级执行失败
 
 五个条件同时满足才降级（第五条为多维审查后补）：
 - `metadata.workDomain = "tender"`；
-- `metadata.planSource = "SERVER_AUTHORED"`（`workforce-runtime/server-plan.ts:34`）。这两个都是只有服务端能写的保留键（`job.ts:93-107`、`:244-247`），确定性计划一律走 canonical V2（`deterministic-plan.ts:18-20`、`trigger-service.ts:172-199`）。
-- 这一步是原生综合汇总：任务说明 `taskKind = synthesis` 且没有 `preferredTool`，与执行器判断原生综合汇总的条件相同（`executor.ts:1156-1157`）。
+- `metadata.planSource = "SERVER_AUTHORED"`（`workforce-runtime/server-plan.ts:34`）。这两个都是只有服务端能写的保留键（`job.ts:93-107`、`:244-247`），确定性计划一律走 canonical V2（`deterministic-plan.ts:18-20`、`trigger-service.ts:176-203`）。
+- 这一步是原生综合汇总：任务说明 `taskKind = synthesis` 且没有 `preferredTool`，与执行器判断原生综合汇总的条件相同（`executor.ts:1173-1174`）。
 - 错误码属于执行失败集合：`synthesis_failed`、`model_quota_exhausted`、`org_ai_budget_exhausted`、`step_attempts_exhausted`、`stale_running_exhausted`。
 - 这一步的声明上游产出里有 canonical V2 证据（第 3 步的 marker；与第 9 步「先判 canonical V2」是同一个 `findCanonicalV2Evidence`，由处理器注入）。旧的兼容模式下第 9 步要用综合摘要写 `projectSummary`，降级只会把失败挪到第 9 步的「输入缺失」，所以不降级，第 8 步照实停下。
 
 契约类错误码不降级：`workforce_task_invalid`、`workforce_worker_invalid`、`HANDOFF_*`、`handoff_build_failed`、`workforce_step_exception`。
 
-- 前四类失败本身就让 Job 在同一轮立即 `needs_human`（`executor.ts:1138-1151`、`:1369-1378`、`:1780-1791` 经 `:1420-1449` 收敛），说明持久状态已经坏了，照旧停下。
+- 前四类失败本身就让 Job 在同一轮立即 `needs_human`（`executor.ts:1155-1168`、`:1387-1396`、`:1811-1822` 经 `:1438-1467` 收敛），说明持久状态已经坏了，照旧停下。
 - `handoff_build_failed` 即使是第 8 步自己的产出放不进交接数据（上游是好的），也不降级。理由是它在同一轮就把 Job 写成 `needs_human`、处理器随即挂起不再认领，轮首降级根本看不到它。要支持，就得改执行器共用的「需要人工处理」收敛，影响所有数字员工；这类失败是代码缺陷（产出超出交接契约），生产上没有出现过，只在报告里写明。
 
 判定与降级清单写成纯函数，位置见 D6。
@@ -178,27 +178,27 @@
 
 ### D4 第 9 步在 canonical V2 模式下把综合结果改为可选
 
-`handleFinalizeAnalysis`（`tools.ts:1044`）先判定 canonical V2 证据（`:1065`），再查综合结果。判定逻辑：
+`handleFinalizeAnalysis`（`tools.ts:1095`）先判定 canonical V2 证据（`:1110`），再查综合结果。判定逻辑：
 
-- canonical V2 模式下没有综合结果，但声明依赖里的产出带 `synthesisNotGenerated: true`：照常终态化（`finalizeWorkforceTenderCanonicalV2Run`，只改状态，`analysis-run-service.ts:323-362`）。返回值不带 `jobSummary`，带 `synthesisNotGenerated: true`，摘要末尾加「；综合汇总未生成」。
+- canonical V2 模式下没有综合结果，但声明依赖里的产出带 `synthesisNotGenerated: true`：照常终态化（`finalizeWorkforceTenderCanonicalV2Run`，只改状态，`analysis-run-service.ts:323-366`）。返回值不带 `jobSummary`，带 `synthesisNotGenerated: true`，摘要末尾加「；综合汇总未生成」。
 - 依赖里既没有综合结果也没有跳过标记：照旧 `INPUT_MISSING`。
-- V1 兼容模式照旧要求综合结果。它要用综合摘要写 `projectSummary`（`tools.ts:1187`），不降级。
+- V1 兼容模式照旧要求综合结果。它要用综合摘要写 `projectSummary`（`tools.ts:1260`），不降级。
 
-终态化之后的既有动作照旧执行：完成通知、Muse `analysis.ready`、外部情报自动检索（`tools.ts:1083-1100`）。这些都是既有调用，不新增；余额不足时外部情报里的 AI 调用多半也会失败，失败被吞掉、不影响终态化。要不要在降级时跳过外部情报，见 G6。
+终态化之后的既有动作照旧执行：完成通知、Muse `analysis.ready`、外部情报自动检索（`tools.ts:1144-1161`）。这些都是既有调用，不新增；余额不足时外部情报里的 AI 调用多半也会失败，失败被吞掉、不影响终态化。要不要在降级时跳过外部情报，见 G6。
 
-被否决的备选：**让第 9 步直接读第 8 步的状态。** 工具只拿得到声明依赖的 `outputJson`（`executor.ts:83-99`），看不到状态。证据只能来自声明依赖的产出，这是 #89 的纪律。
+被否决的备选：**让第 9 步直接读第 8 步的状态。** 工具只拿得到声明依赖的 `outputJson`（`executor.ts:93-109`），看不到状态。证据只能来自声明依赖的产出，这是 #89 的纪律。
 
 ### D5 失败原因在写入时归成错误码，读取侧只查错误码
 
-归类是纯函数：输入错误文本与「是不是综合汇总」，输出错误码，判定顺序见规格。执行器批量路径的失败分支（`executor.ts:1661-1690`）在两种情况下都写这个码，并写进 `tool.failed` 事件：
+归类是纯函数：输入错误文本与「是不是综合汇总」，输出错误码，判定顺序见规格。执行器批量路径的失败分支（`executor.ts:1685-1721`）在两种情况下都写这个码，并写进 `tool.failed` 事件：
 - 还会重试：仍回到 `ready`，但多写 `errorCode`；
 - 最终失败：写 `failed` 与 `errorCode`。
 
-收尾的标记表（`job-failure-surfacing.ts:30-34`）复用同一份余额不足的识别规则，排在限流之前。
+收尾的标记表（`job-failure-surfacing.ts:34-39`）复用同一份余额不足的识别规则，排在限流之前。
 
-为什么这样不违反 `stop-reason.test.ts:98-111`：那条断言只管读模型的投影、停止原因模块和详情查询不读 `errorMessage`。
-- 本设计里读错误文本的只有写入侧（执行器）和收尾这条路。收尾按标记读失败步骤的错误原文是 CHAIN-0c 已有的先例（`job-failure-surfacing.ts:45-49`）。
-- 读模型拿到的只是错误码，详情查询本来就取错误码（`service.ts:179-180`）。
+为什么这样不违反 `stop-reason.test.ts:123-139`：那条断言只管读模型的投影、停止原因模块和详情查询不读 `errorMessage`。
+- 本设计里读错误文本的只有写入侧（执行器）和收尾这条路。收尾按标记读失败步骤的错误原文是 CHAIN-0c 已有的先例（改动前 `job-failure-surfacing.ts:45-49`，现 `:63-69`）。
+- 读模型拿到的只是错误码，详情查询本来就取错误码（`service.ts:181-182`）。
 
 识别的字面量：
 - `insufficient_quota`：OpenAI 的错误 `code` / `type`，代理或别的链路可能把它带进文本。
@@ -240,20 +240,20 @@
 ### D8 重试与中断回收的痕迹
 
 - 还会重试的失败写错误码，见 D5。
-- 处理器回收遗留的「执行中」步骤、且次数未尽时（`processor.ts:251-261`），写 `errorCode = "stale_running_recovered"`，`attemptCount` 不变（被强制结束的那次已经计过）。同时为每一步写一条 `step.ready` 事件，`visibleToUser: false`，payload `{ stepKey, recoveredFrom: "stale_running", attempt }`。事件类型沿用既有的（`agent-runtime-v2/schemas.ts:132`、`agent-runtime/types.ts:55`）。
-- **让出时保留重试标记。** 批量路径的让出分支（`executor.ts:1615-1650`）现在把 `errorCode` 清成 `null`。改为：这次认领本身是重试时（认领后的 `attemptCount ≥ 2`），保留行上的错误码；第一次执行时照旧清掉。
+- 处理器回收遗留的「执行中」步骤、且次数未尽时（`processor.ts:313-339`），写 `errorCode = "stale_running_recovered"`，`attemptCount` 不变（被强制结束的那次已经计过）。同时为每一步写一条 `step.ready` 事件，`visibleToUser: false`，payload `{ stepKey, recoveredFrom: "stale_running", attempt }`。事件类型沿用既有的（`agent-runtime-v2/schemas.ts:132`、`agent-runtime/types.ts:55`）。
+- **让出时保留重试标记。** 批量路径的让出分支（改动前 `executor.ts:1615-1650`，现 `:1639-1683`）现在把 `errorCode` 清成 `null`。改为：这次认领本身是重试时（认领后的 `attemptCount ≥ 2`），保留行上的错误码；第一次执行时照旧清掉。
   - 让出把尝试次数退回 1、状态回到 `ready`，错误码还在，所以下面的重试判定在让出之后仍然成立，下一次认领又是 `attemptCount = 2`、错误码还在。
   - `errorMessage` 照旧清掉，读取侧只用错误码。
   - 字符窗口：`errorCode` 那一行挪到 `completedAt: null` 之后，或者先在 `if (batchContinuation)` 之前算好值、块内只写一个短变量名。`if (batchContinuation)` 到 `completedAt: null` 之间不增加字符，P11-CONT-05/06/07/07b 原样通过（`t5-p11-resumability.test.ts:86-113`）。
   - 只有可续跑的工具会让出（第 3 步；FIX-15 之后还有第 8 步与风险分析旧分支），所以只影响这几步。
 - 读模型的重试判定：步骤为「待开始」且 `attemptCount ≥ 1`，或为「执行中」且 `attemptCount ≥ 2`，并且 `errorCode` 不为空。第几次重试 = 待开始时为 `attemptCount`、执行中时为 `attemptCount − 1`；最多重试 `maxAttempts − 1` 次。
-  - 认领时不清错误码（`executor.ts:1273-1285`），所以重试执行中也看得到。
+  - 认领时不清错误码（`executor.ts:1290-1302`），所以重试执行中也看得到。
   - 第一次执行中途让出照旧清错误码，所以 t3 正常让出不会被误判为重试。
 - 详情查询多取 `attemptCount`、`maxAttempts`，`WorkforceTaskView` 多一个 `retry?: { attempt, maxRetries, reasonZh, running }`。
 - 多维审查后（2026-11-23）：重试信息只对进行中（含排队）的作业给出，已取消 / 失败 / 需要人工处理 / 等待审批的作业不会再自己重试，视图与作业页都不显示；待开始写「等待第 N 次重试」，执行中才写「正在第 N 次重试」；`stale_running_recovered` 的白话改为「执行时间过长被中断」（去掉与「上一次没成功」重复的「上一次」）。
 
 被否决的备选：
-- **从 `tool.failed` 事件推。** 一次分析有上百条事件，payload 里有错误原文（`executor.ts:1678-1690`）；中断回收没有事件。
+- **从 `tool.failed` 事件推。** 一次分析有上百条事件，payload 里有错误原文（`executor.ts:1708-1720`）；中断回收没有事件。
 - **新增写入 `job.retrying` 进用户时间线。** 要改事件类型（`agent-runtime/types.ts:11-88` 里没有它），超出需求，见 Out of scope。
 - **把重试标记记在步骤 `evidenceJson.continuation` 里。** FIX-15 D6 在同一个位置记截断次数，两份 change 会抢同一个 JSON 键；读模型现在也不取 `evidenceJson`，还要多取一列。
 
@@ -270,11 +270,11 @@
 2. **所取的那一步是失败步骤：** 先用它自己的错误码；认不出（或没有）时退回 Job 的错误码，但 **Job 的码是 `blocked_graph` 时不用**（它说的是下游被挡住，正是 11-22 那句「前置步骤没有完成」）；都不行写「执行出错」。（初版是「只用它自己的错误码、不回落」；多维审查（正确性 2）指出 `approval_reconcile` 这类码、空码会一律变成「执行出错」，丢了 Job 上更具体的原因，改为带 `blocked_graph` 例外的退回。）
 3. **所取的那一步不是失败步骤**（停在第一个未完成的、或每步都完成）：只用 Job 的错误码，**不读这一步上留下的错误码**；Job 的码也查不到时，Job 为需要人工处理写「需要人工处理」，否则写「执行出错」。
 
-第 3 条是因为 D5、D8 之后，「待开始」「已完成」的步骤上也会留着错误码（成功写入不清错误码，`executor.ts:1797-1806`）。如果照旧先查步骤码，「每步都完成、验证器判人工」会写成第 9 步某次重试的旧原因，「发起人身份失效、t3 待开始」会写成「上一次执行时间过长被中断」。
+第 3 条是因为 D5、D8 之后，「待开始」「已完成」的步骤上也会留着错误码（成功写入不清错误码，`executor.ts:1828-1837`）。如果照旧先查步骤码，「每步都完成、验证器判人工」会写成第 9 步某次重试的旧原因，「发起人身份失效、t3 待开始」会写成「上一次执行时间过长被中断」。
 
 这样一来，失败步骤的码与 Job 的码都不认识而 Job 为需要人工处理时（例如契约损坏 `workforce_task_invalid`、`HANDOFF_*`），原因从今天的「需要人工处理」变成「执行出错」。这是有意的：失败的那一步就该说那一步出了错，规格写明。
 
-`job-failure-surfacing.ts` 的顺序改为：具体原因码 → 已知标记（余额不足排第一）→ 该步错误码的白话 → Job 错误码的白话（不是 `blocked_graph` 时）→ 「执行出错」；不是失败步骤时规则同上第 3 条。收尾写进分析记录的错误码取失败步骤的（`:83`）。这样 `[tender-alert]` 日志的 `code=`、通知元数据、通知正文（`alerts.ts:41-52` 直接用这句）都是那一步自己的。
+`job-failure-surfacing.ts` 的顺序改为：具体原因码 → 已知标记（余额不足排第一）→ 该步错误码的白话 → Job 错误码的白话（不是 `blocked_graph` 时）→ 「执行出错」；不是失败步骤时规则同上第 3 条。收尾写进分析记录的错误码取失败步骤的（`:99-102`）。这样 `[tender-alert]` 日志的 `code=`、通知元数据、通知正文（`alerts.ts:41-52` 直接用这句）都是那一步自己的。
 
 被否决的备选：
 - **只把 `synthesis_failed` 加进表。** 别的码不在表里时，仍会写出「前置步骤没有完成」。
@@ -282,18 +282,18 @@
 
 ### D10 什么时候算停止原因
 
-`projection.ts:600-607` 的条件从「Job 为 failed / needs_human」改为：
+`projection.ts:658-670`（改动前 `:600-607`）的条件从「Job 为 failed / needs_human」改为：
 - Job 为 failed / needs_human；或
-- Job 投影为「进行中」或「排队」（即排队、规划、执行、校验、修复等未停下的状态，`projection.ts:58-116`），并且有步骤 `failed`。
+- Job 投影为「进行中」或「排队」（即排队、规划、执行、校验、修复等未停下的状态，`projection.ts:66-124`），并且有步骤 `failed`。
 
-已完成、部分完成、已取消、等待审批的 Job 照旧不带停止原因，`stop-reason.test.ts:92-95` 原样通过。
+已完成、部分完成、已取消、等待审批的 Job 照旧不带停止原因，`stop-reason.test.ts:105-108` 原样通过。
 
 作业页进度一节的显示：
 - 「N 项受阻」后面写这句原因（多维审查后写成「N 项受阻 · 卡在第 N 步〈…〉：…」，一行不再出现两个冒号）；
 - 有重试的步骤时，写 D8 的重试句；
 - 两样都没有时保持现状。
 
-「任务未能完成」卡仍只在 Job 失败时出现（`page.tsx:268`，CHAIN-0c 源码断言 `stop-reason.test.ts:109-110`）。
+「任务未能完成」卡仍只在 Job 失败时出现（`page.tsx:272`，CHAIN-0c 源码断言 `stop-reason.test.ts:137-138`）。
 
 被否决的备选：
 - **保持只在停下时算。** 两轮之间那一两分钟，作业页仍是今天这样只有「N 项受阻」。
@@ -301,36 +301,36 @@
 
 ### D11 显示位置与零 schema 的数据来源
 
-**数据来源：** 全部由步骤行推出。`taskKind` 来自任务说明（`projection.ts:186-198`），加上状态、错误码、尝试次数。
+**数据来源：** 全部由步骤行推出。`taskKind` 来自任务说明（`projection.ts:197-209`），加上状态、错误码、尝试次数。
 
-作业视图多一个 `synthesisNotGenerated?: { stepIndex, stepTitle, reasonZh, nextStepZh? }`。原因按错误码查表，笼统码 `synthesis_failed` 写「AI 没有返回可用的结果」（不写「综合汇总未生成：综合汇总生成失败」）；余额不足 / 费用上限带下一步「充值后 / 调高上限后不必为此重新分析，下次分析会照常生成综合汇总。」（多维审查后加）。判定是：Job 元数据 `workDomain = tender` 且 `planSource = SERVER_AUTHORED`（视图本来就读元数据，`projection.ts:622`），并且某一步 `taskKind = synthesis`、`status = skipped`。
+作业视图多一个 `synthesisNotGenerated?: { stepIndex, stepTitle, reasonZh, nextStepZh? }`。原因按错误码查表，笼统码 `synthesis_failed` 写「AI 没有返回可用的结果」（不写「综合汇总未生成：综合汇总生成失败」）；余额不足 / 费用上限带下一步「充值后 / 调高上限后不必为此重新分析，下次分析会照常生成综合汇总。」（多维审查后加）。判定是：Job 元数据 `workDomain = tender` 且 `planSource = SERVER_AUTHORED`（视图本来就读元数据，`projection.ts:688`），并且某一步 `taskKind = synthesis`、`status = skipped`。
 
-- 招投标确定性计划里综合汇总不需要审批（`deterministic-plan.ts:204`），走不到审批跳过那条路（`executor.ts:1693-1760`），所以在这个范围里这个判定只会因降级成立。
+- 招投标确定性计划里综合汇总不需要审批（`deterministic-plan.ts:204`），走不到审批跳过那条路（`executor.ts:1724-1791`），所以在这个范围里这个判定只会因降级成立。
 - 销售等由模型规划的计划里，综合汇总若被标成需要审批、审批被拒，也会是已跳过；限定范围后不会被误标为「未生成」。
 
 **作业页**（`page.tsx`）：
-- 进度一节（`:357-389`）：受阻原因与重试句；
-- 全部任务（`:419-448`）：该行下面一行小字写重试句；
-- 最终结果（`:494-506`）：有 `synthesisNotGenerated` 时写「AI 数字员工的综合汇总未生成：〈原因〉。〈下一步〉招标分析结果请到项目里审阅。」，否则保持占位文字。
+- 进度一节（`:370-416`）：受阻原因与重试句；
+- 全部任务（`:447-484`）：该行下面一行小字写重试句；
+- 最终结果（`:530-548`）：有 `synthesisNotGenerated` 时写「AI 数字员工的综合汇总未生成：〈原因〉。〈下一步〉招标分析结果请到项目里审阅。」，否则保持占位文字。
 - 进度一节与任务行的重试句只在作业进行中渲染。
 
-**项目卡片接口**（`trigger-service.ts:297-367`）从已经拿到的作业视图转出三项：`retrying`（取计划顺序第一个在重试的步骤）、`blockedReason`（= 停止原因整句，作业视图带停止原因就返回，不限于进行中）、`synthesisNotGenerated`；后两项与 `retrying` 都带服务端拼好的整句 `sentenceZh`，卡片组件只渲染。
+**项目卡片接口**（`trigger-service.ts:332-423`）从已经拿到的作业视图转出三项：`retrying`（取计划顺序第一个在重试的步骤）、`blockedReason`（= 停止原因整句，作业视图带停止原因就返回，不限于进行中）、`synthesisNotGenerated`；后两项与 `retrying` 都带服务端拼好的整句 `sentenceZh`，卡片组件只渲染。
 
 **完成通知**（G7 复议为 B，2026-11-23）：第 9 步只在综合汇总未生成时，按第 8 步的原错误码拼「本次 AI 数字员工的综合汇总未生成：〈原因〉。〈下一步〉」，经 `finalizeWorkforceTenderCanonicalV2Run` 交给 `notifyTenderRunSucceeded`，接在完成通知正文末尾；`alerts.ts` 只加这一句（FIX-16 会改同一文件，它排在最后，手工合并）。
 
 **作业列表**：`list-service.ts` 的步骤查询多取 `errorCode`，列表上「需要你处理」的说明（停止原因兜底）与详情接口同一句（多维审查（正确性 3）后加）；列表卡片不加原因（G7 的 C 不做）。
 
 **项目卡片**：
-- 「AI 分析中」那一行（`agent-card.tsx:167-169`）后接重试句或受阻句；
-- 分析待审阅那一行（`:252-254`）下面写「本次 AI 数字员工的综合汇总未生成：〈原因〉。〈下一步〉招标分析结果见下方。」
+- 「AI 分析中」那一行（`agent-card.tsx:173-175`，句子在 `:210-220`）后接重试句或受阻句；
+- 分析待审阅那一行（`:269-271`，说明在 `:272-277`）下面写「本次 AI 数字员工的综合汇总未生成：〈原因〉。〈下一步〉招标分析结果见下方。」
 - FIX-18 先合并时，这两句写进它抽出的卡片显示纯函数（`src/lib/tender-workforce/agent-card-view.ts`，FIX-18 design D11），源码断言改为对这个纯函数做用例。
 
-卡片挂在审阅面板顶部（`analysis-panel.tsx:463-465`；FIX-13 合并后为 `:475`），所以审阅面板里也看得到，不改面板文件。CHAIN-0c 卡片的源码断言（`job-failure-surfacing.test.ts:81-83`）保持成立。
+卡片挂在审阅面板顶部（`analysis-panel.tsx:475`），所以审阅面板里也看得到，不改面板文件。CHAIN-0c 卡片的源码断言（`job-failure-surfacing.test.ts:122-125`）保持成立。
 
 被否决的备选：
 - **在审阅面板头部另放一句。** FIX-13、FIX-16 都在改这个文件的这一块；而且面板的数据来自分析记录接口，拿不到 Job 的步骤。
 - **在分析记录的摘要 JSON 里记一个标记。** 那是 canonical 位，第 9 步明文不碰（`analysis-run-service.ts:308-322`）。
-- **写进 `errorMessageSanitized`。** 终态化时会被清空（`:339-342`）。
+- **写进 `errorMessageSanitized`。** 终态化时会被清空（`:341-344`）。
 
 ### D12 文案与 FIX-16 区分
 
@@ -357,8 +357,8 @@
 
 - **FIX-13**（#546，先合并）：改 `analysis-panel.tsx`、`exclusion-text.ts` 等，本 change 不碰，无冲突；它在 `scripts/test-all.sh`、`scripts/test-ci-unit.sh` 各加注册行，本 change 的注册行加在它之后。
 - **FIX-15** `workforce-invocation-deadline`：
-  - 它改 `processor.ts` 的认领循环与轮次循环（`:472-474`、`:785-791`）、`executor.ts` 的预算透传、`synthesis.ts` 的超时；本 change 改 `executor.ts` 失败分支（`:1661-1690`，归类回调）与让出分支、`process.ts` 的回调透传、`processor.ts` 的回收段（`:251-261`）与轮次循环里调用执行器之前的一段（多维审查后把降级挪到这里）。轮次循环两边都改，后合并的一方变基时注意 `processAgentRuntimeV2Run` 的参数（本 change 加 `classifyStepFailure`）与降级调用的位置（在续租事件之后、调用执行器之前）。
-  - **同一个让出分支**（`executor.ts:1615-1650`）两边都改：FIX-15 D6 在 `if (batchContinuation)` 之前读截断次数、在块内写 `evidenceJson.continuation.deadlineCuts`；本 change 只改块内 `errorCode` 那一个值。约定：
+  - 它改 `processor.ts` 的认领循环与轮次循环（`:550-552`、`:872-878`）、`executor.ts` 的预算透传、`synthesis.ts` 的超时；本 change 改 `executor.ts` 失败分支（`:1685-1721`，归类回调）与让出分支、`process.ts` 的回调透传、`processor.ts` 的回收段（`:313-339`）与轮次循环里调用执行器之前的一段（多维审查后把降级挪到这里）。轮次循环两边都改，后合并的一方变基时注意 `processAgentRuntimeV2Run` 的参数（本 change 加 `classifyStepFailure`）与降级调用的位置（在续租事件之后、调用执行器之前）。
+  - **同一个让出分支**（`executor.ts:1639-1683`）两边都改：FIX-15 D6 在 `if (batchContinuation)` 之前读截断次数、在块内写 `evidenceJson.continuation.deadlineCuts`；本 change 只改块内 `errorCode` 那一个值。约定：
     - 两边都不在 `if (batchContinuation)` 与 `completedAt: null` 之间加字符（现在只有 13 个字符的余量），`t5-p11-resumability.test.ts` 不改期望；
     - 本 change 不碰 `evidenceJson`，FIX-15 不碰 `errorCode`；
     - 后合并的一方变基后重跑 `t5-p11-resumability.test.ts` 与 `step-failure-visibility.test.ts` 的源码断言。
@@ -399,7 +399,7 @@
   - 卡片接口三个新字段与搜不到原文。
   - 改动前的代码上，余额不足用例应失败：第 9 步待开始、Job `needs_human` / `blocked_graph`、原因「前置步骤没有完成」。
 - 扩展的测试：
-  - `stop-reason.test.ts`：新码；失败步骤不回落 Job 码；非失败步骤不读步骤码；进行中也算原因；源码断言与 `:92-95` 仍过；
+  - `stop-reason.test.ts`：新码；失败步骤不回落 Job 码；非失败步骤不读步骤码；进行中也算原因；源码断言与 `:105-108` 仍过；
   - `job-failure-surfacing.test.ts`：余额不足标记排在限流前；具体码优先；卡片源码断言；
   - `job-failure-surfacing-db.isolated.test.ts`：分析记录错误码取步骤的；三处一字不差；
   - `operator-ux.test.ts`：作业页新文案。
@@ -412,7 +412,7 @@
 ## Risks / Trade-offs
 
 - **识别规则认不出生产上的余额不足写法。** 后果是显示退回笼统的「综合汇总生成失败」，降级照样发生，结果照样进待审阅。附录 SQL 核对后，在 tasks 2.1 里补字面量（G1）。
-- **进度显示「9 / 9 项任务完成」，但综合汇总没生成。** 跳过一律计入完成，是既有口径（`projection.ts:122-126`）；靠「最终结果」与卡片上那句说明补上，见 G5。
+- **进度显示「9 / 9 项任务完成」，但综合汇总没生成。** 跳过一律计入完成，是既有口径（`projection.ts:130-134`）；靠「最终结果」与卡片上那句说明补上，见 G5。
 - **已经停在 `needs_human` 的旧 Job 不会被降级救回。** 停下的 Job 不再被认领（`constants.ts:14-21` 不含 needs_human），所以「12-3」这个 Job 要重新分析，或者等 FIX-20b 点「从失败的这一步继续」。
 - **错误码留在后来成功、或还在待开始的步骤上。** 读取侧只在失败步骤上用步骤码、只在待开始 / 执行中判重试（D8、D9），不影响显示；排查时还多了线索。
 - **契约损坏时原因从「需要人工处理」变成「执行出错」。** 见 D9 末，报告写明。
@@ -471,7 +471,7 @@
 
 ## 附：生产核对 SQL（只读，PostgreSQL）
 
-时间列是不带时区的 `TIMESTAMP(3)`，存 UTC（迁移 `00000000000000_greenfield_baseline_pre_phase4/migration.sql:2872-2873`）。AgentRun 没有 projectId 列，靠 `metadata->>'projectId'` 关联项目（`trigger-service.ts:66-80`）；分析记录用 `idempotencyKey = 'tender-workforce:v1:' || jobId` 关联（`analysis-run-service.ts:57-59`）。多伦多 11 月为 UTC−5，16:27 即 21:27 UTC。
+时间列是不带时区的 `TIMESTAMP(3)`，存 UTC（迁移 `00000000000000_greenfield_baseline_pre_phase4/migration.sql:2872-2873`）。AgentRun 没有 projectId 列，靠 `metadata->>'projectId'` 关联项目（`trigger-service.ts:70-84`）；分析记录用 `idempotencyKey = 'tender-workforce:v1:' || jobId` 关联（`analysis-run-service.ts:57-59`）。多伦多 11 月为 UTC−5，16:27 即 21:27 UTC。
 
 ```sql
 -- ① Job 状态 + t8 步骤 + t9 状态 + 分析记录

@@ -6,7 +6,7 @@
 | TASKFLOW | FIX-20（Phase F（续）— 情报串联表，FIX-13 之后；生产实测修复，2026-11-22） |
 | 来源 | Evan 2026-11-22 生产实测「12-3 Indoor Canadian Flag」一键分析：第 8 步综合汇总因 AI 账户余额不足失败，第 9 步没开始，分析停在「分析中」，16:44:29 `[tender-alert] … code=blocked_graph`，通知写「前置步骤没有完成」；Lucas 提供的同日 Vercel 生产日志：OpenAI 429「no credits remaining」（多伦多时间 16:40:31 起） |
 | 拍板 | Evan 2026-11-22：「GATE 按你的推荐来」——design「留给 GATE」G1–G8 都按推荐；G7 于 2026-11-23 多维审查后由协调会话复议为 B（完成通知也写明，见 design G7）。G1 的生产 SQL 还没跑（见 §1） |
-| 分支 | `claude/zen-turing-azudvx-fix20`（协调会话先合入 main `07c02358`：含 FIX-12 / FIX-13 / FIX-17、CHAIN-4c；交叉验证后又合入最新 main `595fb896`（#551、FIX-17 归档、CHAIN-2b / CHAIN-3b、RFQ-PDF 等），合并提交 `d9233e41`）；同一工作树里的 FIX-20b `tender-job-continue-from-failed` **本次没有实施** |
+| 分支 | `claude/zen-turing-azudvx-fix20`（协调会话先合入 main `07c02358`：含 FIX-12 / FIX-13 / FIX-17、CHAIN-4c；交叉验证后又合入最新 main `595fb896`（#551、FIX-17 归档、CHAIN-2b / CHAIN-3b、RFQ-PDF 等），合并提交 `d9233e41`）；Lucas 2026-11-29 同意推送，已推到远端（头 `ab7ac48b`）；之后再合入 main `6caa3a99`（FIX-14 / FIX-21 / FIX-23 / FIX-24 / FIX-25 / FIX-26a、CHAIN-3d / 3e / 4d、BIDPAGE-1 / 3–6、TREE-1–3 等），合并提交 `909e9e55`，核对见 §14；同一工作树里的 FIX-20b `tender-job-continue-from-failed` **本次没有实施** |
 | 性质 | 改处理器、执行器（只剩错误码回调与让出分支）、读模型、收尾、完成通知一句与两处界面。零 schema、零新模型调用入口、没有新出站、运行时架构基线一行不改，执行器从 workforce-runtime 取的名字没有增加。**没有开关——合并即生效** |
 
 ## 0. 一句话
@@ -21,13 +21,13 @@
 
 已知：
 
-- 来源一：Evan 2026-11-22 实测与 `[tender-alert]` 日志——16:27 创建 Job；t3 16:28–16:41；t4–t7 16:42 完成；第 8 步 `t8_synthesis` 失败（Evan 说是 AI 账户余额不足）；第 9 步没开始；16:44:29 `[tender-alert] … code=blocked_graph`（收尾把分析记录改成「AI 分析未完成」、发失败通知之后才会打这条日志，`analysis-run-service.ts:450-471`）。
+- 来源一：Evan 2026-11-22 实测与 `[tender-alert]` 日志——16:27 创建 Job；t3 16:28–16:41；t4–t7 16:42 完成；第 8 步 `t8_synthesis` 失败（Evan 说是 AI 账户余额不足）；第 9 步没开始；16:44:29 `[tender-alert] … code=blocked_graph`（收尾把分析记录改成「AI 分析未完成」、发失败通知之后才会打这条日志，`analysis-run-service.ts:455-476`）。
 - 来源二：Lucas 提供的同日 Vercel 生产日志，OpenAI 429 的原文是「no credits remaining」（多伦多时间 16:40:31 起）。本次把这句加进了余额不足的识别字面量（§2 第 1 条）。**这句原文以生产 prod-check A 段（`docs/acceptance/fix-15/prod-check.sql`，在 FIX-15 分支）的结果为准，结果回来若原文不同再补**（只改 `src/lib/workforce-runtime/constants.ts` 的 `MODEL_QUOTA_EXHAUSTED_LITERALS` 一处，加一条测试）。
 - 改动前的代码在隔离库上复现了同一现象（§4）：第 9 步待开始、Job `needs_human` / `blocked_graph`、分析记录「AI 分析未完成」、原因「卡在第 8 步〈Workforce 执行汇总〉：前置步骤没有完成」、日志 `[tender-alert] … code=blocked_graph`。
 
 待跑：design 附录的两条只读 SQL（G1；容器里没有生产连接）。原文照抄如下，跑完把结果贴在下面「结果」处：
 
-时间列是不带时区的 `TIMESTAMP(3)`，存 UTC（迁移 `00000000000000_greenfield_baseline_pre_phase4/migration.sql:2872-2873`）。AgentRun 没有 projectId 列，靠 `metadata->>'projectId'` 关联项目（`trigger-service.ts:66-80`）；分析记录用 `idempotencyKey = 'tender-workforce:v1:' || jobId` 关联（`analysis-run-service.ts:57-59`）。多伦多 11 月为 UTC−5，16:27 即 21:27 UTC。
+时间列是不带时区的 `TIMESTAMP(3)`，存 UTC（迁移 `00000000000000_greenfield_baseline_pre_phase4/migration.sql:2872-2873`）。AgentRun 没有 projectId 列，靠 `metadata->>'projectId'` 关联项目（`trigger-service.ts:70-84`）；分析记录用 `idempotencyKey = 'tender-workforce:v1:' || jobId` 关联（`analysis-run-service.ts:57-59`）。多伦多 11 月为 UTC−5，16:27 即 21:27 UTC。
 
 ```sql
 -- ① Job 状态 + t8 步骤 + t9 状态 + 分析记录
@@ -178,16 +178,18 @@ ORDER BY e."sequence";
 
 | 项 | 结果 |
 |---|---|
-| `npm test`（全量，合入 main `595fb896` 之后；`qy_full_fix20` 删掉重建、`prisma migrate deploy` 后跑） | `714/724 通过, 10 失败`；10 项与既有失败清单（`docs/QINGYAN_FIX-13_REPORT.md` §4 第三轮）**逐条相同**：来信观察 DB、Sunny 工艺单 DB、Phase3A-3 Approvals、Phase3A-4 Governance、Phase3A-4 Acceptance、Autopilot A2-P0、Phase3A-5 Overview、T4 授标情报 Postgres 矩阵、客户报价 PDF 分页布局、招标询价自动起草 DB；本 change 的新测试与扩展测试都通过（`step-failure-visibility` 132、`synthesis-degrade-db` 55、`job-failure-surfacing-db` 21）。代码为 `8713ef76`（合入 main `595fb896` 之后）。上一次全量（合 main 之前，`3809c7ad`）为 709/719，同样 10 项 |
-| CI 环境变量下 `npm run test:ci`（`DATABASE_URL` 指向不存在的 CI 库、`NODE_ENV=test`、不设 `DATABASE_ENVIRONMENT`，与 `.github/workflows/ci.yml` 一致） | 末行 `CI unit subset PASS`（合入 main `595fb896` 之后重跑；含 `step-failure-visibility.test.ts` 132 项与扩展后的 `job-failure-surfacing.test.ts`） |
-| `NODE_OPTIONS=--max-old-space-size=8192 npm run typecheck` | 通过（退出码 0） |
-| `npm run lint:baseline` | PASS（无新增 error 指纹；相对基线少 15 处 error） |
-| `bash scripts/test-runtime-architecture.sh` | `runtime-architecture guards PASS`（基线未改；执行器 → `workforce-runtime/constants` 只取 `WORKFORCE_JOB_RUN_TYPE`，源码断言守住） |
-| `bash scripts/check-test-registry.sh` | OK（合入 main `595fb896` 后已注册 691 个；历史欠账 66 条） |
-| `openspec validate tender-job-synthesis-degrade --strict` | valid |
-| 归档演练（临时 worktree：`origin/main` `595fb896` + 本 change 目录 → `openspec archive --yes` → `openspec validate --specs --strict`） | main 本身 149 / 149；归档后 151 / 151（多两条新能力），没有新增失败；`tender/analysis-failure-surfacing` 归档后最长一条要求 407 字 |
-| `git diff origin/main -- prisma/ vercel.json src/lib/runtime-architecture/runtime-architecture-baseline.json src/lib/workforce-runtime/synthesis.ts src/components/tender-analysis/analysis-panel.tsx` | 空 |
-| `git diff origin/main --stat -- src/lib/agent-runtime-v2/` | `executor.ts` 与 `process.ts`（后者只透传回调） |
+| `npm test`（全量，合入 main `6caa3a99` 之后；`qy_full_fix20` 删掉重建、`prisma migrate deploy` 后跑，`< /dev/null`） | **合入 main `6caa3a99` 之后（代码为合并提交 `909e9e55`）：`764/774 通过, 10 失败`**，10 项与下面的既有失败清单逐条相同；偶发的 Supplier Intel S1 T20、网站询盘并发认领、CAL-1、FLOW-H1、sanitize-html 这次都通过；本 change 的新测试与扩展测试都通过（`step-failure-visibility` 132、`synthesis-degrade-db` 55、`job-failure-surfacing-db` 21）。总数比上一次多 50 条，是 main 期间新注册的测试。上一次（合入 main `595fb896` 之后）：`714/724 通过, 10 失败`；10 项与既有失败清单（`docs/QINGYAN_FIX-13_REPORT.md` §4 第三轮）**逐条相同**：来信观察 DB、Sunny 工艺单 DB、Phase3A-3 Approvals、Phase3A-4 Governance、Phase3A-4 Acceptance、Autopilot A2-P0、Phase3A-5 Overview、T4 授标情报 Postgres 矩阵、客户报价 PDF 分页布局、招标询价自动起草 DB；本 change 的新测试与扩展测试都通过（`step-failure-visibility` 132、`synthesis-degrade-db` 55、`job-failure-surfacing-db` 21）。代码为 `8713ef76`（合入 main `595fb896` 之后）。上一次全量（合 main 之前，`3809c7ad`）为 709/719，同样 10 项 |
+| CI 环境变量下 `npm run test:ci`（`DATABASE_URL` 指向不存在的 CI 库、`NODE_ENV=test`、不设 `DATABASE_ENVIRONMENT`，与 `.github/workflows/ci.yml` 一致） | 末行 `CI unit subset PASS`，退出码 0（合入 main `6caa3a99` 之后重跑；含 `step-failure-visibility.test.ts` 132 项与扩展后的 `job-failure-surfacing.test.ts` 57 项） |
+| `NODE_OPTIONS=--max-old-space-size=8192 npm run typecheck` | 通过（退出码 0；合入 main `6caa3a99` 之后） |
+| `npm run lint:baseline` | PASS（无新增 error 指纹；相对基线少 15 处 error；合入 main `6caa3a99` 之后。本地是浅克隆，「PR 改动文件」附加检查列不出相对 `sourceCommit` 的变更而跳过；它只给新指纹加标注，没有新指纹时不影响结论） |
+| `bash scripts/test-runtime-architecture.sh` | `runtime-architecture guards PASS`（合入 main `6caa3a99` 之后；基线未改；执行器 → `workforce-runtime/constants` 只取 `WORKFORCE_JOB_RUN_TYPE`，源码断言守住） |
+| `bash scripts/check-test-registry.sh` | OK（合入 main `6caa3a99` 后已注册 735 个；历史欠账 66 条） |
+| `openspec validate tender-job-synthesis-degrade --strict` | valid（另 `openspec validate tender-job-continue-from-failed --strict` 也 valid） |
+| `openspec validate --specs --strict`（CHAIN-4d 起 CI 必过） | 合入 main `6caa3a99` 后 167 / 167 通过 |
+| 归档演练（把合并后的 `openspec/` 复制到临时目录 → `openspec archive tender-job-synthesis-degrade --yes` → `openspec validate --specs --strict`） | 合入 main `6caa3a99` 后：归档前 167 / 167；归档后 169 / 169（多两条新能力：新建 8 + 7 条要求，`tender/analysis-failure-surfacing` 加 2 改 4），没有新增失败；`tender/analysis-failure-surfacing` 归档后最长一条要求 407 字。上一次（main `595fb896`）149 → 151 |
+| `git diff origin/main...HEAD -- prisma/ vercel.json src/lib/runtime-architecture/runtime-architecture-baseline.json src/lib/workforce-runtime/synthesis.ts src/components/tender-analysis/analysis-panel.tsx` | 空（合入 main `6caa3a99` 之后） |
+| `git diff origin/main...HEAD --stat -- src/lib/agent-runtime-v2/` | `executor.ts` 与 `process.ts`（后者只透传回调） |
+| 本 change 的测试与被合并影响的相邻测试（合入 main `6caa3a99` 之后，隔离库 `qy_iso_fix20` 新建、`prisma migrate deploy`） | 40 个全过，通过数：`step-failure-visibility` 132、`synthesis-degrade-db` 55、`job-failure-surfacing` 57、`job-failure-surfacing-db` 21、`stop-reason` 37、`operator-ux` 105、`list-service` 38、`projection-golden` 74、`service-read-only` 40、`obs-p2p3-single-pipeline` 10、`alerts` 30、`t5-p11-resumability` 44、`t5-seg3-v2-convergence` 40、`t5-seg2-v2-spine` 45（main 的 TREE-2 加了 V2-SPINE-14d）、`t1b-pure` 36、`t1b-integration` 40、`phase2b1-contracts` 60、`p0-alignment-pure` 28、`t5-plan-seam` 37、`obs-p1-latency-self-trigger` 27、`t5-execution-policy` 41、`phase2b2-final-gate` 32、`phase2a-stale-worker` 31、`p0-execution-alignment` 58、`phase2b1-task-handoff` 42、`phase2b1-approval-handoff` 19、`phase2b2-parallel-claims` 24、`phase2b2-parallel-execution` 36、`phase2a-normal-slices` 10、`phase2a-lease` 16、`phase2a-timeout` 7、`phase2c1-pause-resume` 26；TREE-2 / TREE-3 的调研树测试：`research-tree-pure` 160、`research-branches-pure` 220、`research-tree-start-db` 25、`research-branches-db` 15、`tree2-research-branch` 85、`tree2-research-tree-job-db` 36、`tree3-research-branches` 62、`research-clauses-card` 25 |
 
 ## 6. 截图（本机隔离库的演示数据，生产构建 `next build --webpack` + `next start`）
 
@@ -284,3 +286,51 @@ ORDER BY e."sequence";
 ## 13. 多维审查
 
 （由协调会话写。）
+
+## 14. 合入 main（2026-11-29）后的核对
+
+Lucas 2026-11-29 同意推送后，分支已推到远端（头 `ab7ac48b`）。之后把最新 main `6caa3a99` 合进来（合并提交 `909e9e55`），重新核对行号、与 main 新改动的交互，并重跑门禁（数字见 §5）。
+
+**合并**：上一次合并基 `595fb896` 到 `6caa3a99` 之间 main 有 52 个合并：FIX-14 / FIX-21 / FIX-23 / FIX-24 / FIX-25 / FIX-26a、CHAIN-1b / 2c / 2d / 3c / 3d / 3e / 4d、BIDPAGE-1 / 3 / 4 / 5 / 6、TREE-1 / 2 / 3，以及它们的归档与交接文档。
+
+- 冲突有两处，都是两边的行都保留：
+  - `scripts/test-all.sh`：在 FIX-13 注册行之后，main 加了 FIX-14 两行，本分支加了 FIX-20 两行。先接 main 的，再接本分支的。
+  - TASKFLOW：在 FIX-17 行之后，先接本分支的 FIX-20 行与两条「编号待定」行，再接 main 的 FIX-21 起各行。main 上没有 FIX-20 行，所以不存在同一个 ID 的两个版本。
+- 自动合并的有两个文件：
+  - `src/lib/tender-workforce/tools.ts`：main 的 TREE-2 加了两个调研工具，改动是导入 6 行、工具名 3 行、描述 3 行、处理函数 2 行，都不在第 9 步里。
+  - `scripts/test-ci-unit.sh`。
+- 范围核对：合并后的 `git diff origin/main...HEAD --stat` 与合并前的 `git diff 595fb896 ab7ac48b --stat` 逐行相同，都是 47 个文件，+3774 / −67。两边的增删行也逐行相同。
+- main 新改动与本分支改过的文件，交集只有上面四个。下面这些 main 都没改：
+  - `src/lib/workforce-runtime/**`（只改了测试 `t5-execution-policy.test.ts`）、`src/lib/agent-runtime-v2/**`、`src/lib/ai/**`；
+  - 收尾与通知：`alerts.ts`、`analysis-run-service.ts`、`job-failure-surfacing.ts`；
+  - 界面与接口：`trigger-service.ts`、`agent-card.tsx`、作业页、卡片接口与作业中心接口；
+  - `prisma/` 与运行时架构基线；
+  - 主规格 `tender/analysis-failure-surfacing`。它没变，所以本 change 的 MODIFIED 归档时不会盖掉 main 的新内容。
+
+**与 main 新改动的交互（没有行为冲突）**
+
+1. **TREE-2 调研 Job**（`src/lib/tender-research-tree/`）。它的业务域是 tender，计划由服务端写死（`createWorkforceJob` 带编好的计划，就写 `planSource = SERVER_AUTHORED`，`job.ts:247`），所以 `isTenderServerAuthoredPlan` 对它成立。逐项看：
+   - **降级**：六步都是 `taskKind = work`，并且带 `preferredTool`（`graph.ts:29-45`），没有原生综合汇总。所以 `planSynthesisDegrade` 永远不会把它的步骤放进降级清单，`projectSynthesisNotGenerated` 也永远不出。处理器每轮会多一次只读的步骤查询，与一键分析 Job 一样。
+   - **收尾**：调研 Job 没有分析记录，`failWorkforceTenderAnalysisRun` 改不到行，返回 `already_terminal`，不发失败通知。main 的 `tree2-research-tree-job-db.isolated.test.ts` 正好断言这一点，合并后 36 / 36 通过。
+   - **写入时归类**（D5）：调研工具失败时返回的是固定内部码（`RESEARCH_*`），模型失败只记进决策、不让步骤失败。所以调研步骤失败照旧记 `tool_failed`，不会被误归为余额不足。
+   - **重试与停止原因的显示**（D8 / D10）：调研 Job 的步骤重试、中断回收，以及进行中有失败步骤时，作业页同样写重试句和「卡在第 N 步…」。本 change 的规格本来就不分业务域。调研分支可续跑，重试那次让出后错误码保留，与第 3 步同一条规则。调研页签的视图（`view.ts:47-58`）只看步骤状态、不看错误码，不受影响。
+2. **TREE-2 改的测试断言**：工具数从 9 改为 9 + 2，另加了 V2-SPINE-14d（多 1 项）。合并后的通过数：`t5-p11-resumability` 44、`t5-seg3-v2-convergence` 40、`t5-seg2-v2-spine` 45（合并前 44）、`t5-execution-policy` 41、`t1b-pure` 36。`t5-p11` 的 600 字符窗口断言没变，让出分支的距离仍是 560。
+3. **CHAIN-3d**：它给 `loadWorkspaceContext` 加了必填参数 `historySources`。本分支改过的文件都不调用这个函数，typecheck 退出码 0。
+4. **FIX-14**（写库前清理 U+0000）：改的是询价回信、采购附件、AI 对话、产品资料、成本表导入这几个文字抽取入口，不经过步骤错误原文的写入。本 change 的归类只是对错误文本做字面量匹配，不受影响。
+5. **BIDPAGE-1 / 3 / 4 / 5 / 6**：新的「标书与报价」页不挂项目卡片，`TenderAnalysisAgentCard` 仍只在 `analysis-panel.tsx:424`、`:475`。`notifications/href.ts` 新增的 `bid_quote` 与完成通知无关。
+6. **FIX-21 / FIX-23**（访问控制）：没有改卡片接口 `…/tender-analysis/agent`，也没有改作业中心接口。
+7. **还没合并的相邻 change**：FIX-15、FIX-16、FIX-18、FIX-19、FIX-20b（main 的 TASKFLOW 里没有它们的行），§8 的协调不变。
+   - FIX-15、FIX-18 的分支只有四件套，合并基都是 `2ef4f9c8`。
+   - 它们写到的相邻改动指向的文件，main 都没动：FIX-15 是执行器让出分支（`executor.ts:1639-1683`）与处理器轮次循环（降级调用在 `processor.ts:576-581`、`classifyStepFailure` 在 `:595`）；FIX-18 是抽出 `agent-card-view.ts`、把卡片的三句（`agent-card.tsx:210-220`、`:272-277`）搬过去。
+   - FIX-18 design 写的合并顺序是「… FIX-19 → FIX-14 → FIX-20 → FIX-15 → FIX-18 …」，其中 FIX-19 还没合并。
+
+**行号核对**：四件套与本报告里的 `文件:行号`，逐条按合并后的代码（`909e9e55`）核对过。
+
+- 初稿的行号是 main `2ef4f9c8` 上的。到合并后，凡是落在本 change 自己改过的文件里、或落在 main 改过的 `tools.ts` / `t5-seg3` 里的行号，大多数都移了位置。
+- 改动如下：
+  - design：标题写明了基准，改了 80 处括注。只是位置移动的，换成新行号；本 change 自己改写过的段落（「现状」里描述改动前写法的那些），写成「改动前 `:旧`，现 `:新`」。
+  - proposal 改了 6 处，tasks 改了 5 处，本报告 §1 改了 2 处。
+- 初稿就有一处错：proposal 写的 `projection.ts:441`，在 `2ef4f9c8` 上其实是 440（`"job.retrying"`），现在是 459。
+- 规格增量里没有行号。
+- 没动的行号：`deterministic-plan.ts`、`verifier.ts`、`persist.ts`、`synthesis.ts`、`ai/client.ts`、`runtime-architecture/**`、`tool-auth.ts`、迁移文件，以及 `t5-p11` 的 86-113。这些文件两边都没改，原行号仍然对。
+- FIX-20b `tender-job-continue-from-failed` 的四件套这次没改。它是另一个 change，排在 FIX-18 之后实施，开工前要按那时的 main 再核一遍（按同样的方法统计，约 41 处行号移了位置）。其中「执行失败码集合取自 `constants.ts`」要改为 `synthesis-degrade.ts`，§8 已写明。

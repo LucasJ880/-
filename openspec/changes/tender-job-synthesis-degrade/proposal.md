@@ -45,11 +45,11 @@ TASKFLOW：FIX-20（Phase F（续）— 生产实测修复，2026-11-22）。「
 - 改动的文件：
   - `src/lib/workforce-runtime/constants.ts`：新增归类规则（零依赖）。
   - `src/lib/workforce-runtime/synthesis-degrade.ts`（新文件，纯函数）：降级判定与降级清单。
-  - `src/lib/agent-runtime-v2/executor.ts`：两处。批量执行路径的失败分支用注入的归类回调写错误码（`:1661-1690`）；批量路径的让出分支在重试中保留错误码（`:1615-1650`）。执行器从 `workforce-runtime/constants` 仍只取 `WORKFORCE_JOB_RUN_TYPE`，见 design D6。
+  - `src/lib/agent-runtime-v2/executor.ts`：两处。批量执行路径的失败分支用注入的归类回调写错误码（`:1685-1721`）；批量路径的让出分支在重试中保留错误码（`:1639-1683`）。执行器从 `workforce-runtime/constants` 仍只取 `WORKFORCE_JOB_RUN_TYPE`，见 design D6。
   - `src/lib/agent-runtime-v2/process.ts`：只透传归类回调。
-  - `src/lib/workforce-runtime/processor.ts`：遗留执行回收那一段（`:251-261`）；每轮驱动执行器之前的条件降级；把归类规则作为回调传入。
-  - `src/lib/workforce-runtime/handoff.ts`：跳过综合汇总时的摘要与警告（`:367-370`、`:460-462`）。
-  - `src/lib/tender-workforce/tools.ts`：第 9 步（`:1044-1120`）。
+  - `src/lib/workforce-runtime/processor.ts`：遗留执行回收那一段（`:313-339`）；每轮驱动执行器之前的条件降级；把归类规则作为回调传入。
+  - `src/lib/workforce-runtime/handoff.ts`：跳过综合汇总时的摘要与警告（`:388-396`、`:485-490`）。
+  - `src/lib/tender-workforce/tools.ts`：第 9 步（`:1095-1184`）。
   - `src/lib/workforce-runtime/read-model/stop-reason.ts`、`projection.ts`、`types.ts`、`service.ts`：步骤查询多取 `attemptCount`、`maxAttempts`；`list-service.ts`：步骤查询多取 `errorCode`。
   - `src/lib/tender-auto-analysis/alerts.ts`（完成通知末尾一句）、`src/lib/tender-workforce/analysis-run-service.ts`（透传那一句）。
   - `src/lib/tender-workforce/job-failure-surfacing.ts`、`src/lib/tender-workforce/trigger-service.ts`：卡片接口字段。
@@ -72,6 +72,6 @@ TASKFLOW：FIX-20（Phase F（续）— 生产实测修复，2026-11-22）。「
 - 分析完成站内通知的其它文案归 FIX-16 `tender-analysis-incomplete-notes`；本次只在降级时往完成通知末尾加一句（G7 复议为 B）。
 - Muse `analysis.ready` 的文案：不在本次；FIX-16 把它列在「留给 GATE」G3，登记为后续 change，编号待定。
 - 第 8 步自己的交接数据构建失败（`handoff_build_failed`）不降级，理由见 design D3。
-- 用户时间线里的重试条目：`job.retrying` 只有读取映射、没有写入方（`projection.ts:441`），不新增。
+- 用户时间线里的重试条目：`job.retrying` 只有读取映射、没有写入方（`projection.ts:459`），不新增。
 - 第 8 步标题「Workforce 执行汇总」里的英文，不改。
 - 不补救 2026-11-22「12-3」这个 Job：上线后在项目里重新分析，或者等 FIX-20b 合并后点「从失败的这一步继续」。
