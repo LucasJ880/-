@@ -15,8 +15,8 @@
 | change | `tender-analysis-single-entry`（新能力 `tender/analysis-single-entry` 22 条要求（第一轮修订加了「旧入口不因最新记录已被替代而隐藏」）；改 `tender/analysis-failure-surfacing`「项目卡片显示原因」1 条、`tender/analysis-package-coverage` 2 条） |
 | TASKFLOW | FIX-18（FIX 序列 FIX-15 那一组后面新增一行，状态 `[~]`），另登记 9 条「编号待定」后续任务（开工时 7 条，第一轮修订加 2 条；`grep -c "\| 待定 \|"`：开工前 72 → 81） |
 | 来源 | Evan 2026-11-22 定；起因是 2026-11-22 16:27（多伦多）生产上项目「12-3」同一文件包并行跑了两单（是哪两个入口只是推断，核实方法见 §10） |
-| GATE | design「留给 GATE」六条已定（按推荐，Lucas 2026-11-22 授权「都按照你的推荐来」）：第 1 条 **B**（开了一键分析的组织上传后不自动发起）、第 2 条 **①**（组织开关 + 用户级开关）、第 3 条**改 409 码值不变**、第 4 条**停掉重试**、第 5 条**照常显示**（卡片接口失败时旧按钮照常显示）、第 6 条 **A**（列表接口带组织开关，面板不等卡片） |
-| 分支 | `claude/zen-turing-azudvx-fix18`；开工时头 `7153a7b1`（协调会话把含 FIX-15 #614 的 main 合入）；四件套定稿 `eac72193`；第一轮修订开工时协调会话合入 main `ede98fde`（`0fa7ac73`），我再合入 main `9b7ad503`（`b3dab8ba`，BIDPAGE-7 归档 #623、交接第五十九次 #624，没有冲突，只多了别的 change 的注册行） |
+| GATE | design「留给 GATE」六条已定（按推荐，Lucas 2026-11-22 授权「都按照你的推荐来」）：第 1 条 **B**（开了一键分析的组织上传后不自动发起）、第 2 条 **①**（组织开关 + 用户级开关）、第 3 条**改 409 码值不变**、第 4 条**停掉重试**、第 5 条**照常显示**（卡片还没读到数据时接口失败，旧按钮照常显示；第二轮修订 X4 把「失败」收窄到还没读到过数据时）、第 6 条 **A**（列表接口带组织开关，面板不等卡片） |
+| 分支 | `claude/zen-turing-azudvx-fix18`；开工时头 `7153a7b1`（协调会话把含 FIX-15 #614 的 main 合入）；四件套定稿 `eac72193`；第一轮修订开工时协调会话合入 main `ede98fde`（`0fa7ac73`），我再合入 main `9b7ad503`（`b3dab8ba`，BIDPAGE-7 归档 #623、交接第五十九次 #624，没有冲突，只多了别的 change 的注册行）；第二轮修订开工时合入 main `25dc14e8`（`dc696af2`，TREE-7 #625，没有冲突） |
 | 提交 | §12 |
 | PR | 未开（协调会话开） |
 
@@ -40,7 +40,7 @@
 
 | 入口 | 改动前 | 改动后（开了一键分析的组织） | 改动后（没开的组织） |
 |---|---|---|---|
-| 卡片「开始 AI 分析 / 重新分析」→ `POST …/agent` | 不看旧管线；过不了用户级开关的人先取消旧单再 403 | 拿锁前判能不能用卡片发起（过不了 403、不碰记录）；锁内旧管线在跑 409 `ACTIVE_JOB_EXISTS`；停掉旧管线失败待重试的那一单再建 | 卡片不显示（接口返回 `FEATURE_DISABLED`，不变） |
+| 卡片「开始 AI 分析 / 重新分析」→ `POST …/agent` | 不看旧管线；过不了用户级开关的人先取消旧单再 403 | 拿锁前判能不能用卡片发起（过不了 403、不碰记录）；锁内旧管线在跑 409 `ACTIVE_JOB_EXISTS`；停掉旧管线失败待重试的那一单、再查一次旧管线不在跑才建 | 卡片不显示（接口返回 `FEATURE_DISABLED`，不变） |
 | 面板「重新分析当前投标文件包」→ `POST …/package {reanalyze}` | 只锁 Project 行、不看一键分析 | 能用卡片发起的人看不到；其他人点了：先拿共享锁再锁 Project 行，一键分析在跑 409 `ACTIVE_RUN_EXISTS` | 照常；一键分析作业在跑（排队到修复）时 409，等人处理 / 等审批不挡 |
 | 面板空态「分析投标文件」→ `POST …/package {enqueue}` | 无锁、不看一键分析 | 同上（看不到 / 拿锁、查一键分析） | 照常（拿锁、查一键分析） |
 | 单条记录 `POST …/runs/:runId/reanalyze` | 「已有一次分析在进行」400 | 409，码值 `active_run`；一键分析在跑也 409 | 同左（400 → 409） |
@@ -68,18 +68,18 @@
 |---|---|
 | `src/lib/tender-workforce/single-entry-rules.ts`（新） | 纯规则：四句文案、做法 B 说明、活跃阻断集（`trigger-service.ts` 转导出）、D5「在跑」判定（组织关着时等人处理 / 等审批不算；领域记录只看它的作业）、D6 失败待重试判定（上限 5，与 `worker.ts` 的 `MAX_ATTEMPTS` 由测试逐字核对） |
 | `src/lib/tender-workforce/single-entry.ts`（新） | 连库：`runWithTenderStartLock`（第一条 `SET LOCAL lock_timeout = '10s'`、第二条拿锁、`{ maxWait: 5_000, timeout: 20_000 }`、55P03 转「正在启动」不抛出）；`isTenderStartInProgress`（一条不在事务里的 `pg_try_advisory_xact_lock`）；`canUserStartFromCard`（组织开关 + `job.ts` 同一组用户级开关函数，角色按岗位派生）；`hasLegacyRunInFlight`、`supersedeLegacyRetryPending`、`findWorkforceBlocking` |
-| `src/lib/tender-workforce/trigger-service.ts` | 发起：重放之后、拿锁之前判能不能发起；锁内先查旧管线、停失败待重试、再取消 / 建作业；锁内查作业走事务连接；等锁超时 409。状态函数多一个可选当前用户参数，多返回 `canStart` / `starting` / `packageHint`（组织没开时 false / false / null、不多查；各自兜底） |
+| `src/lib/tender-workforce/trigger-service.ts` | 发起：重放之后、拿锁之前判能不能发起；锁内先查旧管线、停失败待重试、再无条件查一次旧管线（第二轮修订 X1）、再取消 / 建作业；锁内查作业走事务连接；等锁超时 409。状态函数多一个可选当前用户参数，多返回 `canStart` / `starting` / `packageHint`（组织没开时 false / false / null、不多查；各自兜底；文件提示的「在跑」= 旧管线在跑或作业排队 / 分析中，第二轮修订 X5） |
 | `src/lib/tender-auto-analysis/enqueue-package.ts` | 重新分析与入队都走共享锁（重新分析先拿共享锁再锁 Project 行）、锁内查一键分析；入队的「查对方 → 按指纹查本方 → 新建」进持锁短事务、删掉撞键后再查的兜底；自动入队按做法 B 改（删掉改派代码、固定 requestId 与回落兜底）；结果加 `message`、去掉 `pipeline` |
 | `src/lib/tender-auto-analysis/enqueue.ts` | 上传逐文件入队在组织开了一键分析时 `agent_card_manual`，指纹照写 |
 | `src/lib/tender-auto-analysis/enqueue-outcome.ts` | 码表补 `workforce_active`、`start_in_progress`、`agent_card_manual`；入队失败结果自带文案时优先用它 |
 | `src/app/api/projects/[id]/tender-analysis/agent/route.ts` | GET 把当前用户传进状态函数（仍不直接连库） |
 | `src/app/api/projects/[id]/tender-analysis/runs/route.ts` | `?latest=1` 带 `agentCardEnabled` |
 | `src/app/api/projects/[id]/tender-analysis/runs/[runId]/reanalyze/route.ts` | `active_run` 回 409 |
-| `src/lib/tender-workforce/agent-card-view.ts`（新） | 卡片与面板入口的显示纯函数（客户端可用）：状态行 / 说明 / 按钮 / 文件提示 / 正在启动 / 启动失败 / 账号没开通那一行；面板 D2 表；FIX-20 三句逐字搬入 |
-| `src/components/tender-analysis/agent-card.tsx` | 只调纯函数；正在启动、失败后重新读取、starting 时轮询、回报 `canStart`；按钮与颜色按 D12 |
+| `src/lib/tender-workforce/agent-card-view.ts`（新） | 卡片与面板入口的显示纯函数（客户端可用）：状态行 / 说明 / 按钮 / 文件提示 / 正在启动 / 启动失败 / 账号没开通那一行；面板 D2 表；FIX-20 三句逐字搬入；第二轮修订加「正在启动 / 启动失败」状态转移 `reduceCardStart` 与读取失败时的回报 `cardReportOnLoadFailure` |
+| `src/components/tender-analysis/agent-card.tsx` | 只调纯函数；正在启动、失败后重新读取（第二轮修订起用 `useReducer` 接 `reduceCardStart`，失败时读完才结束「正在启动」）、starting 时轮询、回报 `canStart`（读到过数据后读取失败不回报）；按钮与颜色按 D12 |
 | `src/components/tender-analysis/analysis-panel.tsx` | 收下 `agentCardEnabled` 与卡片回报，两个旧按钮、空态说明、「还没纳入」那句只按纯函数结果渲染 |
-| 测试 | 新增 `single-entry.test.ts`、`single-entry-db.isolated.test.ts`；改写 `obs-p2p3-single-pipeline.test.ts` P3-01/03/04/05、去掉 P3-02；`enqueue-outcome.test.ts` 补 8 条；`job-failure-surfacing.test.ts` 卡片断言改对纯函数；`package-coverage.test.ts` 面板接线断言改写 |
-| 注册 | `scripts/test-all.sh` 两条（第 617–618 行），`scripts/test-ci-unit.sh` 一条 |
+| 测试 | 新增 `single-entry.test.ts`、`single-entry-db.isolated.test.ts`，第二轮修订再加 `prod-check-fix18-db.isolated.test.ts`；改写 `obs-p2p3-single-pipeline.test.ts` P3-01/03/04/05、去掉 P3-02；`enqueue-outcome.test.ts` 补 8 条；`job-failure-surfacing.test.ts` 卡片断言改对纯函数；`package-coverage.test.ts` 面板接线断言改写 |
+| 注册 | `scripts/test-all.sh` 三条（第 617–619 行，第三条是第二轮修订加的），`scripts/test-ci-unit.sh` 一条 |
 | 文档 | 本报告、`docs/acceptance/fix-18/prod-check.sql`、`docs/acceptance/fix-18/*.png`、TASKFLOW 八行 |
 
 不动：`prisma/**`、`vercel.json`、`package*.json`、`.claude/launch.json`、`openspec/specs/**`、`openspec/config.yaml`、`src/lib/workforce-runtime/**`、`src/lib/agent-runtime/run.ts`、`worker.ts`、`src/app/api/cron/**`、`package/route.ts`、`files/route.ts`、`process-next/route.ts`、`globals.css`、`button.tsx`、`docs/QINGYAN_TENDER_FLOW_HANDOFF.md`。
@@ -215,7 +215,14 @@ GATE 第 6 条定 A 之后，没开一键分析的组织还剩四处可见的变
 | `b3dab8ba` | 第一轮修订开工：合入 main `9b7ad503`（协调会话先合入了 `ede98fde`，`0fa7ac73`） |
 | `1ee137f0` | 第一轮修订 A / B：代码、四件套、测试 |
 | `92fd5ca7` | 第一轮修订 C：prod-check、obs-p2p3 E2E、TASKFLOW |
-| 本节所在的报告提交 | 第一轮修订：报告、截图重拍、门禁数字（§19） |
+| `52adfaee` | 第一轮修订：报告、截图重拍、门禁数字（§19） |
+| `dc696af2` | 第二轮修订开工：合入 main `25dc14e8` |
+| `60aeada5` | 第二轮修订 X1–X7、X9：代码与测试、`prod-check.sql` 第 1b 段、新测试注册 |
+| `877bc82f` | 第二轮修订：四件套同步、报告 §9 / §13 / §14 / §16、组数（X8） |
+| `919874d6` | 第二轮修订：单测里本轮新导出的几处缺失时以失败报出 |
+| `6b3f050e` | 第二轮修订：「作业排队 + 旧管线 PENDING 时点开始」回 409 的用例与场景（复跑变异 M32b 时发现） |
+| `0b01c589` | 第二轮修订：隔离库交错用例缺注入口时以失败报出 |
+| 本节所在的报告提交 | 第二轮修订：报告 §20 |
 
 ## 13. 没有开关，合并即在生产生效；回退办法
 
@@ -366,3 +373,98 @@ C1 `prod-check.sql` 去掉项目名，文件头写明不输出项目名与标题
 - 变异 M14 / M18 / M69（等价）、M34（restart 也复用，T1B 原有缺口）、M82 / M85 / M96：不补。
 - 被拒红字不自动消失、改用琥珀色：不改。
 - 隔离库测试在 CI 里跳过：项目惯例。
+
+## 20. 第二轮修订（协调会话清单 `fix18-fixlist2.md`，X1–X9 对应挑错复核 F1–F9）
+
+复核对象是 `52adfaee`，结论没有阻断。开工时合入 main `25dc14e8`（`dc696af2`，TREE-7 #625，没有冲突）。隔离库只用 `qy_iso_fix18`；全量用新库 `qy_full_fix18r3`，跑完已删。没有改变范围的不符，没有停下来回报的事项。
+
+### 20.1 逐条处理
+
+| 条 | 处理 | 提交 | 四件套改了哪里 |
+|---|---|---|---|
+| X1（F1，D6 竞态） | `trigger-service.ts` 停掉失败待重试之后**无条件**再查一次旧管线在不在跑，在跑回 409 `ACTIVE_JOB_EXISTS`、不建作业、不取消旧作业（去掉 `stopped.claimedByWorker &&`）。加测试注入口 `runTenderStartBeforeSupersedeHookForTests` / `setTenderStartBeforeSupersedeHookForTests`（`single-entry.ts`，照 `setTenderRiskModelForTests`：`Symbol.for` 键挂在 `globalThis`，只在 `NODE_ENV=test` 读取，生产调用是空操作，设置函数在非测试环境抛错），发起在标记前一刻调用它。隔离库第 2 组加「交错」：注入口里用全局连接（不在发起的事务里）做与 `worker.ts` 认领相同的条件更新并提交，「开始」「重新分析（等人处理的旧作业）」各一次：都回 409 与那句文案、不建作业、旧作业仍是等人处理、那一单仍由定时任务跑（EXTRACTING，尝试次数 3）。**改动前会失败**：只把那一句换回 `stopped.claimedByWorker &&` 跑，4 条红——「开始」建出一张排队作业；「重新分析」取消了等人处理的作业并另建一张（与复核探针的结果相同）。单测 `:473` 那条源码断言改为要求标记、重查、409 依次紧接，且发起函数里不再出现 `claimedByWorker`；假事务记下 `updateMany` 的参数（见 X6）；注入口只在测试环境生效有单测。`supersedeLegacyRetryPending` 仍返回 `claimedByWorker`，注释写明调用方不靠它、只用于测试与排查。报告 §16 那句照实改写（还剩两处没有单独交错用例的位置也写了）。 | `60aeada5` | 规格「一键分析发起时停掉旧管线失败后的自动重试」正文不改，加场景「标记前一刻被定时任务认领」；design D6 写无条件重查的理由与注入口、D14；tasks 5.3 |
+| X2（F2）/ X3（F4） | 「点下去 → 请求成功 / 失败 → 重新读取 → 结束正在启动 / 写入失败原因」抽成纯函数 `reduceCardStart`（`agent-card-view.ts`；事件：`click` / `request_ok`（带当时的读取序号）/ `load_ok`（带序号）/ `request_failed_reloaded`（带重新读到的数据与当前显示的作业号）/ `clear_error`），卡片用 `useReducer` 接上。请求失败时先 `await load()`，读完才派发 `request_failed_reloaded`，在同一次转移里结束「正在启动」并写入原因，中间不再渲染旧数据和可点的按钮（X3）。纯函数用例 13 条（含「失败后重新读取期间仍是不可点的『正在启动…』，读完才是原因加可点的按钮」按卡片显示走一遍）；源码断言钉住接线：`useReducer(reduceCardStart, CARD_START_IDLE)`、点下去先派发 `click`、失败分支整段逐字（先读取再派发）、成功派发 `request_ok` 后 `await load()`、读取成功带序号派发 `load_ok`、「正在显示的作业号」effect 依赖 `[data]`、取消派发 `clear_error`、面板列表接口非 2xx 置 `failed`。复核的 X2 / X10 / X3 / X11 与本轮另加的 X2b、X3f（先结束再读取，即 F4 的闪回）都被抓住（20.3）。 | `60aeada5` | 规格「点下去到新任务出现之间显示『正在启动』」写明保持到失败后的重新读取结束，加场景「请求失败后重新读取期间」；「旧单已取消而新单没建成时说清楚」写「重新读取结束后」；design D10 / D11 / D14；tasks 4.1 |
+| X4（F5） | 纯函数 `cardReportOnLoadFailure(hasLoadedData)`：还没读到过数据 → false；读到过 → 不回报（保留上一次）。卡片 `hasLoadedRef` 只在读取成功时置 true。用例：两条纯函数 + 按面板纯函数走一遍（读到过数据后失败不出旧按钮、第一次就失败出旧按钮）；接线断言。 | `60aeada5` | 规格改名「卡片还没读到数据时接口失败，旧按钮照常显示」，加场景「读到过数据后接口失败」，「旧入口不因最新记录已被替代而隐藏」里那个括号同步；design D2（回报一段、表里那一行、GATE 第 5 条做法说明）与「留给 GATE」第 5 条措辞（收窄「失败」的范围，不改选择）；proposal；tasks 4.1 |
+| X5（F8） | 核对代码后的判定：卡片发起按钮在 `canStart && !starting && !isActive` 时显示，`isActive` 是卡片状态 QUEUED / WORKING；`projectJobStatus` 把 queued / acknowledged / planning / planned / running / executing / verifying / repairing 映射成这两种，等审批、等人处理是 NEEDS_YOU（卡片有「重新分析」）。于是加 `TENDER_JOB_RUNNING_STATUSES`（活跃阻断集去掉两种人工等待，`single-entry-rules.ts`）与 `hasWorkforceJobRunning`（`single-entry.ts`）；卡片接口算文件提示时「有一次分析在跑」= 旧管线在跑或作业在这几种状态。卡片纯函数本来就只在 QUEUED / WORKING 时隐藏文件提示，不用改。隔离库第 6 组：最新记录之后又传 2 个文件，作业 queued / running → `null`，needs_human / awaiting_approval → `{"kind":"not_yet_analyzed","count":2}`（改动前的代码上后两条红）；单测：常量等于阻断集去掉人工等待，并逐个状态与 `projectJobStatus` 的 QUEUED / WORKING 对上；卡片 NEEDS_YOU 时显示那句、按钮是「重新分析」。 | `60aeada5` | 规格「卡片提示文件已就绪或有文件没纳入」改为「没有一次分析在排队或分析中」并写明等人处理不算，加场景「作业等人处理时照常提示，排队或分析中时不提示」；MODIFIED package-coverage 改为「面板 SHALL NOT 显示这句，改由卡片显示（卡片在排队、分析中、正在启动时不显示…）」、场景加前提；design D13 写明判定；proposal |
+| X6（F3） | 各补一例：X1——假事务记下 `updateMany` 参数，断言 `where.status === "FAILED"`、`attemptCount: { lt: 5 }`、改成 SUPERSEDED、清掉下次重试时间；X17——隔离库第 6 组另建一个组织，行业包改成有岗位模板的 `window_covering_services_v1`、`seedOrgAuthorizationProfiles`，平台角色 user 的人绑 `sales_rep`；临时把用户名单设空、角色名单设 `sales`、一键分析组织名单加上它：这人 `canStart=true`，同组织没绑岗位的人 `false`（用完复原环境变量、清掉组织）；X18——两条记录纳入 1 / 3 个（共 4 个文件）→ 按最新那条给 1；X21——作业 queued → `null`（与 X5 一起定；复核变异的锚点 `findWorkforceBlocking(… orgEnabled: true)` 随 X5 换成 `hasWorkforceJobRunning`，变异改为把它换成 false）；X26——最近一单 FAILED 时发起失败，状态行仍是「上次 AI 分析未完成」；X8——仿 `PrismaClientUnknownRequestError`、没有 `meta.code`、消息里只有 `55P03` 的错误认成等锁超时。 | `60aeada5` | design D14 |
+| X7（F6） | `prod-check.sql` 加第 1b 段：旧管线失败待重试（非一键分析版本、FAILED、`attemptCount` < 5——与 D6 及定时任务候选查询同口径）+ 同项目作业在活跃阻断集；只出 `projectId`、`legacy_retry_pending`、`legacy_statuses`（「状态:已尝试次数」）、`job_statuses`。§13 写这种部署时刻的遗留状态，§14 第 3 步写怎么查、查到了由 Lucas 定取消哪一单（作业在等人处理时卡片没有「取消」、旧管线那一单没有界面能停，要改库，由 Lucas 定谁来做），第 4 步把 1b 并进名单。固化成测试 `prod-check-fix18-db.isolated.test.ts`（照 FIX-15：复核夹具 P1–P5 加四条反例——尝试满 5 次、一键分析版本、作业已完成、两条 FAILED 加等人处理；逐段 `BEGIN READ ONLY … ROLLBACK` 对行，再整份原样跑，断言输出里没有项目名），注册进 `scripts/test-all.sh`，注册校验 OK。12 / 12；放回改动前的 SQL 上 9 / 12（切不出 1b、1b 的列与行三条红）。 | `60aeada5` | design Migration Plan 第 3 步加第 1b 条、开头一段补一句；D14 加第 3 个测试；tasks 5.2 / 5.3 |
+| X8（F7） | 报告 §9 第 2 条旧文案改成「AI 数字员工还有一次分析没跑完，跑完后再发起。」。grep 报告、design、proposal、tasks、规格、TASKFLOW 里引号中带「一单」的：「已有一单在进行」4 处（描述单条记录接口的条件，不是页面文案）一并改成「已有一次分析在进行」，「旧管线自己有一单 PENDING」改成「…有一条 PENDING 记录」，design Risks「没有一单在跑时计算」随 X5 改写；剩下的「一单」都在不加引号的描述句里。组数：TASKFLOW、`tasks.md:22`、隔离库测试头部「11 组」改为 **12 组**（本轮没加组，只在第 1 / 2 / 6 组里加用例）；TASKFLOW 那一行另把「新增测试两个」改为三个。 | `877bc82f` | design、proposal、tasks |
+| X9（F9） | 面板那条拆成「`cardCanStart` 初值 null」与「`buildPanelEntryView({…})` 的参数里有列表状态、组织开关、`cardReport: cardCanStart`、`hasCard: showRunControls`」两条，用括号配平取出参数段断言，不要求两句相邻。 | `60aeada5` | — |
+| 另：M32b | 复跑变异时「第一次查旧管线挪到取消旧单之后」存活：标记后的无条件重查让源码断言里的 `indexOf` 落到重查那一句，行为上只剩「作业排队 + 旧管线 PENDING 时点『开始』会复用那张作业返回 200」一处差别（规格本来就要求 409）。补：单测要求锁内第一次查旧管线在 `findActiveTenderJob` 之前；隔离库第 1 组补这一例。复跑被 U、D 两边抓住。 | `6b3f050e` | 规格「一键分析发起时旧管线在跑就不新建」加场景「作业排队、旧管线也在跑时点开始」；design D14 |
+| 另：两份测试 | 本轮新导出的几处（在跑常量、注入口、`reduceCardStart`、`cardReportOnLoadFailure`）缺失时各以一条失败报出，改动前的代码上不整个崩掉。 | `919874d6`、`0b01c589` | — |
+
+### 20.2 测试数字
+
+「改动前」= `dc696af2`（第二轮修订之前）的代码，换上本轮的测试文件。
+
+| 测试 | 第一轮后 | 第二轮后 | 改动前 |
+|---|---|---|---|
+| `single-entry.test.ts` | 166 | **195** | 167 通过 / 14 失败（四处新导出各折成一条失败；接线断言：回报、启动状态、无条件重查、文件提示口径） |
+| `single-entry-db.isolated.test.ts` | 78 | **95**（第 1 组 +2、第 2 组 +8、第 6 组 +7） | 85 / 3（交错用例没有注入口，折成一条失败；作业等人处理、等审批时文件提示两条）。只把发起里那一句换回 `stopped.claimedByWorker &&`（其余是新代码）单独跑过：交错 4 条红 |
+| `prod-check-fix18-db.isolated.test.ts`（新） | — | **12** | 改动前的 SQL：9 / 3 |
+| `job-failure-surfacing.test.ts` / `enqueue-outcome.test.ts` / `obs-p2p3-single-pipeline.test.ts` / `package-coverage.test.ts` | 63 / 52 / 9 / 65 | 63 / 52 / 9 / 65 | — |
+| 隔离库 `t1b-integration` / `job-failure-surfacing-db` / FIX-19 `package-source-db` / FIX-20 `synthesis-degrade-db` | 43 / 21 / 52 / 55 | （取自全量日志，见 20.4） | — |
+
+### 20.3 变异复跑
+
+在本分支的副本上跑（`git archive 877bc82f` 解到 `scratchpad/fix18impl-mutwork`（跑完已删），`node_modules` 用符号链接；测试文件后来换成 `6b3f050e` 的版本复跑了 M32b），隔离库 `qy_iso_fix18`，脚本 `scratchpad/fix18impl-mut/run2.py` + `mutations2.py`。先在副本上跑一遍不改代码的基线（U / J / C / D / Q 全过）。**46 条全部被抓住**（U = `single-entry.test.ts`，D = 隔离库 `single-entry-db`，J = `job-failure-surfacing`，C = `package-coverage`，Q = `prod-check-fix18-db`）：
+
+| 变异 | 改法 | 被哪条抓住 |
+|---|---|---|
+| **复核存活的 10 条** | | |
+| X1 | 标记的条件更新去掉 `status: "FAILED"` | U「D6：标记是条件更新——只在那一单仍是 FAILED 且尝试次数 < 5 时改成 SUPERSEDED…」（D 不红：隔离库的交错落在标记的 `findMany` 之前，用不到这个条件；只有认领落在 `findMany` 与 `updateMany` 之间时它才起作用） |
+| X1r | F1 原样：只在 `claimedByWorker` 时重查 | U「停掉失败待重试之后无条件再查一次旧管线…」；D「2：交错（start / restart）…」4 条 |
+| X2a / X2b | 纯函数里失败后不结束「正在启动」/ 失败分支不派发 | U「请求失败、重新读取结束：同时结束「正在启动」并写入原因…」等 5 条 / U「发起请求失败后先重新读取，读完才派发…」 |
+| X3 | 成功后不 `await load()` | U「请求成功时派发 request_ok…然后 await load()」 |
+| X3f | 先结束「正在启动」再重新读取（F4 的闪回） | U「发起请求失败后先重新读取，读完才派发…」 |
+| X8 | 等锁超时判定不认消息里的 `55P03` | U「没有 meta.code、消息里只带 55P03…也认成等锁超时」 |
+| X10 | 「正在显示的作业号」effect 依赖 `[]` | U「「正在显示的作业号」随数据同步（effect 依赖 [data]）」 |
+| X11 | 列表接口非 2xx 不置 `failed` | U「列表接口非 2xx 时列表状态置 failed…」 |
+| X17 | 角色不按岗位派生 | D「6：平台角色 user、绑了 sales_rep 岗位…→ canStart=true」 |
+| X18 | 文件提示取最早一条 | D「6：两条记录…→ 按最新那条给 1（不是 3）」 |
+| X21 | 文件提示不看作业在跑 | U「文件提示的『有一次分析在跑』= 旧管线在跑，或作业排队 / 分析中」；D「6：作业 queued…→ null」等 2 条 |
+| X26 | FAILED 也显示「上一次分析已取消…」 | U「最近一单是未完成（FAILED）时发起失败：状态行仍是「上次 AI 分析未完成」…」 |
+| **本轮新加 7 条** | | |
+| R2-X4a / R2-X4b | 读到过数据后失败仍回报 false（纯函数）/ 非 2xx 绕过 `cardReportOnLoadFailure`（接线） | U「卡片读取失败、已经读到过数据：不回报…」等 2 条 / U「…非 2xx、抛异常时按 cardReportOnLoadFailure…」 |
+| R2-X5 / R2-X5r | 等人处理也算在跑（改动前口径）/ 在跑集合漏掉等审批 | U「卡片接口：文件提示的…」；D「6：作业 needs_human…按文件数给 2」/ U「文件提示用的『作业在跑』= 活跃阻断集去掉等审批、等人处理」；D「6：作业 awaiting_approval…」 |
+| R2-HOOK | 注入口在生产也生效 | U「D6 测试注入口：只在 NODE_ENV=test 下生效…」 |
+| R2-X7a / R2-X7b | 1b 段不看尝试次数 / 1b 段多出组织号列 | Q「1b：…两个项目出行」等 2 条 / Q「1b：5 列…」 |
+| **第一轮 26 条**（锚点随本轮代码调整的写明） | | |
+| M15 | `claimedByWorker` 恒 false | U「D6：标记时改不到 → claimedByWorker = true」 |
+| M35 | 去掉标记后的重查（本轮重查无条件，变异改为整个去掉） | U「停掉失败待重试之后无条件再查一次…」；D「2：交错…」4 条 |
+| M108 / M108b | 空态「分析投标文件」条件取反 / 换分支 | U「空态「分析投标文件」只按纯函数结果显示」 |
+| M109 | 重新分析按钮条件取反 | U「「重新分析当前投标文件包」只按纯函数结果显示」；D 第 12 组 |
+| M92 | 发起失败后不重新读取 | U「发起请求失败后先重新读取，读完才派发…」 |
+| M32b | 第一次查旧管线挪到取消旧单之后 | 第一次复跑**存活**（20.1「另：M32b」）；补用例后 U「锁内第一件事是查旧管线在不在跑：在查本项目作业（复用）之前…」；D「1：作业排队、旧管线 PENDING 时「开始」返回 409（不复用那张作业）」 |
+| M101 / M102 / M103 | 卡片不渲染说明 / 综合汇总那句 / 错误行 | U 三条渲染断言；M101、M102 另被 J 抓住 |
+| M104 / M105 | 发起按钮不带 disabled / 不把正在启动传给纯函数 | U 对应接线断言 |
+| M106 | 点下去不进入正在启动（本轮改为派发 `clear_error`） | U「点下去第一件事是进入「正在启动」」 |
+| M94 / M95 | 面板卡片回报前当不能发起 / `hasCard` 恒 true | U「面板传给纯函数的输入：…」（X9 拆开后的那条） |
+| M38 / M39 / M40 | 文件提示不看在跑 / ready 不看有过作业 / N≥0 | D 第 6 组对应反例 |
+| M49 | 入队组织开关恒 true | D「9：作业等人处理时旧管线入队照常新建」等 2 条 |
+| M76 | 正在启动时仍显示取消 | U「分析中 + 正在启动：不显示「取消」与受阻说明」 |
+| R-A1 / R-A2 | 重新读取失败时不用当前作业号 / 读取成功不结束正在启动（锚点随 X2 挪进 `reduceCardStart`） | U「重新读取也失败：…挂在当前正在显示的作业号上」/ U「请求成功后开始的读取（序号 5）读完：结束「正在启动」」 |
+| R-A3 | 重新分析按钮恢复按 SUPERSEDED 隐藏 | U 面板接线；D 第 12 组 |
+| R-A5 | 在跑时仍叫人去点旧按钮 | U「账号没开通、作业排队时写…」等 4 条 |
+| R-A9 | 等锁超时判定放回宽匹配 | U「消息里只是含「lock timeout」字样的普通错误不算…」；D 第 5 组 |
+| R-A12 | 生产查询不用纯判定 | U「生产查询 hasLegacyRunInFlight 用的就是纯判定…」 |
+
+### 20.4 门禁
+
+| 门禁 | 结果 |
+|---|---|
+| 全量 `npm test`（新库 `qy_full_fix18r3`，DROP / CREATE 后 `migrate deploy` 42 个迁移；14:45–15:23 UTC；跑完删库） | **795 / 805**，10 项失败与本机基线逐条相同（来信观察 DB、Sunny 工艺单 DB、Phase3A-3 Approvals、Phase3A-4 Governance、Phase3A-4 Acceptance、Autopilot A2-P0、Phase3A-5 Overview、T4 授标情报 Postgres 矩阵、客户报价 PDF 分页布局、招标询价自动起草 DB）。开跑时头是 `877bc82f`；之后的提交只改测试与文档（`60aeada5` 之后 `src` 非测试代码没有变化），日志里 FIX-18 两个测试的数字（195 / 95）就是补过 M32b 用例之后的版本。日志 `/home/user/full-tender-analysis-single-entry-r3.log` |
+| 全量里各相关测试 | `single-entry.test.ts` 195 / 0；隔离库 `single-entry-db` 95 / 0；`prod-check-fix18-db` 12 / 0；`enqueue-outcome` 52 / 0；`obs-p2p3` 9 / 0；`job-failure-surfacing` 63 / 0；`package-coverage` 65 / 0；`t1b-integration` 43 / 0；`job-failure-surfacing-db` 21 / 0；FIX-19 `package-source-db` 52 / 0；FIX-20 `synthesis-degrade-db` 55 / 0 |
+| CI 子集 `npm run test:ci`（命令同 §6） | CI unit subset PASS，0 条 ✗；`single-entry.test.ts` 195 / 0；FIX-21 目录守卫 98 / 0 |
+| `npm run typecheck` | 退出码 0 |
+| `npm run lint:baseline` | PASS（errors 38 / 基线 53，无新增 fingerprint）；本轮改过的 8 个文件单独 `eslint` 无输出 |
+| `bash scripts/check-test-registry.sh` | OK，762 个，基线 66 条不变 |
+| `bash scripts/test-runtime-architecture.sh` | runtime-architecture guards PASS |
+| `openspec validate tender-analysis-single-entry --strict`；`--specs --strict` | valid；177 passed |
+
+### 20.5 没做的与理由
+
+- 截图没有重拍：X3 只改失败后重新读取那一下（本机几十毫秒）的显示，截图 03 拍的是读完之后的终态，不变；X4、X5 改的状态（读到过数据后读取失败、作业等人处理时的文件提示）不在五张截图里。
+- `supersedeLegacyRetryPending` 的 `claimedByWorker` 返回值留着（调用方不再用，注释写明只用于测试与排查），没删，免得为此改函数签名与第一轮的用例。
+- D6 交错只覆盖「认领落在第一次查与标记之间」；「落在标记的 `findMany` 与 `updateMany` 之间」走的是同一个出口（无条件重查），「落在重查之后」时失败待重试的已全部标掉，都没有单独的交错用例（§16）。
+- 「多维审查」一节（§18）仍留空，由协调会话补。
