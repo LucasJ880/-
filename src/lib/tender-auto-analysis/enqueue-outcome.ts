@@ -209,6 +209,10 @@ export function normalizeEnqueueResult(
 }
 
 /** reanalyze 结果 → 规范化对外契约。 */
+/** FIX-19：重新分析时文件包为空（只有系统生成的文件、报价导入、外部链接）给用户看的话 */
+export const REANALYZE_NO_PACKAGE_MESSAGE =
+  "这个项目还没有可以分析的招标文件：请先在右上角「项目文件」上传招标文件（系统生成的文件、报价导入、外部链接不算）。";
+
 export function normalizeReanalyzeResult(
   result: ReanalyzePackageResult,
 ): NormalizedEnqueueOutcome {
@@ -231,8 +235,12 @@ export function normalizeReanalyzeResult(
     ok: false,
     httpStatus: mapping.httpStatus,
     code: mapping.code,
-    // reanalyze 已带人类可读 error，优先使用；否则用码表
-    message: result.error || mapping.message,
+    // reanalyze 已带人类可读 error，优先使用；否则用码表。空文件包例外（FIX-19）：后端原文「需 parse 完成且有内容指纹」
+    // 看不出该做什么，换成提示先上传招标文件
+    message:
+      result.code === "no_package_documents"
+        ? REANALYZE_NO_PACKAGE_MESSAGE
+        : result.error || mapping.message,
     reason: result.code,
     suggestion: mapping.suggestion,
   };

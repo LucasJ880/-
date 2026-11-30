@@ -14,7 +14,7 @@ import type {
   AnalyzerPage,
   DocumentSourceRole,
 } from "./contract";
-import { isTenderPackageDocument } from "@/lib/files/document-source";
+import { isContentlessExternalLink, isTenderPackageDocument } from "@/lib/files/document-source";
 import { buildSectionWindows } from "./manifest";
 
 export const TENDER_PACKAGE_INCOMPLETE = "TENDER_PACKAGE_INCOMPLETE" as const;
@@ -519,20 +519,36 @@ function hasUsableText(doc: InventoryDocument, pages: AnalyzerPage[]): boolean {
   return (doc.contentText ?? "").trim().length > 0;
 }
 
+type ExclusionDecision = {
+  included: boolean;
+  reason: ExclusionReasonCode | null;
+  analysisStatus: TenderPackageManifestEntry["analysisStatus"];
+};
+
 function decideExclusion(input: {
   doc: InventoryDocument;
   role: TenderPackageRole;
   pages: AnalyzerPage[];
-}): {
-  included: boolean;
-  reason: ExclusionReasonCode | null;
-  analysisStatus: TenderPackageManifestEntry["analysisStatus"];
-} {
-  const { doc, role, pages } = input;
-  // FIX-19：不属于招标文件包的文件（系统生成的文件、客户报价、报价导入、投标准备清单、没有内容的外部链接）一律排除
+}): ExclusionDecision {
+  const { doc, role } = input;
   if (!isTenderPackageDocument(doc)) {
+    // FIX-19：没有存储内容的外部链接（外部系统建项带来的）不进文件包，但照旧按角色与解析状态给排除原因、
+    // 照旧计入相关文档与补遗（项目仍提示不完整）。按「没有正文」走后面的判定，所以一定不纳入
+    if (isContentlessExternalLink(doc)) {
+      return decideTenderFileExclusion({ doc: { ...doc, contentText: null }, role, pages: [] });
+    }
+    // FIX-19：系统生成的文件（生成文件、客户报价、报价导入、投标准备清单、存在系统目录下的）一律排除
     return { included: false, reason: "SYSTEM_GENERATED", analysisStatus: "EXCLUDED" };
   }
+  return decideTenderFileExclusion(input);
+}
+
+function decideTenderFileExclusion(input: {
+  doc: InventoryDocument;
+  role: TenderPackageRole;
+  pages: AnalyzerPage[];
+}): ExclusionDecision {
+  const { doc, role, pages } = input;
   if (role === "NON_TENDER") {
     return { included: false, reason: "NON_TENDER", analysisStatus: "EXCLUDED" };
   }
@@ -650,8 +666,8 @@ export function computeCompletenessGate(pkg: {
   chunks: EvidenceChunk[];
   includedDocuments: AnalyzerDocument[];
 }): CompletenessGate {
-  // FIX-19：被判为系统文件（不属于招标文件包）的不算相关文档、不算补遗，不让结论变「不完整」；
-  // 总文件数与排除数照实计入它们
+  // FIX-19：系统生成的文件（排除原因 SYSTEM_GENERATED）不算相关文档、不算补遗，不让结论变「不完整」；
+  // 总文件数与排除数照实计入它们。没有内容的外部链接不标 SYSTEM_GENERATED，照旧计入
   const packageEntries = pkg.manifest.filter((m) => m.exclusionReason !== "SYSTEM_GENERATED");
   const relevant = packageEntries.filter((m) => m.documentRole !== "NON_TENDER");
   const analyzed = pkg.manifest.filter((m) => m.includedForAnalysis);

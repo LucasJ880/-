@@ -128,6 +128,20 @@ export class MissingPackageContentHashError extends Error {
 }
 
 /**
+ * 强制纳入（forceIncludeDocumentIds）指向了不属于招标文件包的文件（FIX-19：系统生成的文件、报价导入、
+ * 没有内容的外部链接）。强制纳入只来自上传接口，正常用不到；碰到就明确报出来，不再误报「缺少内容指纹」。
+ */
+export class ForcedDocumentNotInPackageError extends Error {
+  readonly code = "forced_not_tender_package" as const;
+  constructor(readonly documentIds: string[]) {
+    super(
+      `不是上传的招标文件，不能强制纳入招标文件包：${documentIds.slice(0, 5).join(",")}`,
+    );
+    this.name = "ForcedDocumentNotInPackageError";
+  }
+}
+
+/**
  * 当前 Project 有效投标文件包。
  * 只从招标文件包认的文件里选（FIX-19，src/lib/files/document-source.ts：上传 + 旧数据兜底）：
  * 系统生成的文件、客户报价、报价导入、投标准备清单、没有内容的外部链接一律跳过，不读存储、不补写指纹，
@@ -165,9 +179,13 @@ export async function getTenderPackageDocuments(
 
   const candidates: PackageDocument[] = [];
   const skippedMissingHash: string[] = [];
+  const forcedNotInPackage: string[] = [];
   for (const row of rows) {
     // FIX-19：第一步按来源判定，放在读存储补写指纹之前
-    if (!isTenderPackageDocument(row)) continue;
+    if (!isTenderPackageDocument(row)) {
+      if (force.has(row.id)) forcedNotInPackage.push(row.id);
+      continue;
+    }
     if (!isAnalyzableFileType(row.fileType)) continue;
     if (row.parseStatus === "failed") continue;
     // 观察期包4：解析层放行到 400 页后，包分析（legacy 管线）仍守 80 页/文件
@@ -219,6 +237,10 @@ export async function getTenderPackageDocuments(
       pageCount: row.pageCount,
       parseStatus: row.parseStatus,
     });
+  }
+
+  if (forcedNotInPackage.length > 0) {
+    throw new ForcedDocumentNotInPackageError(forcedNotInPackage);
   }
 
   if (opts?.failOnMissingHash && skippedMissingHash.length > 0) {
