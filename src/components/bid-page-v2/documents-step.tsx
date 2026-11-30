@@ -22,10 +22,12 @@ import {
   DOC_GROUPS,
   DOC_GROUP_TITLES_ZH,
   DOC_ROWS,
+  bidDraftGatesZh,
   docUrlOf,
-  downloadFilenameOf,
   downloadHrefOf,
+  downloadNameOf,
   historyLineZh,
+  historyTagZh,
   historyTitleZh,
   isRetiredDocType,
   lastGeneratedZh,
@@ -76,8 +78,15 @@ export function DocumentsStep({ projectId, canViewAmounts, priceExport, onChange
     onChangedRef.current = onChanged;
   }, [onChanged]);
 
+  // 读文件列表，并重读投标文件起草的两条提醒（与改版前菜单一样：挂上时、生成成功后、重试时都读；开关关着时接口不给 gates）
   const reload = useCallback(async () => {
-    const docs = await loadGeneratedDocs(projectId, apiFetch);
+    const [docs] = await Promise.all([
+      loadGeneratedDocs(projectId, apiFetch),
+      apiFetch(`/api/projects/${encodeURIComponent(projectId)}/bid-draft`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((b: { gates?: BidDraftGates } | null) => setGates(b?.gates))
+        .catch(() => setGates(undefined)),
+    ]);
     setList(docs ? { kind: "ready", docs } : { kind: "error" });
   }, [projectId]);
 
@@ -86,12 +95,7 @@ export function DocumentsStep({ projectId, canViewAmounts, priceExport, onChange
   useEffect(() => {
     if (hasInitial.current) return;
     void reload();
-    // 投标文件起草的两条提醒（开关关着时接口不给 gates，什么都不显示）
-    apiFetch(`/api/projects/${encodeURIComponent(projectId)}/bid-draft`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((b: { gates?: BidDraftGates } | null) => setGates(b?.gates))
-      .catch(() => setGates(undefined));
-  }, [projectId, reload]);
+  }, [reload]);
 
   const generate = useCallback(
     async (docType: ProjectPdfDocType) => {
@@ -136,7 +140,7 @@ export function DocumentsStep({ projectId, canViewAmounts, priceExport, onChange
                 busy={busy}
                 progressZh={busy === row.key ? progressZh : null}
                 message={messages[row.key] ?? null}
-                gates={row.key === "bid_draft" ? gates : undefined}
+                gates={row.key === "bid_draft" ? bidDraftGatesZh(gates) : undefined}
                 onGenerate={generate}
               />
             ))}
@@ -166,7 +170,9 @@ export function DocRow(props: {
   const { row, latest, canViewAmounts, busy } = props;
   const locked = row.key === "internal_analysis" && !canViewAmounts;
   const isPrice = row.key === "price_schedule";
-  const time = isPrice ? DOCUMENTS_TEXT.priceTime : locked ? null : lastGeneratedZh(latest);
+  // 价格表一行的时间一栏只在能导出时写（看不到金额、未开通、读取中、出错时不写）
+  const priceExportable = isPrice && canViewAmounts && props.priceExport.kind === "ready" && props.priceExport.availability.available;
+  const time = isPrice ? (priceExportable ? DOCUMENTS_TEXT.priceTime : null) : locked ? null : lastGeneratedZh(latest);
   return (
     <li className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-4 py-3" data-testid={`documents-row-${row.key}`}>
       <div className="min-w-[12rem] flex-1">
@@ -178,7 +184,13 @@ export function DocRow(props: {
         {time ? (
           <p className="mt-0.5 text-[11px] text-muted" data-testid="documents-row-time">
             {time}
-            {latest?.stale && !isPrice ? <span className="ml-1.5 text-amber-600" data-testid="documents-row-stale">{DOCUMENTS_TEXT.stale}</span> : null}
+            {latest?.stale && !isPrice ? <span className="ml-1.5 text-amber-600" data-testid="documents-row-stale">{DOCUMENTS_TEXT.staleLatest}</span> : null}
+          </p>
+        ) : null}
+        {latest?.restricted && !isPrice && !locked ? (
+          <p className="mt-1 flex items-start gap-1.5 text-xs leading-5 text-muted" data-testid="documents-row-restricted">
+            <Lock size={12} className="mt-1 shrink-0" />
+            {DOCUMENTS_TEXT.restrictedRow}
           </p>
         ) : null}
         {props.gates ? <BidDraftGateNotes gates={props.gates} /> : null}
@@ -220,19 +232,19 @@ function FileActions({ docType, latest, busy, onGenerate }: { docType: ProjectPd
         {mine ? <Loader2 size={12} className="animate-spin" /> : null}
         {mine ? DOCUMENTS_TEXT.generating : latest ? DOCUMENTS_TEXT.regenerate : DOCUMENTS_TEXT.generate}
       </button>
-      {latest && url ? <OpenDownload url={url} title={latest.title} /> : null}
+      {latest && url && !latest.restricted ? <OpenDownload url={url} doc={latest} /> : null}
     </>
   );
 }
 
-function OpenDownload({ url, title }: { url: string; title: string }) {
+function OpenDownload({ url, doc }: { url: string; doc: GeneratedDoc }) {
   return (
     <>
       <a href={url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-accent hover:underline" data-testid="documents-open">
         <ExternalLink size={12} />
         {DOCUMENTS_TEXT.open}
       </a>
-      <a href={downloadHrefOf(url, downloadFilenameOf(title))} className="inline-flex items-center gap-1 text-xs text-accent hover:underline" data-testid="documents-download">
+      <a href={downloadHrefOf(url, downloadNameOf(doc))} className="inline-flex items-center gap-1 text-xs text-accent hover:underline" data-testid="documents-download">
         <Download size={12} />
         {DOCUMENTS_TEXT.download}
       </a>
@@ -259,11 +271,27 @@ export function PriceActions({ projectId, canViewAmounts, state }: { projectId: 
   }
   return (
     <>
-      <span className="max-w-[22rem] text-right text-xs leading-5 text-muted" data-testid="documents-price-reason">{a.reasonZh}</span>
+      <span className="max-w-[22rem] text-right text-xs leading-5 text-muted" data-testid="documents-price-reason">
+        {a.reasonZh}
+        {DOCUMENTS_TEXT.priceWhere}
+      </span>
       <button type="button" disabled className={btnPlain} data-testid="documents-price-export-disabled">
         {DOCUMENTS_TEXT.priceExport}
       </button>
     </>
+  );
+}
+
+/** 看得到金额、但没有项目编辑权限的人：③ 只放价格表导出这一行（文件列表接口要写权限，不读列表；导出接口只看内部成本权限） */
+export function PriceExportOnly({ projectId, priceExport }: { projectId: string; priceExport: PriceExportState }) {
+  const row = DOC_ROWS.find((r) => r.key === "price_schedule")!;
+  return (
+    <section data-testid="documents-group-tenderer">
+      <h3 className="mb-1 text-xs font-semibold text-muted">{DOC_GROUP_TITLES_ZH.tenderer}</h3>
+      <ul className="divide-y divide-border/60 rounded-xl border border-border/60">
+        <DocRow projectId={projectId} row={row} latest={null} canViewAmounts priceExport={priceExport} busy={null} progressZh={null} message={null} onGenerate={() => undefined} />
+      </ul>
+    </section>
   );
 }
 
@@ -283,20 +311,20 @@ export function HistoryList({ docs }: { docs: GeneratedDoc[] }) {
       <ul className="divide-y divide-border/60 border-t border-border/60">
         {docs.map((d) => {
           const url = docUrlOf(d);
-          const retired = isRetiredDocType(d.docType);
+          const tag = historyTagZh(d);
           return (
             <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-xs" data-testid="documents-history-item">
               <span className="flex min-w-0 flex-1 items-center gap-1.5">
                 <span className="min-w-0 truncate" data-testid="documents-history-name">{historyLineZh(d)}</span>
-                {retired ? (
-                  <span className="shrink-0 text-[10px] text-muted" data-testid="documents-history-retired">{DOCUMENTS_TEXT.retired}</span>
-                ) : d.stale ? (
-                  <span className="shrink-0 text-[10px] text-amber-600">{DOCUMENTS_TEXT.stale}</span>
+                {tag ? (
+                  <span className={cn("shrink-0 text-[10px]", tag === DOCUMENTS_TEXT.stale ? "text-amber-600" : "text-muted")} data-testid={isRetiredDocType(d.docType) ? "documents-history-retired" : "documents-history-tag"}>
+                    {tag}
+                  </span>
                 ) : null}
               </span>
-              {url ? (
+              {url && !d.restricted ? (
                 <span className="flex shrink-0 items-center gap-3">
-                  <OpenDownload url={url} title={d.title} />
+                  <OpenDownload url={url} doc={d} />
                 </span>
               ) : null}
             </li>

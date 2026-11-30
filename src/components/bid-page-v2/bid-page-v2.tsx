@@ -24,7 +24,7 @@ import type { BidTab } from "@/components/project-detail/tabs/bid-tab";
 import { BID_PAGE_SECTIONS, BID_PAGE_SECTION_TITLES_ZH, type BidPageSection, type BidPageTarget, type BidPageView } from "@/lib/bid-page-v2/next-step";
 import { DOCUMENTS_TEXT, type PriceExportState } from "@/lib/bid-page-v2/documents/contract";
 import { cn } from "@/lib/utils";
-import { DocumentsStep } from "./documents-step";
+import { DocumentsStep, PriceExportOnly } from "./documents-step";
 import { SECTION_ANCHOR, sectionForAnchor } from "./entry-mode";
 import { QuoteStep } from "./quote-step";
 import { SourcingStep } from "./sourcing-step";
@@ -150,7 +150,11 @@ export function BidPageV2({ projectId, orgId, canManage, view, onRefresh }: BidP
     documents: view.viewer.canGenerate ? (
       <DocumentsStep projectId={projectId} canViewAmounts={showAmounts} priceExport={priceExport} onChanged={onDocumentsChanged} />
     ) : (
-      <AmountsHiddenNote textZh={DOCUMENTS_NO_EDIT_ZH} testId="bid-page-documents-no-edit" />
+      // 没有编辑权限：一句说明；看得到金额的人另有价格表导出这一行（「下一步」「已定」会把他们带到这里）
+      <div className="space-y-4">
+        <AmountsHiddenNote textZh={DOCUMENTS_NO_EDIT_ZH} testId="bid-page-documents-no-edit" />
+        {showAmounts ? <PriceExportOnly projectId={projectId} priceExport={priceExport} /> : null}
+      </div>
     ),
   };
 

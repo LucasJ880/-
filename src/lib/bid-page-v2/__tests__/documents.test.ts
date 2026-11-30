@@ -6,11 +6,18 @@
  * 运行：npx tsx src/lib/bid-page-v2/__tests__/documents.test.ts
  */
 process.env.TZ = "UTC";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { PROJECT_PDF_DOC_TYPES } from "@/lib/bid-workflow/pdf-doc-types";
 import {
   AMOUNT_DOC_TYPES,
+  CURATED_ERROR_CODES,
+  bidDraftGatesZh,
+  downloadNameOf,
+  generatedDocHidden,
+  historyTagZh,
+  versionZh,
   DOCUMENTS_TEXT,
   DOC_GROUPS,
   DOC_GROUP_TITLES_ZH,
@@ -36,6 +43,7 @@ import {
   type DocsFetch,
   type GeneratedDoc,
 } from "../documents/contract";
+import { CHAIN_2D_CUTOFF, CHAIN_4B_CUTOFF, legacyDocMayCarryAmounts } from "../documents/amount-risk";
 
 let pass = 0;
 let fail = 0;
@@ -161,7 +169,16 @@ async function main() {
   console.log("\n━━━ 5. 没生成成功时的说明（规格「没生成成功时说明原因」） ━━━");
   {
     ok(generateErrorZh(403, { error: "无权限" }) === DOCUMENTS_TEXT.noPermission && DOCUMENTS_TEXT.noPermission === "生成文件需要项目编辑权限，请找项目负责人。", "403 → 要项目编辑权限");
-    ok(generateErrorZh(500, { error: "先完成标书分析（REVIEW_REQUIRED/APPROVED）再生成分析师备忘录" }) === "先在「招标要求」完成招标分析（待复核或已批准都可以），再生成分析师备忘录。", "缺招标分析 → 固定的中文句子");
+    ok(generateErrorZh(500, { error: "先完成标书分析（REVIEW_REQUIRED/APPROVED）再生成分析师备忘录" }) === "先在「招标要求」完成招标分析（等待审核或已批准都可以），再生成分析师备忘录。", "缺招标分析 → 固定的中文句子（招标要求页上的叫法「等待审核」）");
+    ok(generateErrorZh(500, { error: "该分析没有已解析的页级文本（请先完成标书分析）" }) === "招标文件还没有可读的文字，先在「招标要求」确认文件已解析、招标分析已完成，再生成分析师备忘录。", "备忘录没有可读的文字 → 固定句（不写「页级文本」）");
+    ok(generateErrorZh(500, { error: "尚无已完成的分析，无法起草" }) === "先在「招标要求」完成招标分析（等待审核或已批准都可以），再起草投标文件。", "起草缺分析 → 固定句，写清去哪");
+    ok(generateErrorZh(500, { error: "服务器内部错误" }) === DOCUMENTS_TEXT.genericError, "「服务器内部错误」→ 兜底句");
+    // 招标身份命中：位置带「要求 GEN-003」这类编号，按错误码原样写（审查 ②2 / ⑥5）
+    const leak = "供应商侧文件含招标身份信息（命中：采购方名称·要求 GEN-003），未生成。";
+    ok(generateErrorZh(422, { error: leak, errorCode: "IDENTITY_LEAK" }) === leak, "招标身份命中（编号里有字母）→ 按错误码原样写，不换成「请稍后再试」");
+    ok(generateErrorZh(422, { error: leak }) === DOCUMENTS_TEXT.genericError && generateErrorZh(500, { error: "Prisma error P2002", errorCode: "SOMETHING" }) === DOCUMENTS_TEXT.genericError, "不认识的错误码不放行：带英文照样换兜底句");
+    ok(["IDENTITY_LEAK", "NO_CONFIRMED_REQUIREMENTS", "SENSITIVE_LEAK", "RFQ_SHEET_RENDER_FAILED", "RFQ_SHEET_TOO_LARGE", "DOC_TYPE_RETIRED"].every((c) => CURATED_ERROR_CODES.has(c)) && CURATED_ERROR_CODES.size === 6, "放行的错误码就这六种（说明都是写给人看的中文）");
+    ok(generateErrorZh(422, { error: "", errorCode: "IDENTITY_LEAK" }) === DOCUMENTS_TEXT.genericError, "放行的错误码但没有说明 → 兜底句");
     const big = "询价单 PDF 超过 5 MB，没有保存。通常是要问供应商的已确认要求太多，请联系管理员处理。";
     ok(generateErrorZh(422, { error: big, errorCode: "RFQ_SHEET_TOO_LARGE" }) === big, "说明里只有「PDF」「MB」→ 原样");
     ok(generateErrorZh(400, { error: "「供应商技术确认表」已停用，请改用「供应商询价单 PDF」。之前生成的文件仍可在列表里打开、下载。", errorCode: "DOC_TYPE_RETIRED" }).startsWith("「供应商技术确认表」已停用"), "中文说明原样");
@@ -209,7 +226,7 @@ async function main() {
       ok(calls.every((c) => c.url === "/api/projects/p1/generate-pdf" && c.init?.method === "POST" && c.init?.body === '{"docType":"analyst_memo"}' && (c.init?.headers as Record<string, string>)["Content-Type"] === "application/json"), "每次都是 POST 既有生成接口，请求体只有 docType（与改版前菜单相同）", calls);
       ok(progress.join("|") === `第 1 轮：深读|${DOCUMENTS_TEXT.progressDefault}`, "还在进行时报进度（没给进度用默认那句）", progress);
       ok(reloads === 1 && changed === 1, "成功后读一次列表、请求一次页面汇总", { reloads, changed });
-      ok(DOCUMENTS_TEXT.progressSuffix === "（全文多轮推理，可能需要几分钟）" && DOCUMENTS_TEXT.progressDefault === "多轮推理进行中…", "进度后缀与默认句与改版前菜单相同");
+      ok(DOCUMENTS_TEXT.progressSuffix === "（要分几轮读完全文，可能需要几分钟）" && DOCUMENTS_TEXT.progressDefault === "多轮推理进行中…", "进度后缀写直白（审查 ⑥e）；默认句与改版前菜单相同");
     }
     // 发满 12 次
     {
@@ -218,7 +235,7 @@ async function main() {
       let changed = 0;
       const out = await generateThenRefresh({ projectId: "p1", docType: "analyst_memo", fetchImpl: f, reload: async () => void reloads++, onChanged: () => void changed++ });
       ok(GENERATE_MAX_ROUNDS === 12 && calls.length === 12, "发满 12 次后停下", calls.length);
-      ok(!out.ok && out.messageZh === "多轮生成超出轮次上限，请再点一次继续" && reloads === 0 && changed === 0, "写「多轮生成超出轮次上限，请再点一次继续」，不读列表、不请求汇总", out);
+      ok(!out.ok && out.messageZh === "这次还没生成完。再点一次按钮会接着上次的进度做，不会从头来。" && reloads === 0 && changed === 0, "写「这次还没生成完。再点一次按钮会接着上次的进度做…」，不读列表、不请求汇总", out);
     }
     // 失败与请求失败
     {
@@ -243,7 +260,7 @@ async function main() {
     {
       const { f, calls } = fakeFetch([{ status: 200, body: { documents: [{ id: "a", docType: "teammate_tasks", createdAt: "2026-11-30T00:00:00.000Z" }] } }]);
       const docs = await loadGeneratedDocs("p1", f);
-      ok(docs?.length === 1 && calls[0]!.url === "/api/projects/p1/generate-pdf" && (calls[0]!.init?.method ?? "GET") === "GET" && calls[0]!.init?.cache === "no-store", "读列表：GET 同一接口、不缓存");
+      ok(docs?.length === 1 && calls[0]!.url === "/api/projects/p1/bid-page/documents" && (calls[0]!.init?.method ?? "GET") === "GET" && calls[0]!.init?.cache === "no-store", "读列表：GET 新页面自己的列表接口、不缓存");
       ok((await loadGeneratedDocs("p1", fakeFetch([{ status: 500, body: { error: "x" } }]).f)) === null && (await loadGeneratedDocs("p1", fakeFetch(["throw"]).f)) === null && (await loadGeneratedDocs("p1", fakeFetch([{ status: 200, body: { nope: 1 } }]).f)) === null, "出错 / 请求失败 / 形状不对 → null（页面写「文件列表没读出来」）");
     }
   }
@@ -252,12 +269,43 @@ async function main() {
   {
     const src = read("src/lib/bid-page-v2/documents/contract.ts");
     const imports = [...src.matchAll(/^import .* from "([^"]+)";$/gm)].map((m) => m[1]);
-    ok(imports.join() === "@/lib/bid-workflow/pdf-doc-types,@/lib/bid-page-v2/quote-line/contract" && /^import type \{ ExportAvailability \}/m.test(src), "只引停用类型表（纯常量）与一个类型：能进浏览器", imports);
+    ok(imports.join() === "@/lib/bid-workflow/pdf-doc-types,@/lib/projects/generate/legacy-doc-filter,@/lib/bid-page-v2/quote-line/contract" && /^import type \{ ExportAvailability \}/m.test(src), "只引停用类型表、乱码件判定（都是纯函数、没有引用）与一个类型：能进浏览器", imports);
+    ok(!/^import /m.test(read("src/lib/projects/generate/legacy-doc-filter.ts")) && !/^import /m.test(read("src/lib/bid-workflow/pdf-doc-types.ts")), "那两个模块自己不引任何东西");
     ok(!/server-only|@\/lib\/db|node:/.test(stripComments(src)), "不引服务端模块");
     const step = stripComments(read("src/components/bid-page-v2/documents-step.tsx"));
     ok(!/ProjectGenerateMenu|project-generate-menu/.test(step) && /<BidDraftGateNotes gates=\{props\.gates\} \/>/.test(step), "③ 的组件不挂改版前的菜单；投标文件起草的提醒用既有的同一个组件");
     ok(/generateThenRefresh\(\{ projectId, docType, fetchImpl: apiFetch/.test(step) && /loadGeneratedDocs\(projectId, apiFetch\)/.test(step), "组件的生成与读列表用这里测过的函数（带 401 跳登录的 apiFetch）");
     ok(/disabled=\{!!busy\}/.test(step), "正在生成时所有生成按钮不可点");
+  }
+
+  console.log("\n━━━ 9. 审查后补的：旧版标记、序号、下载名、存成网页文件、起草提醒、以前做法的文件、本地时间 ━━━");
+  {
+    ok(historyTagZh({ docType: "teammate_tasks", stale: true }) === "旧版" && historyTagZh({ docType: "tech_confirm", stale: true }) === "已停用" && historyTagZh({ docType: "customer_quotation", stale: true }) === "可能过期" && historyTagZh({ docType: "customer_quotation", stale: false }) === null, "以前生成的文件的标记：六类的旧版本写「旧版」、停用两类「已停用」、其余过期的「可能过期」");
+    ok(historyTagZh({ docType: "bid_draft", stale: false, restricted: true }) === "只给负责人和财务查看", "以前做法生成、看不到金额的人打不开的：标「只给负责人和财务查看」");
+    ok(DOCUMENTS_TEXT.staleLatest === "可能过期（之后项目里传过新文件）", "最新一份过期时写清原因（项目里传过新文件）");
+    ok(versionZh({ docType: "customer_quotation", version: 4 }) === "第 4 份" && versionZh({ docType: "supplier_rfq", version: 4 }) === "第 4 版", "给客户的报价单写「第 N 份」（是本项目第几份报价单文件，不是报价的版本）");
+    ok(downloadNameOf({ docType: "owner_clarification", title: "RFI 问题清单（中英） v2", version: 2 }) === "澄清问题清单 第2版.pdf" && downloadNameOf({ docType: "customer_quotation", title: "Quotation Q-1 Rev 0 · PDF #1", version: 1 }) === "给客户的报价单 第1份.pdf" && downloadNameOf({ docType: "tech_confirm", title: "x", version: 1 }) === "供应商技术确认表 第1版.pdf", "下载的文件名用中文名 + 第几版（与那一行对得上）");
+    ok(downloadNameOf({ docType: "something_else", title: "别的文件", version: 1 }) === "别的文件.pdf" && downloadNameOf({ docType: "something_else", title: "", version: 1 }) === "生成的文件.pdf", "认不出的类型用标题");
+    ok(generatedDocHidden({ document: { metaJson: JSON.stringify({ renderMode: "html_fallback:chromium_unavailable" }), blobUrl: "/x.html" } }) === true && generatedDocHidden({ document: { metaJson: JSON.stringify({ renderMode: "chromium_pdf" }), blobUrl: "/x.pdf" } }) === false && generatedDocHidden({}) === false && generatedDocHidden(null) === false, "成功响应里那份会不会被列表滤掉：与列表同一个判定");
+    const fb = await runGenerate("p1", "teammate_tasks", async () => ({ status: 200, ok: true, json: async () => ({ document: { id: "z", metaJson: JSON.stringify({ renderMode: "html_fallback:x" }), blobUrl: "/f.html" }, notices: ["另一句。"] }) }));
+    ok(fb.ok && fb.notice === `${DOCUMENTS_TEXT.fallbackHidden} 另一句。`, "存成了网页文件：成功，但那一行写明这一份不在列表里、再生成一次（提醒排在前面）", fb);
+    ok(!/[A-Za-z]{3,}/.test(DOCUMENTS_TEXT.fallbackHidden.replace(/PDF/g, "")), "这句没有英文");
+    const g1 = bidDraftGatesZh({ noGoZh: "投标决定是不投（No-Go，2026-11-20定的）：照常可以起草，请确认是否还要准备投标文件", pendingAnalysisZh: null });
+    const g2 = bidDraftGatesZh({ noGoZh: "投标决定是不投（No-Go）：照常可以起草，请确认是否还要准备投标文件", pendingAnalysisZh: "当前分析还没批准，起草会基于未确认的要求" });
+    ok(g1?.noGoZh === "投标决定是不投（2026-11-20 定的）：照常可以起草，请确认是否还要准备投标文件" && g2?.noGoZh === "投标决定是不投：照常可以起草，请确认是否还要准备投标文件" && g2?.pendingAnalysisZh === "当前分析还没批准，起草会基于未确认的要求", "起草提醒在 ③ 不写「No-Go」（有日期 / 没日期），另一条原样", [g1, g2]);
+    ok(bidDraftGatesZh(undefined) === undefined && bidDraftGatesZh({ noGoZh: null, pendingAnalysisZh: null })?.noGoZh === null, "没有提醒时原样");
+    const restricted = parseGeneratedDocs({ documents: [{ id: "r", docType: "bid_draft", version: 1, createdAt: "2026-11-20T00:00:00.000Z", restricted: true, title: "", fileUrl: "/should-not-keep", blobUrl: "/x" }] });
+    ok(restricted?.[0]?.restricted === true && restricted[0]!.fileUrl === null && restricted[0]!.blobUrl === null, "以前做法生成、只给类型与时间的那份：解析后没有地址（就算接口给了也不留）", restricted);
+    // 以前做法生成、可能带金额（审查 ③1）
+    const at = (iso: string) => new Date(iso);
+    ok(legacyDocMayCarryAmounts({ docType: "analyst_memo", createdAt: at("2026-08-25T00:00:00Z"), metaJson: JSON.stringify({ conclusionVersion: "tender-analyst-memo/v1" }) }) && !legacyDocMayCarryAmounts({ docType: "analyst_memo", createdAt: at("2026-08-25T00:00:00Z"), metaJson: JSON.stringify({ conclusionVersion: "analyst_memo_v2" }) }), "分析师备忘录：只认 v1");
+    ok(legacyDocMayCarryAmounts({ docType: "supplier_rfq", createdAt: at("2026-11-19T00:00:00Z"), metaJson: "{}" }) && legacyDocMayCarryAmounts({ docType: "tech_confirm", createdAt: at("2026-11-20T00:00:00Z"), metaJson: null }) && !legacyDocMayCarryAmounts({ docType: "supplier_rfq", createdAt: at("2026-11-19T00:00:00Z"), metaJson: JSON.stringify({ conclusionVersion: "analyst_synthesis_v1" }) }) && !legacyDocMayCarryAmounts({ docType: "supplier_rfq", createdAt: at("2026-11-25T00:00:00Z"), metaJson: JSON.stringify({ conclusionVersion: "rfq_sheet_v1" }) }), "询价单 / 技术确认表：CHAIN-4b 部署前、不是分析综合那一版的才算");
+    ok(legacyDocMayCarryAmounts({ docType: "owner_clarification", createdAt: at("2026-11-23T12:00:00Z"), metaJson: null }) && legacyDocMayCarryAmounts({ docType: "bid_draft", createdAt: at("2026-11-01T00:00:00Z"), metaJson: null }) && !legacyDocMayCarryAmounts({ docType: "bid_draft", createdAt: at("2026-11-24T00:00:00Z"), metaJson: null }), "澄清问题清单 / 起草稿：CHAIN-2d 部署前的才算");
+    ok(!["internal_analysis", "teammate_tasks", "customer_quotation", "china_supplier_brief"].some((t) => legacyDocMayCarryAmounts({ docType: t, createdAt: at("2026-01-01T00:00:00Z"), metaJson: null })), "其余类型不按这条（内部项目分析与给客户的报价单整类另挡；任务单历来不拼项目上下文）");
+    ok(CHAIN_4B_CUTOFF.toISOString() === "2026-11-20T00:26:27.000Z" && CHAIN_2D_CUTOFF.toISOString() === "2026-11-23T16:48:31.000Z", "截止时间 = 合并时间（#522 2026-11-19 18:26:27 UTC、#538 2026-11-23 10:48:31 UTC）再加 6 小时");
+    // 浏览器本地时间：换一个时区跑同一个函数（审查 ②6：测试固定了 UTC，本地时间没被测到）
+    const out = execFileSync(process.execPath, ["--import", "tsx", "-e", `import("${join(process.cwd(), "src/lib/bid-page-v2/documents/contract.ts").replace(/\\/g, "/")}").then((m) => console.log((m.formatGeneratedAtZh ?? m.default.formatGeneratedAtZh)("2026-11-29T09:05:00.000Z")))`], { env: { ...process.env, TZ: "Asia/Shanghai" }, encoding: "utf8" }).trim();
+    ok(out === "2026-11-29 17:05", "上海时区下写本地时间 17:05（不是 UTC 的 09:05）", out);
   }
 
   console.log(`\n${pass} 通过，${fail} 失败`);

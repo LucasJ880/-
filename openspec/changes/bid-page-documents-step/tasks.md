@@ -1,10 +1,11 @@
 # Tasks：第 ③ 步「出文件」按用途分组（BIDPAGE-7）
 
-- [x] 1. 纯逻辑与文案：`src/lib/bid-page-v2/documents/contract.ts`。
+- [x] 1. 纯逻辑与文案：`src/lib/bid-page-v2/documents/contract.ts`、`amount-risk.ts`。
   - 七行常量表（类型、组、名称、用途）与组的先后（design D2、D8）；
   - 每行取最新一份、「以前生成的文件」的分拣与中文名称、金额门的过滤（D4）；
   - 时间写法、下载地址（与改版前菜单同一写法，D2）；
-  - 出错说明的判定（D3）、`notices` 的取法；
+  - 出错说明的判定（D3：放行的错误码、几句已知说明的固定句）、`notices` 与网页回落的提醒、起草提醒的改写；
+  - 以前做法生成、可能带金额的判定（D10）；
   - 生成流程：注入 `fetch` 的异步函数，最多 12 次（D3）。
 
   verify：`npx tsx src/lib/bid-page-v2/__tests__/documents.test.ts` 全过，覆盖 spec `tender/bid-page-documents`：
@@ -12,15 +13,17 @@
   - 「每一行的按钮」的下载地址（与菜单同一组输入同一输出）；
   - 「生成照旧走既有接口」的两个场景（请求序列、请求体只有 `docType`、发满 12 次）；
   - 「没生成成功时说明原因」「生成成功时带回的提醒」；
-  - 「以前生成的文件」的分拣；
+  - 「以前生成的文件」的分拣与标记、「以前的做法生成、可能带金额的文件」的判定与截止时间；
+  - 换一个时区写本地时间；
   - 源码断言：`contract.ts` 只引能进浏览器的模块。
 
   注册进 `scripts/test-all.sh` 与 `scripts/test-ci-unit.sh`，接在 BIDPAGE-2 的行之后。
 
-- [x] 2. 组件：`src/components/bid-page-v2/documents-step.tsx`。
+- [x] 2. 组件与 ③ 的列表接口：`src/components/bid-page-v2/documents-step.tsx`；`src/lib/bid-page-v2/documents/service.ts` + `src/app/api/projects/[id]/bid-page/documents/route.ts`（D9、D10）。
   - 三组七行；每行名称、用途、时间、按钮；
   - 投标文件起草挂 `BidDraftGateNotes`；
-  - 内部项目分析与价格表导出两行的金额门；
+  - 内部项目分析与价格表导出两行的金额门、以前做法的那一版只能重新生成；
+  - 看得到金额、不能编辑的人只有价格表导出那一行（`PriceExportOnly`）；
   - 「以前生成的文件」折叠块；
   - 读取中、出错与重试；
   - 生成中的不可点与那一行的说明。
@@ -30,11 +33,13 @@
   - 改版前菜单的静态渲染 sha256 是在 main 上录下的；
   - 源码断言改版前的页签、菜单、生成接口不引新模块。
 
+  `NODE_ENV=test DATABASE_ENVIRONMENT=isolated npx tsx src/lib/bid-page-v2/__tests__/documents-db.isolated.test.ts` 全过，覆盖「③ 的文件列表接口」「带金额的文件只给看得到金额的人」「以前的做法生成、可能带金额的文件」的接口部分。
+
   注册同上。
 
 - [x] 3. 挂到新页面：
   - `bid-page-v2.tsx` 的 ③ 改挂 `DocumentsStep`，去掉 `ProjectGenerateMenu` 的引用；
-  - ③ 生成成功后刷新汇总，算自己开合过；
+  - ③ 生成成功后刷新汇总，算自己开合过；没有编辑权限、看得到金额时挂 `PriceExportOnly`；
   - `quote-step.tsx` 加可选 `onExportChange` 与导出地址函数，② 底部改用它（D5）；
   - 页面把 ② 报来的可用性交给 ③。
 
@@ -43,14 +48,15 @@
   - `npx tsx src/components/bid-page-v2/__tests__/quote-step.test.tsx`：② 把可用性交给 ③、② 底部的导出地址不变。
 
 - [x] 4. 「下一步」顺带那句（D6）：
-  - `next-step.ts` 拆成两组规则与 `NEEDS_EDIT_ALSO_ZH`，`BidPageFacts` 加 `canDraftRfq`；
+  - `next-step.ts` 拆成三种顺带（编辑、审批人、财务），`BidPageFacts` 加 `canDraftRfq`；
+  - 汇总里「已生成 N 种文件」看不到金额时不计两类；
   - `service.ts` 的 `BidPageAccess` 加同名项；
   - `bid-page-summary/route.ts` 用 `canEditSourcing(access)` 算；
   - 改 `next-step.test.ts`、`quote-line.test.ts`、`bid-page-v2.test.tsx` 里构造事实的地方。
 
   verify：
-  - `npx tsx src/lib/bid-page-v2/__tests__/next-step.test.ts`：spec `tender/bid-page`「「下一步」是确定性的查表」的「看不到金额的人要做的事」「不能起草询价的人要做的事」；
-  - `NODE_ENV=test DATABASE_ENVIRONMENT=isolated npx tsx src/lib/bid-page-v2/__tests__/bid-page-summary-db.isolated.test.ts`：「没有财务查看权的项目管理员起草询价」三种身份。
+  - `npx tsx src/lib/bid-page-v2/__tests__/next-step.test.ts`：spec `tender/bid-page`「「下一步」是确定性的查表」的「看不到金额的人要做的事」「不能在 ① 编辑的人要做的事」；
+  - `NODE_ENV=test DATABASE_ENVIRONMENT=isolated npx tsx src/lib/bid-page-v2/__tests__/bid-page-summary-db.isolated.test.ts`：「没有财务查看权的项目管理员起草询价」三种身份，spec `tender/bid-page-documents`「③ 标题那句只数看得到的种类」。
 
 - [ ] 5. 门禁与开关关：
   - `npm test`：失败名单与 main 基线逐项相同；

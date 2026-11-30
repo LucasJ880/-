@@ -185,6 +185,7 @@ async function entryFlow() {
   // BIDPAGE-7：③ 不再挂改版前的「一键生成文档」菜单（改版前的页面照挂）；生成成功后刷新汇总，价格表导出用 ② 报来的状态
   ok(!/ProjectGenerateMenu|project-generate-menu/.test(pageSrc) && /<ProjectGenerateMenu\b/.test(stripComments(read("src/components/project-detail/tabs/bid-tab.tsx"))), "新页面不再引用改版前的菜单；改版前的页签照挂");
   ok(/documents: view\.viewer\.canGenerate \? \(\s*<DocumentsStep projectId=\{projectId\} canViewAmounts=\{showAmounts\} priceExport=\{priceExport\} onChanged=\{onDocumentsChanged\} \/>/.test(pageSrc), "③ 有编辑权限才挂文件表，金额门与 ② 的导出状态由页面传");
+  ok(/\) : \(\s*<div className="space-y-4">\s*<AmountsHiddenNote textZh=\{DOCUMENTS_NO_EDIT_ZH\} testId="bid-page-documents-no-edit" \/>\s*\{showAmounts \? <PriceExportOnly projectId=\{projectId\} priceExport=\{priceExport\} \/> : null\}/.test(pageSrc), "③ 没有编辑权限：那句说明；看得到金额的人另有价格表导出那一行（「下一步」「已定」会带他们来）");
   ok(/const onDocumentsChanged = useCallback\(\(\) => \{\s*userTouched\.current = true;\s*onRefresh\?\.\(\);\s*\}, \[onRefresh\]\);/.test(pageSrc), "③ 生成成功后刷新汇总，算自己开合过（不把 ③ 收起）");
   ok(/<QuoteStep projectId=\{projectId\} onBidChanged=\{onBidChanged\} onExportChange=\{setPriceExport\} \/>/.test(pageSrc) && /useState<PriceExportState>\(\{ kind: "loading" \}\)/.test(pageSrc), "② 把价格表导出的状态报给页面，起初是「正在读取」");
   // BIDPAGE-2：① 不再挂采购工作台链接卡与关联供应商卡（改版前的页面照挂）；询价区挂在 ① 的新组件里

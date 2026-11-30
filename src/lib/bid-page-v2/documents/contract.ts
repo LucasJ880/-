@@ -6,6 +6,7 @@
  * 金额门（内部项目分析、给客户的报价单）只决定新页面显示什么，接口口径不在这里（design D4）。
  */
 import { RETIRED_PROJECT_PDF_DOC_TYPES, type ProjectPdfDocType } from "@/lib/bid-workflow/pdf-doc-types";
+import { isLegacyGarbledGeneratedDoc } from "@/lib/projects/generate/legacy-doc-filter";
 import type { ExportAvailability } from "@/lib/bid-page-v2/quote-line/contract";
 
 /* ---------------------------------- 分组与七行 ---------------------------------- */
@@ -25,13 +26,13 @@ export type DocRowKey = ProjectPdfDocType | "price_schedule";
 export type DocRowDef = { key: DocRowKey; group: DocGroup; nameZh: string; purposeZh: string };
 
 export const DOC_ROWS: readonly DocRowDef[] = [
-  { key: "bid_draft", group: "tenderer", nameZh: "投标文件起草", purposeZh: "英文提交稿，附中文审阅注；交出去之前逐段核对" },
-  { key: "owner_clarification", group: "tenderer", nameZh: "澄清问题清单", purposeZh: "中英对照的澄清问题，可以直接提交给招标方" },
-  { key: "price_schedule", group: "tenderer", nameZh: "按招标方价格表导出", purposeZh: "逐行报价的单价与合计，按招标方价格表的行导出" },
-  { key: "supplier_rfq", group: "supplier", nameZh: "供应商询价单", purposeZh: "发给供应商的询价单，与起草询价时附上的是同一份" },
-  { key: "analyst_memo", group: "internal", nameZh: "分析师备忘录", purposeZh: "招标事实、评标标准、市场基准与投不投的结论" },
-  { key: "internal_analysis", group: "internal", nameZh: "内部项目分析", purposeZh: "内部看的投标分析：风险、相似项目与已确认的要点；有我方报价与中标价时写出价差" },
-  { key: "teammate_tasks", group: "internal", nameZh: "同事任务单", purposeZh: "项目里还没做完的任务：谁负责、什么时候到期" },
+  { key: "bid_draft", group: "tenderer", nameZh: "投标文件起草", purposeZh: "英文投标稿（草稿），附中文审阅注；逐段核对、删掉审阅注再交" },
+  { key: "owner_clarification", group: "tenderer", nameZh: "澄清问题清单", purposeZh: "中英对照的澄清问题：英文那列核对后逐条交给招标方，中文和「为什么问」只给内部看" },
+  { key: "price_schedule", group: "tenderer", nameZh: "按招标方价格表导出", purposeZh: "逐行报价每一行的单价与合计；行取自逐行表，交出去之前与招标方的价格表核对" },
+  { key: "supplier_rfq", group: "supplier", nameZh: "供应商询价单", purposeZh: "按已确认的要求生成的询价单，格式与起草询价时附的相同（不含起草时另填的数量、目的地与补充问题）" },
+  { key: "analyst_memo", group: "internal", nameZh: "分析师备忘录", purposeZh: "通读招标文件写的投标备忘录：采购要点、技术规格与引用的标准、商务条款、风险、市场价参考与投不投的判断" },
+  { key: "internal_analysis", group: "internal", nameZh: "内部项目分析", purposeZh: "内部讨论投不投用：建议结论、废标风险、要求与风险、澄清问题、下一步；还没有招标分析结果时改写相似项目与已确认的要点，有我方报价与中标价时写出价差" },
+  { key: "teammate_tasks", group: "internal", nameZh: "同事任务单", purposeZh: "项目里还没做完的任务（最多 20 条）：谁负责、优先级、什么时候到期" },
 ];
 
 /** 给客户的报价单（报价引擎生成，也在生成文件列表里） */
@@ -45,6 +46,10 @@ export const AMOUNT_DOC_TYPES: ReadonlySet<string> = new Set(["internal_analysis
 export const DOCUMENTS_TEXT = {
   notGenerated: "还没生成",
   stale: "可能过期",
+  /** 最新一份标了过期：生成以后项目里传过新文件 */
+  staleLatest: "可能过期（之后项目里传过新文件）",
+  /** 以前生成的文件里，同一类的旧版本 */
+  oldVersion: "旧版",
   retired: "已停用",
   generate: "生成",
   regenerate: "重新生成",
@@ -52,21 +57,30 @@ export const DOCUMENTS_TEXT = {
   download: "下载",
   generating: "正在生成…",
   progressDefault: "多轮推理进行中…",
-  progressSuffix: "（全文多轮推理，可能需要几分钟）",
-  roundLimit: "多轮生成超出轮次上限，请再点一次继续",
+  progressSuffix: "（要分几轮读完全文，可能需要几分钟）",
+  roundLimit: "这次还没生成完。再点一次按钮会接着上次的进度做，不会从头来。",
   noPermission: "生成文件需要项目编辑权限，请找项目负责人。",
-  analysisMissing: "先在「招标要求」完成招标分析（待复核或已批准都可以），再生成分析师备忘录。",
+  analysisMissing: "先在「招标要求」完成招标分析（等待审核或已批准都可以），再生成分析师备忘录。",
+  memoNoText: "招标文件还没有可读的文字，先在「招标要求」确认文件已解析、招标分析已完成，再生成分析师备忘录。",
+  draftNoAnalysis: "先在「招标要求」完成招标分析（等待审核或已批准都可以），再起草投标文件。",
   genericError: "没有生成成功，请稍后再试；一直不行请联系管理员。",
+  /** 生成成功、但这次没能存成 PDF：改存的网页文件不进列表（改版前就这样过滤），那一行看不到它 */
+  fallbackHidden: "这次没能生成正常的文件（改存成了网页文件），这类文件不在列表里显示。请再生成一次；一直不行请联系管理员。",
   loadingList: "正在读取文件列表…",
-  listError: "文件列表没读出来。",
+  listError: "文件列表没加载出来。",
   retry: "重试",
-  internalLocked: "内部项目分析会写出我方报价与中标价，只给项目负责人和有财务查看权的同事生成、查看。",
+  internalLocked: "内部项目分析可能写出我方报价与中标价，只给项目负责人和有财务查看权的同事生成、查看。",
   priceHidden: "价格表带单价与合计，只给项目负责人和有财务查看权的同事导出。",
   priceTime: "导出时按我方报价现算",
   priceExport: "导出",
   priceLoading: "正在读取…",
   priceDisabled: "报价功能未开通，没有可导出的价格表。",
-  priceError: "报价没读出来，请到「定报价」里看。",
+  priceError: "报价列表没加载出来，暂时不能导出，请刷新页面再试。",
+  /** 不可用原因后面补一句去哪处理（原因与 ② 底部同一句） */
+  priceWhere: "（在「定报价」里处理）",
+  /** 最新一份是以前的做法生成、可能带金额（看的人看不到金额） */
+  restrictedRow: "这一版是以前的做法生成的，可能带我方报价或成本，只给项目负责人和有财务查看权的同事打开。重新生成会按现在的做法出一版。",
+  restrictedTag: "只给负责人和财务查看",
 } as const;
 
 export const priceVersionZh = (version: number) => `我方报价第 ${version} 版`;
@@ -84,6 +98,8 @@ export type GeneratedDoc = {
   createdAt: string;
   fileUrl: string | null;
   blobUrl: string | null;
+  /** 以前的做法生成、可能带金额，看的人看不到金额：只有类型、版本、时间，没有标题与地址（design D10） */
+  restricted?: boolean;
 };
 
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
@@ -108,8 +124,9 @@ export function parseGeneratedDocs(body: unknown): GeneratedDoc[] | null {
       title: str(d.title) ?? "",
       stale: d.stale === true,
       createdAt,
-      fileUrl: str(d.fileUrl),
-      blobUrl: str(d.blobUrl),
+      fileUrl: d.restricted === true ? null : str(d.fileUrl),
+      blobUrl: d.restricted === true ? null : str(d.blobUrl),
+      ...(d.restricted === true ? { restricted: true } : {}),
     });
   }
   return out;
@@ -166,8 +183,19 @@ export function lastGeneratedZh(d: GeneratedDoc | null | undefined): string {
   return d ? `上次生成：${formatGeneratedAtZh(d.createdAt)}（第 ${d.version} 版）` : DOCUMENTS_TEXT.notGenerated;
 }
 
+/** 第几版；给客户的报价单的序号是本项目第几份报价单文件，不是报价的版本，写「第 N 份」 */
+export const versionZh = (d: Pick<GeneratedDoc, "docType" | "version">) => (d.docType === CUSTOMER_QUOTATION_DOC_TYPE ? `第 ${d.version} 份` : `第 ${d.version} 版`);
+
 export function historyLineZh(d: GeneratedDoc): string {
-  return `${docNameZh(d)} 第 ${d.version} 版 · ${formatGeneratedAtZh(d.createdAt)}`;
+  return `${docNameZh(d)} ${versionZh(d)} · ${formatGeneratedAtZh(d.createdAt)}`;
+}
+
+/** 以前生成的文件每一份的标记：停用两类「已停用」；仍在生成的六类的旧版本「旧版」（生成新版时旧版都会被标过期）；其余标了过期的「可能过期」 */
+export function historyTagZh(d: Pick<GeneratedDoc, "docType" | "stale" | "restricted">): string | null {
+  if (d.restricted) return DOCUMENTS_TEXT.restrictedTag;
+  if (isRetiredDocType(d.docType)) return DOCUMENTS_TEXT.retired;
+  if (ROW_DOC_TYPES.has(d.docType)) return DOCUMENTS_TEXT.oldVersion;
+  return d.stale ? DOCUMENTS_TEXT.stale : null;
 }
 
 /** 打开用的地址（与改版前菜单同一取法） */
@@ -175,6 +203,12 @@ export const docUrlOf = (d: Pick<GeneratedDoc, "fileUrl" | "blobUrl">): string |
 
 /** 下载用的文件名（与改版前菜单同一取法：标题，没有 .pdf 后缀时补上；真实后缀在下载地址里按存储地址改） */
 export const downloadFilenameOf = (title: string) => (title.endsWith(".pdf") ? title : `${title}.pdf`);
+
+/** 新页面上下载的文件名：认得的类型用中文名 + 第几版（与那一行的名称对得上；标题里有「RFI」「Quotation」），认不出的用标题 */
+export function downloadNameOf(d: Pick<GeneratedDoc, "docType" | "title" | "version">): string {
+  const known = ROW_DOC_TYPES.has(d.docType) || isRetiredDocType(d.docType) || d.docType === CUSTOMER_QUOTATION_DOC_TYPE;
+  return downloadFilenameOf(known ? `${docNameZh(d)} ${versionZh(d).replace(/ /g, "")}` : d.title || "生成的文件");
+}
 
 /**
  * 下载地址：与改版前菜单 `withDownloadParam` 同一写法（design D2）——加 `download=1`，`filename` 的后缀跟随存储地址的
@@ -201,14 +235,31 @@ export function hasEnglishWord(text: string): boolean {
   return /[A-Za-z]{3,}/.test(text.replace(/PDF/g, ""));
 }
 
+/**
+ * 这几种错误码的说明本来就是写给人看的中文（询价单不生成的几种原因、招标身份命中、已停用的类型）：原样写。
+ * 招标身份命中的位置可能带「要求 GEN-003」这类编号，不能因为编号里有字母就换成兜底句（那是内容问题，重试没用）
+ */
+export const CURATED_ERROR_CODES: ReadonlySet<string> = new Set(["IDENTITY_LEAK", "NO_CONFIRMED_REQUIREMENTS", "SENSITIVE_LEAK", "RFQ_SHEET_RENDER_FAILED", "RFQ_SHEET_TOO_LARGE", "DOC_TYPE_RETIRED"]);
+
 /** 没生成成功时那一行写什么（design D3） */
 export function generateErrorZh(status: number | null, body: unknown): string {
   if (status === 403) return DOCUMENTS_TEXT.noPermission;
-  const raw = body && typeof body === "object" ? (body as { error?: unknown }).error : null;
-  const msg = typeof raw === "string" ? raw.trim() : "";
+  const b = body && typeof body === "object" ? (body as { error?: unknown; errorCode?: unknown }) : {};
+  const msg = typeof b.error === "string" ? b.error.trim() : "";
+  if (msg && typeof b.errorCode === "string" && CURATED_ERROR_CODES.has(b.errorCode)) return msg;
   if (msg.startsWith("先完成标书分析")) return DOCUMENTS_TEXT.analysisMissing;
+  if (msg.includes("没有已解析的页级文本")) return DOCUMENTS_TEXT.memoNoText;
+  if (msg.startsWith("尚无已完成的分析")) return DOCUMENTS_TEXT.draftNoAnalysis;
+  if (msg === "服务器内部错误") return DOCUMENTS_TEXT.genericError;
   if (msg && !hasEnglishWord(msg)) return msg;
   return DOCUMENTS_TEXT.genericError;
+}
+
+/** 起草接口给的「投标决定是不投（No-Go，日期定的）…」在新页面上不写「No-Go」（共用的说法不改，只在 ③ 改写） */
+export function bidDraftGatesZh<T extends { noGoZh: string | null; pendingAnalysisZh: string | null }>(gates: T | undefined): T | undefined {
+  if (!gates?.noGoZh) return gates;
+  const noGoZh = gates.noGoZh.replace(/（No-Go，\s*/g, "（").replace(/（No-Go）/g, "").replace(/No-Go/g, "不投").replace(/(\d)定的/g, "$1 定的");
+  return { ...gates, noGoZh };
 }
 
 /** 成功响应里带回的提醒（RFQ-PDF-2 会加 `notices`）：是一组字符串才写，空的去掉；不是就没有 */
@@ -225,6 +276,14 @@ export const GENERATE_MAX_ROUNDS = 12;
 export type DocsFetch = (input: string, init?: RequestInit) => Promise<{ status: number; ok: boolean; json: () => Promise<unknown> }>;
 
 export type GenerateOutcome = { ok: true; notice: string | null } | { ok: false; messageZh: string };
+
+/** 成功响应里的那份文件会不会被列表滤掉（PDF 没生成出来、改存了网页文件：改版前就这样过滤） */
+export function generatedDocHidden(body: unknown): boolean {
+  const d = body && typeof body === "object" ? (body as { document?: unknown }).document : null;
+  if (!d || typeof d !== "object") return false;
+  const x = d as { metaJson?: unknown; blobUrl?: unknown };
+  return isLegacyGarbledGeneratedDoc({ metaJson: typeof x.metaJson === "string" ? x.metaJson : null, blobUrl: typeof x.blobUrl === "string" ? x.blobUrl : null });
+}
 
 /**
  * 生成一份：与改版前菜单同一请求（POST `{ docType }`）；回「还在进行」就再发，最多 12 次（分析师备忘录的多轮管线）。
@@ -249,7 +308,10 @@ export async function runGenerate(projectId: string, docType: ProjectPdfDocType,
     }
     if (!ok) return { ok: false, messageZh: generateErrorZh(status, body) };
     const b = (body ?? {}) as { inProgress?: unknown; statusZh?: unknown };
-    if (!b.inProgress) return { ok: true, notice: noticesOf(body) };
+    if (!b.inProgress) {
+      const notices = [generatedDocHidden(body) ? DOCUMENTS_TEXT.fallbackHidden : null, noticesOf(body)].filter((x): x is string => !!x);
+      return { ok: true, notice: notices.length > 0 ? notices.join(" ") : null };
+    }
     onProgress(typeof b.statusZh === "string" && b.statusZh ? b.statusZh : DOCUMENTS_TEXT.progressDefault);
   }
   return { ok: false, messageZh: DOCUMENTS_TEXT.roundLimit };
@@ -272,10 +334,10 @@ export async function generateThenRefresh(input: {
   return outcome;
 }
 
-/** 读生成文件列表：成功为记录，出错 / 请求失败 / 形状不对为 null */
+/** 读 ③ 的文件列表（新页面自己的只读接口，design D9）：成功为记录，出错 / 请求失败 / 形状不对为 null */
 export async function loadGeneratedDocs(projectId: string, fetchImpl: DocsFetch): Promise<GeneratedDoc[] | null> {
   try {
-    const res = await fetchImpl(`/api/projects/${encodeURIComponent(projectId)}/generate-pdf`, { cache: "no-store" });
+    const res = await fetchImpl(`/api/projects/${encodeURIComponent(projectId)}/bid-page/documents`, { cache: "no-store" });
     if (!res.ok) return null;
     return parseGeneratedDocs(await res.json().catch(() => null));
   } catch {

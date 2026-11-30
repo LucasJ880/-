@@ -11,6 +11,7 @@
  */
 import { db } from "@/lib/db";
 import { isLegacyGarbledGeneratedDoc } from "@/lib/projects/generate/legacy-doc-filter";
+import { AMOUNT_DOC_TYPES } from "./documents/contract";
 import { isLineModeQuote } from "./quote-line/contract";
 import { resolveTenderBid } from "@/lib/quote-engine/tender-bid";
 import { loadWebNextStepInput, type NextStepProject } from "@/lib/tender-next-step/service";
@@ -86,7 +87,8 @@ export async function loadBidPageFacts(input: { project: NextStepProject; userId
   let generatedKinds = 0;
   if (access.canManage) {
     const docs = await db.projectGeneratedDocument.findMany({ where: { projectId }, select: { docType: true, metaJson: true, blobUrl: true } });
-    generatedKinds = new Set(docs.filter((d) => !isLegacyGarbledGeneratedDoc(d)).map((d) => d.docType)).size;
+    // 看不到金额的人在 ③ 看不到内部项目分析与给客户的报价单（BIDPAGE-7），这两类也不计进「已生成 N 种文件」
+    generatedKinds = new Set(docs.filter((d) => !isLegacyGarbledGeneratedDoc(d) && (access.canViewAmounts || !AMOUNT_DOC_TYPES.has(d.docType))).map((d) => d.docType)).size;
   }
 
   return {

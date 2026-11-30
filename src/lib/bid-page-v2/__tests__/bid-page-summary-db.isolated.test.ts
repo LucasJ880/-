@@ -328,14 +328,21 @@ async function main() {
     const v9padmin = await view(P9, PADMIN), v9fin = await view(P9, FINREAD), v9owner = await view(P9, OWNER), vEx = await view(PEX, EXOWNER);
     ok([v9padmin, v9fin, v9owner, vEx].every((x) => x.rule === "no_rfq_sent"), "四个人都得出「起草询价」", [v9padmin.rule, v9fin.rule, v9owner.rule, vEx.rule]);
     ok(v9padmin.alsoZh === null && v9padmin.viewer.canViewAmounts === false, "没有财务查看权的项目管理员：能在 ① 起草询价，不再顺带那句", v9padmin);
-    ok(v9fin.alsoZh === "这一步要有项目编辑权限的同事来做" && v9fin.viewer.canViewAmounts === true, "企业范围持财务查看权的项目只读成员：看得到金额，但不能起草 → 顺带「这一步要有项目编辑权限的同事来做」", v9fin);
-    ok(vEx.alsoZh === "这一步要有项目编辑权限的同事来做" && vEx.viewer.canGenerate === true, "已离开组织的项目负责人：还能生成文件（项目写权限不看在职），但 ① 不给他起草 → 顺带那句", vEx);
+    ok(v9fin.alsoZh === "这一步要本组织在职的项目负责人或项目管理员来做" && v9fin.viewer.canViewAmounts === true, "企业范围持财务查看权的项目只读成员：看得到金额，但不能起草 → 顺带「这一步要本组织在职的项目负责人或项目管理员来做」", v9fin);
+    ok(vEx.alsoZh === "这一步要本组织在职的项目负责人或项目管理员来做" && vEx.viewer.canGenerate === true, "已离开组织的项目负责人：还能生成文件（项目写权限不看在职），但 ① 不给他起草 → 顺带那句", vEx);
     ok(v9owner.alsoZh === null, "在职的负责人：没有顺带那句");
     // 看不到金额、能编辑的人到了要录报价那一步，照旧顺带「项目负责人或有财务查看权」那句
     const r9 = await db.projectInquiry.create({ data: { projectId: P9, roundNumber: 1, title: "round 1", scope: "x", status: "in_progress", createdById: OWNER } });
     await db.inquiryItem.create({ data: { inquiryId: r9.id, supplierId: sA, status: "replied", sentAt: new Date(Date.now() - 2 * DAY), createdById: OWNER } });
     const v9rec = await view(P9, PADMIN);
     ok(v9rec.rule === "replies_to_record" && v9rec.alsoZh === "这一步要项目负责人或有财务查看权的同事来做", "项目管理员到了「看供应商回复，把报价录入」：照旧顺带财务那句", v9rec);
+
+    // ③ 标题「已生成 N 种文件」：看不到金额的人不计内部项目分析与给客户的报价单（BIDPAGE-7）
+    for (const [docType, version] of [["internal_analysis", 1], ["customer_quotation", 1], ["teammate_tasks", 1]] as const) {
+      await db.projectGeneratedDocument.create({ data: { orgId: ORG, projectId: P9, docType, version, title: `合成 ${docType}`, blobUrl: `/api/files/projects/${P9}/generated/${docType}.pdf`, fileUrl: `/api/files/projects/${P9}/generated/${docType}.pdf`, metaJson: JSON.stringify({ renderMode: "chromium_pdf" }), createdById: OWNER } });
+    }
+    const k9owner = await view(P9, OWNER), k9padmin = await view(P9, PADMIN);
+    ok(k9owner.sections.documents.statusZh === "已生成 3 种文件" && k9padmin.sections.documents.statusZh === "已生成 1 种文件", "③ 标题：看得到金额的人 3 种；看不到金额的项目管理员不计那两类，1 种", [k9owner.sections.documents.statusZh, k9padmin.sections.documents.statusZh]);
 
     // —— 11. 别的组织的项目：这边的人被拒 ——
     const PB = await mkProject({ orgId: ORG_B, ownerId: OUTSIDER });

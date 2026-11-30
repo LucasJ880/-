@@ -61,15 +61,18 @@ export const BID_PAGE_RULE_TARGET: Record<BidPageRule, "requirements" | BidPageS
 /** 这些规则要做的事在带金额的区块里（录报价、做报价、定报价）：看不到金额的人做不了 */
 const RULES_NEEDING_AMOUNTS: ReadonlySet<BidPageRule> = new Set(["replies_to_record", "start_quote", "quote_draft"]);
 /**
- * 这些规则要做的事在 ① 的表上（起草询价、批准自己起草的卡；BIDPAGE-2 起不看金额）：不能在 ① 起草询价的人做不了。
- * 谁能批准由审批中心判定，面板上自己会写，所以能起草的人在「等批准」这一步也不顺带（BIDPAGE-7 design D6）
+ * 这些规则要做的事在 ① 的表上（添加供应商、起草询价；BIDPAGE-2 起不看金额）：不能在 ① 编辑的人做不了（BIDPAGE-7 design D6）。
+ * 「等批准」那一步谁能批由审批中心判定：能在 ① 编辑的人在表上方看得到审批面板（面板自己写能不能批），不顺带；
+ * 其余人顺带「批准要由审批中心里的审批人来做」
  */
-const RULES_NEEDING_EDIT: ReadonlySet<BidPageRule> = new Set(["no_rfq_sent", "rfq_pending_approval"]);
+const RULES_NEEDING_EDIT: ReadonlySet<BidPageRule> = new Set(["no_suppliers", "no_rfq_sent"]);
 
 /** 顺带一句的固定写法 */
 export const ANALYSIS_UNAPPROVED_ALSO_ZH = "招标分析还没批准";
 export const NEEDS_FINANCE_ALSO_ZH = "这一步要项目负责人或有财务查看权的同事来做";
-export const NEEDS_EDIT_ALSO_ZH = "这一步要有项目编辑权限的同事来做";
+/** 与 ① 写接口被拒时的说法一致（`sourcing/contract.ts`：只有本组织在职的项目负责人或项目管理员能改） */
+export const NEEDS_EDIT_ALSO_ZH = "这一步要本组织在职的项目负责人或项目管理员来做";
+export const NEEDS_APPROVER_ALSO_ZH = "批准要由审批中心里的审批人来做";
 
 export type BidPageTarget = { kind: "section"; section: BidPageSection } | { kind: "tab"; tab: "requirements" };
 
@@ -226,6 +229,7 @@ export function decideBidPageNextStep(f: BidPageFacts): BidPageView {
       rule !== "requirements_unapproved" && !analysisApproved ? ANALYSIS_UNAPPROVED_ALSO_ZH : null,
       !f.canViewAmounts && RULES_NEEDING_AMOUNTS.has(rule) ? NEEDS_FINANCE_ALSO_ZH : null,
       !f.canDraftRfq && RULES_NEEDING_EDIT.has(rule) ? NEEDS_EDIT_ALSO_ZH : null,
+      !f.canDraftRfq && rule === "rfq_pending_approval" ? NEEDS_APPROVER_ALSO_ZH : null,
     ].filter((x): x is string => !!x);
     return {
       rule,

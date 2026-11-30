@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { isBidPageV2EnabledForOrgWithEnv } from "../flags";
 import { INQUIRY_SCAN_WINDOW_DAYS, countInquiry, type InquiryItemFact } from "../inquiry-count";
 import {
-  ANALYSIS_UNAPPROVED_ALSO_ZH, BID_PAGE_RULE_TARGET, BID_PAGE_SECTIONS, BID_PAGE_SECTION_TITLES_ZH, NEEDS_EDIT_ALSO_ZH, NEEDS_FINANCE_ALSO_ZH,
+  ANALYSIS_UNAPPROVED_ALSO_ZH, BID_PAGE_RULE_TARGET, BID_PAGE_SECTIONS, BID_PAGE_SECTION_TITLES_ZH, NEEDS_APPROVER_ALSO_ZH, NEEDS_EDIT_ALSO_ZH, NEEDS_FINANCE_ALSO_ZH,
   canViewBidAmounts, decideBidPageNextStep, formatMoneyZh, type BidPageFacts, type BidPageRule,
 } from "../next-step";
 
@@ -143,31 +143,32 @@ console.log("BIDPAGE-1 下一步查表");
       ok(decideBidPageNextStep(facts({ ...o, canViewAmounts, canDraftRfq: false })).alsoZh === decideBidPageNextStep(facts({ ...o, canViewAmounts, canDraftRfq: true })).alsoZh, `${name}：能不能起草询价不影响这一步（${canViewAmounts ? "看得到" : "看不到"}金额）`);
     }
   }
-  const noNeed: Array<[string, Over]> = [["添加供应商", {}], ["等供应商回复", { supplierCount: 2, inquiry: waiting(2, DAY) }], ["已定", { quote: { bid: DECIDED } }]];
-  for (const [name, o] of noNeed) ok(decideBidPageNextStep(facts({ ...o, canViewAmounts: false, canDraftRfq: false })).alsoZh === null, `${name}：不需要金额区块、也不用起草询价 → 没有这句`);
+  const noNeed: Array<[string, Over]> = [["等供应商回复", { supplierCount: 2, inquiry: waiting(2, DAY) }], ["已定", { quote: { bid: DECIDED } }]];
+  for (const [name, o] of noNeed) ok(decideBidPageNextStep(facts({ ...o, canViewAmounts: false, canDraftRfq: false })).alsoZh === null, `${name}：不需要金额区块、也不在 ① 表上做 → 没有这句`);
   const both = decideBidPageNextStep(facts({ analysisStatus: "REVIEW_REQUIRED", supplierCount: 2, inquiry: { askedCount: 2, respondedCount: 1, quotedCount: 1 }, canViewAmounts: false }));
   ok(both.alsoZh === "招标分析还没批准；这一步要项目负责人或有财务查看权的同事来做", "两句都要说时用「；」连起来", both.alsoZh);
 }
 
-// —— 起草询价、等批准两步看能不能在 ① 起草询价（BIDPAGE-7；规格场景「不能起草询价的人要做的事」） ——
+// —— 添加供应商、起草询价、等批准三步看能不能在 ① 编辑（BIDPAGE-7；规格场景「不能在 ① 编辑的人要做的事」） ——
 {
-  ok(NEEDS_EDIT_ALSO_ZH === "这一步要有项目编辑权限的同事来做", "写法", NEEDS_EDIT_ALSO_ZH);
-  const draftSteps: Array<[string, Over, string]> = [
-    ["起草询价", { supplierCount: 3 }, "no_rfq_sent"],
-    ["等批准后发出（没发过）", { supplierCount: 2, pendingRfqApprovals: 1 }, "rfq_pending_approval"],
-    ["等批准后发出（新一轮）", { supplierCount: 2, pendingRfqApprovals: 1, inquiry: { askedCount: 2, respondedCount: 2 } }, "rfq_pending_approval"],
+  ok(NEEDS_EDIT_ALSO_ZH === "这一步要本组织在职的项目负责人或项目管理员来做" && NEEDS_APPROVER_ALSO_ZH === "批准要由审批中心里的审批人来做", "两句的写法", [NEEDS_EDIT_ALSO_ZH, NEEDS_APPROVER_ALSO_ZH]);
+  const steps: Array<[string, Over, string, string]> = [
+    ["添加供应商", {}, "no_suppliers", NEEDS_EDIT_ALSO_ZH],
+    ["起草询价", { supplierCount: 3 }, "no_rfq_sent", NEEDS_EDIT_ALSO_ZH],
+    ["等批准后发出（没发过）", { supplierCount: 2, pendingRfqApprovals: 1 }, "rfq_pending_approval", NEEDS_APPROVER_ALSO_ZH],
+    ["等批准后发出（新一轮）", { supplierCount: 2, pendingRfqApprovals: 1, inquiry: { askedCount: 2, respondedCount: 2 } }, "rfq_pending_approval", NEEDS_APPROVER_ALSO_ZH],
   ];
-  for (const [name, o, rule] of draftSteps) {
+  for (const [name, o, rule, note] of steps) {
     for (const canViewAmounts of [true, false]) {
       const cannot = decideBidPageNextStep(facts({ ...o, canViewAmounts, canDraftRfq: false }));
       const can = decideBidPageNextStep(facts({ ...o, canViewAmounts, canDraftRfq: true }));
       ok(cannot.rule === rule && can.rule === rule, `${name}：规则是 ${rule}`, cannot.rule);
-      ok(cannot.alsoZh === NEEDS_EDIT_ALSO_ZH, `${name}：不能起草询价（${canViewAmounts ? "看得到" : "看不到"}金额）→ 顺带「${NEEDS_EDIT_ALSO_ZH}」`, cannot.alsoZh);
-      ok(can.alsoZh === null, `${name}：能起草询价（${canViewAmounts ? "看得到" : "看不到"}金额）→ 没有顺带那句（BIDPAGE-2 起不看金额）`, can.alsoZh);
+      ok(cannot.alsoZh === note, `${name}：不能在 ① 编辑（${canViewAmounts ? "看得到" : "看不到"}金额）→ 顺带「${note}」`, cannot.alsoZh);
+      ok(can.alsoZh === null, `${name}：能在 ① 编辑（${canViewAmounts ? "看得到" : "看不到"}金额）→ 没有顺带那句（BIDPAGE-2 起不看金额）`, can.alsoZh);
     }
   }
   const both = decideBidPageNextStep(facts({ analysisStatus: "REVIEW_REQUIRED", supplierCount: 2, pendingRfqApprovals: 1, inquiry: { askedCount: 2, respondedCount: 2 }, canDraftRfq: false }));
-  ok(both.alsoZh === "招标分析还没批准；这一步要有项目编辑权限的同事来做", "两句都要说时用「；」连起来", both.alsoZh);
+  ok(both.alsoZh === "招标分析还没批准；批准要由审批中心里的审批人来做", "两句都要说时用「；」连起来", both.alsoZh);
   ok(!/财务/.test(String(decideBidPageNextStep(facts({ supplierCount: 3, canViewAmounts: false, canDraftRfq: true })).alsoZh ?? "")), "能起草、看不到金额的人在「起草询价」上不再被告知要找有财务查看权的同事");
 }
 

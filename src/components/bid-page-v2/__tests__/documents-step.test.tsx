@@ -11,8 +11,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { DOCUMENTS_TEXT, type GeneratedDoc, type PriceExportState } from "@/lib/bid-page-v2/documents/contract";
-import { DocumentsStep, type DocumentsStepProps } from "../documents-step";
+import { DOCUMENTS_TEXT, parseGeneratedDocs, type GeneratedDoc, type PriceExportState } from "@/lib/bid-page-v2/documents/contract";
+import { DocumentsStep, PriceExportOnly, type DocumentsStepProps } from "../documents-step";
 import { renderLegacyGenerateMenu, sha256 } from "./documents-shared-render";
 
 let pass = 0;
@@ -77,8 +77,8 @@ console.log("\n━━━ 2. 每一行写什么（规格「每一行写名称、�
     },
   });
   const row = rowOf(html, "owner_clarification");
-  ok(textOf(row).includes("上次生成：2026-11-29 09:05（第 2 版）") && row.includes('data-testid="documents-row-stale"') && row.includes("可能过期"), "写最新一份的时间与版本，并标「可能过期」", textOf(row));
-  ok(!/RFI/.test(textOf(html).replace(/filename=[^ ]+/g, "")) && textOf(row).includes("澄清问题清单") && textOf(row).includes("中英对照的澄清问题，可以直接提交给招标方"), "名称是固定的中文名与用途，不用记录标题（页面上没有「RFI」）");
+  ok(textOf(row).includes("上次生成：2026-11-29 09:05（第 2 版）") && row.includes('data-testid="documents-row-stale"') && row.includes("可能过期（之后项目里传过新文件）"), "写最新一份的时间与版本，并标「可能过期（之后项目里传过新文件）」", textOf(row));
+  ok(!/RFI/.test(textOf(html).replace(/filename=[^ ]+/g, "")) && textOf(row).includes("澄清问题清单") && textOf(row).includes("中英对照的澄清问题：英文那列核对后逐条交给招标方，中文和「为什么问」只给内部看"), "名称是固定的中文名与用途，不用记录标题（页面上没有「RFI」）");
   ok(textOf(rowOf(html, "teammate_tasks")).includes("还没生成"), "没生成过的写「还没生成」");
 }
 
@@ -95,7 +95,7 @@ console.log("\n━━━ 3. 每一行的按钮（规格「每一行的按钮」�
 
   const busy = render({ initial: { docs: [tasks], busy: "analyst_memo", progressZh: "第 2 轮：研究" } });
   const memo = rowOf(busy, "analyst_memo");
-  ok(memo.includes("正在生成…") && textOf(memo).includes("第 2 轮：研究（全文多轮推理，可能需要几分钟）"), "正在生成：那一行写「正在生成…」与进度", textOf(memo));
+  ok(memo.includes("正在生成…") && textOf(memo).includes("第 2 轮：研究（要分几轮读完全文，可能需要几分钟）"), "正在生成：那一行写「正在生成…」与进度", textOf(memo));
   const buttons = [...busy.matchAll(/<button[^>]*data-testid="documents-generate"[^>]*>/g)].map((m) => m[0]);
   ok(buttons.length === 6 && buttons.every((b) => /disabled=""/.test(b)), "正在生成：所有行的生成与重新生成按钮都不可点", buttons.length);
   ok(!/disabled=""/.test([...html.matchAll(/<button[^>]*data-testid="documents-generate"[^>]*>/g)].map((m) => m[0]).join("")), "没在生成：按钮都可点");
@@ -120,7 +120,7 @@ const cq = doc({ docType: "customer_quotation", version: 1, createdAt: "2026-11-
 {
   const hidden = render({ canViewAmounts: false, priceExport: { kind: "loading" }, initial: { docs: [ia1, ia2, cq] } });
   const row = rowOf(hidden, "internal_analysis");
-  ok(textOf(row).includes(DOCUMENTS_TEXT.internalLocked) && DOCUMENTS_TEXT.internalLocked === "内部项目分析会写出我方报价与中标价，只给项目负责人和有财务查看权的同事生成、查看。", "看不到金额：内部项目分析一行写那句说明");
+  ok(textOf(row).includes(DOCUMENTS_TEXT.internalLocked) && DOCUMENTS_TEXT.internalLocked === "内部项目分析可能写出我方报价与中标价，只给项目负责人和有财务查看权的同事生成、查看。", "看不到金额：内部项目分析一行写那句说明");
   ok(!/documents-generate|documents-open|documents-download|documents-row-time/.test(row), "看不到金额：内部项目分析一行没有按钮与生成时间", row);
   ok(!/ia-1\.pdf|ia-2\.pdf|customer-quotation/.test(hidden) && !hidden.includes("documents-history"), "看不到金额：页面上没有这三份文件的地址，也不列进「以前生成的文件」");
   const price = rowOf(hidden, "price_schedule");
@@ -130,7 +130,7 @@ const cq = doc({ docType: "customer_quotation", version: 1, createdAt: "2026-11-
   const rowShown = rowOf(shown, "internal_analysis");
   ok(rowShown.includes("重新生成") && rowShown.includes("ia-2.pdf") && textOf(rowShown).includes("第 2 版") && !rowShown.includes("documents-internal-locked"), "看得到金额：内部项目分析一行照常（最新那份）");
   const hist = shown.slice(shown.indexOf('data-testid="documents-history"'));
-  ok(hist.includes("ia-1.pdf") && hist.includes("customer-quotation-q1.pdf") && textOf(hist).includes("给客户的报价单 第 1 版"), "看得到金额：旧的那份与给客户的报价单在「以前生成的文件」里", textOf(hist));
+  ok(hist.includes("ia-1.pdf") && hist.includes("customer-quotation-q1.pdf") && textOf(hist).includes("给客户的报价单 第 1 份"), "看得到金额：旧的那份与给客户的报价单在「以前生成的文件」里", textOf(hist));
 
   const money = render({ canViewAmounts: true, priceExport: READY_LINE, initial: { docs: [ia1, ia2, cq] } });
   ok(!/12,345|12345|加元|毛利|成本/.test(textOf(money)), "页面文字里没有金额、币种、毛利、成本（价格表一行只写版本号）", textOf(money));
@@ -147,7 +147,7 @@ console.log("\n━━━ 6. 看得到金额的人在 ③ 里导出价格表（�
   ok(textOf(rowOf(render({ priceExport: { kind: "ready", availability: { available: false, reasonZh: notDecided } } }), "price_schedule")).includes(notDecided), "没定：写 ② 那句原因");
   ok(textOf(rowOf(render({ priceExport: { kind: "loading" } }), "price_schedule")).includes("正在读取…"), "② 还在读取：正在读取…");
   ok(textOf(rowOf(render({ priceExport: { kind: "disabled" } }), "price_schedule")).includes("报价功能未开通，没有可导出的价格表。"), "报价功能未开通");
-  ok(textOf(rowOf(render({ priceExport: { kind: "error" } }), "price_schedule")).includes("报价没读出来，请到「定报价」里看。"), "② 没读出来：让人去 ② 看");
+  ok(textOf(rowOf(render({ priceExport: { kind: "error" } }), "price_schedule")).includes("报价列表没加载出来，暂时不能导出，请刷新页面再试。"), "② 没加载出来：暂时不能导出、请刷新");
   const step = stripComments(read("src/components/bid-page-v2/documents-step.tsx"));
   ok(/href=\{exportHrefOf\(projectId, a\.quoteId\)\}/.test(step) && /import \{ exportHrefOf \} from "\.\/quote-step";/.test(step) && !/\/export`/.test(step), "导出地址用 ② 的同一个函数，不另拼");
 }
@@ -163,7 +163,7 @@ console.log("\n━━━ 7. 以前生成的文件（规格「以前生成的文�
   ok(hist.startsWith('data-testid="documents-history"') && /<details[^>]*data-testid="documents-history"/.test(html) && !/<details[^>]*open/.test(html), "折叠的「以前生成的文件」", html.slice(0, 0));
   ok(textOf(hist).includes("以前生成的文件（4 份）"), "标题写份数");
   const items = [...hist.matchAll(/data-testid="documents-history-name">([^<]+)</g)].map((m) => m[1]);
-  ok(items.join(" | ") === "给客户的报价单 第 1 版 · 2026-11-26 08:00 | 供应商询价单 第 1 版 · 2026-11-20 08:00 | 国内供应商简报 第 1 版 · 2026-11-11 08:00 | 供应商技术确认表 第 1 版 · 2026-11-10 08:00", "新的在前，名称是中文", items);
+  ok(items.join(" | ") === "给客户的报价单 第 1 份 · 2026-11-26 08:00 | 供应商询价单 第 1 版 · 2026-11-20 08:00 | 国内供应商简报 第 1 版 · 2026-11-11 08:00 | 供应商技术确认表 第 1 版 · 2026-11-10 08:00", "新的在前，名称是中文", items);
   ok((hist.match(/data-testid="documents-history-retired"/g) ?? []).length === 2 && (hist.match(/data-testid="documents-open"/g) ?? []).length === 4 && (hist.match(/data-testid="documents-download"/g) ?? []).length === 4, "停用两类标「已停用」；每份都能打开、下载");
   ok(rowOf(html, "supplier_rfq").includes("rfq-2.pdf") && !hist.includes("rfq-2.pdf"), "最新那份询价单在「供应商询价单」一行，不在折叠块里");
   ok(!/Quotation/.test(textOf(html).replace(/filename=[^ ]+/g, "")), "给客户的报价单用中文名，不用英文标题");
@@ -174,7 +174,50 @@ console.log("\n━━━ 8. 读取中与读取失败（规格「文件列表的�
   const loading = renderToStaticMarkup(<DocumentsStep projectId="p1" canViewAmounts priceExport={READY_LINE} />);
   ok(loading.includes("正在读取文件列表…") && !loading.includes("documents-row-"), "首屏（没带数据）：正在读取文件列表…");
   const err = render({ initial: { docs: "error" } });
-  ok(err.includes("文件列表没读出来。") && err.includes('data-testid="documents-retry"') && err.includes(">重试<") && !/documents-row-|还没生成|documents-generate/.test(err), "出错：一句话与「重试」，不显示七行（不把生成过的写成还没生成）");
+  ok(err.includes("文件列表没加载出来。") && err.includes('data-testid="documents-retry"') && err.includes(">重试<") && !/documents-row-|还没生成|documents-generate/.test(err), "出错：一句话与「重试」，不显示七行（不把生成过的写成还没生成）");
+}
+
+console.log("\n━━━ 8b. 审查后补的：No-Go 改写、价格表时间与去处、旧版与只给负责人和财务查看的文件、下载名、不能编辑的人的导出行 ━━━");
+{
+  const nogo = render({ initial: { docs: [], gates: { noGoZh: "投标决定是不投（No-Go，2026-11-20定的）：照常可以起草，请确认是否还要准备投标文件", pendingAnalysisZh: null } } });
+  ok(rowOf(nogo, "bid_draft").includes("投标决定是不投（2026-11-20 定的）：照常可以起草") && !/No-Go/.test(nogo), "起草提醒在 ③ 不写「No-Go」（共用的说法不改）");
+  const lockedTime = (ps: PriceExportState, amounts = true) => rowOf(render({ canViewAmounts: amounts, priceExport: ps }), "price_schedule").includes("documents-row-time");
+  ok(lockedTime(READY_LINE) && !lockedTime({ kind: "loading" }) && !lockedTime({ kind: "disabled" }) && !lockedTime({ kind: "error" }) && !lockedTime({ kind: "ready", availability: { available: false, reasonZh: "x" } }) && !lockedTime(READY_LINE, false), "价格表一行的时间一栏只在能导出时写");
+  const reason = rowOf(render({ priceExport: { kind: "ready", availability: { available: false, reasonZh: "我方报价有新版还没定：新版定为我方报价后才能导出" } } }), "price_schedule");
+  ok(textOf(reason).includes("我方报价有新版还没定：新版定为我方报价后才能导出（在「定报价」里处理）"), "不可用原因后面写去哪处理", textOf(reason));
+  const hiddenReady = render({ canViewAmounts: false, priceExport: READY_LINE });
+  ok(textOf(rowOf(hiddenReady, "price_schedule")).includes("价格表带单价与合计") && !/\/export|documents-price-export|我方报价第/.test(hiddenReady), "② 报来可导出、但看的人看不到金额：仍只有那句说明，没有导出地址与版本");
+
+  const t1 = doc({ docType: "teammate_tasks", version: 1, stale: true, createdAt: "2026-11-29T01:00:00.000Z", fileUrl: "/api/files/projects/p1/generated/t1.pdf" });
+  const t2 = doc({ docType: "teammate_tasks", version: 2, createdAt: "2026-11-30T01:00:00.000Z", fileUrl: "/api/files/projects/p1/generated/t2.pdf" });
+  const html = render({ initial: { docs: [t1, t2] } });
+  const hist = html.slice(html.indexOf('data-testid="documents-history"'));
+  ok(textOf(hist).includes("同事任务单 第 1 版") && hist.includes(">旧版<") && !hist.includes("可能过期"), "同一类的旧版本在以前生成的文件里标「旧版」（不是「可能过期」）", textOf(hist));
+  const dl = rowOf(html, "teammate_tasks").match(/<a href="([^"]+)"[^>]*data-testid="documents-download"/)?.[1]?.replace(/&amp;/g, "&") ?? "";
+  ok(decodeURIComponent(dl.replace(/\+/g, " ")).includes("filename=同事任务单 第2版.pdf"), "下载的文件名是中文名 + 第几版（与那一行对得上）", dl);
+
+  const r1 = doc({ docType: "bid_draft", version: 1, createdAt: "2026-11-20T01:00:00.000Z", title: "", fileUrl: null, restricted: true });
+  const r0 = doc({ docType: "owner_clarification", version: 1, createdAt: "2026-11-19T01:00:00.000Z", title: "", fileUrl: null, restricted: true });
+  const r2 = doc({ docType: "owner_clarification", version: 2, createdAt: "2026-11-28T01:00:00.000Z", fileUrl: "/api/files/projects/p1/generated/rfi2.pdf" });
+  const rh = render({ canViewAmounts: false, priceExport: { kind: "loading" }, initial: { docs: [r1, r0, r2] } });
+  const draftRow = rowOf(rh, "bid_draft");
+  ok(textOf(draftRow).includes("上次生成：2026-11-20 01:00（第 1 版）") && draftRow.includes("documents-row-restricted") && textOf(draftRow).includes("这一版是以前的做法生成的，可能带我方报价或成本") && draftRow.includes(">重新生成<") && !/documents-open|documents-download/.test(draftRow), "最新一份是以前做法生成、看不到金额：写时间与说明，只能重新生成，打不开、下不了", textOf(draftRow));
+  const rhist = rh.slice(rh.indexOf('data-testid="documents-history"'));
+  ok(textOf(rhist).includes("澄清问题清单 第 1 版") && rhist.includes("只给负责人和财务查看") && !/documents-open|documents-download/.test(rhist), "以前生成的文件里的这类：标「只给负责人和财务查看」，没有打开、下载", textOf(rhist));
+  ok(rowOf(rh, "owner_clarification").includes("rfi2.pdf") && !rowOf(rh, "owner_clarification").includes("documents-row-restricted"), "新做法生成的那一版照常");
+
+  const only = renderToStaticMarkup(<PriceExportOnly projectId="p1" priceExport={READY_LINE} />);
+  ok(only.includes("交给招标方") && only.includes('href="/api/projects/p1/bid-page/quotes/q_line/export"') && (only.match(/<li[^>]*data-testid="documents-row-/g) ?? []).length === 1 && only.includes('data-testid="documents-row-price_schedule"') && !/documents-generate|还没生成/.test(only), "看得到金额、不能编辑的人：③ 只有价格表导出这一行（导出照常），没有生成按钮");
+
+  // 「页面上没有金额」：给客户的报价单的 metaJson 带合计 12345，先经解析再渲染（审查 ①9）
+  const parsed = parseGeneratedDocs({ documents: [{ id: "cq9", docType: "customer_quotation", version: 1, title: "Quotation Q-9 Rev 0 · PDF #1", createdAt: "2026-11-26T08:00:00.000Z", fileUrl: "/api/files/projects/p1/generated/cq9.pdf", metaJson: JSON.stringify({ total: 12345, subtotal: 12345, currency: "CAD" }) }] }) ?? [];
+  const m = render({ canViewAmounts: true, priceExport: READY_LINE, initial: { docs: parsed } });
+  ok(parsed.length === 1 && !/12,345|12345|加元|CAD/.test(m), "带合计的记录经解析后渲染：页面上（含属性）没有 12345 与币种", m.match(/12345|CAD/));
+
+  const step = stripComments(read("src/components/bid-page-v2/documents-step.tsx"));
+  ok(/useEffect\(\(\) => \{\s*onChangedRef\.current = onChanged;\s*\}, \[onChanged\]\);/.test(step) && /onChanged: \(\) => onChangedRef\.current\?\.\(\)/.test(step), "生成结束时用最新的汇总回调（生成要好几分钟）");
+  ok(/setBusy\(docType\);\s*setProgressZh\(null\);\s*setMessages\(\{\}\);/.test(step), "开始生成时清掉各行上一次的说明");
+  ok(/onClick=\{\(\) => \{ setList\(\{ kind: "loading" \}\); void reload\(\); \}\}/.test(step) && /loadGeneratedDocs\(projectId, apiFetch\),\s*apiFetch\(`\/api\/projects\/\$\{encodeURIComponent\(projectId\)\}\/bid-draft`\)/.test(step), "重试重新读列表；读列表时一并重读起草提醒（与改版前菜单一样，生成成功后也会重读）");
 }
 
 console.log("\n━━━ 9. 开关关着时改版前的页面不变（规格「开关关着时改版前的页面不变」） ━━━");
