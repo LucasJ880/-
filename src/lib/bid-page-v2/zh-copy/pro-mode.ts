@@ -53,6 +53,8 @@ export const PCC_ZH = {
   dutyAdvice: (ratePct: number, hs: string | null, confidenceZh: string) => `AI 关税建议：${ratePct}%${hs ? `（HS ≈ ${hs}）` : ""} · 把握 ${confidenceZh}（仅供参考，采用才生效）`,
   soTitle: "长期供货协议 · 单位经济",
   moq: "起订量",
+  customsPerContainer: "报关/柜",
+  otherPerContainer: "其他/柜",
   unitEconomics: {
     piecesPerContainer: "每柜件数",
     supplierPerContainer: "每柜货值",

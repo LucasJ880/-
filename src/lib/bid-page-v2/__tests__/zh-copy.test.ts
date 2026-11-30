@@ -7,14 +7,14 @@
  */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { CALCULATION_TYPES, CALCULATION_TYPE_LABELS, COST_CATEGORIES, PRICING_METHODS, PRICING_METHOD_LABELS, QUOTE_STATUSES, QUOTE_TYPES } from "@/lib/quote-engine/contract";
+import { CALCULATION_TYPES, CALCULATION_TYPE_LABELS, COST_CATEGORIES, DEFAULT_SCENARIOS, PRICING_METHODS, PRICING_METHOD_LABELS, QUOTE_STATUSES, QUOTE_TYPES } from "@/lib/quote-engine/contract";
 import { computeQuote } from "@/lib/quote-engine/calc";
 import { analyzeQuote } from "@/lib/quote-engine/analyze";
 import { demoStandingOffer, demoSupplyInstall, templateStandingOfferLines, templateSupplyInstallLines, templateSupplyOnlyLines } from "@/lib/quote-engine/templates";
 import { noGoRfqReminderZh } from "@/lib/tender-decision-gates/gates";
 import { CALC_BASE_LABELS_ZH, CALCULATION_TYPE_LABELS_ZH, COST_CATEGORY_LABELS_ZH, IMPORT_STATUS_LABELS_ZH, LEVEL_LABELS_ZH, PRICING_METHOD_LABELS_ZH, QUOTE_STATUS_LABELS_ZH, QUOTE_TYPE_LABELS_ZH, SUBCATEGORY_LABELS_ZH, currencyLabelZh, subcategoryZh } from "../zh-copy/labels";
 import { TEMPLATE_DESCRIPTION_ZH, templateDescriptionZh } from "../zh-copy/templates";
-import { approvedQuoteZh, budgetNoteZh, calcMessageZh, draftRfqZh, importNoteZh, nextStepTextZh, nextStepViewZh, noGoZh, quoteEngineErrorZh } from "../zh-copy/rewrite";
+import { approvedQuoteZh, budgetNoteZh, calcMessageZh, draftRfqZh, importNoteZh, nextStepTextZh, nextStepViewZh, noGoZh, quoteEngineErrorZh, scenarioLabelZh } from "../zh-copy/rewrite";
 import { nextStepCopyForOrg, proModeZhFor, quoteEngineErrorForProject } from "../zh-copy/server";
 import { englishLeftover } from "./zh-scan";
 
@@ -113,6 +113,7 @@ console.log("\n━━━ 3. 改写 ━━━");
   ok(importNoteZh("RECONCILIATION_MISMATCH：Sheet「Q1」抽取合计 10 与工作簿参考总计 12（第 9 行）相差 2（容差 0.50）——请逐行核对金额") === "对账不符：工作表「Q1」抽取合计 10 与工作簿参考总计 12（第 9 行）相差 2（容差 0.50）——请逐行核对金额" && importNoteZh("3 页无可抽取文本（扫描件需 OCR，本版本不支持）") === "3 页无可抽取文本（扫描件要先做文字识别，这一版不支持）", "导入说明：对账不符、工作表、扫描件三处写中文");
   ok(budgetNoteZh("Quote Q-2026-0001-AB12 v2 award") === "报价 Q-2026-0001-AB12 v2 中标" && budgetNoteZh("手动新建") === "手动新建", "预算版本备注：标记中标时写的那句换中文；人写的原样");
   ok(approvedQuoteZh("已跟随修订版本 Approved Quote V3") === "已跟随修订版本 已批准的报价 V3", "我方报价的说明：Approved Quote → 已批准的报价");
+  ok(DEFAULT_SCENARIOS.map((x) => scenarioLabelZh(x.labelZh)).join("/") === "进攻/推荐/目标" && scenarioLabelZh("我们自己定的情景") === "我们自己定的情景", "情景对比：默认三个情景名换中文（与 contract.ts 的默认表对得上）；自定义的原样");
 }
 
 console.log("\n━━━ 4. 服务端判定（开关关时原样） ━━━");

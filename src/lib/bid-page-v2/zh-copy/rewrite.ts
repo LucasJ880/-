@@ -86,6 +86,18 @@ const MISSING_RATE_EN = "缺 rate";
 /** 试算错误、提醒、「待填」原因的中文写法：认得的几句换；句子里的「缺 rate」写成「缺百分比」；其余原样 */
 export const calcMessageZh = (message: string): string => CALC_MESSAGE_ZH[message] ?? message.split(MISSING_RATE_EN).join("缺百分比");
 
+/* ------------------------------- 情景对比的默认情景名（quote-engine/contract.ts 的 DEFAULT_SCENARIOS） ------------------------------- */
+
+/** 键：默认情景名原文（报价里可以自定义情景，名字是人写的，认不出就原样） */
+const SCENARIO_LABEL_ZH: Readonly<Record<string, string>> = {
+  "Aggressive（进攻）": "进攻",
+  "Recommended（推荐）": "推荐",
+  "Target（目标）": "目标",
+};
+
+/** 情景名的中文写法：默认的三个换成中文；自定义的原样 */
+export const scenarioLabelZh = (label: string): string => SCENARIO_LABEL_ZH[label] ?? label;
+
 /* ------------------------------- 成本导入的说明（抽取时写进导入记录的，按原样存着） ------------------------------- */
 
 /** 键：抽取时写的原文片段；值：中文。几段互不重叠，替换先后不影响结果 */
