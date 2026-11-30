@@ -309,6 +309,27 @@ console.log("tender-auto-analysis package-coverage");
   ok(c.excludedFiles[0]!.parseError === "22021 /var/task", "原来那份清单不被改动");
 }
 
+// FIX-19：「上传 N」与选包同一判定（白名单 + 旧数据兜底，src/lib/files/document-source.ts）
+{
+  const UP = "/api/files/projects/p1/1764000000000_RFP.pdf";
+  const c = summarizePackageCoverage([
+    row({ title: "RFP Window Coverings.pdf", source: "upload", blobUrl: UP, url: UP, contentHashReady: true, analyzed: true }),
+    row({ title: "Pricing Form.pdf", source: "upload", blobUrl: UP, url: UP, contentHashReady: true, analyzed: true }),
+    row({ title: "China Supplier Sourcing Brief v1", source: "generated", blobUrl: "/api/files/projects/p1/generated/china_supplier_brief-v1-1.pdf", contentHash: "h", analyzed: false }),
+    row({ title: "供应商报价表.xlsx", fileType: "xlsx", source: "quote_import", blobUrl: "/api/files/projects/p1/quote-imports/q/1_quote.xlsx", contentHash: "h", analyzed: false }),
+    row({ title: "投标准备清单", fileType: "json", source: "ai_checklist", url: "internal://bid-checklist", analyzed: false }),
+    row({ title: "Tender Notice.pdf", source: "external_link", parseStatus: "pending", url: "https://bidtogo.example/notice.pdf", analyzed: false }),
+  ]);
+  ok(c.uploaded === 2 && c.eligible === 2 && c.analyzed === 2 && c.excluded === 0 && c.excludedFiles.length === 0 && c.label === "已分析 2 / 2 个文件" && c.note === null, "FIX-19：2 份上传 + 生成文件 + 报价导入 + 投标准备清单 + 外部链接 → 上传 2 · 纳入分析 2，系统文件不进排除明细");
+  const legacy = summarizePackageCoverage([
+    row({ title: "Old RFP.pdf", source: "external_link", blobUrl: UP, url: UP, contentHash: "h", analyzed: true }),
+    row({ title: "Old generated.pdf", source: "external_link", blobUrl: "/api/files/projects/p1/generated/x-v1-1.pdf", analyzed: false }),
+  ]);
+  ok(legacy.uploaded === 1 && legacy.analyzed === 1, "FIX-19 兜底：external_link + 有存储内容 + 不在系统目录 → 计入「上传」（与选包一致）；在 /generated/ 下的不计");
+  const noSource = summarizePackageCoverage([row({ title: "a.pdf" }), row({ title: "b.pdf", source: null })]);
+  ok(noSource.uploaded === 2, "FIX-19：纯函数调用没给来源（或为 null）时仍按上传计入（库里这一列非空，取数一定带上）");
+}
+
 // 空项目
 {
   const c = summarizePackageCoverage([]);

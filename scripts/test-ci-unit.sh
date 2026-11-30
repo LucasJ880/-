@@ -39,6 +39,8 @@ npx tsx src/lib/tender-auto-analysis/__tests__/worker-budget-guards.test.ts
 npx tsx src/lib/tender-auto-analysis/__tests__/package-coverage.test.ts
 npx tsx src/lib/files/__tests__/extracted-text.test.ts
 npx tsx src/lib/files/__tests__/extracted-text-other-paths.test.ts
+# FIX-19（openspec change tender-package-exclude-generated）：招标文件包只认上传（含旧数据兜底）——纯函数与写入 / 读取接线
+npx tsx src/lib/files/__tests__/document-source.test.ts
 npx tsx src/lib/tender-auto-analysis/__tests__/page-parse.test.ts
 npx tsx src/lib/workforce-runtime/__tests__/step-failure-visibility.test.ts
 NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline.test.ts

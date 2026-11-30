@@ -29,6 +29,7 @@ import {
   notYetAnalyzedHint,
   parseErrorsByFilename,
 } from "@/lib/tender-auto-analysis/exclusion-text";
+import { NOT_TENDER_PACKAGE_ROLE_LABEL } from "@/lib/tender-auto-analysis/display-labels";
 
 /** RFQ-AUTO-2：审核接口响应里的自动起草结果（只取界面用到的类型） */
 type RfqAutoDraftView = RfqAutoDraftResult;
@@ -496,7 +497,8 @@ export function TenderAnalysisPanel({
               </p>
               <ul className="list-disc pl-4 space-y-0.5">
                 {packageDocs.map((d) => (
-                  <li key={d.documentId}>
+                  // FIX-19：旧分析里「不是上传的招标文件」那一行与排除行一样标琥珀色
+                  <li key={d.documentId} className={d.roleLabel === NOT_TENDER_PACKAGE_ROLE_LABEL ? "text-amber-700" : undefined}>
                     {d.title}
                     {d.roleLabel ? ` · ${d.roleLabel}` : ""}
                   </li>
@@ -524,7 +526,8 @@ export function TenderAnalysisPanel({
               <p>来源文件：{packageDocs.length}</p>
               <ul className="list-disc pl-4 space-y-0.5">
                 {packageDocs.map((d) => (
-                  <li key={d.documentId}>
+                  // FIX-19：旧分析里「不是上传的招标文件」那一行与排除行一样标琥珀色
+                  <li key={d.documentId} className={d.roleLabel === NOT_TENDER_PACKAGE_ROLE_LABEL ? "text-amber-700" : undefined}>
                     {d.title}
                     {d.roleLabel ? ` · ${d.roleLabel}` : ""}
                   </li>
