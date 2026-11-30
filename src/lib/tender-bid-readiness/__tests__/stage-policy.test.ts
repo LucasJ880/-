@@ -48,6 +48,22 @@ console.log("tender-bid-readiness stage-policy");
   ok("来源若是需要登录的门户 → 阶段已关闭", decisionOf(portal, "historical_awards") === "OFF");
 }
 {
+  // CHAIN-3d：「历史授标与采购」有自己的说明；进口线索仍用通用说明
+  const HIST_RUN = "只用本组织已确认或系统核实、采购方与本项目相同（或挂在本项目上）的历史授标（见「历史中标」页）和本项目关联的历史合同（见「情报」页「历史采购与资料申请」），不是官方来源的全部记录";
+  const HIST_MISSING = "官方授标与合同披露仅支持人工提供；还没有可用的记录：需要本组织已确认或系统核实、采购方与本项目相同（或挂在本项目上）的历史授标（待人工复核的不算），或本项目关联的前序 / 相关历史合同";
+  const hist = (r: ReturnType<typeof run>) => r.stages.find((s) => s.key === "historical_awards")!;
+  const none = run(["TENDER_DOCUMENTS"]);
+  ok("历史授标与采购：没有记录 → 仅人工，说明写明来源、还缺哪两类、待人工复核的授标不算", hist(none).decision === "MANUAL_ONLY" && hist(none).detailZh === HIST_MISSING && hist(none).missingMaterials.join() === "AWARD_RECORDS");
+  const withRecords = run(["TENDER_DOCUMENTS", "AWARD_RECORDS"]);
+  ok("历史授标与采购：有记录 → 执行，说明写明只用了哪两类、去哪里看、不是官方来源的全部记录", hist(withRecords).decision === "RUN" && hist(withRecords).detailZh === HIST_RUN);
+  ok("进口线索照旧用通用说明（仅人工 / 执行两句不变）", none.stages.find((s) => s.key === "import_leads")!.detailZh === "授权贸易 / 提单数据未接通；这不表示没有记录，而是没有查" && run(["IMPORT_LEADS"]).stages.find((s) => s.key === "import_leads")!.detailZh === "只处理人工提供的进口线索");
+  const nc = run(["TENDER_DOCUMENTS"], { sources: DEFAULT_INTEL_SOURCES.map((s) => (s.key === "OFFICIAL_AWARDS" ? { ...s, configuredState: "NOT_CONNECTED" as const } : s)) });
+  ok("官方授标若被配置成未接通：仍用通用的未接通说明", hist(nc).decision === "NOT_CONNECTED" && hist(nc).detailZh === "官方授标与合同披露未接通；这不表示没有记录，而是没有查");
+  const conn = run(["TENDER_DOCUMENTS"], { sources: DEFAULT_INTEL_SOURCES.map((s) => (s.key === "OFFICIAL_AWARDS" ? { ...s, configuredState: "CONNECTED" as const } : s)) });
+  ok("官方授标若已接通：说明是已接通（不是人工材料那句）", hist(conn).decision === "RUN" && hist(conn).detailZh === "官方授标与合同披露已接通");
+  ok("只有历史授标与采购带自己的说明", TENDER_INTEL_STAGES.filter((d) => d.manualRunZh || d.manualMissingZh).map((d) => d.key).join() === "historical_awards");
+}
+{
   const all = run([...MATERIAL_KEYS], { sources: DEFAULT_INTEL_SOURCES.filter((s) => s.access !== "AUTHENTICATED_PORTAL").map((s) => ({ ...s, configuredState: "CONNECTED" as const })) });
   ok("材料齐备、来源全接通：四个要批准的阶段仍然停下", APPROVAL.every((k) => decisionOf(all, k) === "STOP_FOR_APPROVAL"));
   ok("其余九个阶段全部执行", all.stages.filter((s) => !APPROVAL.includes(s.key)).every((s) => s.decision === "RUN"));

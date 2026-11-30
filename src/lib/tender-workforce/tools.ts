@@ -27,6 +27,13 @@ import type {
   AdapterResult,
 } from "@/lib/agent-runtime-v2/adapters";
 import type { ToolDescriptor } from "@/lib/agent-runtime-v2/schemas";
+import {
+  INVOCATION_DEADLINE_PHASE_CUT,
+  INVOCATION_DEADLINE_PHASE_SKIP,
+  INVOCATION_DEADLINE_REASON,
+  planInvocationModelCall,
+} from "@/lib/agent-runtime-v2/flags";
+import { isInvocationAbortError } from "@/lib/ai/abort-error";
 import { parseDocumentPagesAndStore } from "@/lib/tender-auto-analysis/page-parse";
 import { MAX_TENDER_PACKAGE_PAGES } from "@/lib/tender-auto-analysis/package";
 import {
@@ -37,6 +44,12 @@ import { generateReportSections } from "@/lib/tender-auto-analysis/report";
 import { buildClarifications } from "@/lib/tender-auto-analysis/clarifications";
 import { buildGroundedDeliverables } from "@/lib/tender-auto-analysis/deliverables";
 import { advanceV2ForWorkforce } from "./v2-resumable-workforce";
+import {
+  researchBranchDescriptor,
+  researchBranchHandler,
+  researchTrunkDescriptor,
+  researchTrunkHandler,
+} from "@/lib/tender-research-tree/tools-entry";
 import {
   createOrReuseWorkforceTenderAnalysisRun,
   failWorkforceTenderAnalysisRun,
@@ -53,6 +66,11 @@ import {
   type TenderRiskItem,
 } from "./result-contract";
 import { z } from "zod";
+import {
+  synthesisNotGeneratedNextStepZh,
+  synthesisNotGeneratedReasonZh,
+  synthesisNotGeneratedSentenceZh,
+} from "@/lib/workforce-runtime/read-model/stop-reason";
 
 /** 与 adapters.ts 内部 RuntimeV2ToolHandler 结构一致（structural typing） */
 type TenderToolHandler = (ctx: AdapterContext) => Promise<AdapterResult>;
@@ -70,6 +88,9 @@ export const TENDER_WORKFORCE_TOOL_NAMES = [
   "tender_finalize_analysis",
   // T5-P1 Segment 2：canonical V2 能力（**可执行但当前 planner 不可见**，见下）
   "tender_analyze_package_v2",
+  // TREE-2 情报调研树：只给调研 Job 的服务端计划用（不进 LLM 规划面、不进一键分析的确定性面）
+  "tender_research_branch",
+  "tender_research_trunk",
 ] as const;
 
 export type TenderWorkforceToolName =
@@ -207,6 +228,9 @@ export const TENDER_WORKFORCE_TOOL_DESCRIPTORS: ToolDescriptor[] = [
     requiresApproval: false,
     supportedChannels: ["web"],
   },
+  // TREE-2：描述与处理函数在 src/lib/tender-research-tree/tools-entry.ts
+  researchBranchDescriptor,
+  researchTrunkDescriptor,
 ];
 
 const PLANNER_VISIBLE = new Set<string>(TENDER_WORKFORCE_PLANNER_TOOL_NAMES);
@@ -358,6 +382,40 @@ function findSynthesisEvidence(
 }
 
 /**
+ * FIX-20 D4：声明依赖里的综合汇总带「未生成」的跳过标记（处理器每轮驱动执行器之前把执行失败的
+ * 综合汇总降级为已跳过时写进它的产出；判定在 workforce-runtime/synthesis-degrade.ts）。
+ * 与上面同一纪律：只认声明依赖里的产出形状，不读 stepKey 字面量。
+ */
+function hasSynthesisNotGeneratedEvidence(prior: Record<string, unknown>): boolean {
+  return synthesisNotGeneratedEvidence(prior) !== null;
+}
+
+function synthesisNotGeneratedEvidence(
+  prior: Record<string, unknown>,
+): { reasonCode: string | null } | null {
+  for (const v of evidenceValues(prior)) {
+    if (!v || typeof v !== "object") continue;
+    const r = v as Record<string, unknown>;
+    if (r.synthesisNotGenerated === true) {
+      return { reasonCode: typeof r.reasonCode === "string" ? r.reasonCode : null };
+    }
+  }
+  return null;
+}
+
+/**
+ * FIX-20（G7 复议为 B）：完成通知末尾那一句——与项目卡片同一句（去掉「招标分析结果见下方。」），
+ * 原因与下一步按原错误码查表，不含错误原文与错误码。
+ */
+function synthesisNotGeneratedNoteZh(prior: Record<string, unknown>): string {
+  const code = synthesisNotGeneratedEvidence(prior)?.reasonCode ?? null;
+  return `本次 ${synthesisNotGeneratedSentenceZh({
+    reasonZh: synthesisNotGeneratedReasonZh(code),
+    nextStepZh: synthesisNotGeneratedNextStepZh(code),
+  })}`;
+}
+
+/**
  * Manifest 回声（§16）：每个 tender handler 的输出都携带分析清单，
  * 使 manifest 沿 handoff 链传播——下游只要声明了任一 tender 上游即可
  * 取得清单（模型规划的 dependsOn 组合具有方差，不能假设人人直依 s1；
@@ -466,6 +524,8 @@ async function computeComplianceAggregate(analysisRunId: string): Promise<{
 type RiskModelInvoke = (input: {
   systemPrompt: string;
   userPrompt: string;
+  /** FIX-15：这次请求的超时（不带时间预算时为 undefined）；既有注入口不读它即可 */
+  timeoutMs?: number;
 }) => Promise<string>;
 
 /**
@@ -862,11 +922,21 @@ async function handleRiskAnalysis(ctx: AdapterContext): Promise<AdapterResult> {
     },
   });
 
+  // FIX-15 D4：旧分支调模型前用工具上下文里的时间预算（server-only）定下发不发、超时多少；
+  // 没发出或被整次调用的截止中止 → 让出（同 t3 让出的形状），下一次调用重做（前面只读库，重做不重复写入）
+  const call = planInvocationModelCall("risk_legacy", ctx.executionBudget);
+  if (!call.send) {
+    return {
+      ok: true,
+      continuation: { reason: INVOCATION_DEADLINE_REASON, phase: INVOCATION_DEADLINE_PHASE_SKIP },
+    };
+  }
+
   let raw: string;
   try {
     const stub = riskModelOverrideForTests();
     if (stub) {
-      raw = await stub({ systemPrompt, userPrompt });
+      raw = await stub({ systemPrompt, userPrompt, timeoutMs: call.timeoutMs });
     } else {
       raw = await createCompletion({
         systemPrompt,
@@ -875,9 +945,16 @@ async function handleRiskAnalysis(ctx: AdapterContext): Promise<AdapterResult> {
         maxTokens: 4000,
         orgId: ctx.orgId,
         userId: ctx.userId,
+        ...(call.timeoutMs !== undefined ? { timeoutMs: call.timeoutMs } : {}),
       });
     }
   } catch (err) {
+    if (call.deadlineBound && isInvocationAbortError(err)) {
+      return {
+        ok: true,
+        continuation: { reason: INVOCATION_DEADLINE_REASON, phase: INVOCATION_DEADLINE_PHASE_CUT },
+      };
+    }
     return {
       ok: false,
       error: `MODEL_FAILED: 风险分析模型调用失败（${err instanceof Error ? err.message : String(err)}）`,
@@ -1050,8 +1127,19 @@ async function handleFinalizeAnalysis(
   if (!mf.ok) return { ok: false, error: mf.error };
   const runId = mf.manifest.analysisRunId;
 
+  // ── canonical V2 模式：只做状态终态化，绝不覆盖 canonical 语义 ──
+  // 模式由**声明依赖里的 canonical V2 执行证据**决定（§18），
+  // 不靠"summaryJson 里有没有 submissionChecklist"猜。
+  // FIX-20 D4：先判模式，再查综合结果——canonical V2 模式下综合结果可选：
+  // 依赖里的综合汇总带「未生成」跳过标记即照常终态化；V1 兼容模式照旧必需
+  // （它要用综合摘要写 projectSummary）。两样都没有时照旧「输入缺失」。
+  const canonicalV2 = findCanonicalV2Evidence(ctx.priorEvidence);
   const synthesis = findSynthesisEvidence(ctx.priorEvidence);
-  if (!synthesis) {
+  const synthesisNotGenerated =
+    !synthesis &&
+    canonicalV2 !== null &&
+    hasSynthesisNotGeneratedEvidence(ctx.priorEvidence);
+  if (!synthesis && !synthesisNotGenerated) {
     return {
       ok: false,
       error:
@@ -1059,10 +1147,6 @@ async function handleFinalizeAnalysis(
     };
   }
 
-  // ── canonical V2 模式：只做状态终态化，绝不覆盖 canonical 语义 ──
-  // 模式由**声明依赖里的 canonical V2 执行证据**决定（§18），
-  // 不靠"summaryJson 里有没有 submissionChecklist"猜。
-  const canonicalV2 = findCanonicalV2Evidence(ctx.priorEvidence);
   if (canonicalV2) {
     if (canonicalV2.analysisRunId !== runId) {
       return {
@@ -1074,6 +1158,9 @@ async function handleFinalizeAnalysis(
       orgId: ctx.orgId,
       projectId: jobCtx.job.projectId,
       analysisRunId: runId,
+      synthesisNoteZh: synthesis
+        ? undefined
+        : synthesisNotGeneratedNoteZh(ctx.priorEvidence),
     });
     if (!finalizedV2.ok) {
       return { ok: false, error: `TOOL_FAILED: ${finalizedV2.error}` };
@@ -1113,9 +1200,21 @@ async function handleFinalizeAnalysis(
         requirementCount: aggregateV2.total,
         // §19：Job 级综合结论可以随 tool result 返回（供 Job Center 展示），
         // 但**绝不**写回 Tender canonical 记录——canonical 语义只有一个来源。
-        jobSummary: synthesis.summary.slice(0, 480),
-        summary: `canonical V2 分析已终态化（${aggregateV2.total} 条要求），进入待人工审核；V2 结果与摘要原样保留`,
+        // FIX-20：综合汇总未生成时不带 Job 级汇总，只写明未生成。
+        ...(synthesis
+          ? { jobSummary: synthesis.summary.slice(0, 480) }
+          : { synthesisNotGenerated: true }),
+        summary: `canonical V2 分析已终态化（${aggregateV2.total} 条要求），进入待人工审核；V2 结果与摘要原样保留${synthesis ? "" : "；综合汇总未生成"}`,
       },
+    };
+  }
+
+  // V1 兼容模式照旧要求综合结果（上面的判断已保证；这里只为类型收窄）
+  if (!synthesis) {
+    return {
+      ok: false,
+      error:
+        "INPUT_MISSING: 未在声明依赖中找到综合汇总结果（该任务必须依赖 synthesis 任务）",
     };
   }
 
@@ -1413,6 +1512,8 @@ export const TENDER_WORKFORCE_TOOL_HANDLERS: Record<
   tender_build_deliverables: handleBuildDeliverables,
   tender_finalize_analysis: handleFinalizeAnalysis,
   tender_analyze_package_v2: handleAnalyzePackageV2,
+  tender_research_branch: researchBranchHandler,
+  tender_research_trunk: researchTrunkHandler,
 };
 
 /** Job 失败/取消时的域侧兜底（trigger 层调用；工具层不管 Run 级状态） */

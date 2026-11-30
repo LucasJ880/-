@@ -33,9 +33,19 @@ npx tsx src/lib/tender-auto-analysis/__tests__/v2-slice-deadline.test.ts
 npx tsx src/lib/tender-auto-analysis/__tests__/document-units.test.ts
 npx tsx src/lib/tender-auto-analysis/__tests__/alerts.test.ts
 npx tsx src/lib/release/__tests__/drift.test.ts
+npx tsx src/lib/release/__tests__/ci-openspec-gate.test.ts
 npx tsx src/lib/tender-understanding/__tests__/extract-prompt-locator.test.ts
 npx tsx src/lib/tender-auto-analysis/__tests__/worker-budget-guards.test.ts
 npx tsx src/lib/tender-auto-analysis/__tests__/package-coverage.test.ts
+npx tsx src/lib/files/__tests__/extracted-text.test.ts
+npx tsx src/lib/files/__tests__/extracted-text-other-paths.test.ts
+# FIX-19（openspec change tender-package-exclude-generated）：招标文件包只认上传（含旧数据兜底）——纯函数与写入 / 读取接线
+npx tsx src/lib/files/__tests__/document-source.test.ts
+npx tsx src/lib/tender-auto-analysis/__tests__/page-parse.test.ts
+npx tsx src/lib/workforce-runtime/__tests__/step-failure-visibility.test.ts
+NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline.test.ts
+# FIX-15：真实模型请求链路（本机假模型服务，只连 127.0.0.1，约 15 秒）
+NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline-real-sdk.test.ts
 npx tsx src/lib/tender-auto-analysis/__tests__/tender-identity.test.ts
 npx tsx src/lib/tender-analyst/__tests__/analyst-synthesis.test.ts
 npx tsx src/lib/projects/generate/__tests__/tender-doc-html.test.ts
@@ -54,6 +64,10 @@ npx tsx src/lib/workforce-runtime/read-model/__tests__/list-service.test.ts
 npx tsx src/lib/workforce-runtime/read-model/__tests__/stop-reason.test.ts
 npx tsx 'src/app/(main)/workforce/__tests__/operator-ux.test.ts'
 npx tsx src/lib/tender-workforce/__tests__/t1b-pure.test.ts
+# FIX-18（openspec change tender-analysis-single-entry）：招标分析只留一个入口——卡片与面板显示纯函数、在跑判定、卡片颜色与发起接线（无 DB）
+npx tsx src/lib/tender-workforce/__tests__/single-entry.test.ts
+# FIX-20b（openspec change tender-job-continue-from-failed）：招标一键分析从失败的这一步继续——可继续判定纯函数与源码断言（无 DB）
+npx tsx src/lib/tender-workforce/__tests__/continue-eligibility.test.ts
 npx tsx src/lib/workforce-runtime/__tests__/t5-plan-seam.test.ts
 npx tsx src/lib/workforce-runtime/__tests__/t5-execution-policy.test.ts
 npx tsx src/lib/tender-workforce/__tests__/t5-seg2-v2-spine.test.ts
@@ -75,11 +89,14 @@ npx tsx src/lib/tender-intel/__tests__/org-profiles-db.isolated.test.ts
 npx tsx src/lib/tender-intel/__tests__/award-dedupe-db.isolated.test.ts
 # P2-0d：授标记录人工处理（DB e2e 无隔离库自动跳过）
 npx tsx src/lib/tender-intel/__tests__/award-review-db.isolated.test.ts
+npx tsx src/lib/tender-intel/__tests__/award-manual-entry.test.ts
+NODE_ENV=test npx tsx src/lib/tender-intel/__tests__/award-manual-entry-db.isolated.test.ts
 npx tsx src/lib/tender-intel/__tests__/intel-auto-flow.test.ts
 npx tsx src/lib/pdf/__tests__/cjk-pdf.test.ts
 npx tsx src/components/project-detail/__tests__/workbench-command-deck.test.ts
 npx tsx src/lib/tender-auto-analysis/__tests__/obs-p2p3-single-pipeline.test.ts
 npx tsx src/lib/tender-intel/__tests__/bid-strategy-memo.test.ts
+npx tsx src/lib/tender-intel/__tests__/memo-pricing.test.ts
 npx tsx src/lib/tender-intel/__tests__/intel-ops.test.ts
 npx tsx src/lib/tender-understanding/__tests__/taxonomy-p2.test.ts
 npx tsx src/lib/tender-auto-analysis/__tests__/bid-fit-usability.test.ts
@@ -90,6 +107,8 @@ npx tsx src/lib/tender-room/__tests__/summary-json.test.ts
 NODE_ENV=test npx tsx src/lib/tender-room/__tests__/room-summary-merge-db.isolated.test.ts
 npx tsx src/lib/tender-room/__tests__/summary-write-guard.test.ts
 NODE_ENV=test npx tsx src/lib/tender-room/__tests__/room-summary-writers-db.isolated.test.ts
+npx tsx src/lib/projects/__tests__/files-route-guard.test.ts
+npx tsx src/lib/projects/__tests__/project-routes-guard.test.ts
 npx tsx src/lib/projects/generate/__tests__/rfi-export.test.ts
 npx tsx src/lib/tender-bid-draft/__tests__/bid-draft.test.ts
 npx tsx src/lib/tender-decision-gates/__tests__/decision-gates.test.tsx
@@ -132,6 +151,9 @@ npx tsx scripts/check-swc-nullish-logical.test.ts
 npx tsx src/lib/navigation/__tests__/nav-active-matcher.test.ts
 npx tsx src/lib/navigation/__tests__/navigation-ia.test.ts
 npx tsx src/lib/tenancy/__tests__/tenant-context.test.ts
+npx tsx src/lib/agent-tasks/__tests__/dto.test.ts
+npx tsx src/app/api/agent/tasks/__tests__/authz-contract.test.ts
+npx tsx src/lib/agent-tasks/__tests__/recent-route-args.test.ts
 npx tsx src/lib/trade/__tests__/outreach-sequence.test.ts
 npx tsx src/lib/trade/__tests__/product-sample.test.ts
 npx tsx src/lib/trade/__tests__/website-inquiry.test.ts
@@ -379,6 +401,11 @@ npx tsx src/lib/rbac/__tests__/effective-platform-role.test.ts
 npx tsx src/lib/accounting/__tests__/accounting.test.ts
 # PERM-4c1：项目财务 / 报价引擎按岗位（决策表 + 源码断言）
 npx tsx src/lib/project-finance/__tests__/finance-access.test.ts
+# CHAIN-2c：更换项目负责人（纯判定 + 四个入口与卡片的源码断言；DB 用例无隔离库时跳过）
+npx tsx src/lib/projects/__tests__/owner-change.test.ts
+NODE_ENV=test npx tsx src/lib/projects/__tests__/owner-change-db.isolated.test.ts
+# CHAIN-2e：比价落地价与报价引擎按财务查看权（隔离库执行，CI 无隔离库时跳过）
+NODE_ENV=test npx tsx src/lib/project-finance/__tests__/finance-view-compare-quote-db.isolated.test.ts
 npx tsx scripts/wave15-smoke-readonly.ts --self-check-only
 
 npx tsx src/lib/ai/__tests__/client-tuning.test.ts
@@ -468,7 +495,12 @@ NODE_ENV=test npx tsx src/lib/procurement-records/__tests__/closing-tz-db.isolat
 npx tsx src/lib/procurement-records/__tests__/disclosure-analysis-pure.test.ts
 
 # P1-6G：比价解读数字校验（纯逻辑，无 DB / 无 AI）
+# CHAIN-2e：比价矩阵财务查看权裁剪、无金额结论、模型输入，以及两条比价接口与追踪页的接线（源码断言）
+npx tsx src/lib/tender-rfq/__tests__/compare.test.ts
 npx tsx src/lib/tender-rfq/__tests__/interpretation-guard.test.ts
+
+# FIX-24：报价备注自动段防冒充——附件文件名 / 证据 / 币种不能变成回读字段（纯逻辑，无 DB / 无 AI）
+npx tsx src/lib/tender-rfq/__tests__/notes-forgery.test.ts
 
 # W-1：询价 Web 入口（纯逻辑，无 DB / 无 AI）
 npx tsx src/lib/tender-rfq/__tests__/web-entry-pure.test.ts
@@ -482,11 +514,18 @@ NODE_ENV=test npx tsx src/lib/tender-rfq/__tests__/followup-auto-db.isolated.tes
 npx tsx src/lib/tender-rfq/__tests__/auto-draft-pure.test.ts
 npx tsx src/lib/tender-rfq/__tests__/attachment.test.ts
 NODE_ENV=test npx tsx src/lib/tender-rfq/__tests__/attachment-db.isolated.test.ts
+npx tsx src/lib/tender-rfq/__tests__/sheet-download.test.ts
+NODE_ENV=test npx tsx src/lib/tender-rfq/__tests__/sheet-download-db.isolated.test.ts
 npx tsx src/lib/tender-rfq/__tests__/intel-recipients.test.ts
 npx tsx src/lib/tender-intel/__tests__/sourcing-suggestions.test.ts
 NODE_ENV=test npx tsx src/lib/tender-intel/__tests__/sourcing-suggestions-db.isolated.test.ts
+NODE_ENV=test npx tsx src/lib/tender-intel/__tests__/memo-legacy-db.isolated.test.ts
+NODE_ENV=test npx tsx src/lib/tender-intel/__tests__/memo-orchestrate-db.isolated.test.ts
 npx tsx src/lib/tender-import-leads/__tests__/import-leads.test.ts
 NODE_ENV=test npx tsx src/lib/tender-import-leads/__tests__/import-leads-db.isolated.test.ts
+NODE_ENV=test npx tsx src/lib/tender-import-leads/__tests__/alias-decisions-db.isolated.test.ts
+NODE_ENV=test npx tsx src/lib/tender-import-leads/__tests__/readiness-count-db.isolated.test.ts
+NODE_ENV=test npx tsx src/lib/tender-intel/__tests__/award-readiness-db.isolated.test.ts
 npx tsx src/lib/__tests__/google-email-mime.test.ts
 NODE_ENV=test npx tsx src/lib/tender-rfq/__tests__/auto-draft-db.isolated.test.ts
 npx tsx src/lib/tender-rfq/__tests__/auto-followup-optin.test.ts
@@ -496,6 +535,44 @@ npx tsx src/lib/tender-rfq/__tests__/analysis-update-note.test.tsx
 NODE_ENV=test npx tsx src/lib/tender-rfq/__tests__/analysis-update-note-db.isolated.test.ts
 npx tsx src/lib/tender-pricing/__tests__/compare-cost-source.test.tsx
 NODE_ENV=test npx tsx src/lib/tender-pricing/__tests__/compare-cost-source-db.isolated.test.ts
+npx tsx src/lib/tender-pricing/__tests__/finance-view.test.ts
+NODE_ENV=test npx tsx src/lib/tender-pricing/__tests__/pricing-helper-finance-db.isolated.test.ts
+npx tsx src/lib/tender-pricing/__tests__/target-margin-finance-view.test.ts
+NODE_ENV=test npx tsx src/lib/tender-pricing/__tests__/target-margin-finance-db.isolated.test.ts
+# 情报调研树（TREE-1）
+npx tsx src/lib/text/__tests__/html-to-text.test.ts
+npx tsx src/lib/web-reader/__tests__/web-reader-pure.test.ts
+npx tsx src/lib/web-reader/__tests__/web-reader.test.ts
+NODE_ENV=test npx tsx src/lib/web-reader/__tests__/web-reader-context-db.isolated.test.ts
+npx tsx src/lib/web-reader/__tests__/web-reader-edges.test.ts
+npx tsx src/lib/web-reader/__tests__/web-reader-transport.test.ts
+# 情报调研树（TREE-2）
+npx tsx src/lib/tender-research-tree/__tests__/research-tree-pure.test.ts
+npx tsx src/lib/web-reader/__tests__/tree2-research-branch.test.ts
+NODE_ENV=test npx tsx src/lib/tender-research-tree/__tests__/research-tree-start-db.isolated.test.ts
+NODE_ENV=test npx tsx src/lib/web-reader/__tests__/tree2-research-tree-job-db.isolated.test.ts
+# 情报调研树（TREE-3）
+npx tsx src/lib/tender-research-tree/__tests__/research-branches-pure.test.ts
+npx tsx src/lib/web-reader/__tests__/tree3-research-branches.test.ts
+NODE_ENV=test npx tsx src/lib/tender-research-tree/__tests__/research-branches-db.isolated.test.ts
+npx tsx src/lib/tender-research-tree/__tests__/research-verify-pure.test.ts
+npx tsx src/lib/web-reader/__tests__/tree4-research-verify.test.ts
+NODE_ENV=test npx tsx src/lib/tender-research-tree/__tests__/research-verify-db.isolated.test.ts
+# 情报调研树（TREE-5）
+npx tsx src/lib/tender-research-tree/__tests__/research-trunk-view-pure.test.ts
+NODE_ENV=test npx tsx src/lib/web-reader/__tests__/tree5-research-trunk-view-db.isolated.test.ts
+npx tsx src/components/tender-intel/__tests__/research-tree-card.test.tsx
+# 情报调研树（TREE-6 一键送页）
+npx tsx src/lib/tender-research-tree/__tests__/research-intake-pure.test.ts
+npx tsx src/lib/web-reader/__tests__/tree6-research-intake.test.ts
+npx tsx src/components/tender-intel/__tests__/research-intake-dialog.test.tsx
+npx tsx src/components/tender-analysis/__tests__/research-clauses-card.test.tsx
+# 情报调研树（TREE-7）
+npx tsx src/lib/tender-research-tree/__tests__/research-records-request-pure.test.ts
+NODE_ENV=test npx tsx src/lib/tender-research-tree/__tests__/research-records-request-db.isolated.test.ts
+# 情报调研树（TREE-8 直接问采购方）
+npx tsx src/lib/tender-research-tree/__tests__/research-buyer-question-pure.test.ts
+NODE_ENV=test npx tsx src/lib/tender-research-tree/__tests__/research-buyer-question-db.isolated.test.ts
 npx tsx src/lib/tender-rfq/__tests__/tracker-pure.test.tsx
 NODE_ENV=test npx tsx src/lib/tender-rfq/__tests__/tracker-db.isolated.test.ts
 npx tsx src/lib/tender-rfq/__tests__/settings-form.test.tsx
@@ -547,6 +624,36 @@ NODE_ENV=test npx tsx src/lib/tender-submission/__tests__/submission-record-db.i
 npx tsx src/lib/tender-submission-checklist/__tests__/checklist.test.ts
 NODE_ENV=test npx tsx src/lib/tender-submission-checklist/__tests__/checklist-db.isolated.test.ts
 npx tsx src/components/tender/__tests__/submission-checklist-card.test.tsx
+npx tsx src/lib/bid-page-v2/__tests__/next-step.test.ts
+npx tsx src/components/bid-page-v2/__tests__/bid-page-v2.test.tsx
+NODE_ENV=test npx tsx src/lib/bid-page-v2/__tests__/bid-page-summary-db.isolated.test.ts
+npx tsx src/lib/bid-page-v2/__tests__/quote-line.test.ts
+npx tsx src/components/bid-page-v2/__tests__/quote-step.test.tsx
+NODE_ENV=test npx tsx src/lib/bid-page-v2/__tests__/quote-line-db.isolated.test.ts
+npx tsx src/lib/bid-page-v2/__tests__/lump-sum.test.ts
+npx tsx src/components/bid-page-v2/__tests__/lump-sum-editor.test.tsx
+NODE_ENV=test npx tsx src/lib/bid-page-v2/__tests__/lump-sum-db.isolated.test.ts
+npx tsx src/lib/bid-page-v2/__tests__/quote-confirm.test.ts
+npx tsx src/components/bid-page-v2/__tests__/quote-actions.test.tsx
+NODE_ENV=test npx tsx src/lib/bid-page-v2/__tests__/quote-confirm-db.isolated.test.ts
+npx tsx src/lib/bid-page-v2/__tests__/margin-advice.test.ts
+npx tsx src/components/bid-page-v2/__tests__/margin-advice.test.tsx
+NODE_ENV=test npx tsx src/lib/bid-page-v2/__tests__/margin-advice-db.isolated.test.ts
+npx tsx src/lib/bid-page-v2/__tests__/sourcing.test.ts
+npx tsx src/components/bid-page-v2/__tests__/sourcing-step.test.tsx
+NODE_ENV=test npx tsx src/lib/bid-page-v2/__tests__/sourcing-db.isolated.test.ts
+npx tsx src/lib/bid-page-v2/__tests__/documents.test.ts
+npx tsx src/components/bid-page-v2/__tests__/documents-step.test.tsx
+NODE_ENV=test npx tsx src/lib/bid-page-v2/__tests__/documents-db.isolated.test.ts
+npx tsx src/lib/bid-page-v2/__tests__/zh-copy.test.ts
+npx tsx src/lib/bid-page-v2/__tests__/zh-guard.test.ts
+npx tsx src/components/quote-engine/__tests__/pro-mode-zh.test.tsx
+NODE_ENV=test npx tsx src/lib/bid-page-v2/__tests__/zh-copy-db.isolated.test.ts
+# FIX-26a（openspec change quote-pdf-no-margin）：报价单 PDF 永远不印利润率
+npx tsx src/lib/quote/__tests__/export-customer-pdf.test.ts
+# FIX-26（openspec change legacy-quote-finance-gate）：旧报价单的财务查看裁剪（纯函数 + 渲染 + 源码断言）与审计详情裁剪守卫，无 DB
+npx tsx src/lib/quote/__tests__/legacy-quote-finance-view.test.ts
+npx tsx src/lib/audit/__tests__/audit-detail-redaction.test.ts
 
 # R1 架构边界冻结守卫（QYANE_RUNTIME_CONVERGENCE_T3_5）
 bash scripts/test-runtime-architecture.sh

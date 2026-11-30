@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 import { RfqApprovalPanel, type RfqDecisionOutcome } from "./rfq-approval-panel";
 import { RfqSupplierGroups } from "./rfq-supplier-groups";
 import type { RfqEntryView, RfqIncoterm, RfqRoundCreated, RfqRoundFailed, UserMessage } from "./rfq-web-entry-types";
+import { SOURCING_TEXT, initialDrawerSelection, replyByTextV2 } from "@/lib/bid-page-v2/sourcing/contract";
 
 type Entry = Extract<RfqEntryView, { available: true }>;
 
@@ -32,6 +33,10 @@ type Props = {
   onChanged: () => void;
   /** 在结果页批准 / 驳回之后：父组件保留结果文字并刷新；批准成功或驳回后抽屉自动关闭 */
   onDecision: (inquiryId: string, outcome: RfqDecisionOutcome) => void;
+  /** BIDPAGE-2 新页面：预先勾选这几家（在名单里且可发的，至多 8 家；一家也勾不上时用原来的预选）。旧页面不传 = 原样 */
+  initialSupplierIds?: string[];
+  /** BIDPAGE-2 新页面：「回复截止」分两种原因写、空名单与结果页指向本页、审批面板用「招标要求」。旧页面不传 = 原样 */
+  v2Copy?: boolean;
 };
 
 const INCOTERMS: RfqIncoterm[] = ["EXW", "FOB", "CIF", "DDP", "DAP"];
@@ -40,11 +45,12 @@ const MAX_QUESTIONS = 5;
 const inputCls =
   "w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-sm text-foreground outline-none focus:border-accent/60";
 
-export function RfqWebEntryDrawer({ open, onClose, projectId, entry, onChanged, onDecision }: Props) {
+export function RfqWebEntryDrawer({ open, onClose, projectId, entry, onChanged, onDecision, initialSupplierIds, v2Copy }: Props) {
   // RFQ-AUTO-5：有分组时预先勾选对上的那一组（对不上就不预先勾选）；没有分组或功能关闭时仍是可选的常用供应商
+  // BIDPAGE-2：新页面给了预先勾选时先用它（不给 = 原来的分组预选）
   const defaultSelected = useMemo(
-    () => groupPreselection({ groups: entry.supplierGroups, suppliers: entry.suppliers, max: MAX_SUPPLIERS }).selected,
-    [entry.suppliers, entry.supplierGroups],
+    () => initialDrawerSelection(initialSupplierIds, entry.suppliers, groupPreselection({ groups: entry.supplierGroups, suppliers: entry.suppliers, max: MAX_SUPPLIERS }).selected),
+    [entry.suppliers, entry.supplierGroups, initialSupplierIds],
   );
   const [selected, setSelected] = useState<string[]>(defaultSelected);
   // 抽屉开着时保存过分组：先用保存接口返回的那一份（父组件刷新入口后两者一致）
@@ -147,8 +153,20 @@ export function RfqWebEntryDrawer({ open, onClose, projectId, entry, onChanged, 
     </div>
   );
 
+  // BIDPAGE-2 新页面：打开它的按钮叫「起草询价」，标题跟着写；「回复截止」分几种原因写。旧页面原样用上面的 title / replyText
+  const titleShown = v2Copy && !created ? SOURCING_TEXT.draft : title;
+  const replyShown = v2Copy
+    ? replyByTextV2({
+        replyByText: entry.preview.replyBy ? `${monthDay(entry.preview.replyBy, entry.timeZone)}（截标日前留出余量）` : null,
+        hasCloseDate: entry.bidPage?.hasCloseDate,
+        stateEnabled: entry.state.enabled,
+        stateReason: entry.state.reason,
+        stateMessage: entry.state.message,
+      })
+    : replyText;
+
   return (
-    <Drawer open={open} onClose={onClose} title={title} width="w-[560px]" footer={footer}>
+    <Drawer open={open} onClose={onClose} title={titleShown} width="w-[560px]" footer={footer}>
       {created ? (
         <div className="space-y-4 p-5">
           <p className="text-sm text-foreground">
@@ -175,8 +193,9 @@ export function RfqWebEntryDrawer({ open, onClose, projectId, entry, onChanged, 
               onDecision(created.inquiryId, o);
               if (o.kind !== "error") onClose();
             }}
+            {...(v2Copy ? { v2Copy: true } : {})}
           />
-          <p className="text-xs text-muted">回信会自动进表；之后的进度在「供应商询价」的这一轮里看。</p>
+          <p className="text-xs text-muted">{v2Copy ? `回信会自动进表；${SOURCING_TEXT.drawerProgress}。` : "回信会自动进表；之后的进度在「供应商询价」的这一轮里看。"}</p>
         </div>
       ) : (
         <div className="space-y-6 p-5">
@@ -203,12 +222,16 @@ export function RfqWebEntryDrawer({ open, onClose, projectId, entry, onChanged, 
               />
             )}
             {entry.suppliers.length === 0 ? (
-              <p className="rounded-md border border-dashed border-border p-3 text-xs text-muted">
-                组织里还没有供应商。{" "}
-                <Link href="/suppliers" className="text-accent underline-offset-4 hover:underline">
-                  去添加供应商
-                </Link>
-              </p>
+              v2Copy ? (
+                <p className="rounded-md border border-dashed border-border p-3 text-xs text-muted">{SOURCING_TEXT.drawerEmpty}</p>
+              ) : (
+                <p className="rounded-md border border-dashed border-border p-3 text-xs text-muted">
+                  组织里还没有供应商。{" "}
+                  <Link href="/suppliers" className="text-accent underline-offset-4 hover:underline">
+                    去添加供应商
+                  </Link>
+                </p>
+              )
             ) : (
               <>
                 {entry.suppliers.length > 6 && (
@@ -330,7 +353,7 @@ export function RfqWebEntryDrawer({ open, onClose, projectId, entry, onChanged, 
                 {entry.preview.fromName} &lt;{entry.preview.fromEmail}&gt;
               </dd>
               <dt>回复截止</dt>
-              <dd className="text-foreground">{replyText}</dd>
+              <dd className="text-foreground">{replyShown}</dd>
               <dt>要求</dt>
               <dd className="text-foreground">
                 包含 {entry.preview.confirmedRequirementCount} 条已确认要求

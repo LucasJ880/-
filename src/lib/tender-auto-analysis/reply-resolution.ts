@@ -11,6 +11,7 @@
  */
 
 import { db } from "@/lib/db";
+import { USER_UPLOAD_SOURCE } from "@/lib/files/document-source";
 import {
   callStructured,
   createUnifiedRuntimeInvoker,
@@ -94,7 +95,7 @@ export async function resolveOwnerReplies(input: {
   const docs = await db.projectDocument.findMany({
     where: {
       projectId: input.projectId,
-      source: "upload",
+      source: USER_UPLOAD_SOURCE,
       parseStatus: "done",
       createdAt: { gt: earliestSent },
     },

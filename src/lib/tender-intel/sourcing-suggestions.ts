@@ -63,7 +63,7 @@ async function loadRanked(orgId: string, userId: string, projectId: string): Pro
 }
 
 /** 项目当前有效的那份分析（与自动建池、自动起草同一条规则）+ 系统为它自动建的候选池家数 */
-async function loadAnalysisAndPool(orgId: string, projectId: string): Promise<{ approved: boolean; autoPoolCount: number | null; readError: boolean }> {
+export async function loadAnalysisAndPool(orgId: string, projectId: string): Promise<{ approved: boolean; autoPoolCount: number | null; readError: boolean }> {
   try {
     const current = await db.tenderAnalysisRun.findFirst({
       where: { projectId, orgId, status: { in: ["REVIEW_REQUIRED", "APPROVED"] } },

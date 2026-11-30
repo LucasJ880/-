@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireQuoteAccess } from "@/lib/quote-engine/access";
+import { quoteEngineErrorForProject } from "@/lib/bid-page-v2/zh-copy/server";
 import { QuoteEngineError } from "@/lib/quote-engine/service";
 import { generateCustomerQuotationPdf, listCustomerQuotationPdfs } from "@/lib/quote-engine/quotation-pdf";
 
@@ -14,8 +15,8 @@ export const maxDuration = 60;
 
 type Ctx = { params: Promise<{ id: string; quoteId: string }> };
 
-function errorResponse(e: unknown) {
-  if (e instanceof QuoteEngineError) return NextResponse.json({ error: e.message, code: e.code, details: e.details ?? null }, { status: e.status });
+function errorResponse(e: unknown, project?: { orgId: string | null; workDomain: string | null }) {
+  if (e instanceof QuoteEngineError) return NextResponse.json({ error: quoteEngineErrorForProject(project, e.message), code: e.code, details: e.details ?? null }, { status: e.status });
   throw e;
 }
 
@@ -26,7 +27,7 @@ export async function GET(request: NextRequest, ctx: Ctx) {
   try {
     return NextResponse.json({ documents: await listCustomerQuotationPdfs({ quoteId, projectId: id, orgId: access.orgId }) });
   } catch (e) {
-    return errorResponse(e);
+    return errorResponse(e, access.project);
   }
 }
 
@@ -38,6 +39,6 @@ export async function POST(request: NextRequest, ctx: Ctx) {
     const doc = await generateCustomerQuotationPdf({ quoteId, projectId: id, orgId: access.orgId, userId: access.user.id });
     return NextResponse.json({ document: doc }, { status: 201 });
   } catch (e) {
-    return errorResponse(e);
+    return errorResponse(e, access.project);
   }
 }

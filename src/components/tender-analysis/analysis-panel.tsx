@@ -15,6 +15,7 @@ import {
   toggleSelection,
 } from "@/lib/tender-auto-analysis/requirement-batch-confirm";
 import { TenderAnalysisAgentCard } from "@/components/tender-analysis/agent-card";
+import { buildPanelEntryView } from "@/lib/tender-workforce/agent-card-view";
 import { StatementKindBadge } from "./statement-kind-badge";
 import { SourceSnippetDialog } from "./source-snippet-dialog";
 import {
@@ -22,6 +23,14 @@ import {
   type AnalystSection,
 } from "./analyst-synthesis-view";
 import type { TenderAnalystSynthesisV1 } from "@/lib/tender-analyst/contract";
+import {
+  PARSE_FAILED_NEXT_STEP_HINT,
+  exclusionReasonWithParseError,
+  hasParseFailedExclusion,
+  notYetAnalyzedHint,
+  parseErrorsByFilename,
+} from "@/lib/tender-auto-analysis/exclusion-text";
+import { NOT_TENDER_PACKAGE_ROLE_LABEL } from "@/lib/tender-auto-analysis/display-labels";
 
 /** RFQ-AUTO-2：审核接口响应里的自动起草结果（只取界面用到的类型） */
 type RfqAutoDraftView = RfqAutoDraftResult;
@@ -117,6 +126,8 @@ type CoveragePayload = {
     fileType: string | null;
     parseStatus: string | null;
     exclusionReason: string;
+    /** 解析失败原文（FIX-13）；只有因解析失败被排除的文件有值 */
+    parseError?: string | null;
   }>;
   label: string;
   note: string | null;
@@ -259,6 +270,17 @@ export function TenderAnalysisPanel({
   const [source, setSource] = useState<Source | null>(null);
   const [editingSectionId, setEditingSectionId] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
+  // FIX-18（design D2）：面板自己的列表请求带回组织开没开一键分析；卡片回报当前用户能不能用卡片发起。
+  // 两路信号决定旧按钮、空态说明与「还没纳入」那句（纯函数 buildPanelEntryView）。
+  const [listState, setListState] = useState<"loading" | "loaded" | "failed">("loading");
+  const [agentCardEnabled, setAgentCardEnabled] = useState<boolean | null>(null);
+  const [cardCanStart, setCardCanStart] = useState<boolean | null>(null);
+  const entry = buildPanelEntryView({
+    listState,
+    agentCardEnabled,
+    cardReport: cardCanStart,
+    hasCard: showRunControls,
+  });
 
   const load = useCallback(async () => {
     try {
@@ -266,6 +288,12 @@ export function TenderAnalysisPanel({
         `/api/projects/${projectId}/tender-analysis/runs?latest=1`,
       );
       const list = await listRes.json();
+      if (listRes.ok) {
+        setAgentCardEnabled(list.agentCardEnabled === true);
+        setListState("loaded");
+      } else {
+        setListState("failed");
+      }
       if (!list.run) {
         setData(null);
         setError(null);
@@ -279,6 +307,7 @@ export function TenderAnalysisPanel({
       setData(body);
       setError(null);
     } catch (e) {
+      setListState((s) => (s === "loading" ? "failed" : s));
       setError(e instanceof Error ? e.message : String(e));
     }
   }, [projectId]);
@@ -415,6 +444,7 @@ export function TenderAnalysisPanel({
           <TenderAnalysisAgentCard
             projectId={projectId}
             onAnalysisFinished={load}
+            onCanStartChange={setCardCanStart}
           />
         ) : null}
         <h2 className="text-lg font-semibold">招标文件自动分析</h2>
@@ -427,21 +457,27 @@ export function TenderAnalysisPanel({
             ? error
             : notice
               ? notice
-              : "暂无分析记录。可对当前项目已上传的投标 PDF 包发起分析（无需重新上传）。"}
+              : entry.emptyText}
         </p>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void enqueuePackage("enqueue")}
-          className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs text-white disabled:opacity-50"
-        >
-          {busy ? "正在发起…" : "分析投标文件"}
-        </button>
+        {/* FIX-18：能用卡片发起的人只看到卡片上的发起按钮（design D2） */}
+        {entry.showLegacyEntry ? (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void enqueuePackage("enqueue")}
+            className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs text-white disabled:opacity-50"
+          >
+            {busy ? "正在发起…" : "分析投标文件"}
+          </button>
+        ) : null}
       </section>
     );
   }
 
   const packageDocs = data.documents ?? [];
+  const notYetHint = data.coverage
+    ? notYetAnalyzedHint(data.coverage.eligible, data.coverage.analyzed)
+    : null;
 
   const riskFacts = data.facts.filter(
     (f) =>
@@ -460,7 +496,11 @@ export function TenderAnalysisPanel({
       {/* T1B：一键 AI 分析（Workforce）。仅主挂载点（showRunControls）渲染，
           避免 T1A 5-Tab 的次要挂载点（如提交 tab）重复出现；flag 关闭时组件自渲染 null */}
       {showRunControls ? (
-        <TenderAnalysisAgentCard projectId={projectId} onAnalysisFinished={load} />
+        <TenderAnalysisAgentCard
+          projectId={projectId}
+          onAnalysisFinished={load}
+          onCanStartChange={setCardCanStart}
+        />
       ) : null}
       {showRunControls ? (
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--border)] pb-3">
@@ -484,24 +524,38 @@ export function TenderAnalysisPanel({
               </p>
               <ul className="list-disc pl-4 space-y-0.5">
                 {packageDocs.map((d) => (
-                  <li key={d.documentId}>
+                  // FIX-19：旧分析里「不是上传的招标文件」那一行与排除行一样标琥珀色
+                  <li key={d.documentId} className={d.roleLabel === NOT_TENDER_PACKAGE_ROLE_LABEL ? "text-amber-700" : undefined}>
                     {d.title}
                     {d.roleLabel ? ` · ${d.roleLabel}` : ""}
                   </li>
                 ))}
                 {data.coverage.excludedFiles.map((f) => (
-                  <li key={f.filename} className="text-amber-700">
-                    {f.filename} · 未纳入：{f.exclusionReason}
+                  <li key={f.filename} className="text-amber-700 break-words [overflow-wrap:anywhere]">
+                    {f.filename} · 未纳入：
+                    {exclusionReasonWithParseError(f.exclusionReason, f.parseError)}
                   </li>
                 ))}
               </ul>
+              {hasParseFailedExclusion(data.coverage.excludedFiles) ? (
+                <p className="text-amber-700" data-testid="parse-failed-next-step">
+                  {PARSE_FAILED_NEXT_STEP_HINT}
+                </p>
+              ) : null}
+              {/* FIX-18：能用卡片发起的人在卡片上看到这句，面板不重复（design D13） */}
+              {entry.showNotYetHint && notYetHint ? (
+                <p className="text-amber-700" data-testid="not-yet-analyzed-hint">
+                  {notYetHint}
+                </p>
+              ) : null}
             </div>
           ) : packageDocs.length > 0 ? (
             <div className="mt-2 text-xs text-[var(--muted)] space-y-1">
               <p>来源文件：{packageDocs.length}</p>
               <ul className="list-disc pl-4 space-y-0.5">
                 {packageDocs.map((d) => (
-                  <li key={d.documentId}>
+                  // FIX-19：旧分析里「不是上传的招标文件」那一行与排除行一样标琥珀色
+                  <li key={d.documentId} className={d.roleLabel === NOT_TENDER_PACKAGE_ROLE_LABEL ? "text-amber-700" : undefined}>
                     {d.title}
                     {d.roleLabel ? ` · ${d.roleLabel}` : ""}
                   </li>
@@ -532,7 +586,8 @@ export function TenderAnalysisPanel({
               {approveHintZh(reviewCounts.pending)}
             </p>
           ) : null}
-          {data.run.status !== "SUPERSEDED" ? (
+          {/* FIX-18：只看纯函数（不再按最新记录已被替代隐藏：…/package 的重新分析不看记录号，最新一条被替代时它是唯一入口） */}
+          {entry.showLegacyEntry ? (
             <button
               type="button"
               disabled={busy}
@@ -651,6 +706,9 @@ export function TenderAnalysisPanel({
           section={tab as AnalystSection}
           runStatus={data.run.status}
           onOpenTab={(key) => setTab(key as TabKey)}
+          currentParseErrors={
+            data.coverage ? parseErrorsByFilename(data.coverage.excludedFiles) : undefined
+          }
         />
       ) : null}
 

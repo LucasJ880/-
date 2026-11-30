@@ -33,6 +33,7 @@ async function main() {
   const { TENDER_JOB_FAILED_SURFACED_AUDIT_ACTION } = await import("../job-failure-surfacing");
   const { buildWorkforceTenderIdempotencyKey, TENDER_WORKFORCE_ANALYSIS_VERSION } = await import("../analysis-run-service");
   const { getTenderWorkforceAnalysisStatus } = await import("../trigger-service");
+  const { getWorkforceJobView } = await import("@/lib/workforce-runtime/read-model/service");
 
   console.log("CHAIN-0c job failure surfacing — isolated DB");
   const fx = await seedWorkforceFixture("cf");
@@ -123,6 +124,9 @@ async function main() {
     ok(n3.every((n) => (n.summary ?? "").includes("卡在第 3 步") && (n.summary ?? "").includes("重新发起分析") && !(n.summary ?? "").includes("ANALYSIS_EMPTY") && !(n.summary ?? "").includes("/var/task")), "通知摘要写明卡在第 3 步与重新发起，不含原始错误文本", n3.map((n) => n.summary));
     await onWorkforceJobStopped({ runId: j3 });
     ok((await auditsOf(j3)) === 1 && (await notesOf(r3.id)).length === 2, "重放收尾：审计仍一条、通知仍各一条");
+    // FIX-20b：按轮收尾——从未继续过的是第 0 轮，去重键与改动前相同；「失败」状态不可继续，末句仍是「可在项目里重新发起分析。」
+    const k3 = await db.notification.findMany({ where: { orgId: ORG, entityType: "tender_analysis_run", entityId: r3.id }, select: { userId: true, sourceKey: true, summary: true } });
+    ok(k3.length === 2 && k3.every((n) => n.sourceKey === `tender-run-failed:${r3.id}:${n.userId}` && (n.summary ?? "").endsWith("。可在项目里重新发起分析。") && !(n.summary ?? "").includes("从失败的这一步继续")), "同一轮（第 0 轮）：去重键与改动前相同，不可继续时末句不变", k3.map((n) => [n.sourceKey, n.summary]));
 
     // —— 4. 已待审阅的不改 ——
     const p4 = await mkProject();
@@ -163,12 +167,47 @@ async function main() {
     // —— 7. 项目卡片接口带原因 ——
     const status3 = await getTenderWorkforceAnalysisStatus({ orgId: ORG, projectId: p3 });
     ok(status3.latestAnalysisRun?.status === "AGENT_FAILED" && status3.latestAnalysisRun.failureReason === expected, "项目卡片接口：最近分析带原因", status3.latestAnalysisRun);
+    // FIX-20「三处说同一句」笼统码那一支：卡片与通知用已知标记识别出的原因，作业页用笼统码的白话，序号与步骤名相同
+    const view3 = await getWorkforceJobView({ orgId: ORG, jobId: j3 });
+    ok(view3.ok && view3.view.stopReason?.sentenceZh === "卡在第 3 步〈Canonical V2 包级分析〉：工具执行失败" && view3.view.stopReason.stepIndex === 3 && expected.startsWith(`卡在第 ${view3.view.stopReason.stepIndex} 步〈${view3.view.stopReason.stepTitle}〉：`), "笼统码 tool_failed：作业页写「工具执行失败」，卡片与通知写「模型调用全部失败…」，步骤序号与步骤名相同", view3.ok ? view3.view.stopReason : null);
     const p7 = await mkProject();
     const j7 = await mkJob(p7);
     const r7 = await mkRun(p7, j7);
     await db.tenderAnalysisRun.update({ where: { id: r7.id }, data: { status: "AGENT_FAILED", errorCode: "cancelled", errorMessageSanitized: "用户重新发起" } });
     const status7 = await getTenderWorkforceAnalysisStatus({ orgId: ORG, projectId: p7 });
     ok(status7.latestAnalysisRun?.failureReason === undefined, "用户主动取消的分析不给原因");
+
+    // —— 8. FIX-20：第 3 步余额不足、Job 被写成 needs_human / blocked_graph → 错误码取那一步的，三处一字不差 ——
+    const p8 = await mkProject();
+    const j8 = await mkJob(p8);
+    const r8 = await mkRun(p8, j8);
+    await mkSteps(j8, [
+      { title: "校验输入", status: "completed" },
+      { title: "解析投标文件", status: "completed" },
+      { title: "Canonical V2 包级分析", status: "failed", errorCode: "model_quota_exhausted", errorMessage: "TOOL_FAILED: 429 You exceeded your current quota, please check your plan and billing details" },
+      { title: "要求抽取", status: "pending" },
+    ]);
+    await db.agentRun.update({ where: { id: j8 }, data: { status: "needs_human", errorCode: "blocked_graph", errorMessage: "步骤依赖无法推进" } });
+    const logged: string[] = [];
+    const origLog = console.log;
+    console.log = (...args: unknown[]) => { logged.push(args.map(String).join(" ")); origLog(...args); };
+    try {
+      await onWorkforceJobStopped({ runId: j8 });
+    } finally {
+      console.log = origLog;
+    }
+    const expected8 = "卡在第 3 步〈Canonical V2 包级分析〉：AI 账户余额不足，请联系平台管理员充值";
+    const run8 = await runOf(r8.id);
+    ok(run8.status === "AGENT_FAILED" && run8.errorCode === "model_quota_exhausted" && run8.errorMessageSanitized === expected8, "分析记录：错误码取第 3 步的 model_quota_exhausted，原因写余额不足", run8);
+    ok(logged.some((l) => l.includes(`[tender-alert] run=${r8.id}`) && l.includes("code=model_quota_exhausted")), "[tender-alert] 日志写 code=model_quota_exhausted", logged.filter((l) => l.includes("tender-alert")));
+    const n8 = await db.notification.findMany({ where: { orgId: ORG, entityType: "tender_analysis_run", entityId: r8.id }, select: { summary: true, metadata: true } });
+    // Notification.metadata 存的是 JSON 字符串
+    const meta8 = (m: unknown) => (typeof m === "string" ? (JSON.parse(m) as { errorCode?: string }) : (m as { errorCode?: string } | null));
+    ok(n8.length === 2 && n8.every((n) => meta8(n.metadata)?.errorCode === "model_quota_exhausted"), "失败通知元数据里的错误码相同", n8.map((n) => n.metadata));
+    ok(n8.every((n) => (n.summary ?? "").includes(expected8) && !(n.summary ?? "").includes("quota") && !(n.summary ?? "").includes("前置步骤没有完成")), "通知摘要写那一步自己的原因，不含 quota 与「前置步骤没有完成」", n8.map((n) => n.summary));
+    const view8 = await getWorkforceJobView({ orgId: ORG, jobId: j8 });
+    const card8 = await getTenderWorkforceAnalysisStatus({ orgId: ORG, projectId: p8 });
+    ok(view8.ok && view8.view.stopReason?.sentenceZh === expected8 && card8.latestAnalysisRun?.failureReason === expected8, "三处一字不差：作业详情视图的停止原因 = 项目卡片接口的原因 = 通知摘要里的原因", { view: view8.ok ? view8.view.stopReason : null, card: card8.latestAnalysisRun?.failureReason });
   } finally {
     await db.organizationMember.updateMany({ where: { orgId: ORG, userId: OWNER }, data: { status: "active" } }).catch(() => undefined);
     await db.notification.deleteMany({ where: { orgId: ORG } }).catch(() => undefined);

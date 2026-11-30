@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireQuoteAccess } from "@/lib/quote-engine/access";
+import { proModeZhFor, quoteEngineErrorForProject } from "@/lib/bid-page-v2/zh-copy/server";
+import { DRAFT_NOTE_ZH } from "@/lib/bid-page-v2/zh-copy/pro-mode";
 import { computeForQuote, engineOf, getQuote, QuoteEngineError } from "@/lib/quote-engine/service";
 import { buildCustomerView, customerViewLeaks } from "@/lib/quote-engine/customer-view";
 import { customerHeaderOf, customerTermsOf, generateCustomerDraftLines, resolveCustomerHeaderDefaults, updateCustomerQuote } from "@/lib/quote-engine/customer-quote";
@@ -17,8 +19,8 @@ import { QUOTE_AUDIT_TARGET } from "@/lib/quote-engine/service";
 
 type Ctx = { params: Promise<{ id: string; quoteId: string }> };
 
-function errorResponse(e: unknown) {
-  if (e instanceof QuoteEngineError) return NextResponse.json({ error: e.message, code: e.code, details: e.details ?? null }, { status: e.status });
+function errorResponse(e: unknown, project?: { orgId: string | null; workDomain: string | null }) {
+  if (e instanceof QuoteEngineError) return NextResponse.json({ error: quoteEngineErrorForProject(project, e.message), code: e.code, details: e.details ?? null }, { status: e.status });
   if (e && typeof e === "object" && "issues" in e) return NextResponse.json({ error: "输入校验失败", code: "VALIDATION", details: (e as { issues: unknown }).issues }, { status: 400 });
   throw e;
 }
@@ -44,7 +46,7 @@ export async function GET(request: NextRequest, ctx: Ctx) {
     const q = await getQuote(quoteId, id);
     return NextResponse.json(await payload(q, access.orgId));
   } catch (e) {
-    return errorResponse(e);
+    return errorResponse(e, access.project);
   }
 }
 
@@ -57,7 +59,7 @@ export async function PUT(request: NextRequest, ctx: Ctx) {
     const q = await updateCustomerQuote({ quoteId, projectId: id, orgId: access.orgId, userId: access.user.id, patch: body });
     return NextResponse.json(await payload(q, access.orgId));
   } catch (e) {
-    return errorResponse(e);
+    return errorResponse(e, access.project);
   }
 }
 
@@ -73,8 +75,8 @@ export async function POST(request: NextRequest, ctx: Ctx) {
     if (!computed.calc.ok) return NextResponse.json({ error: "报价存在校验错误，先修正成本行再生成客户草稿", code: "QUOTE_INVALID", details: computed.calc.errors }, { status: 409 });
     const lines = generateCustomerDraftLines({ calc: computed.calc, quoteType: q.quoteType, tiers: computed.standingOffer?.tiers ?? null, productLabel: body.productLabel ?? q.name ?? null });
     await logAudit({ userId: access.user.id, orgId: access.orgId, projectId: id, action: CUSTOMER_QUOTE_AUDIT_ACTIONS.CUSTOMER_QUOTE_DRAFT_GENERATED, targetType: QUOTE_AUDIT_TARGET, targetId: q.id, afterData: { lines: lines.length, sellingPrice: computed.calc.sellingPrice, applied: false } }).catch(() => undefined);
-    return NextResponse.json({ draft: { lines, sellingPrice: computed.calc.sellingPrice, note: "建议行仅供参考：确认后才会成为正式客户报价行（Commission / Profit / 供应商成本已按比例摊入，绝不单列）" } });
+    return NextResponse.json({ draft: { lines, sellingPrice: computed.calc.sellingPrice, note: proModeZhFor(access.project) ? DRAFT_NOTE_ZH : "建议行仅供参考：确认后才会成为正式客户报价行（Commission / Profit / 供应商成本已按比例摊入，绝不单列）" } });
   } catch (e) {
-    return errorResponse(e);
+    return errorResponse(e, access.project);
   }
 }

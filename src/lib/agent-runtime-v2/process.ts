@@ -4,7 +4,7 @@ import { LostLeaseError, type RunFence } from "@/lib/agent-runtime/lease";
 import type { RuntimeExecutionBudget } from "./adapters";
 import { getOrCreateAgentSession } from "@/lib/agent-runtime/session";
 import { emitRuntimeV2Event, userFacingRunLabel } from "./events";
-import { executeRuntimeV2Round } from "./executor";
+import { executeRuntimeV2Round, type StepFailureClassifier } from "./executor";
 import {
   isAgentRuntimeV2Enabled,
   looksLikeRuntimeV2Goal,
@@ -183,6 +183,8 @@ export async function processAgentRuntimeV2Run(input: {
   fence?: RunFence;
   /** T5-P1.1：server-only serverless 执行预算，透传给 executor → AdapterContext */
   executionBudget?: RuntimeExecutionBudget;
+  /** FIX-20：步骤失败时的错误码归类（workforce 处理器注入），只透传给 executor */
+  classifyStepFailure?: StepFailureClassifier;
 }): Promise<{
   status: string;
   report?: string;
@@ -222,6 +224,8 @@ export async function processAgentRuntimeV2Run(input: {
           runId: input.runId,
           userId: input.userId,
           fence: input.fence,
+          // FIX-15 D5：模型复核不越过整次调用的截止（时间不够就按确定性结论）
+          executionBudget: input.executionBudget,
         });
         continue;
       }
@@ -234,6 +238,7 @@ export async function processAgentRuntimeV2Run(input: {
         threadId: input.threadId,
         fence: input.fence,
         executionBudget: input.executionBudget,
+        classifyStepFailure: input.classifyStepFailure,
       });
 
       if (round.status === "lost_lease") {
@@ -261,6 +266,8 @@ export async function processAgentRuntimeV2Run(input: {
           runId: input.runId,
           userId: input.userId,
           fence: input.fence,
+          // FIX-15 D5：模型复核不越过整次调用的截止（时间不够就按确定性结论）
+          executionBudget: input.executionBudget,
         });
         continue;
       }

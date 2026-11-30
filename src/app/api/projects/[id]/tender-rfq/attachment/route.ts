@@ -15,6 +15,7 @@ import { checkRateLimitAsync } from "@/lib/common/rate-limit";
 import { readPayloadAttachment } from "@/lib/tender-rfq/attachment";
 import { rebuildFailureForCard, rebuildRfqAttachment, renderRfqAttachmentPdf } from "@/lib/tender-rfq/attachment-service";
 import { TENDER_SEND_RFQ_TYPE, type TenderSendRfqPayload } from "@/lib/tender-rfq/types";
+import { copyForOrg } from "@/lib/bid-page-v2/sourcing/copy-server";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -59,7 +60,8 @@ export async function GET(request: NextRequest, { params }: Params) {
 
   try {
     const rebuilt = await rebuildRfqAttachment(payload, attachment);
-    if (!rebuilt.ok) return messagePage(409, rebuildFailureForCard(rebuilt).message);
+    // BIDPAGE-2：新页面开关开着时「「需求」」写成「「招标要求」」，关着时原样
+    if (!rebuilt.ok) return messagePage(409, copyForOrg(orgId, rebuildFailureForCard(rebuilt).message));
     const rendered = await renderRfqAttachmentPdf(rebuilt.html);
     if (!rendered.ok) return messagePage(503, M.unavailable);
     const ascii = attachment.filename.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "");

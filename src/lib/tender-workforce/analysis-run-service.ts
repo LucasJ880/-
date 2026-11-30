@@ -324,6 +324,8 @@ export async function finalizeWorkforceTenderCanonicalV2Run(input: {
   orgId: string;
   projectId: string;
   analysisRunId: string;
+  /** FIX-20：AI 数字员工的综合汇总没做出来时，完成通知正文末尾接上的那一句（固定中文） */
+  synthesisNoteZh?: string;
 }): Promise<{ ok: true } | { ok: false; error: string }> {
   const updated = await db.tenderAnalysisRun.updateMany({
     where: {
@@ -353,7 +355,10 @@ export async function finalizeWorkforceTenderCanonicalV2Run(input: {
     const { notifyTenderRunSucceeded } = await import(
       "@/lib/tender-auto-analysis/alerts"
     );
-    await notifyTenderRunSucceeded(input.analysisRunId);
+    await notifyTenderRunSucceeded(
+      input.analysisRunId,
+      input.synthesisNoteZh ? { synthesisNoteZh: input.synthesisNoteZh } : undefined,
+    );
   } catch {
     /* 通知失败不影响终态化 */
   }
@@ -416,6 +421,14 @@ export async function finalizeWorkforceTenderAnalysisRun(input: {
   return { ok: true };
 }
 
+/** FIX-20b：失败通知的轮次、可继续与按收件人的判定（第一轮修订 A10） */
+export type TenderRunFailedNotification = {
+  round?: number;
+  continuable?: boolean;
+  /** 收件人能不能在卡片上点继续（过不了的收件人用普通末句）；不给时按 continuable */
+  recipientCanContinue?: (userId: string) => Promise<boolean>;
+};
+
 /** 终态化（失败/取消）：AGENT_ANALYZING → AGENT_FAILED（幂等；不覆盖其它终态） */
 export async function failWorkforceTenderAnalysisRun(input: {
   orgId: string;
@@ -423,6 +436,15 @@ export async function failWorkforceTenderAnalysisRun(input: {
   jobId?: string | null;
   errorCode: string;
   errorMessage: string;
+  /**
+   * FIX-20b：收尾时传给失败通知的轮次（去重键）、「停下时可继续」与按收件人判能不能继续（末句，第一轮修订 A10）
+   */
+  notification?: TenderRunFailedNotification;
+  /**
+   * FIX-20b（第一轮修订 A7）：与改记录在同一个事务里先判一次，返回 false 就不改（收尾用它确认 Job 仍停着、轮次没变，
+   * 免得迟到的上一轮收尾把新一轮的记录改成未完成）。
+   */
+  guard?: (tx: Prisma.TransactionClient) => Promise<boolean>;
 }): Promise<{ updated: boolean }> {
   const where: Prisma.TenderAnalysisRunWhereInput = {
     orgId: input.orgId,
@@ -436,15 +458,16 @@ export async function failWorkforceTenderAnalysisRun(input: {
   } else {
     return { updated: false };
   }
-  const updated = await db.tenderAnalysisRun.updateMany({
-    where,
-    data: {
-      status: TENDER_AGENT_RUN_STATUS.failed,
-      errorCode: input.errorCode.slice(0, 100),
-      errorMessageSanitized: input.errorMessage.slice(0, 1000),
-      failedAt: new Date(),
-    },
-  });
+  const data = {
+    status: TENDER_AGENT_RUN_STATUS.failed,
+    errorCode: input.errorCode.slice(0, 100),
+    errorMessageSanitized: input.errorMessage.slice(0, 1000),
+    failedAt: new Date(),
+  };
+  const guard = input.guard;
+  const updated = guard
+    ? await db.$transaction(async (tx) => ((await guard(tx)) ? tx.tenderAnalysisRun.updateMany({ where, data }) : { count: 0 }))
+    : await db.tenderAnalysisRun.updateMany({ where, data });
   // 包2：失败通知（cancelled=用户主动重新分析，不算失败、不打扰；
   // best-effort——通知失败绝不影响终态化）
   if (updated.count > 0 && input.errorCode !== "cancelled") {
@@ -466,7 +489,7 @@ export async function failWorkforceTenderAnalysisRun(input: {
         const { notifyTenderRunFailed } = await import(
           "@/lib/tender-auto-analysis/alerts"
         );
-        await notifyTenderRunFailed(failedRun.id);
+        await notifyTenderRunFailed(failedRun.id, input.notification);
       }
     } catch {
       /* 通知失败不影响终态化 */
