@@ -58,6 +58,19 @@ export function buildWorkforceTenderIdempotencyKey(jobId: string): string {
   return `tender-workforce:v1:${jobId}`;
 }
 
+/**
+ * FIX-20b（design D1 第 6 条）：项目当前投标文件包的指纹，算法与建分析记录时相同（下面 createOrReuse… 那一段）。
+ * 只读：缺内容指纹的文件不读存储、不回写（noHashBackfill），按缺指纹算——返回 null，调用方判为文件包已变化。
+ */
+export async function computeCurrentWorkforcePackageFingerprint(projectId: string): Promise<string | null> {
+  try {
+    return computePackageFingerprint(await getTenderPackageDocuments(projectId, { failOnMissingHash: true, noHashBackfill: true }));
+  } catch (e) {
+    if (e instanceof MissingPackageContentHashError) return null;
+    throw e;
+  }
+}
+
 /** Analysis Input Manifest（§16）：本次分析的稳定输入清单 */
 export type TenderAnalysisInputManifest = {
   analysisRunId: string;
@@ -428,6 +441,8 @@ export async function failWorkforceTenderAnalysisRun(input: {
   jobId?: string | null;
   errorCode: string;
   errorMessage: string;
+  /** FIX-20b：收尾时传给失败通知的轮次（去重键）与「停下时可继续」（末句） */
+  notification?: { round?: number; continuable?: boolean };
 }): Promise<{ updated: boolean }> {
   const where: Prisma.TenderAnalysisRunWhereInput = {
     orgId: input.orgId,
@@ -471,7 +486,7 @@ export async function failWorkforceTenderAnalysisRun(input: {
         const { notifyTenderRunFailed } = await import(
           "@/lib/tender-auto-analysis/alerts"
         );
-        await notifyTenderRunFailed(failedRun.id);
+        await notifyTenderRunFailed(failedRun.id, input.notification);
       }
     } catch {
       /* 通知失败不影响终态化 */
