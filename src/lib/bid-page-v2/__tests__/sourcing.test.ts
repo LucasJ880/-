@@ -157,6 +157,7 @@ const row = (supplierId: string, o: Partial<SourcingRow> = {}): SourcingRow => (
   const many = Array.from({ length: 12 }, (_, i) => ({ id: `s${i}`, ready: true, blockedReason: null }));
   ok(initialDrawerSelection(many.map((s) => s.id), many, fallback).length === MAX_DRAFT_SUPPLIERS && MAX_DRAFT_SUPPLIERS === 8, "至多 8 家");
   ok(JSON.stringify(initialDrawerSelection(["乙", "甲", "乙"], entry, fallback)) === JSON.stringify(["乙", "甲"]), "按给的先后，重复的只算一次");
+  ok(JSON.stringify(initialDrawerSelection(["甲", "丙"], entry, fallback)) === JSON.stringify(["甲"]), "预先勾选一家邮箱就绪、一家没有邮箱 → 只勾就绪的那家（spec「预先勾选」场景）");
   ok(draftPreselection(rows.slice(2), entry).length === 0, "没有在用未询可发的 → 空（抽屉用原来的预选）");
   ok(entryActionVisible({ href: "#rfq-round-abc" }, false) === false && entryActionVisible({ href: "#rfq-round-abc" }, true) && entryActionVisible({ href: "/projects/p?tab=requirements" }, false) && !entryActionVisible(null, true), "出路指向轮次、看的人又看不到轮次 → 不给链接");
 }
@@ -188,11 +189,12 @@ const row = (supplierId: string, o: Partial<SourcingRow> = {}): SourcingRow => (
 
 // —— 7. 「回复截止」的三种写法（spec tender/rfq-web-entry「新页面里的询价抽屉」） ——
 {
-  ok(replyByTextV2({ replyByText: "12月20日（截标日前留出余量）", hasCloseDate: true, stateMessage: "x" }) === "12月20日（截标日前留出余量）", "算得出 → 原来的写法");
-  ok(replyByTextV2({ replyByText: null, hasCloseDate: false, stateMessage: "x" }) === "请尽快（项目没有截标日）", "没有截标日 → 请尽快（项目没有截标日）");
-  ok(replyByTextV2({ replyByText: null, hasCloseDate: undefined, stateMessage: "x" }) === "请尽快（项目没有截标日）", "入口没给这一项 → 同上");
-  ok(replyByTextV2({ replyByText: null, hasCloseDate: true, stateMessage: "还没有已确认的要求，询价单会是空的。" }) === "还算不出来：还没有已确认的要求，询价单会是空的。", "有截标日但算不出来 → 还算不出来：入口的原因");
-  ok(replyByTextV2({ replyByText: null, hasCloseDate: true, stateMessage: "  " }) === "还算不出来：询价单没生成成功", "原因是空的 → 询价单没生成成功");
+  ok(replyByTextV2({ replyByText: "12月20日（截标日前留出余量）", hasCloseDate: true, stateEnabled: true, stateMessage: "x" }) === "12月20日（截标日前留出余量）", "算得出 → 原来的写法");
+  ok(replyByTextV2({ replyByText: null, hasCloseDate: false, stateEnabled: true, stateMessage: "x" }) === "请尽快（项目没有截标日）", "没有截标日 → 请尽快（项目没有截标日）");
+  ok(replyByTextV2({ replyByText: null, hasCloseDate: undefined, stateEnabled: true, stateMessage: "x" }) === "请尽快（项目没有截标日）", "入口没给这一项 → 同上");
+  ok(replyByTextV2({ replyByText: null, hasCloseDate: true, stateEnabled: false, stateMessage: "还没有已确认的要求，询价单会是空的。" }) === "还算不出来：还没有已确认的要求，询价单会是空的。", "有截标日、入口不可发（询价单没生成成功）→ 还算不出来：入口的原因");
+  ok(replyByTextV2({ replyByText: null, hasCloseDate: true, stateEnabled: false, stateMessage: "  " }) === "还算不出来：询价单没生成成功", "原因是空的 → 询价单没生成成功");
+  ok(replyByTextV2({ replyByText: null, hasCloseDate: true, stateEnabled: true, stateMessage: "将从 rfq@fixture.test 发出 · 已确认要求 3 条 · 回复截止：请尽快" }) === "请尽快", "有截标日、入口可发却没有日期（如离截标太近）→ 请尽快，不把可发时的说明当成原因");
 }
 
 // —— 8. 让系统去找（spec「让系统去找」的「不调用模型与搜完的写法」） ——
@@ -203,7 +205,13 @@ const row = (supplierId: string, o: Partial<SourcingRow> = {}): SourcingRow => (
   ok(done({ runStatus: "FAILED" }) === "这次没找成，请稍后再试", "失败");
   ok(supplierSearchZh(classifySupplierSearch(409, { error: "x" })) === "这次搜索还在跑，请稍后去采购工作台看" && done({ runStatus: "RUNNING" }) === "这次搜索还在跑，请稍后去采购工作台看", "409 / 还在跑");
   ok(supplierSearchZh(classifySupplierSearch(400, { error: "该项目还没有可用的招标分析" })) === "这次没找成：该项目还没有可用的招标分析" && supplierSearchZh(classifySupplierSearch(500, null)) === "这次没找成：请稍后再试", "建搜索被拒 / 出错");
-  ok(done({ runStatus: "COMPLETED", candidatesCreated: -1, candidatesDeduped: "2" }) === "找到 0 家候选（未筛选），去采购工作台查看", "坏的计数按 0");
+  ok(done({ runStatus: "COMPLETED", candidatesCreated: -1, candidatesDeduped: "2", signalsCreated: 1 }) === "找到 0 家候选（未筛选），另有 1 条外部线索，去采购工作台查看", "坏的计数按 0");
+  ok(done({ runStatus: "COMPLETED", candidatesCreated: 0, candidatesDeduped: 0, signalsCreated: 0, signalsDeduped: 0 }) === "这次没有找到候选，可以去采购工作台看搜索记录", "一家也没找到、也没有线索：单独一句");
+  // 建搜索被拒（409 = 项目还没有可用的招标分析 / 招标要求来源不完整）不是「还在跑」；接口原话带英文或内部术语时不直接给人看
+  const created = (status: number, body: unknown) => supplierSearchZh(classifySupplierSearch(status, body, "create"));
+  ok(created(409, { error: "该项目尚无可用的招标分析（REVIEW_REQUIRED/APPROVED）——供应商搜索以 canonical 需求为真相源", code: "CANONICAL_REQUIREMENTS_UNAVAILABLE" }) === "这次没找成：项目还没有可用的招标分析，先到「招标要求」完成分析再来找", "建搜索 409（没有可用的招标分析）：写「这次没找成：」加中文原因与出路，不写「还在跑」");
+  ok(created(409, { error: "canonical uncertain", code: "BLOCKED_BY_CANONICAL_REQUIREMENT_SOURCE" }) === "这次没找成：招标要求的来源无法证明完整，先到「招标要求」复核", "建搜索 409（招标要求来源不完整）：中文原因");
+  ok(created(500, { error: "Internal error SCHEMA_REQUIRED" }) === "这次没找成：请稍后再试" && created(403, { error: "无权访问该组织" }) === "这次没找成：无权访问该组织", "认不出的错误：原话带英文 → 请稍后再试；纯中文原话照给");
   const stepSrc = stripComments(read("src/components/bid-page-v2/sourcing-step.tsx"));
   ok(/JSON\.stringify\(\{ projectId, useLlm: false \}\)/.test(stepSrc) && (stepSrc.match(/\/api\/supplier-intel\/runs\?/g) ?? []).length === 1, "发起搜索的唯一一处带 useLlm: false（不调用模型）");
 }

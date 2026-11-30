@@ -560,6 +560,12 @@ async function main() {
     const bingLinks = await db.projectSupplierLink.count({ where: { projectId: P6, supplier: { contactEmail: { equals: bingEmail, mode: "insensitive" } } } });
     ok(c6a.status === 200 && c6b.status === 200 && bingCount === 1 && bingLinks === 1 && c6a.body.supplierId === c6b.body.supplierId && [c6a.body.createdSupplier, c6b.body.createdSupplier].filter(Boolean).length === 1,
       "同一邮箱并发提交两次：都成功，组织里只有一家这个邮箱的供应商、一张关联卡", { a: c6a.body, b: c6b.body, bingCount, bingLinks });
+    // 邮箱里的「_」「%」不当通配符：已有 info.cn-…，新建 info_cn-… 要新建一家，不能配到 info.cn 那家
+    const zDot = await mkSupplier("点号邮箱", { email: `info.cn-${stamp}@fixture.test` });
+    const wild = await addSupplier(P6, { name: `合成供应商下划线-${stamp}`, email: `info_cn-${stamp}@fixture.test` });
+    const wild2 = await addSupplier(P6, { name: `合成供应商百分号-${stamp}`, email: `info%cn-${stamp}@fixture.test` });
+    ok(wild.status === 200 && wild.body.createdSupplier === true && wild.body.matchedExisting === false && wild.body.supplierId !== zDot && wild2.body.createdSupplier === true && wild2.body.supplierId !== zDot,
+      "邮箱带「_」「%」时按原样比：不配到只差一个字符的另一家，新建一家", { wild: wild.body, wild2: wild2.body });
     // 并发：从库里选同一家，同时点两次（连点）——都成功、一张关联卡、一条审计，没有 500
     const zDouble = await mkSupplier("库里连点");
     const audBeforeDouble = (await linkAudits(P6)).length;
@@ -656,6 +662,18 @@ async function main() {
     /* ============== 11b. 添加供应商、改状态不发通知、不建审批卡 ============== */
     ok((await db.notification.count({ where: { OR: [{ userId: { in: USERS } }, { orgId: { in: ORGS } }] } })) === notifBefore, "添加供应商、改状态前后：通知条数不变", notifBefore);
     ok((await db.pendingAction.count({ where: { OR: [{ orgId: { in: ORGS } }, { projectId: { in: projectIds } }] } })) === actionsBefore, "添加供应商、改状态前后：没有新的待批卡", actionsBefore);
+
+    // 别的组织的行混进本项目（同一个 projectId、别的 orgId 的卡与关联卡）：都不进表、不影响询价状态
+    {
+      const PX = (await mkProject({})).id;
+      const sMine = await mkSupplier("本组织在表里");
+      await mkLink(PX, sMine);
+      const sB = await mkSupplier("别的组织的", { orgId: ORG_B });
+      await db.projectSupplierLink.create({ data: { orgId: ORG_B, projectId: PX, supplierId: sB, role: "candidate" } });
+      await db.pendingAction.create({ data: { type: TENDER_SEND_RFQ_TYPE, title: "别的组织的卡", preview: "fixture", status: "pending", createdById: OUTSIDER, orgId: ORG_B, projectId: PX, payload: { projectId: PX, inquiryId: "fixture-x", roundNumber: 1, items: [{ supplierId: sMine }] }, expiresAt: new Date(Date.now() + 72 * 3600_000), idempotencyKey: `bp2-${stamp}-xorg-card` } });
+      const vx = await view(PX, OWNER);
+      ok(vx.rows.length === 1 && rowOf(vx, sMine)?.inquiry.code === "not_asked" && !rowOf(vx, sB), "同一个项目上别的组织的关联卡与发询价卡：不进表，本组织那家仍是「未询」", vx.rows.map((r) => [r.name, r.inquiry.code]));
+    }
 
     /* ======================== 8. 让系统去找（按钮条件） ======================== */
     console.log("— 8. 让系统去找");
@@ -760,6 +778,17 @@ async function main() {
     ok((await pendingCards()) === cards12Before + 1, "多一张待批的发询价卡", { before: cards12Before, after: await pendingCards() });
     ok(rowOf(v12b, s12)?.inquiry.code === "pending" && rowOf(v12b, s12)?.inquiry.detail === null && inquiryStatusZh(rowOf(v12b, s12)!.inquiry as Parameters<typeof inquiryStatusZh>[0]) === "已起草待批" && !("quote" in rowOf(v12b, s12)!), "那一行变成「已起草待批」（看不到金额的人仍没有报价字段）", rowOf(v12b, s12));
     ok(items12.length === 1 && items12.every((i) => i.status === "pending" && i.sentAt === null) && (await db.pendingAction.count({ where: { orgId: ORG, projectId: P12, status: { in: ["approved", "executed"] } } })) === 0 && sends.length === 0 && netCalls === 0, "没有发出任何邮件：询价项仍是待发、卡没被批准或执行、发信 0 次、出网 0 次", { items: items12.map((i) => i.status), sends: sends.length, netCalls });
+
+    // 看不到金额的人批自己起草的卡（spec「待批询价卡的审批面板」）：审批中心判定他能批；卡批准后（正在发出）那一行写「已批准，正在发出」
+    const P12b = (await mkProject({ reqs: [{ text: "Fixture blackout roller blinds, 1.5 m wide.", zh: "遮光卷帘，宽 1.5 米。" }] })).id;
+    const add12b = await addSupplier(P12b, { name: `合成供应商自批-${stamp}`, email: `selfapprove-${stamp}@fixture.test` }, PADMIN);
+    const s12b = String(add12b.body.supplierId);
+    const round12b = await postRound(P12b, [s12b], PADMIN);
+    const entry12b = (await getEntry(P12b, PADMIN)).body as unknown as { pendingSends: Array<{ actionId: string; approval: { canApprove: boolean; canReject: boolean } | null }> };
+    ok(round12b.status === 200 && entry12b.pendingSends.length === 1 && entry12b.pendingSends[0]!.approval?.canApprove === true && entry12b.pendingSends[0]!.approval?.canReject === true, "看不到金额的项目管理员起草后：入口给的审批信息是他能批、能驳回（审批中心原有判定）", entry12b.pendingSends.map((p) => p.approval));
+    await db.pendingAction.update({ where: { id: entry12b.pendingSends[0]!.actionId }, data: { status: "approved" } });
+    const v12c = await view(P12b, PADMIN);
+    ok(rowOf(v12c, s12b)?.inquiry.code === "approved" && inquiryStatusZh(rowOf(v12c, s12b)!.inquiry as Parameters<typeof inquiryStatusZh>[0]) === "已批准，正在发出" && !("quote" in rowOf(v12c, s12b)!), "卡批准后（正在发出）：那一行写「已批准，正在发出」，仍没有报价字段", rowOf(v12c, s12b));
 
     /* ====== 13 / 14. 询价入口与「「需求」」出口：开关关着逐字不变，开着写「「招标要求」」====== */
     console.log("— 13. 询价入口");
@@ -914,6 +943,8 @@ async function main() {
     const rb1 = await mkRound(PBIG, 1, "completed");
     await mkItem(rb1.id, sOldInq, "no_response");
     await mkItem(rb1.id, sOldInact, "sent");
+    // 「不用了」但第 1 轮回过：表里写「不用了」、没有「向这家询价」，入口名单也不并
+    await mkItem(rb1.id, sOldRej, "replied");
     const rb2 = await mkRound(PBIG, 2, "canceled");
     await mkItem(rb2.id, sOldCanc, "sent");
     await db.supplier.createMany({ data: Array.from({ length: 100 }, (_, i) => ({ orgId: ORG, name: `合成批量供应商${i}-${stamp}`, contactEmail: `bulk${i}-${stamp}@fixture.test`, status: "active", createdById: OWNER })) });
@@ -927,7 +958,7 @@ async function main() {
     const bigOn = (await getEntry(PBIG)).body as unknown as EntryBody;
     const onIds = bigOn.suppliers.map((s) => s.id);
     ok(onIds.includes(sOld) && onIds.includes(sOldInq) && bigOn.suppliers.find((s) => s.id === sOld)?.ready === true, "开关开着：本项目关联的、只在询价里的、排在最近 100 家之外的供应商都在名单里（可勾）", { has: [onIds.includes(sOld), onIds.includes(sOldInq)] });
-    ok(!onIds.includes(sOldRej) && !onIds.includes(sOldInact) && !onIds.includes(sOldCanc), "开关开着：不用了的、已停用的、只在已取消轮次里的不并进来", { rej: onIds.includes(sOldRej), inact: onIds.includes(sOldInact), canc: onIds.includes(sOldCanc) });
+    ok(!onIds.includes(sOldRej) && !onIds.includes(sOldInact) && !onIds.includes(sOldCanc), "开关开着：不用了的（即使在没取消的轮次里回过）、已停用的、只在已取消轮次里的不并进来", { rej: onIds.includes(sOldRej), inact: onIds.includes(sOldInact), canc: onIds.includes(sOldCanc) });
     ok(new Set(onIds).size === onIds.length && onIds.length === bigOff.suppliers.length + 2 && JSON.stringify(bigOn.bidPage) === '{"hasCloseDate":true}', "开关开着：去重、不截断（100 + 2 家），并带 bidPage.hasCloseDate", { n: onIds.length });
     // 已离开组织、项目成员记录还在的只读成员：开关开着也不多看到本项目那几家（入口只要项目读权限）
     await db.projectMember.create({ data: { projectId: PBIG, userId: EXOWNER, role: "viewer", status: "active" } });

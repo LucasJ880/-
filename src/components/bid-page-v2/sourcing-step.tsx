@@ -103,6 +103,8 @@ export function refreshAfterWrite(origin: "own" | "section", d: RefreshDeps): vo
 
 export type DraftGate = {
   enabled: boolean;
+  /** 入口取到过、这次重取失败：照上一次的状态，另写一句并给「重试」 */
+  stale?: boolean;
   message: string | null;
   action: { kind: "add" } | { kind: "link"; label: string; href: string } | null;
   warnings: readonly string[];
@@ -116,10 +118,11 @@ export function draftGateOf(entry: RfqEntryView | null, entryError: boolean, sho
   if (!entry) return { enabled: false, message: entryError ? SOURCING_TEXT.entryLoadError : null, action: null, warnings: [] };
   if (!entry.available) return { enabled: false, message: null, action: null, warnings: [] };
   const s = entry.state;
-  if (s.enabled) return { enabled: true, message: s.message, action: null, warnings: s.warnings };
-  if (s.reason === "no_ready_suppliers") return { enabled: false, message: s.message, action: { kind: "add" }, warnings: s.warnings };
+  const stale = entryError ? { stale: true } : {};
+  if (s.enabled) return { enabled: true, message: s.message, action: null, warnings: s.warnings, ...stale };
+  if (s.reason === "no_ready_suppliers") return { enabled: false, message: s.message, action: { kind: "add" }, warnings: s.warnings, ...stale };
   const action = s.action && entryActionVisible(s.action, showRounds) ? { kind: "link" as const, label: s.action.label, href: s.action.href } : null;
-  return { enabled: false, message: s.message, action, warnings: s.warnings };
+  return { enabled: false, message: s.message, action, warnings: s.warnings, ...stale };
 }
 
 /* -------------------------- 纯函数（注入 fetch）：两个请求 -------------------------- */
@@ -140,7 +143,7 @@ export async function runSupplierSearch(orgId: string, projectId: string, fetchI
     });
     const createdBody = (await created.json().catch(() => null)) as { run?: { id?: unknown } } | null;
     const runId = createdBody?.run && typeof createdBody.run.id === "string" ? createdBody.run.id : null;
-    if (!created.ok || !runId) return classifySupplierSearch(created.ok ? 500 : created.status, createdBody);
+    if (!created.ok || !runId) return classifySupplierSearch(created.ok ? 500 : created.status, createdBody, "create");
     const res = await fetchImpl(`/api/supplier-intel/runs/${encodeURIComponent(runId)}/discover?${q}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -403,8 +406,17 @@ export function SourcingToolbar(props: {
           </div>
         ) : null}
       </div>
-      {canEdit && (gate.message || gate.warnings.length > 0) ? (
+      {canEdit && (gate.message || gate.warnings.length > 0 || gate.stale) ? (
         <div className="mt-2 space-y-1 text-xs" data-testid="sourcing-entry-hint">
+          {gate.stale ? (
+            <p className="flex items-center gap-1.5 text-[#9a6a2f]" data-testid="sourcing-entry-stale">
+              <AlertTriangle size={12} className="shrink-0" />
+              {SOURCING_TEXT.entryStale}{" "}
+              <button type="button" onClick={props.onRetryEntry} className={linkBtn}>
+                {SOURCING_TEXT.retry}
+              </button>
+            </p>
+          ) : null}
           {gate.message ? (
             <p className={gate.enabled ? "text-muted" : "text-foreground"}>
               {gate.message}
@@ -425,7 +437,7 @@ export function SourcingToolbar(props: {
                 <>
                   {" "}
                   <button type="button" onClick={props.onRetryEntry} className={linkBtn}>
-                    重试
+                    {SOURCING_TEXT.retry}
                   </button>
                 </>
               ) : null}
@@ -701,6 +713,7 @@ export function AddSupplierPanel({
   const [phone, setPhone] = useState("");
   const [query, setQuery] = useState("");
   const [library, setLibrary] = useState<LibrarySupplier[] | null>(null);
+  const [libraryError, setLibraryError] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const searchSeq = useRef(0);
@@ -710,13 +723,20 @@ export function AddSupplierPanel({
     if (mode !== "existing" || !orgId) return;
     const seq = ++searchSeq.current;
     const t = window.setTimeout(() => {
-      const qs = new URLSearchParams({ orgId, status: "active", pageSize: "20" });
+      const qs = new URLSearchParams({ orgId, status: "active", pageSize: "50" });
       if (query.trim()) qs.set("search", query.trim());
       apiFetch(`/api/suppliers?${qs.toString()}`)
-        .then(async (r) => (r.ok ? ((await r.json()) as { data?: LibrarySupplier[] }) : { data: [] }))
-        .catch(() => ({ data: [] as LibrarySupplier[] }))
+        .then(async (r) => {
+          if (!r.ok) throw new Error(String(r.status));
+          return (await r.json()) as { data?: LibrarySupplier[] };
+        })
         .then((d) => {
-          if (seq === searchSeq.current) setLibrary(Array.isArray(d.data) ? d.data.map((s) => ({ id: s.id, name: s.name })) : []);
+          if (seq !== searchSeq.current) return;
+          setLibrary(Array.isArray(d.data) ? d.data.map((s) => ({ id: s.id, name: s.name })) : []);
+          setLibraryError(false);
+        })
+        .catch(() => {
+          if (seq === searchSeq.current) setLibraryError(true);
         });
     }, 250);
     return () => window.clearTimeout(t);
@@ -752,6 +772,8 @@ export function AddSupplierPanel({
       </div>
       {mode === "new" ? (
         <form
+          // 校验交给同一份 parseAddSupplierRequest（中文说明）；不让浏览器先弹它自己的提示
+          noValidate
           className="grid gap-2 sm:grid-cols-2"
           onSubmit={(e) => {
             e.preventDefault();
@@ -787,10 +809,12 @@ export function AddSupplierPanel({
       ) : (
         <div className="space-y-2">
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={SOURCING_TEXT.librarySearch} aria-label={SOURCING_TEXT.librarySearch} className={inputCls} />
-          {library === null ? (
-            <p className="text-xs text-muted">正在读取…</p>
+          {libraryError ? (
+            <p className="text-xs text-danger">{SOURCING_TEXT.libraryError}</p>
+          ) : library === null ? (
+            <p className="text-xs text-muted">{SOURCING_TEXT.loading}</p>
           ) : choices.length === 0 ? (
-            <p className="text-xs text-muted">{SOURCING_TEXT.libraryEmpty}</p>
+            <p className="text-xs text-muted">{query.trim() ? SOURCING_TEXT.libraryNoMatch : SOURCING_TEXT.libraryEmpty}</p>
           ) : (
             <ul className="max-h-56 divide-y divide-border/60 overflow-y-auto rounded-md border border-border">
               {choices.map((s) => (

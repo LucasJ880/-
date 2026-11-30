@@ -27,6 +27,7 @@ import {
 } from "@/lib/tender-rfq/web-entry-pure";
 import { attachmentStaleMessageZh, attachmentSummaryZh } from "@/lib/tender-rfq/attachment-view";
 import { requirementsTabCopyV2 } from "@/lib/bid-page-v2/sourcing/copy";
+import { askButtonCopyV2 } from "@/lib/bid-page-v2/sourcing/contract";
 import { cn } from "@/lib/utils";
 import type { RfqApprovalInfo, RfqEmailPreview, RfqFollowUpCardView } from "./rfq-web-entry-types";
 
@@ -50,7 +51,7 @@ type Props = {
   followUp?: RfqFollowUpCardView | null;
   /** 跟进授权的功能现在是关的：授权照样显示，但注明关闭期间不会自动发、重新打开后恢复生效 */
   followUpSuspended?: boolean;
-  /** BIDPAGE-2 新页面：提前说明里的「「需求」」写成「「招标要求」」。旧页面与审批中心不传 = 原样 */
+  /** BIDPAGE-2 新页面：提前说明里的「「需求」」写成「「招标要求」」，各处「「问供应商要价」」写成「「起草询价」」（新页面上的按钮名）。旧页面与审批中心不传 = 原样 */
   v2Copy?: boolean;
 };
 
@@ -212,7 +213,7 @@ export function RfqApprovalPanel({ projectId, inquiryId, roundNumber, approval, 
       )}
       {attachmentStale && !decided && (
         <p className="text-xs text-danger" role="alert" data-testid="rfq-attachment-stale">
-          {v2Copy ? requirementsTabCopyV2(attachmentStaleMessageZh(attachmentStale)) : attachmentStaleMessageZh(attachmentStale)}
+          {v2Copy ? askButtonCopyV2(requirementsTabCopyV2(attachmentStaleMessageZh(attachmentStale))) : attachmentStaleMessageZh(attachmentStale)}
         </p>
       )}
 
@@ -262,11 +263,11 @@ export function RfqApprovalPanel({ projectId, inquiryId, roundNumber, approval, 
           role="status"
         >
           {outcome.kind === "sent" ? <CheckCircle2 size={14} className="mt-px shrink-0" /> : outcome.kind === "error" ? <XCircle size={14} className="mt-px shrink-0" /> : null}
-          {outcome.text}
+          {v2Copy ? askButtonCopyV2(outcome.text) : outcome.text}
         </p>
       ) : null}
 
-      {statusNote && !outcome ? <p className="text-xs text-muted">{statusNote}</p> : null}
+      {statusNote && !outcome ? <p className="text-xs text-muted">{v2Copy ? askButtonCopyV2(statusNote) : statusNote}</p> : null}
 
       {decided && outcome?.kind === "error" && approval ? (
         <p className="text-xs text-muted">

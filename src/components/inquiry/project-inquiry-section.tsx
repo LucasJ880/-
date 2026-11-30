@@ -23,7 +23,7 @@ import { RfqRoundStatusLine } from "./rfq-round-status-line";
 import { RfqWebEntryDrawer } from "./rfq-web-entry-drawer";
 import type { RfqEntryView, RfqPendingChaseView, RfqPendingSendView } from "./rfq-web-entry-types";
 import { CHASE_FAILED_HINT, RFQ_ROUND_ANCHOR_PREFIX, chaseBadge, initialExpandedRound, roundIdFromHash } from "@/lib/tender-rfq/web-entry-pure";
-import { SOURCING_TEXT } from "@/lib/bid-page-v2/sourcing/contract";
+import { SOURCING_TEXT, askButtonCopyV2 } from "@/lib/bid-page-v2/sourcing/contract";
 
 interface InquiryRound {
   id: string;
@@ -350,7 +350,7 @@ export function ProjectInquirySection({ projectId, orgId, canManage, bidPage }: 
         />
       )}
       {createError && <p className="mt-2 text-xs text-danger">{createError}</p>}
-      {canManage && entryError && (
+      {canManage && entryError && !v2 && (
         <p className="mt-2 flex items-center gap-2 text-xs text-[#9a6a2f]">
           <AlertTriangle size={12} className="shrink-0" />
           询价入口没加载出来{ready ? "（下面是上一次的状态）" : "，「问供应商要价」暂时不可用"}。
@@ -366,7 +366,7 @@ export function ProjectInquirySection({ projectId, orgId, canManage, bidPage }: 
         </div>
       ) : rounds.length === 0 ? (
         <p className="mt-4 text-center text-sm text-muted">
-          {v2 ? SOURCING_TEXT.roundsEmpty : ready ? "还没有询价轮次。点「问供应商要价」，选几家供应商，系统按已确认的要求生成询价单。" : "暂无询价轮次"}
+          {v2 ? (canManage ? SOURCING_TEXT.roundsEmpty : SOURCING_TEXT.roundsEmptyReadOnly) : ready ? "还没有询价轮次。点「问供应商要价」，选几家供应商，系统按已确认的要求生成询价单。" : "暂无询价轮次"}
         </p>
       ) : (
         <div className="mt-4 space-y-3" id="rfq-rounds">
@@ -448,9 +448,9 @@ export function ProjectInquirySection({ projectId, orgId, canManage, bidPage }: 
                   >
                     {lastOutcome.kind === "sent" ? <CheckCircle2 size={14} className="mt-px shrink-0" /> : lastOutcome.kind === "error" ? <XCircle size={14} className="mt-px shrink-0" /> : lastOutcome.kind === "partial" ? <AlertTriangle size={14} className="mt-px shrink-0" /> : null}
                     <span className="flex-1">
-                      {lastOutcome.text}
+                      {v2 ? askButtonCopyV2(lastOutcome.text) : lastOutcome.text}
                       {lastOutcome.kind === "error" && lastOutcome.source === "chase" ? CHASE_FAILED_HINT : ""}
-                      {lastOutcome.kind === "error" && lastOutcome.source !== "chase" && !pending ? " 这张卡已失效，处理好原因后重新「问供应商要价」。" : ""}
+                      {lastOutcome.kind === "error" && lastOutcome.source !== "chase" && !pending ? (v2 ? askButtonCopyV2(" 这张卡已失效，处理好原因后重新「问供应商要价」。") : " 这张卡已失效，处理好原因后重新「问供应商要价」。") : ""}
                       {lastOutcome.kind === "partial" ? " 没发出的那几家可以下一轮再问，或电话 / 微信联系后在明细里「标记发送」。" : ""}
                     </span>
                     <button type="button" aria-label="关闭这条提示" onClick={() => setLastOutcome(null)} className="shrink-0 opacity-70 hover:opacity-100">

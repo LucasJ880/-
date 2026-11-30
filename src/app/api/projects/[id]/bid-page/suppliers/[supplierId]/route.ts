@@ -9,7 +9,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { isBidPageV2EnabledForOrg } from "@/lib/bid-page-v2/flags";
 import { isActiveOrgMemberOrSuper } from "@/lib/bid-page-v2/sourcing/amounts-gate";
 import { SOURCING_TEXT, parsePatchSupplierRequest } from "@/lib/bid-page-v2/sourcing/contract";
-import { SourcingError, setSupplierInUse } from "@/lib/bid-page-v2/sourcing/service";
+import { SourcingError, logSafe, setSupplierInUse } from "@/lib/bid-page-v2/sourcing/service";
 import { requireProjectWriteAccess } from "@/lib/projects/access";
 
 type Ctx = { params: Promise<{ id: string; supplierId: string }> };
@@ -37,7 +37,7 @@ export async function PATCH(request: NextRequest, { params }: Ctx) {
     return NextResponse.json({ supplierId: r.supplierId, inUse: r.inUse, reason: r.reason }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (e) {
     if (e instanceof SourcingError) return NextResponse.json({ error: e.message }, { status: e.status });
-    console.error("[bid-page/suppliers] set in-use failed:", e instanceof Error ? e.message.slice(0, 200) : String(e).slice(0, 200));
+    console.error("[bid-page/suppliers] set in-use failed:", logSafe(e));
     return NextResponse.json({ error: SOURCING_TEXT.errors.saveFailed }, { status: 500 });
   }
 }

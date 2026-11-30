@@ -135,13 +135,16 @@ export function RfqWebEntryDrawer({ open, onClose, projectId, entry, onChanged, 
     }
   }
 
-  const replyText = v2Copy
+  const replyText = entry.preview.replyBy ? `${monthDay(entry.preview.replyBy, entry.timeZone)}（截标日前留出余量）` : "请尽快（项目没有截标日）";
+  // BIDPAGE-2 新页面：「回复截止」分几种原因写（旧页面原样用上面那句）
+  const replyShown = v2Copy
     ? replyByTextV2({
         replyByText: entry.preview.replyBy ? `${monthDay(entry.preview.replyBy, entry.timeZone)}（截标日前留出余量）` : null,
         hasCloseDate: entry.bidPage?.hasCloseDate,
+        stateEnabled: entry.state.enabled,
         stateMessage: entry.state.message,
       })
-    : entry.preview.replyBy ? `${monthDay(entry.preview.replyBy, entry.timeZone)}（截标日前留出余量）` : "请尽快（项目没有截标日）";
+    : replyText;
   // BIDPAGE-2 新页面：打开它的按钮叫「起草询价」，标题跟着写（旧页面原样）
   const title = created ? `第 ${created.roundNumber} 轮询价已生成` : v2Copy ? SOURCING_TEXT.draft : "问供应商要价";
 
@@ -348,7 +351,7 @@ export function RfqWebEntryDrawer({ open, onClose, projectId, entry, onChanged, 
                 {entry.preview.fromName} &lt;{entry.preview.fromEmail}&gt;
               </dd>
               <dt>回复截止</dt>
-              <dd className="text-foreground">{replyText}</dd>
+              <dd className="text-foreground">{replyShown}</dd>
               <dt>要求</dt>
               <dd className="text-foreground">
                 包含 {entry.preview.confirmedRequirementCount} 条已确认要求

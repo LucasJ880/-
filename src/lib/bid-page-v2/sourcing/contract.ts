@@ -19,6 +19,7 @@ export const SOURCING_TEXT = {
   emptyReadOnly: "还没有供应商。",
   loadError: "供应商表没加载出来，请刷新页面。",
   entryLoadError: "询价入口没加载出来，「起草询价」暂时不可用。",
+  entryStale: "询价入口这次没刷新成功，下面是上一次的状态。",
   roundsHidden: "询价轮次里有供应商报价，所以轮次明细只给项目负责人和有财务查看权的同事看。各家的询价状态在上面的表里。",
   addSupplier: "添加供应商",
   addNew: "新建一家",
@@ -29,6 +30,11 @@ export const SOURCING_TEXT = {
   fieldPhone: "电话（可不填）",
   librarySearch: "按名称搜",
   libraryEmpty: "供应商库里没有可选的（已在本项目的不再列出）",
+  libraryNoMatch: "没有找到匹配的供应商（已在本项目的不再列出）",
+  libraryError: "供应商库没加载出来，请重试",
+  loading: "正在读取…",
+  retry: "重试",
+  roundsEmptyReadOnly: "还没有询价轮次。",
   save: "添加",
   cancel: "取消",
   findBySystem: "让系统去找",
@@ -43,8 +49,9 @@ export const SOURCING_TEXT = {
   pendingCardsTitle: "待批准的询价",
   addSupplierAction: "添加供应商",
   replyByNoClose: "请尽快（项目没有截标日）",
-  drawerEmpty: "组织里还没有供应商。先在上面「添加供应商」",
-  drawerProgress: "之后的进度看上面「本项目的供应商」表",
+  replyBySoon: "请尽快",
+  drawerEmpty: "组织里还没有供应商。先在本页点「添加供应商」。",
+  drawerProgress: "之后的进度看本页「本项目的供应商」表",
   /** 新页面询价区还没有轮次时（「问供应商要价」按钮不在询价区里，在上面的表那里叫「起草询价」） */
   roundsEmpty: "还没有询价轮次。在上面的表里点「起草询价」，选几家供应商，系统按已确认的要求生成询价单。",
   errors: {
@@ -286,10 +293,15 @@ export function parsePatchSupplierRequest(body: unknown): ParseResult<{ inUse: b
 
 /* ---------------------------- 回复截止与让系统去找 ---------------------------- */
 
-/** 新页面抽屉的「回复截止」（spec `tender/rfq-web-entry`「新页面里的询价抽屉」） */
-export function replyByTextV2(input: { replyByText: string | null; hasCloseDate: boolean | null | undefined; stateMessage: string | null | undefined }): string {
+/**
+ * 新页面抽屉的「回复截止」（spec `tender/rfq-web-entry`「新页面里的询价抽屉」）：
+ * 有日期写日期；项目没有截标日 →「请尽快（项目没有截标日）」；有截标日、入口可发却没有日期（如离截标太近、算出的日子已过）→「请尽快」；
+ * 有截标日、入口不可发（询价单没生成成功）→「还算不出来：」加入口的原因
+ */
+export function replyByTextV2(input: { replyByText: string | null; hasCloseDate: boolean | null | undefined; stateEnabled: boolean; stateMessage: string | null | undefined }): string {
   if (input.replyByText) return input.replyByText;
   if (input.hasCloseDate !== true) return SOURCING_TEXT.replyByNoClose;
+  if (input.stateEnabled) return SOURCING_TEXT.replyBySoon;
   return `还算不出来：${input.stateMessage?.trim() || "询价单没生成成功"}`;
 }
 
@@ -301,22 +313,40 @@ export type SupplierSearchOutcome =
 
 const n0 = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
 
-/** discover 接口的返回 → 结果（spec「让系统去找」） */
-export function classifySupplierSearch(status: number, body: unknown): SupplierSearchOutcome {
-  if (status === 409) return { kind: "running" };
-  const b = (body && typeof body === "object" ? body : {}) as { result?: Record<string, unknown>; error?: unknown };
+/** 建搜索被拒时接口给的错误码 → 中文说明（与采购工作台的写法一致）；接口原话带英文或内部术语时不直接给人看 */
+export const SEARCH_ERROR_ZH: Record<string, string> = {
+  CANONICAL_REQUIREMENTS_UNAVAILABLE: "项目还没有可用的招标分析，先到「招标要求」完成分析再来找",
+  BLOCKED_BY_CANONICAL_REQUIREMENT_SOURCE: "招标要求的来源无法证明完整，先到「招标要求」复核",
+};
+
+function searchErrorMessage(b: { error?: unknown; code?: unknown }): string | null {
+  if (typeof b.code === "string" && SEARCH_ERROR_ZH[b.code]) return SEARCH_ERROR_ZH[b.code]!;
+  const raw = typeof b.error === "string" ? b.error.trim() : "";
+  if (!raw || /[A-Za-z]{2,}/.test(raw)) return null;
+  return raw;
+}
+
+/**
+ * 两步请求的返回 → 结果（spec「让系统去找」）。409 只在「执行」那一步算「还在跑」：建搜索那一步的 409 是被拒
+ *（如项目还没有可用的招标分析），与其它非 2xx 一样写「这次没找成：」加原因
+ */
+export function classifySupplierSearch(status: number, body: unknown, step: "create" | "discover" = "discover"): SupplierSearchOutcome {
+  const b = (body && typeof body === "object" ? body : {}) as { result?: Record<string, unknown>; error?: unknown; code?: unknown };
+  if (status === 409 && step === "discover") return { kind: "running" };
+  if (step === "create") return { kind: "error", message: searchErrorMessage(b) };
   if (status >= 200 && status < 300 && b.result && typeof b.result === "object") {
     const r = b.result;
     if (r.runStatus === "COMPLETED") return { kind: "completed", candidates: n0(r.candidatesCreated) + n0(r.candidatesDeduped), signals: n0(r.signalsCreated) + n0(r.signalsDeduped) };
     if (r.runStatus === "FAILED") return { kind: "failed" };
     return { kind: "running" };
   }
-  return { kind: "error", message: typeof b.error === "string" && b.error.trim() ? b.error.trim() : null };
+  return { kind: "error", message: searchErrorMessage(b) };
 }
 
 export function supplierSearchZh(o: SupplierSearchOutcome): string {
   switch (o.kind) {
     case "completed":
+      if (o.candidates === 0 && o.signals === 0) return "这次没有找到候选，可以去采购工作台看搜索记录";
       return `找到 ${o.candidates} 家候选（未筛选）${o.signals > 0 ? `，另有 ${o.signals} 条外部线索` : ""}，去采购工作台查看`;
     case "failed":
       return "这次没找成，请稍后再试";

@@ -109,10 +109,12 @@ const SUPPLIER_LIMIT = 100;
  */
 async function loadProjectTableSuppliers(orgId: string, projectId: string): Promise<Array<{ id: string; name: string; contactEmail: string | null; status: string }>> {
   const [links, items] = await Promise.all([
-    db.projectSupplierLink.findMany({ where: { projectId, orgId, role: { not: "rejected" } }, select: { supplierId: true } }),
+    db.projectSupplierLink.findMany({ where: { projectId, orgId }, select: { supplierId: true, role: true } }),
     db.inquiryItem.findMany({ where: { inquiry: { projectId, project: { orgId }, status: { not: "canceled" } } }, select: { supplierId: true } }),
   ]);
-  const ids = [...new Set([...links.map((l) => l.supplierId), ...items.map((i) => i.supplierId)])];
+  // 关联卡是「不用了」的，即使在询价里出现过也不并（表里那一行写「不用了」、没有「向这家询价」）
+  const rejected = new Set(links.filter((l) => (l.role ?? "").toLowerCase() === "rejected").map((l) => l.supplierId));
+  const ids = [...new Set([...links.map((l) => l.supplierId), ...items.map((i) => i.supplierId)])].filter((id) => !rejected.has(id));
   if (ids.length === 0) return [];
   return db.supplier.findMany({ where: { orgId, id: { in: ids }, status: "active" }, select: { id: true, name: true, contactEmail: true, status: true } });
 }

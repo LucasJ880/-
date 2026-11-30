@@ -11,7 +11,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { isBidPageV2EnabledForOrg } from "@/lib/bid-page-v2/flags";
 import { canEditSourcing, canViewSourcingAmounts, isActiveOrgMemberOrSuper, isRealActiveOrgMember } from "@/lib/bid-page-v2/sourcing/amounts-gate";
 import { SOURCING_TEXT, parseAddSupplierRequest } from "@/lib/bid-page-v2/sourcing/contract";
-import { SourcingError, addSupplierToProject, loadSourcingView } from "@/lib/bid-page-v2/sourcing/service";
+import { SourcingError, logSafe, addSupplierToProject, loadSourcingView } from "@/lib/bid-page-v2/sourcing/service";
 import { requireProjectReadAccess, requireProjectWriteAccess } from "@/lib/projects/access";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -51,7 +51,7 @@ export async function POST(request: NextRequest, { params }: Ctx) {
     return NextResponse.json(result, { headers: noStore });
   } catch (e) {
     if (e instanceof SourcingError) return NextResponse.json({ error: e.message }, { status: e.status });
-    console.error("[bid-page/suppliers] add failed:", e instanceof Error ? e.message.slice(0, 200) : String(e).slice(0, 200));
+    console.error("[bid-page/suppliers] add failed:", logSafe(e));
     return NextResponse.json({ error: SOURCING_TEXT.errors.saveFailed }, { status: 500 });
   }
 }

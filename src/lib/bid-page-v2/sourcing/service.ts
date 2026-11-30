@@ -7,6 +7,7 @@
  * - 改在用 / 不用了（D3）：有卡改卡、没卡建卡（并发撞唯一键改为更新）；状态没变不写库。
  * 审计两个槽位一律写对象字面量（FIX-26 的全仓审计守卫只认字面量）。不发通知、不建审批卡、不调用模型。
  */
+import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { writeAuditLog } from "@/lib/audit/logger";
@@ -43,6 +44,12 @@ export class SourcingError extends Error {
 }
 
 const LINK_TARGET = "project_supplier_link";
+
+/** 出错日志只记错误类型与库的错误码，不记 message（Prisma 校验错误的 message 里可能带供应商名称与邮箱） */
+export function logSafe(e: unknown): string {
+  if (e instanceof Prisma.PrismaClientKnownRequestError) return `${e.name} ${e.code}`;
+  return e instanceof Error ? e.name : typeof e;
+}
 
 /* ---------------------------------- 读表 ---------------------------------- */
 
@@ -139,7 +146,11 @@ export async function loadSourcingView(input: {
     return row;
   });
 
-  const sorted = sortRows(rows).map(({ sortAt: _sortAt, ...row }) => row);
+  const sorted = sortRows(rows).map((r) => {
+    const { sortAt, ...row } = r;
+    void sortAt;
+    return row;
+  });
   const intelOn = isSupplierIntelEnabledForOrg(orgId);
   let sourcingSummary: SourcingView["sourcingSummary"] = null;
   if (canViewAmounts && input.activeMember && intelOn && isAutoSupplierRunEnabledForOrg(orgId)) {
@@ -202,7 +213,20 @@ async function linkInUse(
   return { alreadyLinked: false };
 }
 
+/** Prisma 的不分大小写 equals 生成 ILIKE：`%`、`_`、`\` 先转义，免得「info_cn@」配上「info.cn@」 */
+const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
+
 export async function addSupplierToProject(input: { orgId: string; projectId: string; userId: string; request: AddSupplierRequest }): Promise<AddSupplierResult> {
+  try {
+    return await addSupplierOnce(input);
+  } catch (e) {
+    // 与别处（如采购工作台的旧接口）同时建同一张关联卡：后到的撞唯一键 → 再走一遍（这时已有卡，按已在本项目处理）
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") return addSupplierOnce(input);
+    throw e;
+  }
+}
+
+async function addSupplierOnce(input: { orgId: string; projectId: string; userId: string; request: AddSupplierRequest }): Promise<AddSupplierResult> {
   const { orgId, projectId, userId, request } = input;
   return db.$transaction(async (tx) => {
     if (request.mode === "existing") {
@@ -212,13 +236,16 @@ export async function addSupplierToProject(input: { orgId: string; projectId: st
       return { supplierId: s.id, name: s.name, createdSupplier: false, matchedExisting: false, alreadyLinked };
     }
     const emailKey = request.email.toLowerCase();
-    // 同一邮箱连点两次：第二次等第一次建完，再按同一邮箱关联，不会建出两家
-    await advisoryLock(tx, `bid-page-supplier:${orgId}:${emailKey}`);
-    const same = await tx.supplier.findFirst({
-      where: { orgId, status: "active", contactEmail: { equals: request.email, mode: "insensitive" } },
+    // 同一邮箱连点两次：第二次等第一次建完，再按同一邮箱关联，不会建出两家（锁的键用邮箱的 sha256，不带明文）
+    await advisoryLock(tx, `bid-page-supplier:${orgId}:${createHash("sha256").update(emailKey).digest("hex")}`);
+    const candidates = await tx.supplier.findMany({
+      where: { orgId, status: "active", contactEmail: { equals: escapeLike(request.email), mode: "insensitive" } },
       orderBy: { updatedAt: "desc" },
-      select: { id: true, name: true },
+      take: 20,
+      select: { id: true, name: true, contactEmail: true },
     });
+    // 再按原样比一次（不分大小写），只认真的同一邮箱
+    const same = candidates.find((c) => (c.contactEmail ?? "").toLowerCase() === emailKey) ?? null;
     if (same) {
       const { alreadyLinked } = await linkInUse(tx, { orgId, projectId, userId, supplierId: same.id, createdSupplier: false });
       return { supplierId: same.id, name: same.name, createdSupplier: false, matchedExisting: true, alreadyLinked };
