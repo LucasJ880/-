@@ -109,10 +109,10 @@ export function VersionHistoryDrawer({
             <section>
               <h3 className="flex items-center gap-2 text-sm font-semibold">
                 <FileText size={14} className="text-accent/70" />
-                报价版本
+                旧版报价单
               </h3>
               {quotes.length === 0 ? (
-                <p className="mt-2 text-xs text-muted">暂无报价单。</p>
+                <p className="mt-2 text-xs text-muted">暂无旧版报价单。新版报价在报价区查看。</p>
               ) : (
                 <ul className="mt-2 space-y-2">
                   {quotes.map((q) => (

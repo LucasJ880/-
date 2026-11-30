@@ -40,6 +40,7 @@ npx tsx src/lib/tender-auto-analysis/__tests__/package-coverage.test.ts
 npx tsx src/lib/files/__tests__/extracted-text.test.ts
 npx tsx src/lib/files/__tests__/extracted-text-other-paths.test.ts
 npx tsx src/lib/tender-auto-analysis/__tests__/page-parse.test.ts
+npx tsx src/lib/workforce-runtime/__tests__/step-failure-visibility.test.ts
 npx tsx src/lib/tender-auto-analysis/__tests__/tender-identity.test.ts
 npx tsx src/lib/tender-analyst/__tests__/analyst-synthesis.test.ts
 npx tsx src/lib/projects/generate/__tests__/tender-doc-html.test.ts
@@ -620,6 +621,9 @@ npx tsx src/components/bid-page-v2/__tests__/sourcing-step.test.tsx
 NODE_ENV=test npx tsx src/lib/bid-page-v2/__tests__/sourcing-db.isolated.test.ts
 # FIX-26a（openspec change quote-pdf-no-margin）：报价单 PDF 永远不印利润率
 npx tsx src/lib/quote/__tests__/export-customer-pdf.test.ts
+# FIX-26（openspec change legacy-quote-finance-gate）：旧报价单的财务查看裁剪（纯函数 + 渲染 + 源码断言）与审计详情裁剪守卫，无 DB
+npx tsx src/lib/quote/__tests__/legacy-quote-finance-view.test.ts
+npx tsx src/lib/audit/__tests__/audit-detail-redaction.test.ts
 
 # R1 架构边界冻结守卫（QYANE_RUNTIME_CONVERGENCE_T3_5）
 bash scripts/test-runtime-architecture.sh
