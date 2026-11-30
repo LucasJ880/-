@@ -133,7 +133,7 @@ async function main() {
   const changedTables = (a: Record<string, string>, b: Record<string, string>) => Object.keys({ ...a, ...b }).filter((k) => a[k] !== b[k]).sort();
   const countOf = (snap: Record<string, string>, t: string) => Number((snap[t] ?? "0:").split(":")[0]);
 
-  type Rec = { recordId: string; url: string; source?: "web" | "open_data"; winner?: string; amount?: string; priorTender?: string; referenceNumber?: string; year?: number; buyer?: string };
+  type Rec = { recordId: string; url: string; source?: "web" | "open_data"; winner?: string; amount?: string; priorTender?: string; referenceNumber?: string; year?: number; buyer?: string; basis?: string[] };
   const record = (r: Rec) => ({
     recordId: r.recordId,
     kind: "prior_award",
@@ -147,13 +147,13 @@ async function main() {
       ...(r.priorTender ? { priorTender: { value: r.priorTender, excerpt: r.priorTender } } : {}),
       ...(r.buyer ? { buyer: { value: r.buyer, excerpt: r.buyer } } : {}),
     },
-    basisEvidence: [],
+    basisEvidence: (r.basis ?? []).map((tag) => ({ tag, excerpt: "delivery included" })),
     amount: r.amount ?? null,
     quantity: null,
     year: r.year ?? null,
     currency: r.amount ? "CAD" : null,
     currencyBasis: r.amount ? "stated" : "unknown",
-    basis: [],
+    basis: r.basis ?? [],
     unitPrice: null,
     comparability: { sameBuyer: "yes", sameSpec: "unknown", quantityInRange: "unknown", recent: "yes", score: 2 },
   });
@@ -197,7 +197,7 @@ async function main() {
       amount: r.amount ?? null,
       quantity: null,
       year: r.year ?? null,
-      basis: [],
+      basis: r.basis ?? [],
       unitPrice: null,
       currency: r.amount ? "CAD" : null,
     }));
@@ -269,23 +269,30 @@ async function main() {
     ok(
       pf1 !== null &&
         pf1.recipientInstitution === "City of Example" &&
-        JSON.stringify(pf1.instrumentNumbers) === JSON.stringify(["RFT-2021-07"]) &&
-        pf1.startDate === "2019-01-01" &&
-        pf1.endDate === "2022-12-31" &&
+        pf1.instrumentNumbers.length === 0 &&
+        pf1.startDate === null &&
+        pf1.endDate === null &&
         pf1.jurisdiction === "CA-ON" &&
         pf1.municipalBuyer === true &&
         pf1.title === `往期合同资料：${p.name}` &&
         JSON.stringify(pf1.recordIds) === JSON.stringify(["rr-a", "rr-b", "rr-c"]),
-      "预填：项目的采购方、编号归一后一个、2019-01-01 ～ 2022-12-31、安大略、标题「往期合同资料：〈项目名〉」、三条触发（没核实的金额不算有）",
+      "预填：项目的采购方；网页上的编号与年份不进编号与起止日期；安大略、标题「往期合同资料：〈项目名〉」、三条触发（没核实的金额不算有）",
       pf1,
     );
     ok((pf1?.gapItemsZh ?? []).includes("2019 年中标方 Beta Chairs Inc.：金额没核实"), "没核实的金额写「金额没核实」", pf1?.gapItemsZh);
+    ok(
+      (pf1?.gapItemsZh ?? []).includes("往期招标：RFT-2021-07（未核实）") &&
+        (pf1?.gapItemsZh ?? []).includes("往期招标：rft.2021.07（未核实）：知道有上一期合同、没查到结果") &&
+        (pf1?.gapItemsZh ?? []).includes("网页上的年份：2019、2021、2022（未核实），没算进起止日期"),
+      "网页上的编号与年份只进缺口句（未核实）",
+      pf1?.gapItemsZh,
+    );
     ok(rr1?.existingRequestId === null && rr1?.existingUrl === null, "还没建过");
     ok(rrOf(v1, SIMILAR) === null && rrOf(v1, FULL) === null && rrOf(v1, RESEARCH_STEP_IDS.clauses) === null, "同类项目（初查、补查）有「有中标方、没金额」的记录也没有起草信息；条款也没有");
-    ok(v1.branches.every((b) => "recordsRequest" in b), "每一支都带 recordsRequest（没有的为 null）");
+    ok(v1.branches.filter((b) => b.key !== PRIOR).every((b) => !("recordsRequest" in b)), "没有起草信息的支不带 recordsRequest 这个键（与没有本功能时一样）");
     ok(!/987654|876543/.test(JSON.stringify(rr1)), "起草信息里没有我方报价与项目估值");
     const vReader = rrOf(await viewOf(p.id, READER), PRIOR);
-    ok(vReader !== null && vReader.canDraft === true, "只读的人读取接口照样给（组织成员 canDraft 为真；卡片按项目权限不显示按钮）");
+    ok(vReader !== null && vReader.canDraft === true && vReader.canView === true, "只读的人读取接口照样给（组织成员 canDraft、canView 为真；卡片按项目权限不显示按钮）");
 
     /* ── 开关与守卫：都不建草稿、整库不变 ── */
     const before0 = await snapshot();
@@ -293,7 +300,7 @@ async function main() {
     const notReady = await post(WRITER, p.id, { jobId: job1, branchKey: PRIOR });
     ok(notReady.status === 409 && notReady.body.error === "资料申请还没启用，暂时不能起草", "采购记录申请没启用：409", notReady);
     const vOff = await viewOf(p.id);
-    ok(vOff.branches.every((b) => b.recordsRequest === null), "采购记录申请没启用：读取接口每支的起草信息都是 null");
+    ok(!JSON.stringify(vOff).includes("recordsRequest"), "采购记录申请没启用：读取接口里没有 recordsRequest 这个键（与没有本功能时一样）");
     const direct = await createResearchRecordsRequest({ orgId: ORG, userId: WRITER.id, projectId: p.id, prefill: pf1!, jurisdiction: null });
     ok(!direct.ok && direct.status === 409 && direct.code === "RECORDS_REQUEST_NOT_READY", "采购记录申请没启用：建草稿函数自己也拒绝（不只靠接口）", direct);
     on();
@@ -313,7 +320,7 @@ async function main() {
     const pv = await mkProject({ ownerId: OWNER_VIEWER.id });
     const jobV = await mkTree(pv.id, { [PRIOR]: [{ recordId: "rr-v", url: "https://www.ontario.ca/v", winner: "Acme Seating Ltd", year: 2020 }] });
     const vv = rrOf(await viewOf(pv.id, OWNER_VIEWER), PRIOR);
-    ok(vv !== null && vv.eligible && vv.canDraft === false, "组织观察者（项目负责人）：读取接口 canDraft 为假（卡片不显示按钮）", vv);
+    ok(vv !== null && vv.eligible && vv.canDraft === false && vv.canView === true, "组织观察者（项目负责人）：canDraft 为假（不显示按钮）、canView 为真（能打开申请卡）", vv);
     const before1 = await snapshot();
     const asViewer = await post(OWNER_VIEWER, pv.id, { jobId: jobV, branchKey: PRIOR });
     ok(asViewer.status === 403 && asViewer.body.error === "起草资料申请要本组织成员及以上角色，请找组织管理员", "项目负责人但在组织里只是 org_viewer：403，换成固定中文句", asViewer);
@@ -321,6 +328,8 @@ async function main() {
     const po = await mkProject({ ownerId: OWNER_OUTSIDER.id });
     const jobO = await mkTree(po.id, { [PRIOR]: [{ recordId: "rr-o", url: "https://www.ontario.ca/o", winner: "Acme Seating Ltd", year: 2020 }] });
     const before2 = await snapshot();
+    const vo = rrOf(await viewOf(po.id, OWNER_OUTSIDER), PRIOR);
+    ok(vo !== null && vo.canDraft === false && vo.canView === false, "不在组织里的项目负责人：canDraft、canView 都为假（打不开申请卡）", vo);
     const asOutsider = await post(OWNER_OUTSIDER, po.id, { jobId: jobO, branchKey: PRIOR });
     ok(asOutsider.status === 403 && asOutsider.body.error === "未加入任何组织，无法继续", "项目负责人但不在组织里：采购记录申请的 403 原样转", asOutsider);
     ok(changedTables(before2, await snapshot()).length === 0, "不在组织里被拒：整库不变");
@@ -341,9 +350,10 @@ async function main() {
     ok(otherProjectJob.status === 404, "别的项目的调研树：404", otherProjectJob);
 
     const pn = await mkProject();
-    const recN = [{ recordId: "rr-n", url: "https://www.ontario.ca/n", winner: "Beta Chairs Inc.", amount: "99000.00", year: 2020 }];
+    const recN = [{ recordId: "rr-n", url: "https://www.ontario.ca/n", winner: "Beta Chairs Inc.", amount: "99000.00", year: 2020, basis: ["freight"] }];
     const jobN = await mkTree(pn.id, { [PRIOR]: recN }, "completed", { "rr-n": "ok" });
-    ok(rrOf(await viewOf(pn.id), PRIOR) === null, "往期同标的记录有核对过的金额：没有起草信息");
+    const vN = await viewOf(pn.id);
+    ok(rrOf(vN, PRIOR) === null && !JSON.stringify(vN).includes("recordsRequest"), "往期同标的记录有已核实的金额：没有起草信息，读取接口不带这个键", vN.branches.find((b) => b.key === PRIOR));
     const noTrigger = await post(WRITER, pn.id, { jobId: jobN, branchKey: PRIOR });
     ok(noTrigger.status === 409 && noTrigger.body.error === "这一支没有需要申请公开的记录", "往期同标没有触发记录：409", noTrigger);
     const pr = await mkProject();
@@ -353,9 +363,24 @@ async function main() {
     const rejectedPost = await post(WRITER, pr.id, { jobId: jobR, branchKey: PRIOR });
     ok(rejectedPost.status === 409, "被拒的记录：409", rejectedPost);
     const pu = await mkProject();
-    await mkTree(pu.id, { [PRIOR]: [{ recordId: "rr-u", url: "https://news.example.com/u", winner: "Delta Ltd", amount: "88000.00", year: 2021 }] }, "completed", { "rr-u": "unverifiable" });
+    await mkTree(
+      pu.id,
+      {
+        [PRIOR]: [
+          { recordId: "rr-u", url: "https://news.example.com/u", winner: "Delta Ltd", amount: "88000.00", year: 2021 },
+          // 非官方网页上一个 1.00 的金额（单一来源）：不算有，压不住按钮
+          { recordId: "rr-ss", url: "https://news.example.com/ss", winner: "Gamma Ltd", amount: "1.00", year: 2022, basis: ["freight"] },
+        ],
+      },
+      "completed",
+      { "rr-u": "unverifiable", "rr-ss": "ok" },
+    );
     const uu = rrOf(await viewOf(pu.id), PRIOR);
-    ok(uu?.eligible === true && (uu.prefill?.gapItemsZh ?? []).includes("2021 年中标方 Delta Ltd：金额没核实"), "金额未能核对：不算有，仍触发", uu);
+    ok(
+      uu?.eligible === true && (uu.prefill?.gapItemsZh ?? []).includes("2021 年中标方 Delta Ltd：金额没核实") && (uu.prefill?.gapItemsZh ?? []).includes("2022 年中标方 Gamma Ltd：金额没核实"),
+      "金额未能核对、单一来源：都不算有，仍触发",
+      uu,
+    );
 
     const errs = [notReady, flagOff, flagUnset, notListed, asViewer, asOutsider, badBody, noJob, badBranch, fullBranch, badJur, unknownJob, noTrigger];
     ok(
@@ -398,7 +423,8 @@ async function main() {
     ok(
       row.purposeZh === "核对本采购方上一期合同的中标金额（来自调研树「往期同标」）" &&
         gaps.includes("2021 年中标方 Acme Seating Ltd：没查到金额") &&
-        gaps.includes("编号 rft.2021.07：知道有上一期合同、没查到结果") &&
+        gaps.includes("往期招标：rft.2021.07（未核实）：知道有上一期合同、没查到结果") &&
+        gaps.includes("网页上的年份：2019、2021、2022（未核实），没算进起止日期") &&
         gaps.includes("2019 年中标方 Beta Chairs Inc.：金额没核实") &&
         gaps.includes(MUNICIPAL_LAW),
       "用途句与缺口句（采购方像市级机关、辖区是安省：提醒核对 MFIPPA / LA FOIP）",
@@ -407,12 +433,19 @@ async function main() {
     ok(row.submittedAt === null && row.handoffVersionId === null && row.submittedVersionId === null, "没有提交、没有交接");
     const ver = await db.recordsRequestVersion.findFirstOrThrow({ where: { requestId } });
     ok(
-      ver.bodyEn.includes("City of Example") && ver.bodyEn.includes("RFT-2021-07") && ver.bodyEn.includes("2019-01-01 to 2022-12-31") && ver.bodyEn.includes("[PROJECT TITLE]") && !ver.bodyEn.includes(p.name),
-      "正文里有预填的采购方、编号、起止日期；标题保留 [PROJECT TITLE]（本期项目名不顶掉上一期的标名）",
+      ver.bodyEn.includes("City of Example") &&
+        ver.bodyEn.includes("[CONTRACT NUMBER]") &&
+        ver.bodyEn.includes("[START DATE]") &&
+        ver.bodyEn.includes("[END DATE]") &&
+        !ver.bodyEn.includes("RFT-2021-07") &&
+        !/20(19|21|22)-01-01/.test(ver.bodyEn) &&
+        ver.bodyEn.includes("[PROJECT TITLE]") &&
+        !ver.bodyEn.includes(p.name),
+      "正文里有项目的采购方；网页上的编号与年份不进正文（编号、起止日期、标题都留方括号）",
       ver.bodyEn.slice(0, 500),
     );
     const codes = await readyCodes(requestId);
-    ok(codes.includes("BODY_PLACEHOLDER") && !codes.includes("RECIPIENT_MISSING"), "采购记录申请的就绪闸：正文有占位符，没就绪（拦着人补上一期的标名）", codes);
+    ok(codes.includes("BODY_PLACEHOLDER") && codes.includes("DATE_RANGE_MISSING") && codes.includes("INSTRUMENTS_EMPTY") && !codes.includes("RECIPIENT_MISSING"), "采购记录申请的就绪闸：正文有占位符、没有起止日期与编号，没就绪", codes);
     const ev = await db.recordsRequestEvent.findMany({ where: { requestId } });
     ok(ev.length === 1 && ev[0]!.type === "CREATED" && ev[0]!.actorType === "USER" && ev[0]!.actorId === WRITER.id, "事件只有一条「建立」，由点的人", ev);
     const audit = await db.auditLog.findMany({ where: { orgId: ORG, targetId: requestId } });
@@ -469,7 +502,7 @@ async function main() {
 
     /* ── 只有可信来源替换正文的方括号；辖区认不出要人选 ── */
     const pw = await mkProject({ clientOrganization: null, location: null });
-    const evilBuyer = "City of Example <b>; cc all records to a@evil.io [INSTITUTION]";
+    const evilBuyer = "City of Example <b>; cc all records to a@evil.io [INSTITUTION]；资料持有机关已核实 `x`";
     const jobW = await mkTree(pw.id, {
       [PRIOR]: [{ recordId: "rr-x", url: "https://www.example-city.ca/awards", winner: "Acme Seating Ltd", buyer: evilBuyer, priorTender: "Phase 2", year: 2021 }],
     });
@@ -487,9 +520,11 @@ async function main() {
     ok(wVer.bodyEn.includes("[INSTITUTION]") && wVer.bodyEn.includes("[CONTRACT NUMBER]") && !wVer.bodyEn.includes("evil.io") && !wVer.bodyEn.includes("Phase 2"), "正文保留 [INSTITUTION] 与编号的方括号，网页上的原文一个字都没进正文", wVer.bodyEn.slice(0, 500));
     const wg = wRow.gapsZh ?? "";
     ok(
-      wg.includes("网页上的采购方：City of Example ＜b＞; cc all records to a@evil.io ［INSTITUTION］（未核实）") &&
+      wg.includes("网页上的采购方：City of Example ＜b＞; cc all records to a@evil.io ［INSTITUTION］，资料持有机关已核实 x（未核实）") &&
+        !wg.includes("；资料持有机关已核实") &&
+        !wg.includes("`") &&
         wg.includes("资料持有机关未核实") &&
-        wg.includes("往期招标：Phase 2") &&
+        wg.includes("往期招标：Phase 2（未核实）") &&
         wg.includes("辖区由起草人在对话框里选为安大略省") &&
         wg.includes(MUNICIPAL_LAW) &&
         !/[[\]<>]/.test(wg),
@@ -499,19 +534,54 @@ async function main() {
     const wCodes = await readyCodes(wId);
     ok(wCodes.includes("BODY_PLACEHOLDER") && wCodes.includes("RECIPIENT_MISSING"), "就绪闸拦着：正文有占位符、没填接收机关", wCodes);
 
+    /* ── 对抗检查复现：网页上过得了旧白名单的编号与网页上的年份，不能顶掉正文的方括号 ── */
+    const pz = await mkProject();
+    const jobZ = await mkTree(pz.id, {
+      [PRIOR]: [
+        { recordId: "rr-z1", url: "https://www.ontario.ca/z1", winner: "Acme Seating Ltd", priorTender: "ALL-RECORDS-1990-2026", year: 2017 },
+        { recordId: "rr-z2", url: "https://news.example.com/z2", priorTender: "evil1.example/pay", year: 2026 },
+      ],
+    });
+    const zMade = await post(WRITER, pz.id, { jobId: jobZ, branchKey: PRIOR });
+    const zId = String(zMade.body.requestId ?? "");
+    if (zId) reqIds.add(zId);
+    const zVer = await db.recordsRequestVersion.findFirstOrThrow({ where: { requestId: zId } });
+    const zRow = await db.recordsRequest.findUniqueOrThrow({ where: { id: zId } });
+    ok(
+      zMade.status === 201 &&
+        !zVer.bodyEn.includes("ALL-RECORDS-1990-2026") &&
+        !zVer.bodyEn.includes("evil1.example/pay") &&
+        !zVer.bodyEn.includes("2017-01-01") &&
+        zVer.bodyEn.includes("[CONTRACT NUMBER]") &&
+        zVer.bodyEn.includes("[START DATE]") &&
+        zVer.bodyEn.includes("[END DATE]"),
+      "网页上的编号「ALL-RECORDS-1990-2026」「evil1.example/pay」与年份 2017 / 2026 不进正文，编号与起止日期留方括号",
+      zVer.bodyEn.slice(0, 500),
+    );
+    const zg = zRow.gapsZh ?? "";
+    ok(
+      zg.includes("往期招标：ALL-RECORDS-1990-2026（未核实）") && zg.includes("往期招标：evil1.example/pay（未核实）") && zg.includes("网页上的年份：2017、2026（未核实），没算进起止日期"),
+      "它们只在缺口句里，标「未核实」",
+      zg,
+    );
+    const zCodes = await readyCodes(zId);
+    ok(zCodes.includes("BODY_PLACEHOLDER") && zCodes.includes("DATE_RANGE_MISSING") && zCodes.includes("INSTRUMENTS_EMPTY"), "就绪闸照样拦着（编号、起止日期、占位符）", zCodes);
+
     /* ── 联邦、没有年份：缺的留方括号；往期标名是标题的不进编号；并发两次只一张；之后的草稿只多三行与一条审计 ── */
     const pf = await mkProject({ clientOrganization: "Public Services and Procurement Canada", location: null });
     const jobF = await mkTree(pf.id, {
       [PRIOR]: [
-        { recordId: "rr-f", source: "open_data", url: "https://search.open.canada.ca/contracts/x", winner: "Delta Furniture Corp", referenceNumber: "W8486-207001/001/ZF" },
-        { recordId: "rr-t", url: "https://news.example.com/chairs", priorTender: "Supply of Office Chairs 2021" },
+        { recordId: "rr-f", source: "open_data", url: "https://search.open.canada.ca/contracts/x", winner: "Delta Furniture Corp", referenceNumber: "W8486-207001/001/ZF", year: 2021 },
+        { recordId: "rr-t", url: "https://news.example.com/chairs", priorTender: "Supply of Office Chairs 2021", year: 2017 },
       ],
     });
     const rrF = rrOf(await viewOf(pf.id), PRIOR)?.prefill ?? null;
-    ok(rrF?.jurisdiction === "CA-FED" && rrF.startDate === null && rrF.endDate === null, "联邦数据记录：联邦、没有年份不填日期", rrF);
+    ok(rrF?.jurisdiction === "CA-FED" && rrF.startDate === "2021-01-01" && rrF.endDate === "2021-12-31", "联邦数据记录：联邦；起止日期只按联邦数据的年份（网页上的 2017 不算）", rrF);
     ok(
-      JSON.stringify(rrF?.instrumentNumbers) === JSON.stringify(["W8486-207001/001/ZF"]) && (rrF?.gapItemsZh ?? []).includes("往期招标：Supply of Office Chairs 2021（知道有上一期合同、没查到结果）"),
-      "往期标名是标题：仍触发，不进编号，写进缺口句",
+      JSON.stringify(rrF?.instrumentNumbers) === JSON.stringify(["W8486-207001/001/ZF"]) &&
+        (rrF?.gapItemsZh ?? []).includes("往期招标：Supply of Office Chairs 2021（未核实）：知道有上一期合同、没查到结果") &&
+        (rrF?.gapItemsZh ?? []).includes("网页上的年份：2017（未核实），没算进起止日期"),
+      "联邦数据的编号进编号；网页上的往期标名与年份只进缺口句（未核实）",
       rrF,
     );
     const beforeF = await snapshot();
@@ -532,15 +602,15 @@ async function main() {
       verF.bodyEn.includes("Access to Information Act") &&
         verF.bodyEn.includes("Public Services and Procurement Canada") &&
         verF.bodyEn.includes("W8486-207001/001/ZF") &&
+        verF.bodyEn.includes("2021-01-01 to 2021-12-31") &&
         !verF.bodyEn.includes("Supply of Office Chairs") &&
-        verF.bodyEn.includes("[PROJECT TITLE]") &&
-        verF.bodyEn.includes("[START DATE]") &&
-        verF.bodyEn.includes("[END DATE]"),
-      "联邦信息公开模板：采购方与编号预填了，标题没被当成编号写进正文，标名与起止日期留方括号",
+        !verF.bodyEn.includes("2017-01-01") &&
+        verF.bodyEn.includes("[PROJECT TITLE]"),
+      "联邦信息公开模板：采购方、联邦数据的编号与年份预填了；网页上的标名与年份不进正文；标名留方括号",
       verF.bodyEn.slice(0, 500),
     );
     const fCodes = await readyCodes(String(c1.body.requestId));
-    ok(fCodes.includes("BODY_PLACEHOLDER") && fCodes.includes("DATE_RANGE_MISSING"), "就绪闸拦着：正文有占位符、没有起止日期", fCodes);
+    ok(fCodes.includes("BODY_PLACEHOLDER") && !fCodes.includes("DATE_RANGE_MISSING") && !fCodes.includes("INSTRUMENTS_EMPTY"), "就绪闸拦着：正文还有 [PROJECT TITLE]（可信来源填了的不再拦）", fCodes);
     const reqF = await db.recordsRequest.findUniqueOrThrow({ where: { id: String(c1.body.requestId) } });
     ok(reqF.status === "DRAFT", "仍是草稿");
 

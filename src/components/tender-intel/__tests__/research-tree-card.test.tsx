@@ -309,6 +309,7 @@ console.log("起草资料申请（TREE-7）");
   const rr = (over: Partial<ResearchRecordsRequestView> = {}): ResearchRecordsRequestView => ({
     eligible: true,
     canDraft: true,
+    canView: true,
     prefill: prefill(),
     existingRequestId: null,
     existingUrl: null,
@@ -343,10 +344,20 @@ console.log("起草资料申请（TREE-7）");
   );
   const doneNoTrigger = html(withRr(rr({ eligible: false, prefill: null, existingRequestId: "req_123", existingUrl: "/projects/intelligence/records/req_123" })), true);
   okc(doneNoTrigger.includes(`href="/projects/intelligence/records/req_123"`), "重新查以后没有触发了：已建过的链接照样在（每个项目一张）");
+  // 只读的项目成员：本组织成员能打开申请卡（采购记录申请读申请详情要 org_viewer 以上）→ 看得到链接与「· 已起草申请」，没有按钮
+  const roDone = html(withRr(rr({ existingRequestId: "req_123", existingUrl: "/projects/intelligence/records/req_123" })), false);
+  okc(
+    priorRow(roDone).includes(`href="/projects/intelligence/records/req_123"`) && text(summaryOf(roDone)).includes(RECORDS_REQUEST_CARD_TEXT.draftedMark) && !/<button/.test(roDone),
+    "只读的人（能打开申请卡）：看得到「已起草，去看申请卡」与一行上的小字，没有任何按钮",
+    priorRow(roDone),
+  );
+  const noView = html(withRr(rr({ canView: false, canDraft: false, existingRequestId: "req_123", existingUrl: "/projects/intelligence/records/req_123" })), false);
+  okc(!noView.includes("/projects/intelligence/records/") && !noView.includes(RECORDS_REQUEST_CARD_TEXT.draftedMark), "打不开申请卡的人（不是本组织成员）：不显示链接与小字");
   const odd = html(withRr(rr({ existingRequestId: "req_9", existingUrl: "javascript:alert(1)" })), true);
   okc(!odd.includes("javascript:") && odd.includes(`href="/projects/intelligence/records/req_9"`), "接口给的地址不对：按号拼申请卡的地址，不出现别的协议");
   okc(html(withRr(rr()), true, { busy: true }).includes(`disabled="">${RECORDS_REQUEST_CARD_TEXT.drafting}</button>`), "正在操作时按钮不可点，写「正在起草…」");
-  okc(recordsRequestMarkOf(null) === null && recordsRequestMarkOf(rr({ eligible: false, prefill: null })) === null, "没有起草信息、没有触发：一行上不写小字");
+  okc(recordsRequestMarkOf(null, true) === null && recordsRequestMarkOf(rr({ eligible: false, prefill: null }), true) === null, "没有起草信息、没有触发：一行上不写小字");
+  okc(recordsRequestMarkOf(rr(), false) === null && recordsRequestMarkOf(rr(), true) === RECORDS_REQUEST_CARD_TEXT.canDraftMark, "「· 可申请公开」只给能改项目的人");
 
   // 对话框
   const dlg = (p: RecordsRequestPrefill, j: string, busy = false) => renderToStaticMarkup(<RecordsRequestDialog prefill={p} jurisdiction={j as never} busy={busy} />);
@@ -384,7 +395,9 @@ console.log("起草资料申请（TREE-7）");
       recordsRequestHrefOf(null, null) === null,
     "建好之后只跳去本站的申请卡页面",
   );
-  okc(text(html(doneView, false)).includes("起草资料申请"), "只读提示里写了起草资料申请");
+  okc(text(html(withRr(rr()), false)).includes(RECORDS_REQUEST_CARD_TEXT.readOnlyNote), "有起草信息时：只读提示里写了起草资料申请");
+  okc(text(html(doneView, false)).includes(RESEARCH_TREE_TEXT.readOnlyNote) && !text(html(doneView, false)).includes("起草资料申请"), "没有起草信息时：只读提示与没有本功能时一样，不提起草");
+  okc(RESEARCH_TREE_TEXT.readOnlyNote === "只有能改项目的人可以开始、重新查、停止或剔除", "调研树原来那句只读提示一字未改");
   const all = [m, ro, done, d, du].map(text).join("\n");
   okc(!/research_|recordId|branchKey|records-request|autoDraftKey|CA-ON|CA-FED|OTHER|Job|null|undefined|PROC/.test(all), "没有内部说法", all.match(/research_|recordId|branchKey|records-request|autoDraftKey|CA-ON|CA-FED|OTHER|Job|null|undefined|PROC/g));
 }

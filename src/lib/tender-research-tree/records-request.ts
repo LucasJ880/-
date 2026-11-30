@@ -2,13 +2,15 @@
  * TREE-7 查不到金额就去申请公开（纯函数，不读库、不调模型）：往期同标一支出不出现「起草资料申请」、草稿预填什么。
  *
  * 原则（多维审查后定）：**只有可信来源能替换采购记录申请正文里的方括号**。可信来源只有项目自己的字段与联邦合同公开数据；
- * 网页上读到的（往期标名、采购方、年份）一律不进正文的方括号，只写进缺口句（外来文字里的 [ ] < > 换成全角）。
+ * 网页上读到的（往期标名 / 编号、采购方、年份）一律不进正文的方括号，只写进缺口句并标「未核实」（外来文字里的
+ * [ ] < > 换成全角，反引号去掉，「；」换成「，」——缺口句用「；」连起来，免得网页文字冒充一句）。
  *
  * - 触发（design D1）：只看往期同标一支（第二波甲是「同类项目（补查）」，找的是别家的合同，不算）。一条记录没被人工剔除、
- *   核对状态不是「被拒」，并且「有中标方、没有算数的合同额」或「有上一期招标的编号或标名、或合同编号，既没有中标方
- *   也没有算数的合同额」时触发。核对状态是 被拒 / 未能核对 / 未核对 / 人工剔除 的合同额不算数。
- * - 预填（design D2）：采购方只取项目的、没有再取联邦数据记录的；编号取联邦数据的合同编号与网页上严格像编号的往期标名
- *   （白名单，最多 5 个）；起止日期只看近 10 年（多伦多的今天往前）、结束日期不晚于今天；辖区按联邦数据 → 采购方认出的
+ *   核对状态不是「被拒」，并且「有中标方、没有已核实的合同额」或「有上一期招标的编号或标名、或合同编号，既没有中标方
+ *   也没有已核实的合同额」时触发。只有核对状态是「已核实」的合同额才算有（单一来源、矛盾、口径不明、公司名待确认、
+ *   人工提供未复读等都不算）。
+ * - 预填（design D2）：采购方只取项目的、没有再取联邦数据记录的；编号只取联邦数据的合同编号（最多 5 个）；起止日期只取
+ *   联邦数据记录的年份、只看近 10 年（多伦多的今天往前）、结束日期不晚于今天；辖区按联邦数据 → 采购方认出的
  *   机关 → 联邦 / 省政府网址 → 项目所在地推断，冲突或认不出 → 「其他」，由人在对话框里选；标题「往期合同资料：〈项目名〉」
  *   （含汉字，采购记录申请正文保留 [PROJECT TITLE]，就绪闸拦着人补上一期的标名）。
  * - 预填只用项目名、项目的采购方与所在地和记录本身，不碰我方报价、项目估值与毛利。
@@ -49,6 +51,9 @@ export const RECORDS_REQUEST_TEXT_ZH = Object.freeze({
   amountUnverified: "金额没核实",
   knownPriorNoResult: "知道有上一期合同、没查到结果",
   priorTitle: "往期招标：",
+  unverifiedSuffix: "（未核实）",
+  webYearsPrefix: "网页上的年份：",
+  webYearsSuffix: "（未核实），没算进起止日期",
   webBuyerPrefix: "网页上的采购方：",
   webBuyerSuffix: "（未核实）",
   recipientMissing: "资料持有机关未核实（请在申请卡里填上持有往期合同记录的机关）",
@@ -67,9 +72,18 @@ export function recordsRequestDraftKeyOf(projectId: string): string {
   return `research:${projectId}:prior_awards`;
 }
 
-/** 外来文字放进缺口句：[ ] < > 换成全角（采购记录申请的正文模板与导出把方括号当占位符 / 链接） */
-export function fullWidthBrackets(s: string): string {
-  return s.replace(/\[/g, "［").replace(/\]/g, "］").replace(/</g, "＜").replace(/>/g, "＞");
+/**
+ * 外来文字放进缺口句：[ ] < > 换成全角（采购记录申请的正文模板与导出把方括号当占位符 / 链接）；反引号去掉（导出的代码块）；
+ * 「；」换成「，」（缺口句之间用「；」连，免得网页文字冒充另一句）
+ */
+export function gapText(s: string): string {
+  return s
+    .replace(/\[/g, "［")
+    .replace(/\]/g, "］")
+    .replace(/</g, "＜")
+    .replace(/>/g, "＞")
+    .replace(/`/g, "")
+    .replace(/；/g, "，");
 }
 
 /* ───────────────────────────── 触发（D1） ───────────────────────────── */
@@ -119,15 +133,15 @@ export function candidateOf(record: ResearchAwardRecordV1, verdict: { status: st
   };
 }
 
-/** 这几种核对状态下的合同额不算数（没核实的金额不能把按钮压下去） */
-const AMOUNT_NOT_COUNTED: ReadonlySet<string> = new Set(["rejected", "unverifiable", "not_checked", "excluded"]);
-
-/** 这条记录有没有算数的合同额 */
+/**
+ * 这条记录有没有算数的合同额：只有核对状态是「已核实」的才算（单一来源、矛盾、口径不明、公司名待确认、人工提供未复读、
+ * 未核对、未能核对都不算——网页上随便写个金额不能把按钮压下去）
+ */
 export function hasCountedAmount(c: RecordsRequestCandidate): boolean {
-  return Boolean(c.amount) && !c.excluded && !AMOUNT_NOT_COUNTED.has(c.status);
+  return Boolean(c.amount) && !c.excluded && c.status === "verified";
 }
 
-/** 一条记录触不触发、按哪一种（被剔除、被拒、有算数的合同额的都不触发） */
+/** 一条记录触不触发、按哪一种（被剔除、被拒、有已核实的合同额的都不触发） */
 export function triggerKindOf(c: RecordsRequestCandidate): RecordsRequestTriggerKind | null {
   if (c.excluded || c.status === "excluded" || c.status === "rejected") return null;
   if (hasCountedAmount(c)) return null;
@@ -153,47 +167,26 @@ export function recordsRequestTriggersOf(branchKey: string, candidates: Readonly
 
 /* ───────────────────────────── 编号（D2） ───────────────────────────── */
 
-/** 网页来的编号的白名单：字母或数字开头、只有字母数字与 . _ / # -、4–40 个字符（不含空格） */
-const WEB_NUMBER_RE = /^[A-Za-z0-9][A-Za-z0-9._/#-]{3,39}$/;
-/** 这些开头的不是招标编号（分包、阶段、季度、财年、不适用、No.） */
-const WEB_NUMBER_EXCLUDED_PREFIX = /^(?:lot|phase|q[1-4]|fy|n\/a|no)(?![a-z])/i;
-
-/** 网页上读到的值像不像编号（严格：含数字，且含字母或 . _ / # - 之一——纯数字的年份不算） */
-export function isWebInstrumentNumber(raw: string | null | undefined): boolean {
-  const s = (raw ?? "").trim();
-  if (!WEB_NUMBER_RE.test(s) || !/\d/.test(s) || !/[A-Za-z._/#-]/.test(s)) return false;
-  if (WEB_NUMBER_EXCLUDED_PREFIX.test(s)) return false;
-  return Boolean(normalizeInstrumentNumber(s).normalized);
-}
-
 /** 联邦数据的合同编号：数据集字段，照收（归一得出东西、不超过 60 字） */
 export function isOpenDataInstrumentNumber(raw: string | null | undefined): boolean {
   const s = (raw ?? "").trim();
   return s.length > 0 && s.length <= 60 && Boolean(normalizeInstrumentNumber(s).normalized);
 }
 
-function acceptedNumber(c: RecordsRequestCandidate, raw: string | null, field: "referenceNumber" | "priorTender"): boolean {
-  if (!raw) return false;
-  return c.source === "open_data" && field === "referenceNumber" ? isOpenDataInstrumentNumber(raw) : isWebInstrumentNumber(raw);
-}
-
-/** 一条触发记录里收进编号的值（合同编号在前） */
+/** 一条触发记录里收进编号的值：只有联邦数据记录的合同编号（网页上的往期标名 / 编号再像编号也不收） */
 function numbersOfCandidate(c: RecordsRequestCandidate): string[] {
-  const out: string[] = [];
-  if (acceptedNumber(c, c.referenceNumber, "referenceNumber")) out.push(c.referenceNumber!);
-  if (acceptedNumber(c, c.priorTender, "priorTender")) out.push(c.priorTender!);
-  return out;
+  return c.source === "open_data" && isOpenDataInstrumentNumber(c.referenceNumber) ? [c.referenceNumber!] : [];
 }
 
-/** 一条触发记录里没收进编号的往期标名 / 编号（当标题写进缺口句） */
+/** 一条触发记录里没收进编号的往期标名 / 编号（网页上的，写进缺口句并标「未核实」） */
 function titlesOfCandidate(c: RecordsRequestCandidate): string[] {
   const out: string[] = [];
-  if (c.referenceNumber && !acceptedNumber(c, c.referenceNumber, "referenceNumber")) out.push(c.referenceNumber);
-  if (c.priorTender && !acceptedNumber(c, c.priorTender, "priorTender")) out.push(c.priorTender);
+  if (c.referenceNumber && numbersOfCandidate(c).length === 0) out.push(c.referenceNumber);
+  if (c.priorTender) out.push(c.priorTender);
   return [...new Set(out)];
 }
 
-/** 编号：先合同编号、再上一期招标编号，只收可信 / 严格像编号的，按采购记录申请的编号归一去重，最多 5 个 */
+/** 编号：只收联邦数据记录的合同编号，按采购记录申请的编号归一去重，最多 5 个 */
 export function prefillNumbersOf(triggers: ReadonlyArray<RecordsRequestTrigger>, max = RECORDS_REQUEST_MAX_NUMBERS): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
@@ -212,21 +205,25 @@ export function prefillNumbersOf(triggers: ReadonlyArray<RecordsRequestTrigger>,
 /* ───────────────────────────── 年份（D2） ───────────────────────────── */
 
 /**
- * 起止日期：只看近 10 年（多伦多的今天所在年往前 10 年到今年）的年份，最早一年 1 月 1 日到最晚一年 12 月 31 日，结束日期
- * 不晚于今天；范围外的年份另记下来写进缺口句。都没有 → 都不填。
+ * 起止日期：只取联邦数据记录的年份（网页上的年份另记下来，写进缺口句并标「未核实」），只看近 10 年（多伦多的今天所在年
+ * 往前 10 年到今年），最早一年 1 月 1 日到最晚一年 12 月 31 日，结束日期不晚于今天；范围外的另记下来写进缺口句。
+ * 都没有 → 都不填（正文留方括号，就绪闸会拦）。
  */
 export function prefillDatesOf(
   triggers: ReadonlyArray<RecordsRequestTrigger>,
   today: string,
-): { startDate: string | null; endDate: string | null; outOfRange: number[] } {
+): { startDate: string | null; endDate: string | null; outOfRange: number[]; webYears: number[] } {
   const thisYear = Number(today.slice(0, 4));
   const minYear = thisYear - RECORDS_REQUEST_YEARS_BACK;
-  const years = triggers.map((t) => t.candidate.year).filter((y): y is number => typeof y === "number");
+  const yearsOf = (fromData: boolean) =>
+    triggers.filter((t) => (t.candidate.source === "open_data") === fromData).map((t) => t.candidate.year).filter((y): y is number => typeof y === "number");
+  const years = yearsOf(true);
+  const webYears = [...new Set(yearsOf(false))].sort((a, b) => a - b);
   const inRange = years.filter((y) => y >= minYear && y <= thisYear);
   const outOfRange = [...new Set(years.filter((y) => y < minYear || y > thisYear))].sort((a, b) => a - b);
-  if (inRange.length === 0) return { startDate: null, endDate: null, outOfRange };
+  if (inRange.length === 0) return { startDate: null, endDate: null, outOfRange, webYears };
   const end = `${Math.max(...inRange)}-12-31`;
-  return { startDate: `${Math.min(...inRange)}-01-01`, endDate: end > today ? today : end, outOfRange };
+  return { startDate: `${Math.min(...inRange)}-01-01`, endDate: end > today ? today : end, outOfRange, webYears };
 }
 
 /* ───────────────────────────── 辖区（D2） ───────────────────────────── */
@@ -368,9 +365,9 @@ export function jurisdictionOf(
 export type RecordsRequestPrefill = {
   /** 采购方（资料持有机关）：只来自项目或联邦数据；没有为 null（申请卡正文留 [INSTITUTION]） */
   recipientInstitution: string | null;
-  /** 合同编号与上一期招标编号（只收可信 / 严格像编号的，归一去重，最多 5 个） */
+  /** 合同编号：只收联邦数据记录的（归一去重，最多 5 个）；网页上的往期标名 / 编号只进缺口句 */
   instrumentNumbers: string[];
-  /** YYYY-MM-DD；没有近 10 年的年份为 null */
+  /** YYYY-MM-DD：只按联邦数据记录近 10 年的年份；没有为 null */
   startDate: string | null;
   endDate: string | null;
   /** 推断的辖区（对话框里的默认值） */
@@ -385,24 +382,24 @@ export type RecordsRequestPrefill = {
   /** 申请卡标题「往期合同资料：〈项目名〉」 */
   title: string;
   purposeZh: string;
-  /** 要问的：每条触发记录一句、没进编号的往期标名、范围外的年份、网页上的采购方（未核实）、采购方未核实 */
+  /** 要问的：每条触发记录一句、网页上的往期标名（未核实）、网页上的年份（未核实）、范围外的年份、网页上的采购方（未核实）、采购方未核实 */
   gapItemsZh: string[];
   /** 触发记录号 */
   recordIds: string[];
 };
 
-/** 一条触发记录的缺口句（外来文字的 [ ] < > 换成全角） */
+/** 一条触发记录的缺口句（外来文字经 gapText 处理；网页上的往期标名 / 编号标「未核实」） */
 export function gapLinesOf(t: RecordsRequestTrigger): string[] {
   const T = RECORDS_REQUEST_TEXT_ZH;
   const c = t.candidate;
-  const titles = titlesOfCandidate(c).map((x) => fullWidthBrackets(x));
+  const titles = titlesOfCandidate(c).map((x) => `${T.priorTitle}${gapText(x)}${T.unverifiedSuffix}`);
   if (t.kind === "winner_no_amount") {
     const what = c.amount ? T.amountUnverified : T.noAmount;
-    return [`${c.year ? `${c.year} 年` : ""}中标方 ${fullWidthBrackets(c.winner ?? "")}：${what}`, ...titles.map((x) => `${T.priorTitle}${x}`)];
+    return [`${c.year ? `${c.year} 年` : ""}中标方 ${gapText(c.winner ?? "")}：${what}`, ...titles];
   }
   const nums = [...new Set(numbersOfCandidate(c))];
-  if (nums.length) return [`编号 ${nums.join(" / ")}：${T.knownPriorNoResult}`, ...titles.map((x) => `${T.priorTitle}${x}`)];
-  return [`${T.priorTitle}${titles.join("，")}（${T.knownPriorNoResult}）`];
+  if (nums.length) return [`编号 ${nums.map(gapText).join(" / ")}：${T.knownPriorNoResult}`, ...titles];
+  return [`${titles.join("，")}：${T.knownPriorNoResult}`];
 }
 
 /** 预填：只用项目名、项目的采购方与所在地、触发记录本身；`today` 是多伦多的今天（YYYY-MM-DD） */
@@ -418,10 +415,11 @@ export function recordsRequestPrefillOf(
   const j = jurisdictionOf(triggers, recipient, project.location);
   const dates = prefillDatesOf(triggers, today);
   const gaps = triggers.flatMap(gapLinesOf);
+  if (dates.webYears.length > 0) gaps.push(`${T.webYearsPrefix}${dates.webYears.join("、")}${T.webYearsSuffix}`);
   for (const y of dates.outOfRange) gaps.push(`${y} 年的记录不在近 ${RECORDS_REQUEST_YEARS_BACK} 年内，没算进起止日期`);
   if (!recipient) {
     const webBuyers = new Set(triggers.filter((t) => t.candidate.source !== "open_data").map((t) => t.candidate.buyer).filter((x): x is string => Boolean(x)));
-    for (const b of webBuyers) gaps.push(`${T.webBuyerPrefix}${fullWidthBrackets(b)}${T.webBuyerSuffix}`);
+    for (const b of webBuyers) gaps.push(`${T.webBuyerPrefix}${gapText(b)}${T.webBuyerSuffix}`);
     gaps.push(T.recipientMissing);
   }
   const name = clean(project.name, 180);
@@ -466,12 +464,14 @@ export function recordsRequestDraftInputOf(prefill: RecordsRequestPrefill, chose
 
 /* ───────────────────────────── 读取接口里的样子（D4） ───────────────────────────── */
 
-/** 读取接口往期同标一支的起草信息：采购记录申请已启用、并且有触发记录或已经建过一张时才有，否则为 null */
+/** 读取接口往期同标一支的起草信息：采购记录申请已启用、并且有触发记录或已经建过一张时才有，否则这一行不带这个键 */
 export type ResearchRecordsRequestView = {
   /** 这一支现在有触发记录（可以起草） */
   eligible: boolean;
   /** 看的人能不能起草：本组织 org_member 以上（观察者不显示按钮） */
   canDraft: boolean;
+  /** 看的人能不能打开申请卡：本组织 org_viewer 以上（只读成员也看得到「已起草，去看申请卡」） */
+  canView: boolean;
   /** 有触发记录时的预填；没有为 null */
   prefill: RecordsRequestPrefill | null;
   /** 本项目已经建过的那张申请卡（每个项目一张）；没建过为 null */

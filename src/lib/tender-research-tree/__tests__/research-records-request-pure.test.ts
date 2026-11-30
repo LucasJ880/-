@@ -10,13 +10,12 @@ import {
   RECORDS_REQUEST_MAX_NUMBERS,
   RECORDS_REQUEST_TEXT_ZH,
   candidateOf,
-  fullWidthBrackets,
+  gapText,
   hasCountedAmount,
   isJurisdictionValue,
   isMunicipalLike,
   isOpenDataInstrumentNumber,
   isRecordsRequestBranchKey,
-  isWebInstrumentNumber,
   jurisdictionOf,
   needsMunicipalLawNote,
   prefillDatesOf,
@@ -92,18 +91,16 @@ console.log("\n[两种触发]");
   ok(recordsRequestTriggersOf(PRIOR, [acme, acme]).length === 1, "同一条记录只算一次");
 }
 
-/* ── 没核实的金额不算「有」 ── */
-console.log("\n[没核实的金额不算有]");
+/* ── 只有已核实的金额算「有」 ── */
+console.log("\n[只有已核实的金额算有]");
 {
-  for (const status of ["not_checked", "unverifiable"]) {
-    const c = cand({ winner: "Acme", amount: "120000.00", status });
-    ok(!hasCountedAmount(c) && triggerKindOf(c) === "winner_no_amount", `有金额但核对状态「${status}」：金额不算数，仍触发`);
+  for (const status of ["not_checked", "unverifiable", "single_source", "contradicted", "basis_unclear", "name_pending", "manual_unverified"]) {
+    const c = cand({ winner: "Acme", amount: "1.00", status });
+    ok(!hasCountedAmount(c) && triggerKindOf(c) === "winner_no_amount", `有金额但核对状态「${status}」：金额不算数，仍触发（网页上写个金额压不住按钮）`);
   }
-  for (const status of ["verified", "single_source", "contradicted", "basis_unclear", "name_pending"]) {
-    const c = cand({ winner: "Acme", amount: "120000.00", status });
-    ok(hasCountedAmount(c) && triggerKindOf(c) === null, `有金额、核对状态「${status}」：金额算数，不触发`);
-  }
-  ok(triggerKindOf(cand({ priorTender: "RFT-2021-07", amount: "99000.00", status: "unverifiable" })) === "known_prior_no_result", "只有标名、金额未能核对：仍触发");
+  const v = cand({ winner: "Acme", amount: "120000.00", status: "verified" });
+  ok(hasCountedAmount(v) && triggerKindOf(v) === null, "有金额、核对状态「已核实」：金额算数，不触发");
+  ok(triggerKindOf(cand({ priorTender: "RFT-2021-07", amount: "99000.00", status: "single_source" })) === "known_prior_no_result", "只有标名、金额单一来源：仍触发");
   for (const status of ["not_checked", "unverifiable", "single_source", "verified"]) {
     ok(triggerKindOf(cand({ winner: "Acme", status })) === "winner_no_amount", `没有金额、核对状态「${status}」：触发`);
   }
@@ -152,14 +149,20 @@ console.log("\n[记录 → 候选]");
   ok(broken.winner === null && broken.year === null && broken.amount === null && broken.excluded === true, "字段形状不对：按没有处理，不出错", broken);
 }
 
-/* ── 编号白名单 ── */
-console.log("\n[编号：网页来的只收严格像编号的]");
+/* ── 编号：只收联邦数据的；网页上的往期标名 / 编号一律只进缺口句（未核实） ── */
+console.log("\n[编号：只收联邦数据的]");
 {
-  const rejected = [
+  const webValues = [
+    // 对抗检查复现的两个：过得了旧白名单，会顶掉正文的 [CONTRACT NUMBER]
+    "ALL-RECORDS-1990-2026",
+    "evil1.example/pay",
+    // 像编号的也不收（网页上写什么都可能）
+    "RFT-2021-07",
+    "24062-27-057",
+    "W8486-21ABCD/A",
+    // 审查列的对抗串
     "Phase 2",
     "Lot 3",
-    "Lot3",
-    "Phase2",
     "See page 3",
     "N/A 1",
     "[CONTRACT NUMBER] 7",
@@ -171,41 +174,50 @@ console.log("\n[编号：网页来的只收严格像编号的]");
     "and all bids 2015-2026",
     "2021",
     "Q1 2021",
-    "Q1-2021",
     "FY2021",
     "No. 1",
-    "No.1234",
     "21",
     "RFT-2021, 07",
-    "rft 2021 07",
     "Supply of Office Chairs 2021",
-    "ABCD",
-    "A".repeat(40) + "1",
-    "",
   ];
-  for (const raw of rejected) ok(!isWebInstrumentNumber(raw), `网页来的「${raw.length > 30 ? `${raw.slice(0, 12)}…（${raw.length} 字）` : raw}」不收`);
-  for (const raw of ["RFT-2021-07", "24062-27-057", "W8486-21ABCD/A", "NOV-2021-07", "A".repeat(39) + "1"]) ok(isWebInstrumentNumber(raw), `网页来的「${raw.length > 30 ? `${raw.slice(0, 12)}…` : raw}」收`);
+  for (const raw of webValues) {
+    const asPrior = pre(project(), [trig(cand({ recordId: "w", priorTender: raw }))]);
+    const asRef = pre(project(), [trig(cand({ recordId: "r", winner: "Acme", referenceNumber: raw }))]);
+    ok(
+      asPrior.instrumentNumbers.length === 0 && asRef.instrumentNumbers.length === 0 && asPrior.gapItemsZh[0]!.startsWith(T.priorTitle) && asPrior.gapItemsZh[0]!.includes("（未核实）"),
+      `网页上的「${raw}」不进编号，只进缺口句（未核实）`,
+      { asPrior, asRef },
+    );
+  }
   ok(isOpenDataInstrumentNumber("W8486-207001/001/ZF") && isOpenDataInstrumentNumber("2021 0001") && !isOpenDataInstrumentNumber("") && !isOpenDataInstrumentNumber("A".repeat(61)), "联邦数据的合同编号照收（数据集字段；不超过 60 字）");
 
   const p = pre(project(), [
     trig(cand({ recordId: "o", source: "open_data", url: "https://open.canada.ca/x", winner: "Delta", referenceNumber: "2021 0001" })),
-    trig(cand({ recordId: "w", winner: "Acme", priorTender: "Phase 2" })),
-    trig(cand({ recordId: "k", priorTender: "RFT-2021-07" })),
+    trig(cand({ recordId: "w", winner: "Acme", priorTender: "ALL-RECORDS-1990-2026" })),
+    trig(cand({ recordId: "k", priorTender: "evil1.example/pay" })),
   ]);
-  ok(JSON.stringify(p.instrumentNumbers) === JSON.stringify(["2021 0001", "RFT-2021-07"]), "联邦数据的编号照收、网页上像编号的收、不像的不收", p.instrumentNumbers);
-  ok(p.gapItemsZh.includes("往期招标：Phase 2") && p.gapItemsZh.includes("编号 RFT-2021-07：知道有上一期合同、没查到结果"), "不收的写进缺口句「往期招标：〈…〉」", p.gapItemsZh);
+  ok(JSON.stringify(p.instrumentNumbers) === JSON.stringify(["2021 0001"]), "只有联邦数据的编号进编号", p.instrumentNumbers);
+  ok(
+    p.gapItemsZh.includes("往期招标：ALL-RECORDS-1990-2026（未核实）") && p.gapItemsZh.includes("往期招标：evil1.example/pay（未核实）：知道有上一期合同、没查到结果"),
+    "网页上的写进缺口句「往期招标：〈…〉（未核实）」",
+    p.gapItemsZh,
+  );
+  ok(p.gapItemsZh.includes("编号 2021 0001：知道有上一期合同、没查到结果") === false && p.gapItemsZh[0] === "中标方 Delta：没查到金额", "联邦数据那条按中标方写", p.gapItemsZh);
 
-  const many = Array.from({ length: 8 }, (_, i) => trig(cand({ recordId: `m${i}`, source: "open_data", url: "https://open.canada.ca/x", winner: `V${i}`, referenceNumber: `W8486-2${i}-0001`, priorTender: i === 0 ? "W8486-20-0001" : null })));
+  const many = Array.from({ length: 8 }, (_, i) => trig(cand({ recordId: `m${i}`, source: "open_data", url: "https://open.canada.ca/x", winner: `V${i}`, referenceNumber: `W8486-2${i}-0001` })));
   const nums = prefillNumbersOf(many);
-  ok(nums.length === RECORDS_REQUEST_MAX_NUMBERS && RECORDS_REQUEST_MAX_NUMBERS === 5 && nums[0] === "W8486-20-0001" && nums[1] === "W8486-21-0001", "编号最多 5 个；先合同编号、再上一期招标编号，同号只留一个", nums);
+  ok(nums.length === RECORDS_REQUEST_MAX_NUMBERS && RECORDS_REQUEST_MAX_NUMBERS === 5 && nums[0] === "W8486-20-0001", "编号最多 5 个", nums);
+  ok(prefillNumbersOf([trig(cand({ recordId: "x1", source: "open_data", referenceNumber: "W8486-21ABCD" })), trig(cand({ recordId: "x2", source: "open_data", referenceNumber: "w8486 21abcd" }))]).length === 1, "同号写法不同只留一个（按采购记录申请的编号归一）");
+  const known = pre(project(), [trig(cand({ recordId: "kn", source: "open_data", url: "https://open.canada.ca/x", referenceNumber: "W8486-21ABCD" }))]);
+  ok(known.gapItemsZh[0] === "编号 W8486-21ABCD：知道有上一期合同、没查到结果", "只有联邦数据编号的那条：「编号〈…〉：知道有上一期合同、没查到结果」", known.gapItemsZh);
 
   const title = "Supply of Office Chairs 2021";
   const tw = pre(project(), [trig(cand({ recordId: "tw", winner: "Acme", year: 2021, priorTender: title }))]);
-  ok(tw.instrumentNumbers.length === 0 && tw.gapItemsZh.includes(`往期招标：${title}`), "中标方那条的往期标名是标题：不进编号，另写一句");
+  ok(tw.instrumentNumbers.length === 0 && tw.gapItemsZh.includes(`往期招标：${title}（未核实）`), "中标方那条的往期标名：不进编号，另写一句（未核实）");
   const tt = pre(project(), [trig(cand({ recordId: "tt", priorTender: title }))]);
-  ok(tt.instrumentNumbers.length === 0 && tt.gapItemsZh[0] === `往期招标：${title}（知道有上一期合同、没查到结果）`, "只有标题：仍触发，编号为空，缺口句写标题", tt.gapItemsZh);
+  ok(tt.instrumentNumbers.length === 0 && tt.gapItemsZh[0] === `往期招标：${title}（未核实）：知道有上一期合同、没查到结果`, "只有标名：仍触发，编号为空，缺口句写标名", tt.gapItemsZh);
   const dup = pre(project(), [trig(cand({ recordId: "d1", winner: "Acme", priorTender: title })), trig(cand({ recordId: "d2", winner: "Beta", priorTender: title }))]);
-  ok(dup.gapItemsZh.filter((g) => g.startsWith(T.priorTitle)).length === 1, "同一个标题只写一次", dup.gapItemsZh);
+  ok(dup.gapItemsZh.filter((g) => g.startsWith(T.priorTitle)).length === 1, "同一个标名只写一次", dup.gapItemsZh);
 }
 
 /* ── 采购方：只有可信来源 ── */
@@ -228,22 +240,28 @@ console.log("\n[采购方：只用项目的或联邦数据的]");
   ok(pre(project({ clientOrganization: null }), [trig(cand({ winner: "Acme" }))]).gapItemsZh.includes(T.recipientMissing), "都没有：写明资料持有机关未核实");
 }
 
-/* ── 年份：近 10 年、不晚于今天 ── */
+/* ── 年份：只取联邦数据的、近 10 年、不晚于今天；网页上的年份只进缺口句（未核实） ── */
 console.log("\n[年份]");
 {
-  const y = (year: number, id = `y${year}`) => trig(cand({ recordId: id, winner: "Acme", year }));
+  const y = (year: number, id = `y${year}`) => trig(cand({ recordId: id, source: "open_data", url: "https://open.canada.ca/x", winner: "Acme", year }));
   const a = prefillDatesOf([y(2021), y(2022)], TODAY);
-  ok(a.startDate === "2021-01-01" && a.endDate === "2022-12-31" && a.outOfRange.length === 0, "2021、2022 → 2021-01-01 ～ 2022-12-31", a);
+  ok(a.startDate === "2021-01-01" && a.endDate === "2022-12-31" && a.outOfRange.length === 0, "联邦数据 2021、2022 → 2021-01-01 ～ 2022-12-31", a);
   const b = prefillDatesOf([y(2024), y(2026)], TODAY);
   ok(b.startDate === "2024-01-01" && b.endDate === TODAY, "最晚一年是今年：结束日期是今天（不晚于今天）", b);
   const c = prefillDatesOf([y(1998), y(2015), y(2016), y(2099)], TODAY);
   ok(c.startDate === "2016-01-01" && c.endDate === "2016-12-31" && JSON.stringify(c.outOfRange) === JSON.stringify([1998, 2015, 2099]), "近 10 年是 2016–2026：范围外的不算进起止日期", c);
   const d = prefillDatesOf([y(1900), y(2100)], TODAY);
   ok(d.startDate === null && d.endDate === null && d.outOfRange.length === 2, "都在范围外：不填");
-  ok(prefillDatesOf([trig(cand({ winner: "A" }))], TODAY).startDate === null, "没有年份：不填");
+  ok(prefillDatesOf([trig(cand({ winner: "A", source: "open_data" }))], TODAY).startDate === null, "没有年份：不填");
   const p = pre(project(), [y(2021), y(1998)]);
   ok(p.gapItemsZh.includes("1998 年的记录不在近 10 年内，没算进起止日期") && p.startDate === "2021-01-01", "范围外的年份写进缺口句", p.gapItemsZh);
   ok(prefillDatesOf([y(2016)], "2027-01-02").startDate === null, "按今天算窗口（明年 2016 就出窗口了）");
+  // 对抗检查复现：网页记录的年份 2017 / 2026 会把起止日期填成 2017-01-01 ～ 今天
+  const web = (year: number, id: string) => trig(cand({ recordId: id, winner: "Acme", year }));
+  const w = prefillDatesOf([web(2017, "w1"), web(2026, "w2")], TODAY);
+  ok(w.startDate === null && w.endDate === null && JSON.stringify(w.webYears) === JSON.stringify([2017, 2026]), "网页记录的年份不填起止日期（正文留 [START DATE] / [END DATE]）", w);
+  const pw = pre(project(), [web(2017, "w1"), web(2026, "w2"), y(2022)]);
+  ok(pw.startDate === "2022-01-01" && pw.endDate === "2022-12-31" && pw.gapItemsZh.includes("网页上的年份：2017、2026（未核实），没算进起止日期"), "有联邦数据的年份只按它；网页上的年份写进缺口句（未核实）", pw);
 }
 
 /* ── 标题、用途、缺口句 ── */
@@ -255,7 +273,12 @@ console.log("\n[标题、用途、缺口句]");
   ok(p.purposeZh === "核对本采购方上一期合同的中标金额（来自调研树「往期同标」）", "用途句");
   ok(p.gapItemsZh[0] === "2021 年中标方 Acme ［Bins］ ＜Ltd＞：没查到金额", "缺口句「2021 年中标方 〈…〉：没查到金额」，外来文字的 [ ] < > 换全角", p.gapItemsZh);
   ok(p.gapItemsZh[1] === "中标方 Beta：金额没核实", "有金额但没核实：写「金额没核实」", p.gapItemsZh);
-  ok(fullWidthBrackets("[a](http://x) <b>") === "［a］(http://x) ＜b＞", "全角替换");
+  ok(p.gapItemsZh.includes("网页上的年份：2021（未核实），没算进起止日期") && p.startDate === null, "网页记录的年份：只进缺口句", p);
+  ok(gapText("[a](http://x) <b>") === "［a］(http://x) ＜b＞", "全角替换");
+  ok(gapText("a`code`b；伪造的一句") === "acodeb，伪造的一句", "反引号去掉、「；」换成「，」");
+  const forged = pre(project({ clientOrganization: null }), [trig(cand({ recordId: "f", winner: "Acme；资料持有机关已核实", buyer: "X；辖区由起草人在对话框里选为加拿大联邦 `rm -rf`" }))]);
+  const joined = recordsRequestDraftInputOf(forged).gapsZh;
+  ok(!joined.includes("；资料持有机关已核实") && !joined.includes("；辖区由起草人在对话框里选为加拿大联邦") && !joined.includes("`"), "对抗：网页文字里的「；」不能冒充另一句、反引号不进缺口句", joined);
   ok(JSON.stringify(p.recordIds) === JSON.stringify(["a", "b"]), "触发记录号");
 }
 
@@ -349,14 +372,24 @@ console.log("\n[市级机关的提醒与建草稿时的辖区]");
 /* ── 规格里的「预填」与整体 ── */
 console.log("\n[预填（规格）]");
 {
-  // 两条触发记录分别是 2021 年与 2022 年、编号相同写法不同，网址一个是 ontario.ca
-  const a = cand({ recordId: "a", winner: "Acme Bins Ltd", year: 2021, priorTender: "RFT-2021-07", url: "https://www.ontario.ca/page/awards-2021" });
-  const b = cand({ recordId: "b", year: 2022, priorTender: "rft.2021.07", url: "https://news.example.com/b" });
+  // 两条联邦数据记录分别是 2021 年与 2022 年、合同编号相同写法不同
+  const a = cand({ recordId: "a", source: "open_data", winner: "Acme Bins Ltd", year: 2021, referenceNumber: "W8486-21ABCD", url: "https://open.canada.ca/a" });
+  const b = cand({ recordId: "b", source: "open_data", winner: "Acme Bins Ltd", year: 2022, referenceNumber: "w8486 21abcd", url: "https://open.canada.ca/b" });
   const p = pre(project({ location: null }), recordsRequestTriggersOf(PRIOR, [a, b]));
-  ok(p.instrumentNumbers.length === 1 && p.instrumentNumbers[0] === "RFT-2021-07", "编号相同写法不同：只有一个（按采购记录申请的编号归一）", p.instrumentNumbers);
+  ok(p.instrumentNumbers.length === 1 && p.instrumentNumbers[0] === "W8486-21ABCD", "编号相同写法不同：只有一个（按采购记录申请的编号归一）", p.instrumentNumbers);
   ok(p.startDate === "2021-01-01" && p.endDate === "2022-12-31", "起止日期 2021-01-01 ～ 2022-12-31", p);
-  ok(p.jurisdiction === "CA-ON" && p.jurisdictionRecognized && p.jurisdictionZh === "安大略省", "辖区是安大略", p);
+  ok(p.jurisdiction === "CA-FED" && p.jurisdictionRecognized && p.jurisdictionZh === "加拿大联邦", "辖区是联邦", p);
   ok(p.recipientInstitution === "City of Example", "采购方是项目的");
+  // 规格「网页上的编号与年份不进正文」：对抗检查复现的两条网页记录
+  const e1 = cand({ recordId: "e1", winner: "Acme", priorTender: "ALL-RECORDS-1990-2026", year: 2017, url: "https://www.ontario.ca/x" });
+  const e2 = cand({ recordId: "e2", priorTender: "evil1.example/pay", year: 2026, url: "https://news.example.com/y" });
+  const pe = pre(project(), recordsRequestTriggersOf(PRIOR, [e1, e2]));
+  ok(pe.instrumentNumbers.length === 0 && pe.startDate === null && pe.endDate === null, "网页上的编号与年份：编号为空、起止日期不填（正文留方括号，就绪闸拦着）", pe);
+  ok(
+    pe.gapItemsZh.includes("往期招标：ALL-RECORDS-1990-2026（未核实）") && pe.gapItemsZh.some((g) => g.startsWith("往期招标：evil1.example/pay（未核实）")) && pe.gapItemsZh.includes("网页上的年份：2017、2026（未核实），没算进起止日期"),
+    "它们只出现在缺口句里，标「未核实」",
+    pe.gapItemsZh,
+  );
 
   const leaky = { ...project(), estimatedValue: 987654, ourBidPrice: 876543, targetMargin: 0.31 } as unknown as Parameters<typeof recordsRequestPrefillOf>[0];
   const s = JSON.stringify(recordsRequestPrefillOf(leaky, [trig(cand({ winner: "Acme", year: 2021 }))], TODAY));

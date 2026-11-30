@@ -34,7 +34,7 @@ import { priceRangesOf, type PriceRange } from "./range";
 import { MANUAL_VERIFY_ZH, VERIFY_STATUS_ZH, awardKeysOf, finalVerdicts, verifySummaryZh, type RereadCheck, type VerifyItem, type VerifyStatus } from "./verify";
 import type { AwardComparability, BranchStatus, ClauseFindingsV1, IntakeKind, RecordFieldKey, ResearchAwardRecordV1, ResearchHandoffV1, ScopeBasisTag } from "./types";
 import { SCOPE_BASIS_ZH } from "./awards";
-// TREE-7：往期同标一支的「起草资料申请」（只加不改：每支多一项 recordsRequest）
+// TREE-7：往期同标一支的「起草资料申请」（只加不改：有起草信息的那一行多一项 recordsRequest）
 import { withRecordsRequests } from "./records-request-draft";
 import type { ResearchRecordsRequestView } from "./records-request";
 
@@ -154,8 +154,8 @@ export type ResearchTrunkSummaryView = {
   usage: { searches: number; reads: number; modelCalls: number };
 };
 
-/** 每支一行；TREE-7 加起草资料申请的信息（往期同标一支、采购记录申请已启用、有触发记录或本项目已建过一张时才有，否则为 null） */
-export type ResearchBranchView = BranchRowView & { recordsRequest?: ResearchRecordsRequestView | null };
+/** 每支一行；TREE-7 加起草资料申请的信息（往期同标一支、采购记录申请已启用、有触发记录或本项目已建过一张时才有，否则不带这个键） */
+export type ResearchBranchView = BranchRowView & { recordsRequest?: ResearchRecordsRequestView };
 
 export type ResearchTreeView = {
   job: {
@@ -171,7 +171,7 @@ export type ResearchTreeView = {
   } | null;
   clauses: ResearchClausesView | null;
   verify: ResearchVerifyView | null;
-  /** TREE-5：五支与核对一行一行（没有树为 []）；TREE-7：每行加 recordsRequest */
+  /** TREE-5：五支与核对一行一行（没有树为 []）；TREE-7：有起草信息的那一行加 recordsRequest（没有就不带这个键） */
   branches: ResearchBranchView[];
   summary: ResearchTrunkSummaryView | null;
 };

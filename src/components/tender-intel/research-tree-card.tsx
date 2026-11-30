@@ -80,6 +80,8 @@ export const RECORDS_REQUEST_CARD_TEXT = {
   drafting: "正在起草…",
   drafted: "已起草，去看申请卡",
   canDraftMark: "· 可申请公开",
+  /** 有起草信息时的只读提示（没有时用调研树原来那句，与没有本功能时一样） */
+  readOnlyNote: "只有能改项目的人可以开始、重新查、停止、剔除或起草资料申请",
   draftedMark: "· 已起草申请",
   dialogTitle: "起草资料申请",
   fieldTitle: "标题",
@@ -412,17 +414,24 @@ function IntakeLine({ it, canManage, disabled, actions }: { it: ResearchIntakeVi
   );
 }
 
-/** TREE-7：往期同标一行上的小字——已起草 / 可申请公开（能改项目、能起草的人才有后者） */
-export function recordsRequestMarkOf(rr: ResearchRecordsRequestView | null | undefined): string | null {
+/**
+ * TREE-7：往期同标一行上的小字——「· 已起草申请」给能打开申请卡的人（本组织成员，含只读的）；「· 可申请公开」给能改项目、
+ * 能起草的人
+ */
+export function recordsRequestMarkOf(rr: ResearchRecordsRequestView | null | undefined, canManage: boolean): string | null {
   if (!rr) return null;
-  if (rr.existingRequestId) return RECORDS_REQUEST_CARD_TEXT.draftedMark;
-  return rr.eligible && rr.canDraft ? RECORDS_REQUEST_CARD_TEXT.canDraftMark : null;
+  if (rr.existingRequestId) return rr.canView ? RECORDS_REQUEST_CARD_TEXT.draftedMark : null;
+  return canManage && rr.eligible && rr.canDraft ? RECORDS_REQUEST_CARD_TEXT.canDraftMark : null;
 }
 
-/** TREE-7：一支上的「已起草，去看申请卡」（本项目建过就一直在）或「起草资料申请」（有触发、能起草） */
-function RecordsRequestLine({ rr, busy, onDraft }: { rr: ResearchRecordsRequestView; busy: boolean; onDraft: () => void }) {
+/**
+ * TREE-7：一支上的「已起草，去看申请卡」（本项目建过就一直在；给能打开申请卡的人，含只读的项目成员）或「起草资料申请」
+ * （有触发、能改项目、能起草）
+ */
+function RecordsRequestLine({ rr, canManage, busy, onDraft }: { rr: ResearchRecordsRequestView; canManage: boolean; busy: boolean; onDraft: () => void }) {
   const href = recordsRequestHrefOf(rr.existingUrl, rr.existingRequestId);
-  if (rr.existingRequestId && href) {
+  if (rr.existingRequestId) {
+    if (!rr.canView || !href) return null;
     return (
       <div className="space-y-0.5" data-testid="research-records-request">
         <a href={href} className="text-[11px] text-accent underline">
@@ -431,7 +440,7 @@ function RecordsRequestLine({ rr, busy, onDraft }: { rr: ResearchRecordsRequestV
       </div>
     );
   }
-  if (!rr.eligible || !rr.canDraft) return null;
+  if (!canManage || !rr.eligible || !rr.canDraft) return null;
   return (
     <div className="space-y-0.5" data-testid="research-records-request">
       <p className="text-[11px] text-muted">{RECORDS_REQUEST_CARD_TEXT.hint}</p>
@@ -470,7 +479,7 @@ function BranchRow({
             {row.inherited ? <span className="text-[10px] text-muted">{RESEARCH_TREE_TEXT.inherited}</span> : null}
             <span className={row.status === "pending" ? "text-accent" : "text-muted"}>{row.statusZh}</span>
             {/* TREE-7：折叠着也看得到能申请公开 / 已起草 */}
-            {canManage && recordsRequestMarkOf(row.recordsRequest) ? <span className="text-[10px] text-accent">{recordsRequestMarkOf(row.recordsRequest)}</span> : null}
+            {recordsRequestMarkOf(row.recordsRequest, canManage) ? <span className="text-[10px] text-accent">{recordsRequestMarkOf(row.recordsRequest, canManage)}</span> : null}
           </span>
         </summary>
         <div className="space-y-1 border-t border-border/50 px-2 py-1.5">
@@ -540,9 +549,10 @@ function BranchRow({
               ) : null}
             </div>
           ) : null}
-          {/* TREE-7：查不到金额就去申请公开（只给能改项目的人；采购记录申请没启用、没有触发记录时读取接口不给） */}
-          {canManage && row.recordsRequest ? (
-            <RecordsRequestLine rr={row.recordsRequest} busy={busy} onDraft={() => actions.onRecordsRequest?.(row.key)} />
+          {/* TREE-7：查不到金额就去申请公开（按钮只给能改项目、能起草的人；已起草的链接给能打开申请卡的人；采购记录申请没启用、
+              没有触发也没建过时读取接口不给） */}
+          {row.recordsRequest ? (
+            <RecordsRequestLine rr={row.recordsRequest} canManage={canManage} busy={busy} onDraft={() => actions.onRecordsRequest?.(row.key)} />
           ) : null}
         </div>
       </details>
@@ -774,7 +784,12 @@ export function ResearchTreePanel({
         </div>
       </div>
       {usage ? <p className="text-[11px] text-muted">{usage}</p> : null}
-      {!canManage ? <p className="text-[11px] text-muted">{RESEARCH_TREE_TEXT.readOnlyNote}</p> : null}
+      {!canManage ? (
+        <p className="text-[11px] text-muted">
+          {/* TREE-7：有起草信息时才提到起草资料申请（没有时与没有本功能时一样） */}
+          {view.branches.some((b) => b.recordsRequest) ? RECORDS_REQUEST_CARD_TEXT.readOnlyNote : RESEARCH_TREE_TEXT.readOnlyNote}
+        </p>
+      ) : null}
     </div>
   );
 }

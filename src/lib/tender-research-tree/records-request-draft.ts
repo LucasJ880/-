@@ -47,6 +47,11 @@ export function canDraftRecordsRequest(orgRole: string | null | undefined): bool
   return Boolean(orgRole && hasOrgRole(orgRole, "org_member"));
 }
 
+/** 看的人能不能打开申请卡：本组织 org_viewer 以上（与采购记录申请读申请详情同一门槛，requireRequestAccess 的 org_viewer） */
+export function canViewRecordsRequest(orgRole: string | null | undefined): boolean {
+  return Boolean(orgRole && hasOrgRole(orgRole, "org_viewer"));
+}
+
 /**
  * 往期同标一支的起草信息（键 → 视图）。只用读取接口已经拿到的东西：交接单、每条记录的核对状态；另读项目名、采购方与所在地，
  * 查本项目已建的那张（每个项目一张，有就始终给出，没有触发记录也给）。核对状态里没有的记录（核对视图读不出来时）不算触发。
@@ -77,6 +82,7 @@ export async function loadRecordsRequestViews(input: RecordsRequestLoadInput): P
     out.set(key, {
       eligible: prefill !== null,
       canDraft: canDraftRecordsRequest(input.orgRole),
+      canView: canViewRecordsRequest(input.orgRole),
       prefill,
       existingRequestId: existing?.id ?? null,
       existingUrl: existing ? recordsRequestUrlOf(existing.id) : null,
@@ -86,14 +92,15 @@ export async function loadRecordsRequestViews(input: RecordsRequestLoadInput): P
 }
 
 /**
- * 读取接口的每一行加上起草信息（不是往期同标、没有触发也没建过、没启用的为 null）。默认读不出来不连累整个读取（起草信息
- * 都按 null）；`strict`（建草稿接口用）时原样抛出，由接口回 500，不当成「没有触发」。
+ * 有起草信息的那一行加上 `recordsRequest`（往期同标、有触发或已建过、采购记录申请已启用）；其余各行原样不动、不加这个键
+ * （没有可显示的东西时读取接口与没有本功能时逐字一致）。默认读不出来不连累整个读取（都不加）；`strict`（建草稿接口用）时
+ * 原样抛出，由接口回 500，不当成「没有触发」。
  */
 export async function withRecordsRequests<Row extends { key: string }>(
   rows: ReadonlyArray<Row>,
   input: RecordsRequestLoadInput,
   opts: { strict?: boolean; load?: typeof loadRecordsRequestViews } = {},
-): Promise<Array<Row & { recordsRequest: ResearchRecordsRequestView | null }>> {
+): Promise<Array<Row & { recordsRequest?: ResearchRecordsRequestView }>> {
   let views = new Map<RecordsRequestBranchKey, ResearchRecordsRequestView>();
   try {
     views = await (opts.load ?? loadRecordsRequestViews)(input);
@@ -101,7 +108,10 @@ export async function withRecordsRequests<Row extends { key: string }>(
     if (opts.strict) throw e;
     views = new Map();
   }
-  return rows.map((r) => ({ ...r, recordsRequest: views.get(r.key as RecordsRequestBranchKey) ?? null }));
+  return rows.map((r) => {
+    const v = views.get(r.key as RecordsRequestBranchKey);
+    return v ? { ...r, recordsRequest: v } : r;
+  });
 }
 
 export type CreateResearchRecordsRequestResult =
