@@ -49,6 +49,16 @@ function jsonValue(value: unknown): Prisma.InputJsonValue {
   return JSON.parse(JSON.stringify(value ?? null)) as Prisma.InputJsonValue;
 }
 
+/**
+ * FIX-20：步骤执行失败时写进这一步的错误码由调用方注入（workforce 处理器传入
+ * workforce-runtime/constants 的确定性归类规则）。不注入时照旧：综合汇总 synthesis_failed、
+ * 工具步骤 tool_failed。执行器本身不认任何错误文本、不做业务域判断。
+ */
+export type StepFailureClassifier = (input: {
+  errorText: string | null | undefined;
+  isSynthesis: boolean;
+}) => string;
+
 export type ExecuteRoundResult =
   | { status: "continued" }
   /**
@@ -163,6 +173,8 @@ export async function executeRuntimeV2Round(input: {
   fence?: RunFence;
   /** T5-P1.1 §5：server-only serverless 执行预算，注入 AdapterContext 供长工具消费 */
   executionBudget?: RuntimeExecutionBudget;
+  /** FIX-20：步骤失败时的错误码归类（workforce 处理器注入） */
+  classifyStepFailure?: StepFailureClassifier;
 }): Promise<ExecuteRoundResult> {
   try {
     return await executeRoundGuarded(input);
@@ -181,6 +193,8 @@ async function executeRoundGuarded(input: {
   fence?: RunFence;
   /** T5-P1.1 §5：server-only serverless 执行预算 */
   executionBudget?: RuntimeExecutionBudget;
+  /** FIX-20：步骤失败时的错误码归类（workforce 处理器注入） */
+  classifyStepFailure?: StepFailureClassifier;
 }): Promise<ExecuteRoundResult> {
   const { orgId, runId, userId, role, fence } = input;
   const limits = getRuntimeV2Limits();
@@ -327,6 +341,7 @@ async function executeRoundGuarded(input: {
       // T5-P0C：batch 路径无 run 对象，server 权威 metadata 由此透传
       runMetadata: meta,
       executionBudget: input.executionBudget,
+      classifyStepFailure: input.classifyStepFailure,
     });
   }
 
@@ -1034,6 +1049,8 @@ async function executeWorkforceBatchRound(input: {
   runMetadata?: Record<string, unknown> | null;
   /** T5-P1.1：server-only serverless 执行预算 */
   executionBudget?: RuntimeExecutionBudget;
+  /** FIX-20：步骤失败时的错误码归类（workforce 处理器注入） */
+  classifyStepFailure?: StepFailureClassifier;
 }): Promise<ExecuteRoundResult> {
   const { orgId, runId, fence } = input;
 
@@ -1351,6 +1368,7 @@ async function executeWorkforceBatchRound(input: {
               executionBudget: input.executionBudget,
               operationKey: c.operationKey,
               context: c.context,
+              classifyStepFailure: input.classifyStepFailure,
             }),
           ),
         )
@@ -1511,6 +1529,8 @@ async function executeClaimedWorkforceStep(input: {
   context: WorkforceExecutionContext | null;
   /** T5-P1.1 §5：server-only serverless 执行预算 */
   executionBudget?: RuntimeExecutionBudget;
+  /** FIX-20：步骤失败时的错误码归类（workforce 处理器注入） */
+  classifyStepFailure?: StepFailureClassifier;
 }): Promise<WorkforceStepOutcome> {
   const {
     orgId,
@@ -1609,6 +1629,10 @@ async function executeClaimedWorkforceStep(input: {
     throw new LostLeaseError(runId);
   }
 
+  // FIX-20 D8：这次认领本身是重试（认领后 attemptCount ≥ 2）时，让出保留上一次失败的
+  // 错误码，让出之后仍显示「正在第 N 次重试」；第一次执行让出照旧清掉。
+  // 值在让出分支之外算好，块内只写短变量名（P11-CONT-06 的 600 字符窗口不变）。
+  const yieldErrorCode = row.attemptCount >= 2 ? row.errorCode : null;
   // ── T5-P1.1 §15：并行批路径同样先处理正常让出 ──
   const batchContinuation = (result as { continuation?: ToolContinuation })
     .continuation;
@@ -1625,9 +1649,9 @@ async function executeClaimedWorkforceStep(input: {
           // 单步路径（上方）的 `step` 是认领**前**的行，所以那里写 step.attemptCount
           // 才是正确回滚，两处语义相同、取值来源不同。
           attemptCount: Math.max(0, row.attemptCount - 1),
-          errorCode: null,
           errorMessage: null,
           completedAt: null,
+          errorCode: yieldErrorCode,
           evidenceJson: jsonValue({
             continuation: {
               reason: batchContinuation.reason,
@@ -1660,15 +1684,22 @@ async function executeClaimedWorkforceStep(input: {
 
   if (!result.ok) {
     const canRetry = attempt < row.maxAttempts;
+    // FIX-20 D5：还会重试与最终失败都写错误码，tool.failed 事件同码。归类规则由调用方注入
+    // （workforce 处理器传入余额不足 / 本组织费用上限的确定性识别）；不注入时照旧笼统码
+    // （#94 §20：synthesis 失败用 synthesis_failed）。归类只决定显示什么话，不改重试次数（D7）。
+    const failureErrorCode =
+      input.classifyStepFailure?.({
+        errorText: result.error,
+        isSynthesis: isNativeSynthesis,
+      }) ?? (isNativeSynthesis ? "synthesis_failed" : "tool_failed");
     await fenceGuardedWrite(fence, (c) =>
       c.agentRunStep.update({
         where: { id: row.id },
         data: canRetry
-          ? { status: "ready", errorMessage: result.error }
+          ? { status: "ready", errorCode: failureErrorCode, errorMessage: result.error }
           : {
               status: "failed",
-              // #94 §20：synthesis 失败使用独立 durable errorCode
-              errorCode: isNativeSynthesis ? "synthesis_failed" : "tool_failed",
+              errorCode: failureErrorCode,
               errorMessage: result.error,
               completedAt: new Date(),
             },
@@ -1684,7 +1715,7 @@ async function executeClaimedWorkforceStep(input: {
         error: result.error,
         attempt,
         toolCallId: `${stepKey}:${attempt}`,
-        errorCode: isNativeSynthesis ? "synthesis_failed" : "tool_failed",
+        errorCode: failureErrorCode,
       },
     });
     return { kind: "continued" };

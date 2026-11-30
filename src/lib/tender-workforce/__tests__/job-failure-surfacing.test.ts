@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { tenderJobStopMessageZh, tenderJobStopReason, type TenderStopStep } from "../job-failure-surfacing";
 import { tenderFailureSummary } from "@/lib/tender-auto-analysis/alerts";
+import { projectAgentCardNotes } from "../trigger-service";
 
 let pass = 0;
 let fail = 0;
@@ -53,6 +54,46 @@ console.log("job-failure-surfacing");
   ok(exhausted.endsWith("：重试次数用尽"), "按错误码查表", exhausted);
 }
 
+// ── FIX-20：原因顺序 具体码 → 已知标记（余额不足排第一）→ 笼统码 → 执行出错 ──
+{
+  const QUOTA_ZH = "AI 账户余额不足，请联系平台管理员充值";
+  const six = [...base, s("Canonical V2 包级分析", "completed"), s("证据与合规覆盖", "completed"), s("风险分析", "completed"), s("澄清问题草稿", "completed"), s("Grounded 交付物物化", "completed")];
+  const t8quota = tenderJobStopMessageZh({
+    steps: [...six, s("Workforce 执行汇总", "failed", "model_quota_exhausted", "SYNTHESIS_MODEL_FAILED: 429 You exceeded your current quota"), s("Canonical V2 状态终态化", "pending")],
+    jobStatus: "needs_human", jobErrorCode: "blocked_graph", jobErrorMessage: "步骤依赖无法推进",
+  });
+  ok(t8quota === `卡在第 8 步〈Workforce 执行汇总〉：${QUOTA_ZH}`, "第 8 步余额不足（步骤码 model_quota_exhausted、Job 码 blocked_graph）→ 余额不足", t8quota);
+  ok(!t8quota.includes("前置步骤没有完成") && !t8quota.includes("quota"), "不写「前置步骤没有完成」，不含 quota");
+  const text429 = tenderJobStopMessageZh({ steps: [...base, s("Canonical V2 包级分析", "failed", "tool_failed", "HTTP 429 insufficient_quota")], jobStatus: "failed", jobErrorCode: null, jobErrorMessage: null });
+  ok(text429.endsWith(`：${QUOTA_ZH}`), "笼统码 tool_failed、文本「HTTP 429 insufficient_quota」→ 余额不足（排在限流之前）", text429);
+  const sdk = tenderJobStopMessageZh({ steps: [...base, s("Canonical V2 包级分析", "failed", "tool_failed", "TOOL_FAILED: 429 You exceeded your current quota, please check your plan and billing details")], jobStatus: "failed", jobErrorCode: null, jobErrorMessage: null });
+  ok(sdk.endsWith(`：${QUOTA_ZH}`), "SDK 拼出的「429 You exceeded your current quota…」也认得（旧数据没有新码时）", sdk);
+  const noCredits = tenderJobStopMessageZh({ steps: [...base, s("Canonical V2 包级分析", "failed", "tool_failed", "TOOL_FAILED: 429 no credits remaining")], jobStatus: "failed", jobErrorCode: null, jobErrorMessage: null });
+  ok(noCredits.endsWith(`：${QUOTA_ZH}`), "生产原话「429 no credits remaining」→ 余额不足（不是「模型调用被限流」）", noCredits);
+  const specificFirst = tenderJobStopMessageZh({ steps: [...base, s("Canonical V2 包级分析", "failed", "stale_running_exhausted", "request timed out after 180000ms")], jobStatus: "failed", jobErrorCode: null, jobErrorMessage: null });
+  ok(specificFirst.endsWith("：长时间没有进展"), "具体原因码优先于已知标记（不写「单次调用超时」）", specificFirst);
+  const budget = tenderJobStopMessageZh({ steps: [...base, s("Canonical V2 包级分析", "failed", "org_ai_budget_exhausted", "配额限制：月 AI 费用已达 hard limit")], jobStatus: "failed", jobErrorCode: null, jobErrorMessage: null });
+  ok(budget.endsWith("：本组织本月 AI 费用已达上限，请组织管理员调高月度上限"), "具体原因码 org_ai_budget_exhausted", budget);
+  const generic = tenderJobStopMessageZh({ steps: [...six, s("Workforce 执行汇总", "failed", "synthesis_failed", "SYNTHESIS_INVALID_OUTPUT: 模型未返回 JSON 结构化综合结果")], jobStatus: "needs_human", jobErrorCode: "blocked_graph", jobErrorMessage: null });
+  ok(generic === "卡在第 8 步〈Workforce 执行汇总〉：综合汇总生成失败", "笼统码 synthesis_failed 不回落 Job 的 blocked_graph", generic);
+  const leftover = tenderJobStopMessageZh({ steps: [...six, s("Workforce 执行汇总", "completed"), s("Canonical V2 状态终态化", "completed", "model_quota_exhausted", "429 You exceeded your current quota")], jobStatus: "needs_human", jobErrorCode: "verification_failed", jobErrorMessage: null });
+  ok(leftover === "卡在第 9 步〈Canonical V2 状态终态化〉：结果没有通过校验", "已完成步骤上的旧错误码与旧原文不算数 → 结果没有通过校验", leftover);
+  const contract = tenderJobStopMessageZh({ steps: [...six, s("Workforce 执行汇总", "failed", "HANDOFF_VERSION_UNSUPPORTED", "t5_risk_analysis: 不支持的 handoff contractVersion: x")], jobStatus: "needs_human", jobErrorCode: "HANDOFF_VERSION_UNSUPPORTED", jobErrorMessage: null });
+  ok(contract === "卡在第 8 步〈Workforce 执行汇总〉：执行出错", "契约损坏（码不在表里）→ 执行出错（不再是「需要人工处理」）", contract);
+  // 多维审查（正确性 2）：失败步骤的码与文本都认不出 → 退回 Job 的码（不是 blocked_graph 时）
+  const fallbackJob = tenderJobStopMessageZh({ steps: [...base, s("Canonical V2 包级分析", "failed", "approval_reconcile", "boom")], jobStatus: "failed", jobErrorCode: "model_failed", jobErrorMessage: null });
+  ok(fallbackJob.endsWith("：重试次数用尽"), "失败步骤的码不认识 → 退回 Job 的码", fallbackJob);
+  const noBlocked = tenderJobStopMessageZh({ steps: [...base, s("Canonical V2 包级分析", "failed", null, "boom")], jobStatus: "needs_human", jobErrorCode: "blocked_graph", jobErrorMessage: null });
+  ok(noBlocked.endsWith("：执行出错") && !noBlocked.includes("前置步骤没有完成"), "失败步骤没有码、Job 的码是 blocked_graph → 执行出错（不写「前置步骤没有完成」）", noBlocked);
+  const perm = tenderJobStopMessageZh({ steps: [...base, s("Canonical V2 包级分析", "failed", "permission_denied", "缺少权限 bids.analysis")], jobStatus: "needs_human", jobErrorCode: "permission_denied", jobErrorMessage: null });
+  ok(perm.endsWith("：权限或功能设置有变化，需要管理员处理"), "权限类的码 → 权限或功能设置有变化，需要管理员处理", perm);
+  const recovered = tenderJobStopReason({ steps: [...base, s("Canonical V2 包级分析", "ready", "stale_running_recovered", null)], jobStatus: "needs_human", jobErrorCode: "INITIATOR_MISSING", jobErrorMessage: null });
+  ok(recovered?.stepIndex === 3 && recovered.reasonZh === "需要人工处理", "停在待开始的步骤（留着回收码）→ 只按 Job 的码，不写「上一次执行时间过长被中断」", recovered);
+  const mod = readFileSync(path.join(process.cwd(), "src/lib/tender-workforce/job-failure-surfacing.ts"), "utf8");
+  ok(/import \{ isModelQuotaExhaustedText[^}]*\} from "@\/lib\/workforce-runtime\/constants"/.test(mod), "余额不足的识别从 workforce-runtime/constants 取同一份规则");
+  ok(/const failedStepCode = steps\.find\(\(s\) => s\.status === "failed"\)\?\.errorCode;\s*const errorCode = failedStepCode \|\| job\.errorCode \|\|/.test(mod), "写进分析记录的错误码取第一个失败步骤的，没有才取 Job 的");
+}
+
 // ── 失败通知摘要 ──
 {
   const withStop = tenderFailureSummary({ projectName: "12-01 21C31-254242", errorCode: "tool_failed", attemptCount: 0, stopReason: "卡在第 3 步〈Canonical V2 包级分析〉：模型调用全部失败，未产出有效分析" });
@@ -84,6 +125,38 @@ console.log("job-failure-surfacing");
   ok(/重新分析/.test(card), "项目卡片：按钮仍是「重新分析」");
   const svc = read("src/lib/tender-workforce/trigger-service.ts");
   ok(/latestRun\.errorCode !== "cancelled"/.test(svc), "项目卡片接口：用户主动取消的不给原因");
+
+  // FIX-20：卡片的三句说明（句子由接口给，组件只渲染）
+  ok(/job\?\.status === "WORKING" && job\.retrying \?[\s\S]{0,200}\{job\.retrying\.sentenceZh\}/.test(card), "项目卡片：AI 分析中那一行后面写重试句");
+  ok(/job\?\.status === "WORKING" && job\.blockedReason \?[\s\S]{0,200}\{job\.blockedReason\}/.test(card), "项目卡片：AI 分析中那一行后面写受阻原因");
+  ok(/分析结果已就绪，请在下方审阅确认[\s\S]{0,300}run\.status === "REVIEW_REQUIRED" && job\?\.synthesisNotGenerated \?[\s\S]{0,300}\{job\.synthesisNotGenerated\.sentenceZh\}/.test(card), "项目卡片：待审阅那一行下方写「综合汇总未生成」");
+  ok(!/可照常审阅|不影响/.test(card) && !/reasonZh\}/.test(card), "项目卡片：不写「可照常审阅」「不影响」，也不自己拼原因文字");
+  ok(/\.\.\.projectAgentCardNotes\(v\)/.test(svc), "项目卡片接口：三项说明从已拿到的作业视图转出");
+  // 多维审查（G7 复议为 B）：完成通知多一句，只在综合汇总未生成时；alerts.ts 只加这一句
+  const alertsSrc = read("src/lib/tender-auto-analysis/alerts.ts");
+  ok(/export async function notifyTenderRunSucceeded\(\s*runId: string,[\s\S]{0,120}opts\?: \{ synthesisNoteZh\?: string \},?\s*\)/.test(alertsSrc) && /const summary =\s*tenderSuccessSummary\([\s\S]{0,600}\) \+ \(opts\?\.synthesisNoteZh \?\? ""\);/.test(alertsSrc), "完成通知：正文末尾接上综合汇总未生成那一句（没有就不接）");
+  const toolsSrc = read("src/lib/tender-workforce/tools.ts");
+  ok(/synthesisNoteZh: synthesis\s*\?\s*undefined\s*:/.test(toolsSrc), "第 9 步只在综合汇总未生成时把那一句交给完成通知");
+}
+
+// ── FIX-20：卡片接口的三项说明（纯函数） ──
+{
+  const QUOTA_ZH = "AI 账户余额不足，请联系平台管理员充值";
+  const QUOTA_NEXT = "充值后不必为此重新分析，下次分析会照常生成综合汇总。";
+  const task = (title: string, retry?: { attempt: number; maxRetries: number; reasonZh: string; running: boolean }) => ({ stepKey: title, title, status: retry ? (retry.running ? "running" : "ready") : "completed", ...(retry ? { retry } : {}) });
+  const tasks = ["校验输入", "解析投标文件", "Canonical V2 包级分析", "证据与合规覆盖", "风险分析", "澄清问题草稿", "Grounded 交付物物化"].map((t) => task(t));
+  const retrying = projectAgentCardNotes({ tasks: [...tasks, task("Workforce 执行汇总", { attempt: 1, maxRetries: 1, reasonZh: QUOTA_ZH, running: false }), task("Canonical V2 状态终态化")] });
+  ok(retrying.retrying?.stepIndex === 8 && retrying.retrying.sentenceZh === `第 8 步〈Workforce 执行汇总〉等待第 1 次重试（最多重试 1 次）。上一次没成功：${QUOTA_ZH}`, "重试：卡片在「AI 分析中」那一行写出第 8 步的重试句（待开始写「等待」）", retrying);
+  const two = projectAgentCardNotes({ tasks: [task("校验输入"), task("解析投标文件"), task("Canonical V2 包级分析", { attempt: 1, maxRetries: 1, reasonZh: "工具执行失败", running: true }), task("证据与合规覆盖", { attempt: 1, maxRetries: 1, reasonZh: QUOTA_ZH, running: false })] });
+  ok(two.retrying?.stepIndex === 3 && two.retrying.sentenceZh === "第 3 步〈Canonical V2 包级分析〉正在第 1 次重试（最多重试 1 次）。上一次没成功：工具执行失败", "两步同时在重试：卡片取计划顺序第一个（执行中写「正在」）", two.retrying);
+  const blocked = projectAgentCardNotes({ tasks, stopReason: { stepIndex: 3, stepTitle: "Canonical V2 包级分析", reasonZh: QUOTA_ZH, sentenceZh: `卡在第 3 步〈Canonical V2 包级分析〉：${QUOTA_ZH}` } });
+  ok(blocked.blockedReason === `卡在第 3 步〈Canonical V2 包级分析〉：${QUOTA_ZH}` && blocked.retrying === undefined, "受阻：卡片接口带停止原因整句", blocked);
+  const sng = projectAgentCardNotes({ tasks, synthesisNotGenerated: { stepIndex: 8, stepTitle: "Workforce 执行汇总", reasonZh: QUOTA_ZH, nextStepZh: QUOTA_NEXT } });
+  ok(sng.synthesisNotGenerated?.sentenceZh === `本次 AI 数字员工的综合汇总未生成：${QUOTA_ZH}。${QUOTA_NEXT}招标分析结果见下方。`, "综合汇总未生成：卡片说明整句（原因 + 下一步，只接「招标分析结果见下方。」）", sng);
+  const sngGeneric = projectAgentCardNotes({ tasks, synthesisNotGenerated: { stepIndex: 8, stepTitle: "Workforce 执行汇总", reasonZh: "AI 没有返回可用的结果" } });
+  ok(sngGeneric.synthesisNotGenerated?.sentenceZh === "本次 AI 数字员工的综合汇总未生成：AI 没有返回可用的结果。招标分析结果见下方。", "没有下一步时只写原因", sngGeneric);
+  ok(!/解读|可照常审阅|不影响/.test(sng.synthesisNotGenerated?.sentenceZh ?? ""), "说明不用「解读」，不对分析结果是否完整下判断");
+  ok(Object.keys(projectAgentCardNotes({ tasks })).length === 0, "都没有时三项都不出现");
 }
 
 console.log(`\n结果: ${pass} 通过, ${fail} 失败`);
