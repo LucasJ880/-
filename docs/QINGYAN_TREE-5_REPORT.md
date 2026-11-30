@@ -38,9 +38,9 @@ TREE-2 / TREE-3 / TREE-4 的测试与 `project-routes-guard`、`web-entry-pure`�
 |---|---|---|---|---|---|
 | 全量 | `0dee0964` | `00b5b7a0`（TREE-4 合并） | 768/778 | 10（与 main 基线逐条相同） | `test:ci`、typecheck、`lint:baseline`、测试注册、运行时架构、openspec 全过 |
 | 全量 | `9326cd25` | `a0b13e53`（FIX-20 / CHAIN-2e：动了任务运行时、`tender-workforce/tools.ts`、`job-failure-surfacing.ts`） | 771/781 | 10（同上） | 全过；主规格严格 168 |
-| 快门禁（D-29） | `QG_COMMIT` | `400c7187`（FIX-26、BIDPAGE-2：只在测试注册脚本上与本 change 重叠） | — | — | QG_LINE |
+| 快门禁（D-29） | `b880490f` | `8566742c`（FIX-26、BIDPAGE-2 与归档：只在测试注册脚本上与本 change 重叠） | — | — | `test:ci`、typecheck、`lint:baseline`、测试注册（746 / 66）、运行时架构、openspec 与主规格严格 172/172 全过；调研树全部测试与 main 新增 / 改过的 8 个测试共 29 个全过。第一遍（`296f4785`）FIX-26 新加的审计写入守卫红了一条（剔除行多一个展开），改名单后重跑全过（见 §2） |
 
-main 基线：`00b5b7a0` 的代码与 TREE-4 合并前最后一遍全量（`7af6194a`，765/775）相同，10 项失败。`a0b13e53` 上没有整遍重跑，而是把分支那 10 项失败逐个在 `a0b13e53` 与分支 `9326cd25` 上各单独跑一遍：FC_LINE
+main 基线：`00b5b7a0` 的代码与 TREE-4 合并前最后一遍全量（`7af6194a`，765/775）相同，10 项失败。`a0b13e53` 上没有整遍重跑，而是把分支那 10 项失败逐个在 `a0b13e53` 与分支 `9326cd25` 上各单独跑一遍：两边结果逐条相同——9 项两边都失败，Autopilot A2-P0 两边单独跑都能过（只在整遍里失败，与先后顺序有关）。之后 main 到 `400c7187` / `8566742c` 只在测试注册脚本上与本 change 重叠，按交接 D-29 跑快门禁。
 
 10 项失败都是 main 上原有的（Autopilot A2-P0、Phase3A-3、Phase3A-4 ×2、Phase3A-5、报价 PDF 分页、Sunny 工艺单 DB、T4 授标矩阵、RFQ-AUTO-2、MAIL-2），与本 change 无关。
 
