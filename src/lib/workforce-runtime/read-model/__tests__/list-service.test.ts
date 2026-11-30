@@ -622,6 +622,26 @@ async function main(): Promise<void> {
   }
 
   /* ================================================================ */
+  section("FIX-20 列表与详情的「需要你处理」说明一致（步骤查询多取 errorCode）");
+  {
+    const run = makeRun({ id: "run_parked", status: "needs_human", errorCode: "blocked_graph", planJson: makePlan(["a", "b", "c"]), updatedAt: at(9) });
+    const steps = [
+      { ...makeStep("a", "completed", { title: "校验输入" }), runId: "run_parked", orgId: "org_a" },
+      { ...makeStep("b", "failed", { title: "Canonical V2 包级分析", errorCode: "model_quota_exhausted" }), runId: "run_parked", orgId: "org_a" },
+      { ...makeStep("c", "pending", { title: "终态化" }), runId: "run_parked", orgId: "org_a" },
+    ];
+    const events = makeEvents([{ type: "job.waiting_human", visible: true, payload: { humanRequirement: { type: "CONFLICT_REQUIRES_HUMAN" } } }]).map((e) => ({ ...e, runId: "run_parked", orgId: "org_a" }));
+    const { reader, calls } = makeListFakeReader({ runs: [run], steps, events, pendingActions: [] });
+    const listed = await listWorkforceJobViews({ orgId: "org_a", status: "all" }, reader);
+    const stepCall = calls.find((c) => c.model === "agentRunStep");
+    const select = ((stepCall?.args ?? {}) as { select?: Record<string, unknown> }).select ?? {};
+    ok(select.errorCode === true && !("errorMessage" in select), "列表的步骤查询多取 errorCode，不取 errorMessage", select);
+    const detail = buildWorkforceJobViewModel({ run, steps, events, pendingActions: [] });
+    const item = listed.items.find((i) => i.jobId === "run_parked");
+    ok(item?.needsYou?.detail === "卡在第 2 步〈Canonical V2 包级分析〉：AI 账户余额不足，请联系平台管理员充值" && item.needsYou.detail === detail.needsYou?.detail, "列表卡片与详情页的「需要你处理」说明是同一句", { list: item?.needsYou, detail: detail.needsYou });
+  }
+
+  /* ================================================================ */
   console.log(`\n结果：${pass} 通过，${fail} 失败`);
   if (fail > 0) process.exit(1);
 }

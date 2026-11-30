@@ -176,7 +176,11 @@ export function tenderSuccessSourceKey(runId: string): string {
  * 分析进入待审核（REVIEW_REQUIRED）时通知负责人与发起人。
  * 与失败告警同一套纪律：幂等、best-effort、异常全吞。
  */
-export async function notifyTenderRunSucceeded(runId: string): Promise<void> {
+export async function notifyTenderRunSucceeded(
+  runId: string,
+  // FIX-20（G7 复议为 B）：AI 数字员工的综合汇总没做出来时，正文末尾接上这一句（固定中文）
+  opts?: { synthesisNoteZh?: string },
+): Promise<void> {
   try {
     const run = await db.tenderAnalysisRun.findUnique({
       where: { id: runId },
@@ -209,15 +213,16 @@ export async function notifyTenderRunSucceeded(runId: string): Promise<void> {
         }
       | undefined;
 
-    const summary = tenderSuccessSummary({
-      projectName: run.project?.name ?? null,
-      analyzedFiles: syn?.coverage?.analyzed ?? null,
-      uploadedFiles: syn?.coverage?.uploaded ?? null,
-      keyRequirements: syn?.keyRequirements?.length ?? null,
-      risks: syn?.risksAndGaps?.length ?? null,
-      clarifications: syn?.clarifications?.length ?? null,
-      needsHumanReview: syn?.qa?.needsHumanReview === true,
-    });
+    const summary =
+      tenderSuccessSummary({
+        projectName: run.project?.name ?? null,
+        analyzedFiles: syn?.coverage?.analyzed ?? null,
+        uploadedFiles: syn?.coverage?.uploaded ?? null,
+        keyRequirements: syn?.keyRequirements?.length ?? null,
+        risks: syn?.risksAndGaps?.length ?? null,
+        clarifications: syn?.clarifications?.length ?? null,
+        needsHumanReview: syn?.qa?.needsHumanReview === true,
+      }) + (opts?.synthesisNoteZh ?? "");
 
     for (const userId of recipients) {
       await createNotification({
