@@ -51,7 +51,7 @@
 | 隔离库 `src/lib/bid-page-v2/__tests__/zh-copy-db.isolated.test.ts`（经真实路由：判定——别的组织的人 / 没登录 / 未分派项目都 false、模板说明与标题、报错、分析、「下一步」卡与询价入口——开关关时与直接调服务组装的结果逐字相同、撞锁出路、`hasLegacyQuotes`） | 34 / 0 |
 | 改过的既有测试：`bid-page-v2.test.tsx`（旧版报价单进「更多」）、`documents.test.ts`（③ 的 contract 多引 zh-copy） | 115 / 0、93 / 0 |
 | 其余读到改动文件的既有测试（next-step、sourcing、sourcing-step、documents-step、quote-line、lump-sum、margin-advice、quote-engine 的 calc / contract / ops / import / customer、web-next-step、web-progress、web-entry-pure、tracking-notify-wiring、route-gate、project-routes-guard、audit-detail-redaction、performance） | 全过 |
-| 全量门禁 `npm test`（隔离库，单独的工作区） | 审查前 `787c8c3a`：794 / 804，10 项失败与 main 基线逐项相同；`test:ci`、`lint:baseline`、注册校验都过。最终 `1f0f9452`：待填 |
+| 全量门禁 `npm test`（隔离库，单独的工作区） | 审查前 `787c8c3a`：794 / 804，10 项失败与 main 基线逐项相同；`test:ci`、`lint:baseline`、注册校验都过。最终 `1f0f9452`（审查与交叉验证前的全部修改之后）：**794 / 804**（注册 760），10 项失败与 main 基线逐项相同；`test:ci`（CI 同款环境变量）通过、`lint:baseline` 没有新增、注册校验通过 |
 | `npm run typecheck`、ESLint（改动与新增的文件）、`openspec validate bid-page-zh-copy --strict`、注册校验 | 通过（注册 760） |
 | `next build --webpack` | 待填 |
 | 开关关：main `9b7ad503` 与分支，同一份合成数据 | 审查前 `9e841d77` 与最终 `1f0f9452` 各比一次：专业模式页三份报价（新页面新建且已批准、改版前模板且已中标、长期供货协议草稿）、改版前的标书页签、工作台「下一步」卡，HTML 与截图都逐字节相同（`docs/acceptance/bidpage-8/bp8-off-*`）。审查 ④ 自己另比了一次（开关没设、开着但组织不在名单里），也相同 |
