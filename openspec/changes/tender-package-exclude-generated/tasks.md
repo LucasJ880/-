@@ -75,7 +75,7 @@
   - `npx openspec validate tender-package-exclude-generated --strict` valid；`npx openspec validate --specs --strict` 168 过（合入 `a0b13e53` 后）。
   - 归档演练：仓库副本里 `openspec archive tender-package-exclude-generated --yes` 建出 `tender/analysis-package-inputs`（9 条，带 Purpose），之后 `openspec validate --specs --strict` 169 过 0 失败（合入 `a0b13e53` 后）。
   - 合入 `a0b13e53` 后重跑相关测试、typecheck、CI 子集与门禁，全过（报告 §5.5）。
-  - 多维审查修订（合入 `75445b29` 后，报告 §5.6 与 §12）：新测试与新用例先在改前代码上确认会失败；I01 / I02 / I04 / M01 / M02 / C04 / A05 / P15 / P06b 九个变异在副本里都被抓住；相关测试、FIX-17 / FIX-21 守卫、FIX-20 隔离库测试、`research-branches-db`、typecheck、`lint:baseline`、测试注册、runtime-architecture、`validate --strict`、归档演练、CI 子集与全量（新库 `qy_full_fix19`）重跑。
+  - 多维审查修订（合入 `75445b29` 后，报告 §5.6 与 §12）：新测试与新用例先在改前代码上确认会失败；I01 / I02 / I04 / M01 / M02 / C04 / A05 / P15 / P06b 九个变异在副本里都被抓住；相关测试、FIX-17 / FIX-21 守卫、FIX-20 隔离库测试、`research-branches-db`、typecheck、`lint:baseline`、测试注册、runtime-architecture、`validate --strict`、归档演练、CI 子集（`CI unit subset PASS`）与全量（重建的新库 `qy_full_fix19`：773/783 通过，10 项失败与基线逐条相同）重跑。
   - `git diff origin/main -- prisma/ package.json package-lock.json vercel.json openspec/config.yaml openspec/specs .claude/launch.json` 为空（`origin/main` = `a0b13e53`）。
 
 ## 7. 报告与 TASKFLOW

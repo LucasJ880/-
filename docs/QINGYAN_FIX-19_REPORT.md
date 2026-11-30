@@ -129,7 +129,7 @@
 
 | 位置 | 用的判定 | 说明 |
 |---|---|---|
-| 选包（含一键分析、分析投标文件、重新分析、自动入队、执行摘要指纹） | `isTenderPackageDocument` | |
+| 选包（含一键分析、分析投标文件、重新分析、自动入队、工作台「项目摘要」与「30 秒看懂项目」判过期用的当前指纹） | `isTenderPackageDocument` | |
 | 就绪判断 | 同上 | |
 | 覆盖清单「上传 N」 | 同上 | 来源为 upload 与系统来源的计数不变；兜底纳入的旧行从「进包却不计」变为计入，与选包一致 |
 | agent 技能清单与完整性、项目情报、备忘录语料 | 同上 | agent 技能里系统文件标 `SYSTEM_GENERATED`、不计入完整性；没有内容的外部链接照旧给原因、照旧计入（外部系统建项的项目仍提示不完整） |
@@ -145,7 +145,7 @@
 - **`ReadinessRow`**：原计划加必填 `source`；兜底要存储地址本身，改为把 `hasBlob` 换成 `source` / `blobUrl` / `url`（design D3）。`package-ready.test.ts` 辅助函数跟着改，两处原用例的写法改了、断言不变。
 - **`load-package.ts`**：原列为不改；兜底要存储地址与文件链接，多选两列（design D5）。
 - **项目情报**：原计划改 `where: { source: "upload" }`；兜底不宜写成 Prisma 条件（可空列 `NOT contains` 的三值逻辑），改为先取候选在代码里过滤、再取前 10 份（design D2、D3）。
-- **隔离库测试**：在原计划之外加了旧数据兜底一组、只有系统文件一组、经真实路由处理函数读分析详情、执行摘要过期 / 不过期、agent 技能取数、入队后交给分析器的页面不含「我方报价」。
+- **隔离库测试**：在原计划之外加了旧数据兜底一组、只有系统文件一组、经真实路由处理函数读分析详情、工作台「项目摘要」过期 / 不过期、agent 技能取数、入队后交给分析器的页面不含「我方报价」。
 - **`t1b-integration`**：夹具补 `source: "upload"` 的理由从「白名单会排除它们」改为「不补也会被兜底纳入，补上是为了不靠兜底」。
 - **相邻 change 的要求**：FIX-18 / FIX-22 / BIDPAGE 夹具写 `source: "upload"` 照旧；理由补一句「没写来源但有存储地址或指纹的仍会被兜底纳入」。
 - **本机手工截图**：原 tasks 5.1 要截图；本机没有可登录的前端会话与 PDF 渲染环境，由隔离库第 1 组覆盖（§6）。
@@ -173,7 +173,7 @@
 - 就绪 `DOCUMENT_PROCESSING`（文件数 8）；指纹含系统文件；agent 技能纳入 3 份、相关文档 4，结论「不完整」；
 - 兜底组：`/generated/` 下的 `external_link` 被补写指纹；覆盖「上传 0」；就绪 `DOCUMENT_PROCESSING`；
 - 只有系统文件时就绪「已就绪」、入队新建了一份分析；
-- 旧分析文件列表里生成简报标「主文件」；执行摘要不显示过期。
+- 旧分析文件列表里生成简报标「主文件」；工作台「项目摘要」不显示过期。
 
 改动前也通过的 4 项：覆盖「上传 2」（旧代码本来不计系统来源）、兜底夹具落库为 `external_link`、两份上传的标签、接口每项五个键。
 
@@ -239,6 +239,51 @@
 | `openspec validate --specs --strict` / change `--strict` | 168 过 / valid |
 | 归档演练 | `+ 9`，之后 `validate --specs --strict` 169 过 0 失败 |
 | `git diff origin/main -- prisma/ package.json package-lock.json vercel.json openspec/config.yaml openspec/specs .claude/launch.json` | 空 |
+
+### 5.6 多维审查修订（合入 main `75445b29` 后）
+
+**新测试与新用例：改前 / 改后**（改前 = 本轮测试写好、代码没改，`3d2c3449` + 测试改动；改后 = 本轮修订后）
+
+| 测试 | 改前 | 改后 |
+|---|---|---|
+| `document-source.test.ts` | 前 26 项过，第 1b 节起中断（`isContentlessExternalLink` 还不存在） | 61 / 0 |
+| `enqueue-outcome.test.ts` | 43 过 1 失败（重新分析空文件包仍回「需 parse 完成且有内容指纹」） | 44 / 0 |
+| `input-completeness.test.ts` | 前 12 项过，外部链接一组失败即停（外部链接被标 `SYSTEM_GENERATED`，不是 `NON_TENDER`） | 18 过 |
+| `package-source-db.isolated.test.ts` | 37 过 11 失败 | 48 / 0 |
+| `package-ready` / `package-coverage` / `t1b-integration` | 21 / 65 / 43 过（本轮只改注释与夹具字数） | 21 / 65 / 43 过 |
+
+隔离库测试在改前失败的 11 项：强制纳入生成文件误报「缺少内容指纹」（1）；agent 技能把外部链接标 `SYSTEM_GENERATED`（3：第 1 组的系统文件集合多了外部链接、第 1 组外部链接本身、第 2 组外部链接）；重新分析空文件包的提示（1）；只有系统文件时技能回「无需分析」（1）；只有外部链接时技能被误判完整、回「未找到可分析的标书/招标文档，无需分析」（1）；`prod-check.sql` 第 2、3、4 段没有段号、读不出结果（3），输出里有 8 个夹具文件标题（1）。项目情报与备忘录的行为测试在改前也通过——那两处的过滤第一轮就是对的，本轮要证明的是测试能抓住改坏（见下）。
+
+**测试变异复核**（在 `fix19impl-round2/mut/work` 副本里逐个打变异，跑 `document-source`、`package-source-db`、`package-coverage`、`input-completeness`，跑完还原；变异定义取自审查员的 `fix19rv-mut-tools/mutations.mjs`，P06 按本轮的新写法改写为 P06b）
+
+| 变异 | 改了什么 | 抓住它的用例 |
+|---|---|---|
+| I01 | 项目情报先取 10 份再过滤 | 隔离库「先建 10 份生成文件再建 1 份上传，提示里仍有上传文件」「所有模型请求里都没有生成文件与报价导入的正文」；源码断言 |
+| I02 | 算了过滤结果但正文查询不用它 | 同上两条行为用例；源码断言 |
+| I04 | 过滤后又把系统文件拼回去 | 同上两条行为用例（源码断言抓不到，行为测试抓到） |
+| M01 | 备忘录语料不过滤 | 隔离库「深读提示里没有生成文件、客户报价合计与报价导入」；源码断言 |
+| M02 | 页面查询绕开过滤后的文件 | 同上；源码断言 |
+| C04 | 覆盖取数丢存储地址 / 链接 | 隔离库「覆盖清单上传 3（/generated/ 下有指纹的旧行不计入）」 |
+| A05 | agent 技能取数丢存储地址 / 链接 | 隔离库「agent 技能清单与选包同一口径」；源码断言 |
+| P15 | 系统目录去掉两侧斜杠（子串匹配） | 真值表「文件名里带 generated 照常进包」 |
+| P06b | `external_link` 比较忽略大小写 | 真值表「`EXTERNAL_LINK` 不进包」 |
+
+**门禁与全量**（`3f89fb67` 之后）
+
+| 门禁 | 结果 |
+|---|---|
+| 相关测试 | `document-source` 61、`enqueue-outcome` 44、`package-ready` 21、`package-coverage` 65、`package-fingerprint` 28、`obs-p4-page-limit` 13、`input-completeness` 18、`memo-v2` 16、`review-helpers` 19，全 0 失败 |
+| 守卫 | FIX-17 `files-route-guard` 17、FIX-21 `project-routes-guard` 98 |
+| 隔离库 | `package-source-db` 48、`t1b-integration` 43、FIX-20 `synthesis-degrade-db` 55 / `job-failure-surfacing-db` 21 / `job-failure-surfacing` 57、TREE-3 `research-branches-db` 15、FIX-21 `intel-bidpackage-access-db` 155，全 0 失败 |
+| `npm run typecheck` | 退出码 0 |
+| `npm run lint:baseline` | PASS（无新增 error fingerprint）；本 change 改的源文件 `npx eslint` 无输出 |
+| `check-test-registry.sh` / `test-runtime-architecture.sh` | OK（已注册 744）/ PASS |
+| `openspec validate tender-package-exclude-generated --strict` / `--specs --strict` | valid / 171 过 0 失败 |
+| 归档演练 | `+ 9`，新主规格带 Purpose，之后 `--specs --strict` 172 过 0 失败 |
+| CI 子集（CI 环境变量，`env -u DATABASE_ENVIRONMENT`，库 `ci`） | 末行 `CI unit subset PASS`，全程 0 个 ✗ |
+| `npm test`（重建的新库 `qy_full_fix19`，只跑一次） | **773/783 通过、10 失败**，与给定的基线逐条相同，没有新增 |
+
+全量失败的 10 项：来信观察 DB（MAIL-2）、Sunny 工艺单 DB、Phase3A-3 Approvals Smoke、Phase3A-4 Governance Smoke、Phase3A-4 Acceptance、Autopilot A2-P0 Isolated E2E、Phase3A-5 Overview Acceptance、T4 授标情报真实 Postgres 矩阵、客户报价 PDF 分页布局（Chromium）、招标询价自动起草 DB（RFQ-AUTO-2）——都在基线里；偶发的五项（Supplier Intel S1 T20、网站询盘并发认领、CAL-1 日历观察 DB、FLOW-H1「下一步」DB、sanitize-html）这次都过了。全量里本 change 相关的：`document-source` 61 / 0、`FIX-19 package source DB` 48 / 0、`enqueue-outcome` 44 / 0、`招标输入完整性门` 18 过、`Tender T1B Workforce 集成` 43 / 0。总数比第一轮（774）多 9 项，是合入 main 带进来的新测试。
 
 ## 6. 没验证到的
 
@@ -330,9 +375,89 @@ FIX-18、FIX-22 与 BIDPAGE 新写的隔离库夹具，凡建 `ProjectDocument` 
 - `10178ebe`：实现（判定模块、选包、就绪、覆盖、agent 技能、项目情报、备忘录、业主回复、分析详情标签）。
 - `247c6270`：四件套按新口径与 main 行号修订、本报告、TASKFLOW、`prod-check.sql` 注释。
 - `c955f9c6`：合入 main `a0b13e53`。
-- 最后一个提交：四件套与本报告的行号按 `a0b13e53` 更正，记下第二次合入后的重跑结果。
-- 只提交到本地分支，没有 push，没有开 PR（由协调会话推）。
+- `153261e3`：四件套与本报告的行号按 `a0b13e53` 更正，记下第二次合入后的重跑结果（审查快照）。
+- `3d2c3449`：合入 main `75445b29`（FIX-26 主体 #588 与几个归档）。
+- `9f603423`：多维审查——先补测试。
+- `3d44425c`：多维审查修订（agent 技能里的外部链接、两处提示、琥珀色、强制纳入报错、`prod-check.sql`）。
+- `3f89fb67`：多维审查——四件套、报告、TASKFLOW。
+- 最后一个提交：报告 §5.6 填入 CI 子集与全量结果。只提交到本地分支，没有 push，没有开 PR（由协调会话推）。
 
 ## 12. 多维审查
 
-（留空：开 PR 前由协调会话按 `openspec/config.yaml`「多维审查」派子 agent 审查后填写。）
+五个维度的审查员（正确性与回归、安全 / 隐私与硬纪律、规格—代码—测试一致性、使用流畅与文案、测试质量与变异）在审查快照 `153261e3` 上各审一遍，**都没有阻断项**。协调会话按条定了处理（修订清单 `scratchpad/reviews/fix19-fixlist.md`），本轮按清单修订；重复的条目按最具体的那条做一次。下面草稿交协调会话核对。
+
+### 12.1 正确性与回归（对照探针 `fix19rv-corr/probe/compare.ts`）
+
+| 条目 | 结论 | 处理 |
+|---|---|---|
+| C1 没有内容的外部链接在 agent 技能里被标 `SYSTEM_GENERATED`、不再计入相关文档与补遗，外部系统建项的项目从「不完整」变成「完整」 | 属实（探针复现） | 已修：只有系统文件标 `SYSTEM_GENERATED`，外部链接按「没有正文」走原判定、照旧计入；补「上传 RFP + 两份外部链接 → 不完整、补遗覆盖率 0」「只有外部链接 → 不完整」「残留正文也不纳入」三条用例与技能回复的隔离库用例 |
+| C2 调研树条款员经 `buildTenderPackage` 取页，没写进四件套 | 属实 | 已修（= S4 / P3）：补进 proposal、design D5 与 Non-Goals、规格 R5 / R8、报告 §3；隔离库加条款员取页断言 |
+| C3 prod-check 空串口径与判定不一致 | 属实 | 已修（= S3） |
+| C4 写入方扫描漏 `createManyAndReturn`、嵌套写法、`update` 改来源 | 属实（测试缺口，全仓扫过没有漏网的写入方） | 已修：扫描补齐，另加原生 `UPDATE` |
+| C5 注释里「2026-08-25 之前查不到」 | 属实 | 已修（= U16） |
+| C6 generate-docs「59 个版本」 | 属实（那是 grep 命中次数） | 已修：按 `git log --all` 数为 56（`--follow` 61），其余计数重核 |
+
+### 12.2 安全 / 隐私与硬纪律（探针 `fix19rv-sec-work/probe/`）
+
+| 条目 | 结论 | 处理 |
+|---|---|---|
+| S1 备忘录语料过滤只有源码断言 | 属实 | 已修（与 T1 合并）：注入假的模型调用截下深读提示做行为断言；源码断言锚定调用 |
+| S2 prod-check 第 2、3 条输出文件标题原文 | 属实 | 已修：第 2 条只出文件编号与项目编号，第 3 条出「来源/角色」汇总、计数、文件编号；文件头写明输出列；隔离库断言输出里没有夹具标题、存储地址、链接 |
+| S3 prod-check 与判定口径不同（空串、第 3 条把兜底行列进名单） | 属实 | 已修：`NULLIF(btrim(…), '')`，第 2 条照判定条件写全，第 3 条兜底行算上传 |
+| S4 调研树条款员 | 属实 | 已修（= C2） |
+| S5 后续 6、7 漏列仍把报价导入交给模型的调用方 | 属实 | 已修：proposal Out of scope 与 TASKFLOW 后续 6、7 补齐 |
+| S6 「不新增模型调用」要说清三种多跑一次的情况 | 属实 | 已修：报告 §10 第 7 条、design 硬纪律第 7 条 |
+| S7 部署时在跑的分析沿用旧清单 | 属实 | 已修：design D6 第 5 条 |
+| S8 覆盖纯函数没给来源按上传算 | 属实，影响小 | 不改：写进 design D4 已知限制（唯一取数方一定带来源） |
+
+### 12.3 规格—代码—测试一致性（探针 `fix19rv-spec-mut/fix19rv-probe/probe.ts`）
+
+| 条目 | 结论 | 处理 |
+|---|---|---|
+| P1 R5 场景 2 引用的测试抓不住删除过滤 | 属实 | 已修（= T1）：场景改指隔离库行为测试；报告 §6 写明原接线断言的局限 |
+| P2 R3 场景 5（自动入队只多建一份）没有测试 | 属实 | 已修：隔离库第 7 组；顺带补 R2 场景 3 的一键分析校验输入、R6 场景的技能回复、R3 场景 4 的已批准 |
+| P3 条款员 | 属实 | 已修（= C2） |
+| P4 注释日期与「新写入方不写 upload 就不进包」 | 属实 | 已修：`document-source.ts` 与两个测试的注释按代码历史与 design D1 改写 |
+| P5 交接文档旧说法 | 协调会话已改（#612） | — |
+| P6 覆盖取数映射缺夹具 | 属实 | 已修：兜底组加「有指纹、存在 `/generated/` 下」的旧行，C04 变异被抓住 |
+| P7 design 把 FIX-20 写成还没合并 | 属实 | 已修 |
+| P8 版本数 | 属实 | 已修（= C6） |
+| P9 规格「来源为空」不准 | 属实 | 已修：R1 / Purpose 写成「没有值（null）或恰好为外部链接；空串、大小写不同算别的来源值」 |
+| P10 备忘录整篇重读的对外后果没写进规格 | 属实 | 已修：R5 场景 2 |
+
+### 12.4 使用流畅与文案（走查 `fix19rv-ux-work/walk.ts`）
+
+| 条目 | 结论 | 处理 |
+|---|---|---|
+| U1 白话第 7 行没说清外部链接的后果 | 属实 | 已改白话；「覆盖清单列出外部链接」登记后续 9 |
+| U2 「执行摘要」不是界面叫法 | 属实 | 已改：工作台「项目摘要」、「30 秒看懂项目」、分析面板文件清单；写明文件没变、重新分析后提示消失 |
+| U3 §9 缺「转告投标同事」 | 属实 | 已加 §9 第 3 步 |
+| U4 §9 第 2 步按组织类型写、术语不是界面叫法 | 属实 | 已改：按页面上有没有卡片分；五态用界面叫法；代码位置留在 design |
+| U5 「重新解析附录 B」 | 属实 | 已改：「在右上角「项目文件」里点「重新处理」」，design D6 同步 |
+| U6 名单项目一个上传文件都没有 | 属实 | 已加 §9 第 2 步第 3 条 |
+| U7 结果贴到哪、怎么认兜底入列的项目 | 属实 | 已改：贴 PR #610 评论或发协调会话；第 3 段兜底行算上传、不会让项目进名单 |
+| U8 重新分析空文件包的报错看不懂 | 属实 | 已修：`enqueue-outcome.ts` 规范化 + 测试 |
+| U9 技能回「无需分析」 | 属实 | 已修 + 测试 |
+| U10 兜底行在抽屉哪里、后续 3 的优先级 | 属实 | 已改 §9 第 1 步与 TASKFLOW 后续 3 |
+| U11 备忘录「更新」会整篇重读 | 属实 | 已加 §9 第 2 步第 7 条 |
+| U12 外部链接没有自己的原因码 | 属实，属规格改动 | 登记后续 10 |
+| U13 白话补「有投标准备清单的项目不再误判不完整」 | 属实 | 已改 |
+| U14 新标签那一行颜色 | 属实 | 已修：琥珀色 + 源码断言 |
+| U15 「没有可分析的招标文件」几种说法 | 属实 | 登记后续 11，本次只做 U8 / U9 |
+| U16 注释日期 | 属实 | 已修（= C5 / P4） |
+
+### 12.5 测试质量与变异（48 个变异；原型 `fix19rv-mut-tc/…/fix19rv-proto.isolated.test.ts`、`fix19rv-probe-legacy.isolated.test.ts`）
+
+| 条目 | 结论 | 处理 |
+|---|---|---|
+| T1 项目情报与备忘录过滤没有行为测试（I01 / I02 / I04 / M01 / M02 存活） | 属实 | 已修：并进 `package-source-db` 第 5 组；五个变异都被抓住（§5.6） |
+| T2 兜底「只有存储地址、没有指纹」的旧行没测（C04 / A05 存活） | 属实 | 已修：兜底组加 L5（补写指纹、进包、上传 3、技能纳入）；C04、A05 被抓住 |
+| T3 真值表缺「文件名带 generated」「EXTERNAL_LINK」（P15 存活、P06 没钉死） | 属实 | 已修：两行真值；P15、P06b 被抓住 |
+| T4 强制纳入生成文件误报「缺少内容指纹」 | 属实 | 已修：`ForcedDocumentNotInPackageError` + 测试 |
+| T5 L04 只被隔离库抓到 | 属实，项目既有设置 | 不改：写进报告 §6 |
+| T6 t1b 夹具 `charCount: 110` 与正文不符 | 属实 | 已修：92 |
+
+### 12.6 本轮没做的
+
+- 后续 9–11 登记进 TASKFLOW（编号待定），不在本 change。
+- 全量只在本轮修订后跑了一次（§5.6）。
