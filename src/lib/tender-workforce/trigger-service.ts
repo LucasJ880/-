@@ -46,9 +46,10 @@ import {
 } from "./single-entry-rules";
 import {
   canUserStartFromCard,
-  findWorkforceBlocking,
   hasLegacyRunInFlight,
+  hasWorkforceJobRunning,
   isTenderStartInProgress,
+  runTenderStartBeforeSupersedeHookForTests,
   runWithTenderStartLock,
   supersedeLegacyRetryPending,
   tenderJobWhere,
@@ -169,9 +170,12 @@ export async function startTenderWorkforceAnalysis(input: {
         };
       }
 
-      // FIX-18（design D6）：停掉旧管线失败后的自动重试；有一条刚被定时任务认领的，按旧管线在跑处理
-      const stopped = await supersedeLegacyRetryPending(tx, input.orgId, input.projectId);
-      if (stopped.claimedByWorker && (await hasLegacyRunInFlight(tx, input.orgId, input.projectId))) {
+      // FIX-18（design D6）：停掉旧管线失败后的自动重试，然后无条件再查一次旧管线在不在跑。
+      // 定时任务认领不拿这把锁：它可能恰在上面第一次查之后、标记之前认领了那一单（标记时 findMany 已找不到它，
+      // claimedByWorker 也就是 false），所以不能只在 claimedByWorker 时才重查（挑错复核 F1）。
+      await runTenderStartBeforeSupersedeHookForTests();
+      await supersedeLegacyRetryPending(tx, input.orgId, input.projectId);
+      if (await hasLegacyRunInFlight(tx, input.orgId, input.projectId)) {
         return { ok: false, code: "ACTIVE_JOB_EXISTS", error: SINGLE_ENTRY_TEXT.blockedByLegacy };
       }
 
@@ -489,9 +493,11 @@ export async function getTenderWorkforceAnalysisStatus(input: {
     }
     if (canStart && !starting) {
       try {
+        // 「有一次分析在跑」与卡片发起按钮的显示条件一致：旧管线在跑，或作业排队 / 分析中；
+        // 作业等人处理、等审批时卡片有「重新分析」，文件提示照常算（挑错复核 F8）
         const running =
           (await hasLegacyRunInFlight(db, input.orgId, input.projectId)) ||
-          (await findWorkforceBlocking(db, { orgId: input.orgId, projectId: input.projectId, orgEnabled: true })).blocked;
+          (await hasWorkforceJobRunning(db, input.orgId, input.projectId));
         packageHint = running
           ? null
           : await computePackageHint({ orgId: input.orgId, projectId: input.projectId, hasAnyJob: Boolean(latestJob) });

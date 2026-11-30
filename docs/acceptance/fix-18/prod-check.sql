@@ -9,6 +9,7 @@
 --
 -- 输出哪些列（第一列 check_no 是段号）：
 --   1：组织编号、项目编号、旧管线进行中的条数与最早 / 最晚建立时间、进行中的招投标作业条数与状态
+--   1b：项目编号、旧管线失败待重试的条数与各条的「状态:已尝试次数」、进行中的招投标作业状态（只出项目号与状态）
 --   2：组织编号、项目编号、待审结果条数、各条的「版本:编号:建立时间」、最早 / 最晚建立时间
 --   3：项目「12-3」在 16:27（多伦多）前后各 60 分钟内的分析记录与招投标作业：类型、项目编号、记录编号、版本 / 请求号、
 --      状态、发起人编号、建立时间（UTC）、被替代的上一条
@@ -47,6 +48,35 @@ SELECT '1' AS check_no, l."orgId", l."projectId",
 FROM legacy l
 JOIN jobs j ON j."orgId" = l."orgId" AND j."projectId" = l."projectId"
 ORDER BY l.legacy_last_at DESC;
+
+-- ── 1b. 部署时同一项目旧管线有一单失败待重试、一键分析作业又在进行（挑错复核 F6）──────────────────────
+--    旧管线定时任务的候选查询与认领只看分析记录本身（FAILED、尝试次数 < 5 就重试，不看一键分析作业）；
+--    这次的互斥只在「点下去」时生效（一键分析发起时把失败待重试标成已被替代，design D6），
+--    部署时已经处于这种状态的项目，部署后定时任务照样会重试那一单，与作业并行。查到了交 Lucas 定取消哪一单。
+--    「失败待重试」的口径与 D6 相同：非一键分析版本、FAILED、attemptCount < 5（worker.ts MAX_ATTEMPTS）。
+WITH retry AS (
+  SELECT r."orgId", r."projectId",
+         count(*) AS legacy_retry_pending,
+         string_agg(r.status || ':' || r."attemptCount", ',' ORDER BY r."createdAt") AS legacy_statuses
+  FROM "TenderAnalysisRun" r
+  WHERE r."analysisVersion" <> 'tender-workforce-analysis-v1'
+    AND r.status = 'FAILED'
+    AND r."attemptCount" < 5
+  GROUP BY r."orgId", r."projectId"
+), jobs AS (
+  SELECT a."orgId", a.metadata->>'projectId' AS "projectId",
+         string_agg(DISTINCT a.status, ',') AS job_statuses
+  FROM "AgentRun" a
+  WHERE a."runType" = 'workforce_job'
+    AND a.metadata->>'workDomain' = 'tender'
+    AND a.status IN ('queued', 'acknowledged', 'planning', 'planned', 'running', 'executing',
+                     'verifying', 'repairing', 'awaiting_approval', 'needs_human')
+  GROUP BY a."orgId", a.metadata->>'projectId'
+)
+SELECT '1b' AS check_no, t."projectId", t.legacy_retry_pending, t.legacy_statuses, j.job_statuses
+FROM retry t
+JOIN jobs j ON j."orgId" = t."orgId" AND j."projectId" = t."projectId"
+ORDER BY t."projectId";
 
 -- ── 2. 同一项目有两份及以上「等待审核」的分析记录（多份待审并存，后续任务第 6 条）──────────────────────
 SELECT '2' AS check_no, r."orgId", r."projectId",

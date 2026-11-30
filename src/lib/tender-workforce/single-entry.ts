@@ -29,10 +29,31 @@ import {
   LEGACY_IN_FLIGHT_STATUSES,
   LEGACY_RETRY_MAX_ATTEMPTS,
   TENDER_JOB_BLOCKING_STATUSES,
+  TENDER_JOB_RUNNING_STATUSES,
   type WorkforceBlockingDecision,
 } from "./single-entry-rules";
 
 type Client = Prisma.TransactionClient | typeof db;
+
+/**
+ * 测试注入口（与 tools.ts 的 setTenderRiskModelForTests 同一写法）：一键分析发起在锁内、停掉旧管线失败待重试之前调用它，
+ * 隔离库测试借它用另一条连接模拟定时任务恰在这一刻认领那一单（worker.ts claimRun 的条件更新）。
+ * 只在 NODE_ENV=test 下读取；生产不设，调用即空操作。
+ */
+const START_HOOK_KEY = Symbol.for("qingyan.tenderWorkforce.startBeforeSupersedeHook");
+
+export async function runTenderStartBeforeSupersedeHookForTests(): Promise<void> {
+  if (process.env.NODE_ENV !== "test") return;
+  const fn = (globalThis as Record<symbol, unknown>)[START_HOOK_KEY];
+  if (typeof fn === "function") await (fn as () => Promise<void>)();
+}
+
+export function setTenderStartBeforeSupersedeHookForTests(fn: (() => Promise<void>) | null): void {
+  if (process.env.NODE_ENV !== "test") {
+    throw new Error("setTenderStartBeforeSupersedeHookForTests 仅允许在 NODE_ENV=test 下调用");
+  }
+  (globalThis as Record<symbol, unknown>)[START_HOOK_KEY] = fn ?? undefined;
+}
 
 /** 拿这把锁的事务参数（不变式 3） */
 export const TENDER_START_TX_OPTIONS = { maxWait: 5_000, timeout: 20_000 } as const;
@@ -137,7 +158,9 @@ export async function hasLegacyRunInFlight(client: Client, orgId: string, projec
 /**
  * 停掉旧管线失败后的自动重试（design D6）：把本项目「FAILED、尝试次数没到上限、非一键分析版本」的记录按状态条件
  * 改成 SUPERSEDED（同时清掉租约与下次重试时间）。定时任务认领时也按状态条件更新，谁先改到谁赢；
- * 有一条没改到（被定时任务刚认领）时返回 claimedByWorker = true，调用方按「旧管线在跑」处理。
+ * 有一条没改到（被定时任务刚认领）时 claimedByWorker = true。调用方不靠这个值判断：定时任务也可能在这里的 findMany
+ * 之前就认领了（这时找不到它，claimedByWorker 是 false），所以调用方标记之后一律再查一次旧管线在不在跑（挑错复核 F1）；
+ * 这个值只用于测试与排查。
  */
 export async function supersedeLegacyRetryPending(
   tx: Prisma.TransactionClient,
@@ -166,6 +189,15 @@ export async function supersedeLegacyRetryPending(
     else claimedByWorker = true;
   }
   return { supersededIds, claimedByWorker };
+}
+
+/** 本项目有一张招投标作业正在排队或分析中（卡片没有发起按钮的那几种状态；文件提示用，design D13） */
+export async function hasWorkforceJobRunning(client: Client, orgId: string, projectId: string): Promise<boolean> {
+  const row = await client.agentRun.findFirst({
+    where: { ...tenderJobWhere(orgId, projectId), status: { in: [...TENDER_JOB_RUNNING_STATUSES] } },
+    select: { id: true },
+  });
+  return Boolean(row);
 }
 
 /**

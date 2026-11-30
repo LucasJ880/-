@@ -5,7 +5,8 @@
  * openspec change tender-analysis-single-entry，design D14 第 1 层：
  *   - 纯函数：卡片各状态（正在启动 / 启动失败 / 文件提示 / 过不了用户级开关 / FIX-20 三句）、面板 D2 表、D5「在跑」判定；
  *   - 颜色：卡片源码里的每个颜色类都是主题里定义过的颜色或 Tailwind 自带色阶，发起按钮与「向业主提问」同一组类；
- *   - 接线：面板旧按钮 / 空态说明 / 「还没纳入」那句只看纯函数；卡片三处回报 false；发起失败后重新读取；
+ *   - 纯函数另有：卡片「正在启动 / 启动失败」状态转移 reduceCardStart、读取失败时回报什么 cardReportOnLoadFailure（第二轮修订）；
+ *   - 接线：面板旧按钮 / 空态说明 / 「还没纳入」那句只看纯函数；卡片回报；发起失败后先重新读取再结束「正在启动」；
  *     一键分析发起先判能不能发起、先查旧管线再取消；三处拿共享锁（lock_timeout → 拿锁，事务参数）；试拿锁；
  *     卡片接口在 enabled=false 时不多查；做法 B 的两处短路；不再有 auto-enqueue: 固定请求号；文案只定义一次。
  * 新模块用动态 import：改动前以「找不到模块」报出，其余断言照常跑完。
@@ -93,6 +94,21 @@ async function main() {
     for (const s of ["completed", "partial", "failed", "cancelled", null, undefined, ""]) {
       ok(!rules.isWorkforceJobBlocking(s, true) && !rules.isWorkforceJobBlocking(s, false), `D5：作业 ${String(s)} 不算在跑`);
     }
+    // 挑错复核 F8：卡片接口算文件提示时的「作业在跑」= 卡片显示「已排队 / 分析中」、没有发起按钮的那几种状态
+    {
+      const { projectJobStatus } = await import("@/lib/workforce-runtime/read-model/projection");
+      const running = [...rules.TENDER_JOB_RUNNING_STATUSES];
+      ok(
+        JSON.stringify(running) === JSON.stringify(blocking.filter((s) => s !== "awaiting_approval" && s !== "needs_human")),
+        "文件提示用的「作业在跑」= 活跃阻断集去掉等审批、等人处理",
+        running,
+      );
+      const mismatched = blocking.filter((s) => {
+        const card = projectJobStatus({ status: s, attempts: 0, errorCode: null, planJson: null, completedAt: null, cancelledAt: null }, []);
+        return (card === "QUEUED" || card === "WORKING") !== running.includes(s);
+      });
+      ok(mismatched.length === 0, "这几种状态正是卡片显示「已排队 / 分析中」的状态（等审批、等人处理是「需要处理」，卡片有「重新分析」）", mismatched);
+    }
     const on = rules.decideWorkforceBlocking({ jobStatuses: ["queued"], orgEnabled: true });
     const off = rules.decideWorkforceBlocking({ jobStatuses: ["queued"], orgEnabled: false });
     ok(on.blocked && on.message === T.blockedByWorkforceOrgOn, "旧管线被挡（组织开着）用组织开着那句", on);
@@ -156,21 +172,71 @@ async function main() {
     ok(S.isLockTimeoutError({ code: "P2010", meta: { code: "55P03", message: "ERROR: canceling statement due to lock timeout" } }), "等锁超时：原生查询错误的 meta.code = 55P03");
     ok(S.isLockTimeoutError(new Error("Raw query failed. Code: `55P03`. Message: `ERROR: canceling statement due to lock timeout`")), "等锁超时：消息里的 55P03");
     ok(S.isLockTimeoutError(new Error("ERROR: canceling statement due to lock timeout")), "等锁超时：Postgres 原文");
+    {
+      // 模型 API 的 PrismaClientUnknownRequestError：没有 meta.code，消息里只有 SQLSTATE（挑错复核 F3 / 变异 X8）
+      const unknownReq = Object.assign(new Error('Error occurred during query execution: ConnectorError(QueryError(PostgresError { code: "55P03", severity: "ERROR" }))'), {
+        name: "PrismaClientUnknownRequestError",
+        clientVersion: "6.0.0",
+      });
+      ok(S.isLockTimeoutError(unknownReq), "等锁超时：没有 meta.code、消息里只带 55P03（不带 Postgres 原文）也认成等锁超时");
+    }
     ok(!S.isLockTimeoutError(new Error("upstream service lock timeout, please retry")), "消息里只是含「lock timeout」字样的普通错误不算等锁超时（原样抛出）");
     ok(!S.isLockTimeoutError(new Error("Lock Timeout")) && !S.isLockTimeoutError(null) && !S.isLockTimeoutError("55P0"), "其它错误不算等锁超时");
-    // B1：假事务——findMany 给一条 FAILED，updateMany 改到 / 改不到
+    // B1：假事务——findMany 给一条 FAILED，updateMany 改到 / 改不到；记下 updateMany 的参数
     type FakeTx = Parameters<typeof S.supersedeLegacyRetryPending>[0];
+    const updateArgs: Array<{ where?: Record<string, unknown>; data?: Record<string, unknown> }> = [];
     const fakeTx = (count: number): FakeTx =>
       ({
         tenderAnalysisRun: {
           findMany: async () => [{ id: "run_f", status: "FAILED", analysisVersion: "tender-auto-analysis-v1", attemptCount: 2 }],
-          updateMany: async () => ({ count }),
+          updateMany: async (args: { where?: Record<string, unknown>; data?: Record<string, unknown> }) => {
+            updateArgs.push(args);
+            return { count };
+          },
         },
       }) as unknown as FakeTx;
     const lost = await S.supersedeLegacyRetryPending(fakeTx(0), "org", "p");
     ok(lost.claimedByWorker === true && lost.supersededIds.length === 0, "D6：标记时改不到（定时任务刚认领）→ claimedByWorker = true", lost);
     const won = await S.supersedeLegacyRetryPending(fakeTx(1), "org", "p");
     ok(won.claimedByWorker === false && JSON.stringify(won.supersededIds) === JSON.stringify(["run_f"]), "D6：改到了 → 记进 supersededIds", won);
+    const w = updateArgs[0]?.where ?? {};
+    ok(
+      updateArgs.length === 2 &&
+        w.id === "run_f" &&
+        w.status === "FAILED" &&
+        JSON.stringify(w.attemptCount) === JSON.stringify({ lt: 5 }) &&
+        updateArgs[0]?.data?.status === "SUPERSEDED" &&
+        updateArgs[0]?.data?.nextAttemptAt === null,
+      "D6：标记是条件更新——只在那一单仍是 FAILED 且尝试次数 < 5 时改成 SUPERSEDED、清掉下次重试时间（被定时任务认领后改不到）",
+      updateArgs[0],
+    );
+    // X1 的测试注入口：生产（NODE_ENV 不是 test）调用是空操作，设置函数直接抛错
+    {
+      const prevEnv = process.env.NODE_ENV;
+      let hookCalls = 0;
+      const env = process.env as Record<string, string | undefined>;
+      try {
+        env.NODE_ENV = "test";
+        S.setTenderStartBeforeSupersedeHookForTests(async () => {
+          hookCalls++;
+        });
+        await S.runTenderStartBeforeSupersedeHookForTests();
+        const inTest = hookCalls;
+        env.NODE_ENV = "production";
+        await S.runTenderStartBeforeSupersedeHookForTests();
+        let threw = false;
+        try {
+          S.setTenderStartBeforeSupersedeHookForTests(null);
+        } catch {
+          threw = true;
+        }
+        ok(inTest === 1 && hookCalls === 1 && threw, "D6 测试注入口：只在 NODE_ENV=test 下生效；生产调用是空操作，设置函数抛错", { inTest, hookCalls, threw });
+      } finally {
+        env.NODE_ENV = "test";
+        S.setTenderStartBeforeSupersedeHookForTests(null);
+        env.NODE_ENV = prevEnv;
+      }
+    }
   }
 
   /* ══════════ 2. 卡片与面板纯函数（design D2 / D3 / D10 / D13，FIX-20 三句） ══════════ */
@@ -243,6 +309,57 @@ async function main() {
     ok(card({}, { startError: { message: "x", jobId: null } }).errorLine === "x", "没有作业时（jobId 为 null）失败原因照样显示");
     const staleError = card({ job: job("QUEUED", { jobId: "job_2" }) }, { startError: { message: "x", jobId: "job_1" } });
     ok(staleError.errorLine === null && staleError.statusLine === "AI 分析已排队，即将开始", "作业换了（别人又发起了）：不再显示上一次的失败");
+    // 挑错复核 F3（变异 X26）：「上一次分析已取消，新的分析没能启动」只在最近一单是已取消时出现
+    const failedWithError = card({ job: job("FAILED") }, { startError: { message: "启动 AI 分析失败，请稍后重试", jobId: "job_1" } });
+    ok(
+      failedWithError.statusLine === "上次 AI 分析未完成" && failedWithError.errorLine === "启动 AI 分析失败，请稍后重试",
+      "最近一单是未完成（FAILED）时发起失败：状态行仍是「上次 AI 分析未完成」，不显示「上一次分析已取消…」，下面一行是原因",
+      failedWithError,
+    );
+
+    // 「正在启动 / 启动失败」状态转移（纯函数 reduceCardStart，挑错复核 F2 / F4）
+    {
+      const R = V.reduceCardStart;
+      const err = { message: "启动 AI 分析失败，请稍后重试", jobId: "job_0" };
+      const afterClick = R({ starting: false, endAfterSeq: null, startError: err }, { type: "click" });
+      ok(afterClick.starting && afterClick.endAfterSeq === null && afterClick.startError === null, "点下去：进入「正在启动」，清掉上一次的失败原因", afterClick);
+      // 成功：请求成功前已发出的读取（序号 ≤ 记下的序号）不结束，之后开始的读取成功才结束
+      const ok1 = R(afterClick, { type: "request_ok", loadSeq: 4 });
+      ok(ok1.starting && ok1.endAfterSeq === 4, "请求成功：记下当时的读取序号，仍在「正在启动」", ok1);
+      const staleLoad = R(ok1, { type: "load_ok", seq: 4 });
+      ok(staleLoad.starting && staleLoad.endAfterSeq === 4, "请求成功前就已发出的读取（序号 4）读完：不结束「正在启动」", staleLoad);
+      const freshLoad = R(staleLoad, { type: "load_ok", seq: 5 });
+      ok(!freshLoad.starting && freshLoad.endAfterSeq === null && freshLoad.startError === null, "请求成功后开始的读取（序号 5）读完：结束「正在启动」", freshLoad);
+      // 还没请求成功（或请求失败）时，读取成功不结束「正在启动」
+      const loadBeforeOk = R(afterClick, { type: "load_ok", seq: 9 });
+      ok(loadBeforeOk.starting, "请求还没返回时读取成功：不结束「正在启动」（这时读到的是旧数据）", loadBeforeOk);
+      // 失败：重新读取期间一直「正在启动」，读完才同时写入原因并结束
+      const reloadDuringFailure = R(afterClick, { type: "load_ok", seq: 6 });
+      ok(reloadDuringFailure.starting && reloadDuringFailure.startError === null, "请求失败后重新读取的那一下读完：仍在「正在启动」、还没有失败原因（不闪回旧状态和可点的按钮）", reloadDuringFailure);
+      const failed = R(reloadDuringFailure, { type: "request_failed_reloaded", message: err.message, reloaded: { job: { ...job("CANCELLED"), jobId: "job_9" } }, shownJobId: "job_1" });
+      ok(!failed.starting && failed.endAfterSeq === null && failed.startError?.message === err.message && failed.startError.jobId === "job_9", "请求失败、重新读取结束：同时结束「正在启动」并写入原因，挂在重新读到的作业号上", failed);
+      const failedNoJob = R(afterClick, { type: "request_failed_reloaded", message: "x", reloaded: { job: null }, shownJobId: "job_1" });
+      ok(!failedNoJob.starting && failedNoJob.startError?.jobId === null, "重新读到的数据没有作业：失败原因挂在 null 上", failedNoJob);
+      const failedReloadFailed = R(afterClick, { type: "request_failed_reloaded", message: "x", reloaded: null, shownJobId: "job_1" });
+      ok(!failedReloadFailed.starting && failedReloadFailed.startError?.jobId === "job_1", "重新读取也失败：结束「正在启动」，失败原因挂在当前正在显示的作业号上（照样显示）", failedReloadFailed);
+      // 全程按卡片显示走一遍：失败分支的每一步都没有可点的发起按钮，最后是原因 + 可点的按钮
+      const shown = (s: import("../agent-card-view").CardStartState, j: Job | null) =>
+        card({ job: j }, { clientStarting: s.starting, startError: s.startError });
+      const midway = shown(reloadDuringFailure, job("CANCELLED"));
+      const end = shown(R(reloadDuringFailure, { type: "request_failed_reloaded", message: err.message, reloaded: { job: job("CANCELLED") }, shownJobId: "job_1" }), job("CANCELLED"));
+      ok(
+        midway.startButton?.disabled === true &&
+          midway.statusLine === "正在启动…" &&
+          end.startButton?.disabled === false &&
+          end.statusLine === "上一次分析已取消，新的分析没能启动" &&
+          end.errorLine === err.message,
+        "失败分支按卡片显示：重新读取期间仍是不可点的「正在启动…」，读完是「上一次分析已取消，新的分析没能启动」+ 原因 + 可点的按钮",
+        { midway: midway.statusLine, end: end.statusLine },
+      );
+      const cleared = R(failed, { type: "clear_error" });
+      ok(cleared.startError === null && !cleared.starting, "点「取消」：清掉上一次的启动失败原因", cleared);
+      ok(V.CARD_START_IDLE.starting === false && V.CARD_START_IDLE.endAfterSeq === null && V.CARD_START_IDLE.startError === null, "初始状态：不在「正在启动」，没有失败原因");
+    }
 
     // 文件提示
     const ready = card({ packageHint: { kind: "ready" } });
@@ -259,6 +376,12 @@ async function main() {
       notYet.notes,
     );
     ok(!card({ job: job("WORKING"), packageHint: { kind: "ready" } }).notes.some((n) => n.key === "file-hint"), "有一单在跑时不显示文件提示");
+    const needsYouHint = card({ job: job("NEEDS_YOU"), packageHint: { kind: "not_yet_analyzed", count: 2 } });
+    ok(
+      needsYouHint.notes.some((n) => n.key === "file-hint" && n.text === "有 2 个能读的文件还没纳入这次分析，重新分析后会一起纳入。") && needsYouHint.startButton?.label === "重新分析",
+      "作业等人处理时卡片有「重新分析」，「还没纳入」那句照常显示（挑错复核 F8）",
+      needsYouHint.notes,
+    );
 
     // 过不了用户级开关（design D3）
     const noAccount = card({ job: job("COMPLETED"), canStart: false, packageHint: { kind: "ready" } });
@@ -335,6 +458,21 @@ async function main() {
       !V.cardCanStartReport(null) && !V.cardCanStartReport(payload({ enabled: false, canStart: true })) && !V.cardCanStartReport(payload({ canStart: false })) && V.cardCanStartReport(payload({ canStart: true })),
       "卡片回报：接口失败 / enabled=false / canStart=false 都回报 false",
     );
+    ok(V.cardReportOnLoadFailure(false) === false, "卡片读取失败、还没读到过数据：回报 false（面板显示旧按钮）");
+    ok(V.cardReportOnLoadFailure(true) === null, "卡片读取失败、已经读到过数据：不回报，保留上一次（卡片还有按钮时面板不多出一套旧按钮，挑错复核 F5）");
+    {
+      // 按面板纯函数走一遍：能用卡片发起的人读到过数据后，一次读取失败不让旧按钮冒出来
+      let report: boolean | null = null;
+      report = V.cardCanStartReport(payload({ canStart: true }));
+      const failReport = V.cardReportOnLoadFailure(true);
+      if (failReport !== null) report = failReport;
+      const entryAfterFail = V.buildPanelEntryView({ listState: "loaded", agentCardEnabled: true, cardReport: report, hasCard: true });
+      let firstReport: boolean | null = null;
+      const firstFail = V.cardReportOnLoadFailure(false);
+      if (firstFail !== null) firstReport = firstFail;
+      const entryFirstFail = V.buildPanelEntryView({ listState: "loaded", agentCardEnabled: true, cardReport: firstReport, hasCard: true });
+      ok(!entryAfterFail.showLegacyEntry && entryFirstFail.showLegacyEntry, "读到过数据后读取失败：面板仍不显示旧按钮；第一次就读取失败：面板显示旧按钮", { entryAfterFail, entryFirstFail });
+    }
 
     // 面板 D2 表
     const P = V.PANEL_EMPTY_TEXT;
@@ -416,46 +554,81 @@ async function main() {
   ok(/\{\s*entry\.showLegacyEntry\s*\?\s*\(\s*<button(?:(?!<\/button>)[^])*分析投标文件(?:(?!<\/button>)[^])*<\/button>\s*\)\s*:\s*null\s*\}/.test(panel), "面板：空态「分析投标文件」只按纯函数结果显示（`entry.showLegacyEntry ? ( <button…> ) : null`）");
   ok(/\{\s*entry\.showLegacyEntry\s*\?\s*\(\s*<button(?:(?!<\/button>)[^])*重新分析当前投标文件包\s*<\/button>\s*\)\s*:\s*null\s*\}/.test(panel), "面板：「重新分析当前投标文件包」只按纯函数结果显示（不再按最新记录已被替代隐藏）");
   ok(!/SUPERSEDED"\s*&&\s*entry\.showLegacyEntry/.test(panel), "面板：重新分析按钮不看最新记录是不是已被替代（A3）");
+  // 挑错复核 F9：初值与调用参数分别断言，不要求两句紧挨着
+  const panelEntryCall = block(panel, panel.indexOf("buildPanelEntryView({"));
+  ok(/const \[cardCanStart, setCardCanStart\] = useState<boolean \| null>\(null\)/.test(panel), "面板：卡片回报的初值是 null（还没回报，不当成 false）");
   ok(
-    /cardReport:\s*cardCanStart\s*,/.test(panel) &&
-      /hasCard:\s*showRunControls\s*,/.test(panel) &&
-      /useState<boolean \| null>\(null\);\s*const entry = buildPanelEntryView/.test(panel) &&
-      /const \[cardCanStart, setCardCanStart\] = useState<boolean \| null>\(null\)/.test(panel),
-    "面板传给纯函数的输入：卡片回报原样（初值 null = 还没回报，不当成 false）、是否挂卡片按 showRunControls",
+    /\blistState\s*,/.test(panelEntryCall) &&
+      /\bagentCardEnabled\s*,/.test(panelEntryCall) &&
+      /cardReport:\s*cardCanStart\s*,/.test(panelEntryCall) &&
+      /hasCard:\s*showRunControls\s*,?/.test(panelEntryCall),
+    "面板传给纯函数的输入：列表状态、组织开关、卡片回报原样、是否挂卡片按 showRunControls",
+    panelEntryCall,
+  );
+  ok(
+    /if \(listRes\.ok\) \{ setAgentCardEnabled\(list\.agentCardEnabled === true\); setListState\("loaded"\); \} else \{ setListState\("failed"\); \}/.test(panel) &&
+      /catch \(e\) \{ setListState\(\(s\) => \(s === "loading" \? "failed" : s\)\);/.test(panel),
+    "面板：列表接口非 2xx 时列表状态置 failed（不会一直停在 loading、两边都没入口）；抛异常时还在 loading 才置 failed（挑错复核 F2）",
   );
   ok(/: entry\.emptyText\}/.test(panel) && !panel.includes("暂无分析记录。可对当前项目已上传的投标 PDF 包发起分析"), "面板：空态说明取纯函数的结果，面板里不再写死原句");
   ok(/\{ ?entry\.showNotYetHint && notYetHint \? \(?[^]{0,200}\{ ?notYetHint ?\}/.test(panel), "面板：「还没纳入」那句按纯函数结果显示");
   ok((panel.match(/onCanStartChange=\{setCardCanStart\}/g) ?? []).length === 2, "面板：两处挂卡片都收卡片的回报（切换时回报值留在面板里）");
 
-  // 卡片：三处回报
+  // 卡片：回报（读取成功三种情形 + 读取失败按 cardReportOnLoadFailure）
   const loadBody = block(cardCode, cardCode.indexOf("const load = useCallback("));
+  const FAIL_REPORT = "const report = cardReportOnLoadFailure(hasLoadedRef.current); if (report !== null) reportCanStart(report);";
   ok(
-    /if \(!res\.ok\) \{ reportCanStart\(false\);/.test(loadBody) &&
-      /catch \{ reportCanStart\(false\);/.test(loadBody) &&
+    loadBody.includes(`if (!res.ok) { ${FAIL_REPORT} return null; }`) &&
+      loadBody.includes(`catch { ${FAIL_REPORT} return null; }`) &&
+      !/reportCanStart\(false\)/.test(loadBody) &&
       loadBody.indexOf("reportCanStart(cardCanStartReport(body.agent))") > -1 &&
       loadBody.indexOf("reportCanStart(cardCanStartReport(body.agent))") < loadBody.indexOf("setData(body.agent)") &&
       /reportRef\.current\?\.\(canStart\)/.test(cardCode) &&
       /reportRef\.current = onCanStartChange;/.test(cardCode),
-    "卡片在 enabled=false 时也回报（读完先回报再存数据）；非 2xx、抛异常时回报 false",
-    loadBody.slice(0, 400),
+    "卡片在 enabled=false 时也回报（读完先回报再存数据）；非 2xx、抛异常时按 cardReportOnLoadFailure：还没读到过数据回报 false，读到过就不回报（挑错复核 F5）",
+    loadBody.slice(0, 500),
+  );
+  ok(
+    /const hasLoadedRef = useRef\(false\)/.test(cardCode) && /hasLoadedRef\.current = true; setData\(body\.agent\);/.test(loadBody) && (cardCode.match(/hasLoadedRef\.current = /g) ?? []).length === 1,
+    "卡片：「读到过数据」只在读取成功时置 true（之后不再改回）",
   );
   const startBody = block(cardCode, cardCode.indexOf("const start = async"));
   const failBlock = block(startBody, startBody.indexOf("if (failure !== null)"));
-  ok(/await load\(\)/.test(failBlock), "卡片：发起请求失败后也重新读取（在失败分支里）", failBlock.slice(0, 300));
-  ok(/jobId:\s*\w+\s*\?\s*\(\s*\w+\.job\?\.jobId \?\? null\s*\)\s*:\s*shownJobIdRef\.current/.test(failBlock) && /shownJobIdRef\.current = data\?\.job\?\.jobId \?\? null/.test(cardCode), "卡片：重新读取也失败时，失败原因挂在当前正在显示的作业号上（ref），照样显示（A1）");
-  ok(/^\{\s*setClientStarting\(true\);/.test(startBody), "卡片：点下去第一件事是进入「正在启动」");
+  // 挑错复核 F2 / F4：状态转移在 reduceCardStart（上面的纯函数用例）；组件里只剩接线，下面几条钉住接线
+  ok(
+    /const \[startState, dispatchStart\] = useReducer\(reduceCardStart, CARD_START_IDLE\);/.test(cardCode) &&
+      /const clientStarting = startState\.starting; const startError = startState\.startError;/.test(cardCode) &&
+      !/useState[^;]*(?:clientStarting|startError)/.test(cardCode) &&
+      !/setClientStarting|setStartError|endStartingAfterSeqRef/.test(cardCode),
+    "卡片：「正在启动 / 启动失败」只来自 reduceCardStart（组件里不再自己 setClientStarting / setStartError）",
+  );
+  ok(/^\{ dispatchStart\(\{ type: "click" \}\);/.test(startBody), "卡片：点下去第一件事是进入「正在启动」", startBody.slice(0, 120));
+  ok(
+    failBlock === '{ const latest = await load(); dispatchStart({ type: "request_failed_reloaded", message: failure, reloaded: latest, shownJobId: shownJobIdRef.current }); return; }',
+    "卡片：发起请求失败后先重新读取，读完才派发「失败已重新读取」（结束「正在启动」与写入原因在同一次转移里，重新读取前不结束——挑错复核 F2 / F4）",
+    failBlock,
+  );
+  ok(
+    /if \(!res\.ok\) \{ failure = [^;]+; \} else \{ dispatchStart\(\{ type: "request_ok", loadSeq: loadSeqRef\.current \}\); \}/.test(startBody) &&
+      /\} await load\(\); \}$/.test(startBody),
+    "卡片：请求成功时派发 request_ok（带当时的读取序号），然后 await load()——读取成功派发 load_ok 结束「正在启动」",
+    startBody.slice(-200),
+  );
+  ok(
+    /const seq = \+\+loadSeqRef\.current/.test(loadBody) && /setData\(body\.agent\); dispatchStart\(\{ type: "load_ok", seq \}\);/.test(loadBody),
+    "卡片：每次读取取一个递增序号，读取成功时带序号派发 load_ok",
+  );
+  ok(
+    /useEffect\(\(\) => \{ shownJobIdRef\.current = data\?\.job\?\.jobId \?\? null; \}, \[data\]\);/.test(cardCode),
+    "卡片：「正在显示的作业号」随数据同步（effect 依赖 [data]）——重新读取也失败时失败原因挂在它上面（A1）",
+  );
+  ok(/dispatchStart\(\{ type: "clear_error" \}\)/.test(block(cardCode, cardCode.indexOf("const cancel = async"))), "卡片：点「取消」时清掉上一次的启动失败原因");
   ok(/buildAgentCardView\(\{\s*data,\s*clientStarting,\s*startError,\s*actionError,\s*busy\s*\}\)/.test(cardCode), "卡片：把数据、正在启动、启动失败、操作错误、取消中都交给纯函数");
   ok(/\{\s*view\.notes\.map\(\(\w+\) => \([^]{0,400}\{\s*\w+\.text\s*\}/.test(cardCode), "卡片：逐条渲染纯函数给的说明（重试句 / 受阻 / 原因 / 文件提示 / 账号说明）");
   ok(/\{\s*view\.footer\.synthesisNote\s*\?\s*\([^]{0,300}\{\s*view\.footer\.synthesisNote\s*\}/.test(cardCode), "卡片：渲染「综合汇总未生成」那句");
   ok(/\{\s*view\.errorLine\s*\?\s*<div[^>]*>\s*\{\s*view\.errorLine\s*\}/.test(cardCode), "卡片：渲染错误行（启动失败原因 / 409 文案）");
   ok(/disabled=\{\s*startButton\.disabled\s*\}/.test(cardCode), "卡片：发起按钮按纯函数给的 disabled（正在启动时不可点）");
   ok(/buildAgentCardView\(/.test(cardCode) && !cardCode.includes("上次 AI 分析已取消") && !cardCode.includes("AI 分析完成，结果已生成"), "卡片：状态文案只来自纯函数");
-  ok(
-    /endStartingAfterSeqRef\.current = loadSeqRef\.current/.test(startBody) &&
-      /const seq = \+\+loadSeqRef\.current/.test(loadBody) &&
-      /if \(\w+ !== null && seq > \w+\) \{\s*endStartingAfterSeqRef\.current = null;\s*setClientStarting\(false\);/.test(loadBody),
-    "卡片：发起请求成功后，之后开始的任何一次读取成功都结束「正在启动」（不论作业号；请求前已发出的轮询不算）（A2）",
-  );
   ok(!/expectedJobId|createdJobId/.test(cardCode), "卡片：不再按「作业号等于返回的那个」判断（不会一直停住）");
   ok(/\}, \[projectId, reportCanStart\]\);/.test(cardCode) && !/\[projectId, onCanStartChange\]/.test(cardCode), "卡片：回报回调放在 ref 里，读取函数不随父组件传的回调变化（不会反复读取）");
 
@@ -469,10 +642,14 @@ async function main() {
   ok(iCan > -1 && iLock > iCan, "一键分析发起：拿锁之前先判能不能用卡片发起（过不了 403、不碰记录）", { iCan, iLock });
   ok(iLegacy > iLock && iLegacy < iCancel, "一键分析发起时先查旧管线在不在跑，再取消旧单（发起时没有查旧管线即失败）", { iLegacy, iCancel });
   ok(iStop > iLock && iStop < iCancel, "一键分析发起：停掉旧管线失败待重试在取消旧单之前");
+  const iRecheck = startFn.indexOf("if (await hasLegacyRunInFlight(tx", iStop);
   ok(
-    /if \(\w+\.claimedByWorker && \(await hasLegacyRunInFlight\(tx, input\.orgId, input\.projectId\)\)\) \{\s*return \{ ok: false, code: "ACTIVE_JOB_EXISTS", error: SINGLE_ENTRY_TEXT\.blockedByLegacy \};/.test(startFn) &&
-      startFn.indexOf("claimedByWorker") < iCancel,
-    "一键分析发起：那一单被定时任务刚认领（claimedByWorker）且旧管线在跑 → 409 ACTIVE_JOB_EXISTS，在取消旧单之前",
+    /await runTenderStartBeforeSupersedeHookForTests\(\); await supersedeLegacyRetryPending\(tx, input\.orgId, input\.projectId\); if \(await hasLegacyRunInFlight\(tx, input\.orgId, input\.projectId\)\) \{ return \{ ok: false, code: "ACTIVE_JOB_EXISTS", error: SINGLE_ENTRY_TEXT\.blockedByLegacy \};/.test(startFn) &&
+      iRecheck > iStop &&
+      iRecheck < iCancel &&
+      !/claimedByWorker/.test(startFn),
+    "一键分析发起：停掉失败待重试之后无条件再查一次旧管线在不在跑 → 409 ACTIVE_JOB_EXISTS，在取消旧单、建作业之前（不看 claimedByWorker，挑错复核 F1）",
+    { iStop, iRecheck, iCancel },
   );
   ok(/return row \? isLegacyRunInFlight\(row, TENDER_WORKFORCE_ANALYSIS_VERSION\) : false;/.test(se) && /status: \{ in: \[\.\.\.LEGACY_IN_FLIGHT_STATUSES\] \}/.test(se), "生产查询 hasLegacyRunInFlight 用的就是纯判定 isLegacyRunInFlight 与同一个状态常量（A12）");
   ok(!/pg_advisory_xact_lock/.test(svc) && !/db\.\$transaction/.test(svc), "trigger-service 不自己开事务拿锁（锁都经 single-entry.ts，带 lock_timeout）");
@@ -519,6 +696,12 @@ async function main() {
       /try \{ starting = await isTenderStartInProgress\([^]*?\} catch \{ starting = false; \}/.test(statusFn) &&
       /try \{ const running =[^]*?computePackageHint\([^]*?\} catch \{ packageHint = null; \}/.test(statusFn),
     "卡片接口：canStart / starting / packageHint 各在自己的出错兜底里",
+  );
+  ok(
+    /const running = \(await hasLegacyRunInFlight\(db, input\.orgId, input\.projectId\)\) \|\| \(await hasWorkforceJobRunning\(db, input\.orgId, input\.projectId\)\);/.test(statusFn) &&
+      !/findWorkforceBlocking/.test(statusFn) &&
+      /status: \{ in: \[\.\.\.TENDER_JOB_RUNNING_STATUSES\] \}/.test(block(se, se.indexOf("export async function hasWorkforceJobRunning"))),
+    "卡片接口：文件提示的「有一次分析在跑」= 旧管线在跑，或作业排队 / 分析中（TENDER_JOB_RUNNING_STATUSES；等人处理、等审批不算，挑错复核 F8）",
   );
   ok(!/getTenderPackageDocuments/.test(svc), "卡片接口的文件提示不调 getTenderPackageDocuments（不读存储、不回写指纹）");
   ok(/viewer: \{ userId: access\.user\.id, role: access\.user\.role \}/.test(agentRoute) && !/@\/lib\/db/.test(agentRoute) && !/\bdb\./.test(agentRoute), "卡片接口路由把当前用户传进状态函数，不直接连数据库");

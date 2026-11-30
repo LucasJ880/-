@@ -5,7 +5,7 @@
  *   DATABASE_URL=… DIRECT_URL=… NODE_ENV=test DATABASE_ENVIRONMENT=isolated JWT_SECRET=… \
  *     npx tsx src/lib/tender-workforce/__tests__/single-entry-db.isolated.test.ts
  *
- * openspec change tender-analysis-single-entry，design D14 第 2 层的 11 组用例：直接调路由导出的处理函数
+ * openspec change tender-analysis-single-entry，design D14 第 2 层的 12 组用例：直接调路由导出的处理函数
  * （带 createSession 签的会话 cookie），对应 tender/analysis-single-entry 的各条 Scenario。
  * 全部数据为夹具；不调模型（作业只建不跑）、不发邮件。夹具里当招标文件的 ProjectDocument 一律 source: "upload"
  * （FIX-19 之后招标文件包只认招标文件包判定认的文件；不靠旧数据兜底）。
@@ -75,7 +75,7 @@ async function main() {
   const reanalyzeRoute = await import("@/app/api/projects/[id]/tender-analysis/runs/[runId]/reanalyze/route");
   const filesRoute = await import("@/app/api/projects/[id]/files/route");
   const { buildPanelEntryView } = await import("../agent-card-view");
-  const { runWithTenderStartLock } = await import("../single-entry");
+  const { runWithTenderStartLock, setTenderStartBeforeSupersedeHookForTests } = await import("../single-entry");
   const fsMod = await import("node:fs");
 
   console.log("FIX-18 招标分析只留一个入口 — 隔离库");
@@ -291,13 +291,47 @@ async function main() {
 
       const p2 = await mkProject(fxA.orgId, ownerA.id, "g2b");
       const f = await mkLegacyRun(fxA.orgId, p2, "FAILED", { attemptCount: 2 });
-      // 发起之前定时任务已经认领（EXTRACTING）：被锁内第一步的「旧管线在跑」预检挡住。
-      // 「标记那一下才被认领」的交错见 single-entry.test.ts 的假事务用例与源码断言
+      // 发起之前定时任务已经认领（EXTRACTING）：被锁内第一步的「旧管线在跑」预检挡住
       await db.tenderAnalysisRun.update({ where: { id: f.id }, data: { status: "EXTRACTING" } });
       const s2 = await agentPost(ownerA, p2, { action: "start", requestId: randomUUID() });
       ok(s2.status === 409 && s2.body.code === "ACTIVE_JOB_EXISTS" && s2.body.error === TEXT.blockedByLegacy, "2：预检——那一单在发起前已被定时任务认领（EXTRACTING）时返回 409", s2.body);
       ok((await jobsOf(fxA.orgId, p2)).length === 0, "2：被挡住时不建作业");
       await resetProject(fxA.orgId, p2);
+
+      // 交错（挑错复核 F1）：定时任务在锁内第一次查之后、标记之前认领了那一单。定时任务认领不拿这把锁，
+      // 这里用测试注入口在标记前一刻、从另一条连接（全局 db，不在发起的事务里）做与 worker.ts claimRun 相同的条件更新并提交。
+      // 标记时 findMany 已找不到它（claimedByWorker 为 false），只有「标记后无条件重查」才挡得住
+      for (const action of ["start", "restart"] as const) {
+        const p3 = await mkProject(fxA.orgId, ownerA.id, `g2c-${action}`);
+        const prior = action === "restart" ? await mkJob(fxA.orgId, ownerA.id, p3, "needs_human") : null;
+        const fr = await mkLegacyRun(fxA.orgId, p3, "FAILED", { attemptCount: 2 });
+        let claimedCount = -1;
+        setTenderStartBeforeSupersedeHookForTests(async () => {
+          const now = new Date();
+          const claimed = await db.tenderAnalysisRun.updateMany({
+            where: { id: fr.id, status: "FAILED", attemptCount: 2, OR: [{ leaseExpiresAt: null }, { leaseExpiresAt: { lte: now } }, { status: { in: ["PENDING", "FAILED"] } }] },
+            data: { status: "EXTRACTING", attemptCount: { increment: 1 }, leaseOwner: "tender-worker:fix18-test", leaseExpiresAt: new Date(now.getTime() + 300_000), nextAttemptAt: null, workerStep: "CLAIMED" },
+          });
+          claimedCount = claimed.count;
+        });
+        let s3: Res;
+        try {
+          s3 = await agentPost(ownerA, p3, { action, requestId: randomUUID() });
+        } finally {
+          setTenderStartBeforeSupersedeHookForTests(null);
+        }
+        ok(claimedCount === 1, `2：交错（${action}）——注入口里模拟的定时任务认领已提交`, { claimedCount });
+        ok(s3.status === 409 && s3.body.code === "ACTIVE_JOB_EXISTS" && s3.body.error === TEXT.blockedByLegacy, `2：交错（${action}）——标记前一刻被定时任务认领时返回 409 / ACTIVE_JOB_EXISTS / 文案`, s3.body);
+        const jr = await jobsOf(fxA.orgId, p3);
+        ok(
+          prior ? jr.length === 1 && jr[0].id === prior && jr[0].status === "needs_human" : jr.length === 0,
+          `2：交错（${action}）——不建作业${prior ? "，等人处理的旧作业不被取消" : ""}`,
+          jr,
+        );
+        const lr3 = await db.tenderAnalysisRun.findUniqueOrThrow({ where: { id: fr.id }, select: { status: true, attemptCount: true } });
+        ok(lr3.status === "EXTRACTING" && lr3.attemptCount === 3, `2：交错（${action}）——旧管线那一单照旧由定时任务跑（EXTRACTING，没被标成已被替代）`, lr3);
+        await resetProject(fxA.orgId, p3);
+      }
     }
 
     /* ══════════ 3. 一键分析在跑（组织开着）：旧管线三个入口 409 ══════════ */
@@ -485,6 +519,104 @@ async function main() {
       await mkLegacyRun(fxA.orgId, p5, "REVIEW_REQUIRED", { documentIds: [e1.id, e2.id] });
       ok(JSON.stringify(agentOf(await agentGet(ownerA, p5)).packageHint) === JSON.stringify({ kind: "ready" }), "6：最新记录已纳入全部能读的文件、没有作业 → ready（不出「还没纳入」）");
       await resetProject(fxA.orgId, p5);
+
+      // 挑错复核 F8 / F3（变异 X21）：「有一次分析在跑」与卡片发起按钮的显示条件一致——
+      // 作业排队 / 分析中（卡片没有发起按钮）→ null；等人处理 / 等审批（卡片有「重新分析」）→ 照常按文件数算
+      for (const [status, expectCount] of [
+        ["queued", null],
+        ["running", null],
+        ["needs_human", 2],
+        ["awaiting_approval", 2],
+      ] as const) {
+        const pj = await mkProject(fxA.orgId, ownerA.id, `g6f-${status}`, 0);
+        const j1 = await mkDoc(pj, "RFP main.pdf");
+        const j2 = await mkDoc(pj, "Addendum 1.pdf");
+        await mkLegacyRun(fxA.orgId, pj, "REVIEW_REQUIRED", { documentIds: [j1.id, j2.id] });
+        await mkDoc(pj, "Appendix A.pdf");
+        await mkDoc(pj, "Appendix B.pdf");
+        await mkJob(fxA.orgId, ownerA.id, pj, status);
+        const a = agentOf(await agentGet(ownerA, pj));
+        const h = a.packageHint as { kind?: string; count?: number } | null;
+        ok(
+          expectCount === null ? h === null : h?.kind === "not_yet_analyzed" && h.count === expectCount,
+          `6：作业 ${status}、最新记录之后又传了 2 个文件 → packageHint ${expectCount === null ? "为 null（卡片没有发起按钮）" : "按文件数给 2（卡片有「重新分析」）"}`,
+          { status, canStart: a.canStart, packageHint: h },
+        );
+        await resetProject(fxA.orgId, pj);
+      }
+
+      // 挑错复核 F3（变异 X18）：文件提示取最新一条记录——两条记录纳入数不同
+      const p7 = await mkProject(fxA.orgId, ownerA.id, "g6g", 0);
+      const k1 = await mkDoc(p7, "RFP main.pdf");
+      const k2 = await mkDoc(p7, "Addendum 1.pdf");
+      const k3 = await mkDoc(p7, "Appendix A.pdf");
+      await mkDoc(p7, "Appendix B.pdf");
+      const older = await mkLegacyRun(fxA.orgId, p7, "REVIEW_REQUIRED", { documentIds: [k1.id] });
+      const newer = await mkLegacyRun(fxA.orgId, p7, "REVIEW_REQUIRED", { documentIds: [k1.id, k2.id, k3.id] });
+      await db.tenderAnalysisRun.update({ where: { id: older.id }, data: { createdAt: new Date(Date.now() - 3_600_000) } });
+      await db.tenderAnalysisRun.update({ where: { id: newer.id }, data: { createdAt: new Date() } });
+      const h7 = agentOf(await agentGet(ownerA, p7)).packageHint as { kind?: string; count?: number } | null;
+      ok(h7?.kind === "not_yet_analyzed" && h7.count === 1, "6：两条记录（早的纳入 1 个、新的纳入 3 个，共 4 个文件）→ 按最新那条给 1（不是 3）", h7);
+      await resetProject(fxA.orgId, p7);
+
+      // 挑错复核 F3（变异 X17）：用户级开关的角色按岗位派生——不在用户名单里，岗位派生出的角色（sales）在角色名单里 → 能用卡片发起
+      const fxC = await seedWorkforceFixture("fix18c");
+      const prevUserAllow = process.env.WORKFORCE_RUNTIME_USER_ALLOWLIST;
+      const prevRoleAllow = process.env.WORKFORCE_RUNTIME_ROLE_ALLOWLIST;
+      const extraUsers: string[] = [];
+      try {
+        const { seedOrgAuthorizationProfiles } = await import("@/lib/authorization/seed-org-profiles");
+        await db.organization.update({ where: { id: fxC.orgId }, data: { industryPackId: "window_covering_services_v1" } });
+        await seedOrgAuthorizationProfiles(fxC.orgId);
+        const mkMember = async (label: string): Promise<U> => {
+          const u = await db.user.create({
+            data: { email: `fix18_${label}_${fxC.tag}@test.qingyan.local`, name: `FIX18 ${label}`, role: "user", status: "active" },
+            select: { id: true, email: true, role: true },
+          });
+          extraUsers.push(u.id);
+          await db.organizationMember.create({ data: { orgId: fxC.orgId, userId: u.id, role: "org_member", status: "active" } });
+          return { id: u.id, email: u.email ?? "", role: u.role };
+        };
+        const rep = await mkMember("rep");
+        const plain = await mkMember("plain");
+        const salesRep = await db.roleProfile.findUniqueOrThrow({ where: { orgId_key: { orgId: fxC.orgId, key: "sales_rep" } }, select: { id: true } });
+        await db.principalRoleBinding.create({ data: { orgId: fxC.orgId, principalType: "HUMAN", principalId: rep.id, roleProfileId: salesRep.id, status: "active" } });
+        process.env.TENDER_WORKFORCE_ANALYSIS_ORG_ALLOWLIST = `${fxA.orgId},${fxC.orgId}`;
+        process.env.WORKFORCE_RUNTIME_USER_ALLOWLIST = "";
+        process.env.WORKFORCE_RUNTIME_ROLE_ALLOWLIST = "sales";
+        const pRep = await mkProject(fxC.orgId, rep.id, "g6h-rep");
+        const pPlain = await mkProject(fxC.orgId, plain.id, "g6h-plain");
+        const gRep = await agentGet(rep, pRep);
+        const gPlain = await agentGet(plain, pPlain);
+        ok(
+          gRep.status === 200 && agentOf(gRep).enabled === true && agentOf(gRep).canStart === true,
+          "6：平台角色 user、绑了 sales_rep 岗位（派生为 sales）、不在用户名单里、角色名单只有 sales → canStart=true（角色按岗位派生）",
+          { status: gRep.status, agent: agentOf(gRep) },
+        );
+        ok(
+          gPlain.status === 200 && agentOf(gPlain).enabled === true && agentOf(gPlain).canStart === false,
+          "6：同一组织里没绑岗位的人（派生为 user）→ canStart=false",
+          { status: gPlain.status, agent: agentOf(gPlain) },
+        );
+        await resetProject(fxC.orgId, pRep);
+        await resetProject(fxC.orgId, pPlain);
+      } finally {
+        process.env.TENDER_WORKFORCE_ANALYSIS_ORG_ALLOWLIST = fxA.orgId;
+        process.env.WORKFORCE_RUNTIME_USER_ALLOWLIST = prevUserAllow;
+        process.env.WORKFORCE_RUNTIME_ROLE_ALLOWLIST = prevRoleAllow ?? "";
+        // 本例的项目、岗位与人在这里清掉（组织要在项目之后删）；删不掉的留作残留，不影响断言
+        const fxCProjects = await db.project.findMany({ where: { orgId: fxC.orgId }, select: { id: true } });
+        for (const { id: pid } of fxCProjects) {
+          await db.tenderAnalysisRun.deleteMany({ where: { projectId: pid } }).catch(() => {});
+          await db.projectDocument.deleteMany({ where: { projectId: pid } }).catch(() => {});
+          await db.project.delete({ where: { id: pid } }).catch(() => {});
+        }
+        await db.principalRoleBinding.deleteMany({ where: { orgId: fxC.orgId } }).catch(() => {});
+        await db.organizationMember.deleteMany({ where: { orgId: fxC.orgId, userId: { in: extraUsers } } }).catch(() => {});
+        await db.roleProfile.deleteMany({ where: { orgId: fxC.orgId } }).catch(() => {});
+        await cleanupWorkforceFixture(fxC).catch(() => {});
+        await db.user.deleteMany({ where: { id: { in: extraUsers } } }).catch(() => {});
+      }
     }
 
     /* ══════════ 7. 开了一键分析的组织：上传后不自动发起（做法 B） ══════════ */

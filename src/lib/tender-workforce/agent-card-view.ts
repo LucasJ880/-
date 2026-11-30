@@ -125,6 +125,68 @@ export function cardCanStartReport(payload: AgentCardPayload | null | undefined)
   return Boolean(payload && payload.enabled === true && payload.canStart === true);
 }
 
+/**
+ * 卡片读取失败（非 2xx、抛异常）时回报什么（挑错复核 F5）：还没读到过任何数据 → false（面板显示旧按钮）；
+ * 已经读到过数据 → null，不回报，保留上一次的回报（卡片还显示着上一次的数据和按钮，面板不再多出一套旧按钮）。
+ */
+export function cardReportOnLoadFailure(hasLoadedData: boolean): false | null {
+  return hasLoadedData ? null : false;
+}
+
+/** 卡片「正在启动 / 启动失败」这段客户端状态（design D10；挑错复核 F2 / F4 抽成纯函数） */
+export type CardStartState = {
+  /** 「正在启动…」 */
+  starting: boolean;
+  /** 发起请求成功时的读取序号：此后开始的任何一次读取成功都结束「正在启动」；null = 请求还没成功 */
+  endAfterSeq: number | null;
+  /** 最近一次发起失败的原因与当时挂的作业号 */
+  startError: { message: string; jobId: string | null } | null;
+};
+
+export const CARD_START_IDLE: CardStartState = { starting: false, endAfterSeq: null, startError: null };
+
+export type CardStartEvent =
+  /** 点了「开始 AI 分析 / 重新分析」 */
+  | { type: "click" }
+  /** 发起请求成功；loadSeq = 此刻最后一次读取的序号（请求成功前已发出的读取不算） */
+  | { type: "request_ok"; loadSeq: number }
+  /** 序号为 seq 的读取成功 */
+  | { type: "load_ok"; seq: number }
+  /**
+   * 发起请求失败，且失败后的重新读取已经结束：reloaded = 重新读到的数据（读取也失败时为 null），
+   * shownJobId = 此刻卡片正在显示的作业号。
+   */
+  | { type: "request_failed_reloaded"; message: string; reloaded: Pick<AgentCardPayload, "job"> | null; shownJobId: string | null }
+  /** 点了「取消」：清掉上一次的启动失败原因 */
+  | { type: "clear_error" };
+
+/**
+ * 状态转移：
+ * - 点下去：进入「正在启动」，清掉上一次的失败原因；
+ * - 请求成功：记下序号，仍在「正在启动」，等之后开始的一次读取成功再结束（不论读到的作业号）；
+ * - 请求失败：一直保持「正在启动」到重新读取结束，再同时写入失败原因、结束「正在启动」（中间不闪回旧状态和可点的按钮）；
+ *   失败原因挂在重新读到的作业号上，重新读取也失败时挂在当前正在显示的作业号上（照样显示）。
+ */
+export function reduceCardStart(state: CardStartState, event: CardStartEvent): CardStartState {
+  switch (event.type) {
+    case "click":
+      return { starting: true, endAfterSeq: null, startError: null };
+    case "request_ok":
+      return { ...state, endAfterSeq: event.loadSeq };
+    case "load_ok":
+      if (state.endAfterSeq !== null && event.seq > state.endAfterSeq) return { ...state, starting: false, endAfterSeq: null };
+      return state;
+    case "request_failed_reloaded":
+      return {
+        starting: false,
+        endAfterSeq: null,
+        startError: { message: event.message, jobId: event.reloaded ? (event.reloaded.job?.jobId ?? null) : event.shownJobId },
+      };
+    case "clear_error":
+      return state.startError === null ? state : { ...state, startError: null };
+  }
+}
+
 /** 卡片上的文件提示句（「还没纳入」与面板是 FIX-13 的同一句、同一个 N） */
 export function packageHintText(hint: AgentCardPayload["packageHint"]): string | null {
   if (!hint) return null;

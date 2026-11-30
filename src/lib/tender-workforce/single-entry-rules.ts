@@ -31,6 +31,15 @@ export const TENDER_JOB_BLOCKING_STATUSES = [
 /** 只能由人恢复的两种等待（design D5：组织关了一键分析时不算在跑） */
 export const TENDER_JOB_HUMAN_WAIT_STATUSES = ["awaiting_approval", "needs_human"] as const;
 
+/**
+ * 作业「正在排队或分析中」（卡片显示「AI 分析已排队 / 分析中」、没有发起按钮）：活跃阻断集去掉等审批、等人处理。
+ * 卡片接口算文件提示时用它判断「有一次分析在跑」，与卡片发起按钮的显示条件一致（挑错复核 F8）：
+ * 等人处理 / 等审批时卡片有「重新分析」按钮，文件提示照常算。
+ */
+export const TENDER_JOB_RUNNING_STATUSES = TENDER_JOB_BLOCKING_STATUSES.filter(
+  (s) => !(TENDER_JOB_HUMAN_WAIT_STATUSES as readonly string[]).includes(s),
+);
+
 /** 旧管线「在跑」的状态（与 enqueue-helpers 的可抢占集合相同：PENDING / EXTRACTING / ANALYZING） */
 export const LEGACY_IN_FLIGHT_STATUSES = SUPERSEDABLE_RUN_STATUSES;
 

@@ -12,17 +12,21 @@
  * 「查看执行详情」链接到既有 Workforce Job Center（§25/§26）。
  *
  * FIX-18（openspec change tender-analysis-single-entry）：显示全部由纯函数 buildAgentCardView 算
- * （src/lib/tender-workforce/agent-card-view.ts）；点下去到读到新作业之间显示「正在启动…」；发起失败后也重新读取；
- * 每次读完把「能不能用卡片发起」回报给面板（接口失败、非 2xx、enabled=false 都回报 false）；按钮用主题里定义过的颜色。
+ * （src/lib/tender-workforce/agent-card-view.ts）；点下去到读到新作业之间显示「正在启动…」，状态转移在纯函数 reduceCardStart；
+ * 发起失败后也重新读取，读完才写入失败原因、结束「正在启动」；每次读完把「能不能用卡片发起」回报给面板（enabled=false 回报 false；
+ * 还没读到过数据时接口失败、非 2xx 回报 false，已经读到过数据时保留上一次的回报）；按钮用主题里定义过的颜色。
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api-fetch";
 import { useNavigationAccess } from "@/lib/navigation/use-navigation-access";
 import {
   AGENT_CARD_TEXT,
+  CARD_START_IDLE,
   buildAgentCardView,
   cardCanStartReport,
+  cardReportOnLoadFailure,
+  reduceCardStart,
   type AgentCardPayload,
   type CardNoteTone,
   type CardTone,
@@ -80,13 +84,15 @@ export function TenderAnalysisAgentCard({ projectId, onAnalysisFinished, onCanSt
   const [data, setData] = useState<AgentCardPayload | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  // FIX-18：点下去之后、请求成功后第一次读到卡片数据之前，卡片显示「正在启动…」（建单还没完成的情形由接口的 starting 覆盖）
-  const [clientStarting, setClientStarting] = useState(false);
-  const [startError, setStartError] = useState<{ message: string; jobId: string | null } | null>(null);
-  // 每次读取的序号；发起请求成功时记下当时的序号，之后开始的任何一次读取成功都结束「正在启动」
-  // （请求成功前就已发出的轮询读取不算，免得读到旧数据就结束）
+  // FIX-18：「正在启动 / 启动失败」的状态转移在纯函数 reduceCardStart 里（design D10）：点下去之后、请求成功后
+  // 第一次读到卡片数据之前显示「正在启动…」（建单还没完成的情形由接口的 starting 覆盖）；请求失败时保持到重新读取结束
+  const [startState, dispatchStart] = useReducer(reduceCardStart, CARD_START_IDLE);
+  const clientStarting = startState.starting;
+  const startError = startState.startError;
+  // 每次读取的序号：请求成功时记下当时的序号，之后开始的读取成功才结束「正在启动」（请求成功前就已发出的轮询读取不算）
   const loadSeqRef = useRef(0);
-  const endStartingAfterSeqRef = useRef<number | null>(null);
+  // 读到过数据没有：读取失败时只有还没读到过数据才回报 false（cardReportOnLoadFailure）
+  const hasLoadedRef = useRef(false);
   // 当前正在显示的作业号：发起失败后重新读取也失败时，失败原因挂在它上面（照样显示）
   const shownJobIdRef = useRef<string | null>(null);
   // 同一次"启动意图"内保持稳定（双击共享同一 requestId → 服务端幂等）；
@@ -106,21 +112,20 @@ export function TenderAnalysisAgentCard({ projectId, onAnalysisFinished, onCanSt
     try {
       const res = await apiFetch(`/api/projects/${projectId}/tender-analysis/agent`);
       if (!res.ok) {
-        reportCanStart(false);
+        const report = cardReportOnLoadFailure(hasLoadedRef.current);
+        if (report !== null) reportCanStart(report);
         return null;
       }
       const body = (await res.json()) as { agent: AgentCardPayload };
       // 回报在任何提前返回之前（enabled=false 时回报 false）
       reportCanStart(cardCanStartReport(body.agent));
+      hasLoadedRef.current = true;
       setData(body.agent);
-      const endAfter = endStartingAfterSeqRef.current;
-      if (endAfter !== null && seq > endAfter) {
-        endStartingAfterSeqRef.current = null;
-        setClientStarting(false);
-      }
+      dispatchStart({ type: "load_ok", seq });
       return body.agent;
     } catch {
-      reportCanStart(false);
+      const report = cardReportOnLoadFailure(hasLoadedRef.current);
+      if (report !== null) reportCanStart(report);
       /* 静默：状态轮询失败不打扰用户 */
       return null;
     }
@@ -155,9 +160,7 @@ export function TenderAnalysisAgentCard({ projectId, onAnalysisFinished, onCanSt
   }, [data, onAnalysisFinished]);
 
   const start = async (restart: boolean) => {
-    setClientStarting(true);
-    endStartingAfterSeqRef.current = null;
-    setStartError(null);
+    dispatchStart({ type: "click" });
     setActionError(null);
     let failure: string | null = null;
     try {
@@ -170,18 +173,16 @@ export function TenderAnalysisAgentCard({ projectId, onAnalysisFinished, onCanSt
       if (!res.ok) {
         failure = body.error ?? "操作失败，请稍后重试";
       } else {
-        // 请求成功：之后任何一次读取成功都结束「正在启动」（不论读到的作业号是不是这次返回的那个）
-        endStartingAfterSeqRef.current = loadSeqRef.current;
+        // 请求成功：之后开始的任何一次读取成功都结束「正在启动」（不论读到的作业号是不是这次返回的那个）
+        dispatchStart({ type: "request_ok", loadSeq: loadSeqRef.current });
       }
     } catch {
       failure = "操作失败，请稍后重试";
     }
     if (failure !== null) {
-      // 发起失败后也重新读取：上一次分析可能已被取消（design D10）
-      setClientStarting(false);
+      // 发起失败后也重新读取（上一次分析可能已被取消，design D10）；读完才同时写入失败原因、结束「正在启动」
       const latest = await load();
-      // 重新读取也失败时，失败原因挂在当前正在显示的作业上（没有作业时为 null），照样显示
-      setStartError({ message: failure, jobId: latest ? (latest.job?.jobId ?? null) : shownJobIdRef.current });
+      dispatchStart({ type: "request_failed_reloaded", message: failure, reloaded: latest, shownJobId: shownJobIdRef.current });
       return;
     }
     // 读失败时保持「正在启动」并按 8 秒轮询，下一次读取成功就结束
@@ -192,7 +193,7 @@ export function TenderAnalysisAgentCard({ projectId, onAnalysisFinished, onCanSt
     if (!data?.job) return;
     setBusy(true);
     setActionError(null);
-    setStartError(null);
+    dispatchStart({ type: "clear_error" });
     try {
       const res = await apiFetch(`/api/projects/${projectId}/tender-analysis/agent`, {
         method: "POST",
