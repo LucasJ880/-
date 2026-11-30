@@ -109,7 +109,7 @@ async function main() {
     ok(meta.projectId === undefined || meta.projectId === null, "不设 metadata.projectId（一键分析认不出它）", meta.projectId);
     ok(typeof meta.goal === "string" && !String(meta.goal).includes("Fixture Bins") && !JSON.stringify(meta).includes("987654") && !JSON.stringify(meta).includes("City of Example"), "标题与元数据里没有项目名、采购方与金额", meta.goal);
     const steps = await db.agentRunStep.findMany({ where: { runId: job.id }, orderBy: { createdAt: "asc" }, select: { stepKey: true, title: true } });
-    ok(steps.length === 6 && steps.map((s) => s.stepKey).join(",") === "research_clauses,research_prior_awards,research_similar,research_wave2_full,research_wave2_relaxed,research_trunk", "六步计划已落库", steps.map((s) => s.stepKey));
+    ok(steps.length === 7 && steps.map((s) => s.stepKey).join(",") === "research_clauses,research_prior_awards,research_similar,research_wave2_full,research_wave2_relaxed,research_verify,research_trunk", "七步计划已落库", steps.map((s) => s.stepKey));
     ok(steps.every((s) => !s.title.includes("Fixture Bins")), "步骤标题里没有项目名");
     ok(meta.plannerLlmCalls === 0, "规划模型调用为 0", meta.plannerLlmCalls);
 
