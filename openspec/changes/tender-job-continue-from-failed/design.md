@@ -2,7 +2,7 @@
 
 ## Context
 
-动机见 proposal。来源与 FIX-20 相同，即 Evan 2026-11-22 对「12-3 Indoor Canadian Flag」的生产实测。需求原话是：「关键步骤最终失败时，提供『从失败的这一步继续』，复用已完成步骤的产出，不从头重跑」。以下逐条读代码核对。初稿基于 main `2ef4f9c8`；2026-11-30 开工复核时按 main `6696e21b`（已含 FIX-20 #607、FIX-15 #614、FIX-19 #610、FIX-18 #629 及各自的归档）重核了全部引用，FIX-18 的部分改按它合并后的代码与主规格 `tender/analysis-single-entry` 写，改了哪些见文末「开工复核」。
+动机见 proposal。来源与 FIX-20 相同，即 Evan 2026-11-22 对「12-3 Indoor Canadian Flag」的生产实测。需求原话是：「关键步骤最终失败时，提供『从失败的这一步继续』，复用已完成步骤的产出，不从头重跑」。以下逐条读代码核对。初稿基于 main `2ef4f9c8`；2026-11-30 开工复核时按 main `6696e21b`（已含 FIX-20 #607、FIX-15 #614、FIX-19 #610、FIX-18 #629 及各自的归档）重核了全部引用，FIX-18 的部分改按它合并后的代码与主规格 `tender/analysis-single-entry` 写，改了哪些见文末「开工复核」。五个维度审查之后的第一轮修订（同日，main 已到 `989b703c`，含 BIDPAGE-8）改了哪些见文末「第一轮修订」；正文已按修订后的写法更新，行号仍以 `6696e21b` 为准。
 
 **「重新分析」是从头来**
 - 它先取消旧 Job（`cancelAgentRun`），再新建 Job（`src/lib/tender-workforce/trigger-service.ts:182-230`）。
@@ -81,7 +81,7 @@
 - `src/lib/workforce-runtime/processor.ts`：不改；继续后的 Job 由它照常认领。
 - `src/lib/tender-workforce/deterministic-plan.ts`：不改。
 - `src/lib/tender-workforce/single-entry.ts`、`single-entry-rules.ts`：只引用（锁、`canUserStartFromCard`、`hasLegacyRunInFlight`、`supersedeLegacyRetryPending`、测试注入口、文案），不改。
-- `src/lib/tender-auto-analysis/package.ts`：只加一个默认关的只读选项 `noHashBackfill`，选包规则与原有调用方的行为不变。
+- `src/lib/tender-auto-analysis/package.ts`：不改。实施时曾加一个只读选项 `noHashBackfill`，第一轮修订改为对照记录里的文件集合（D1 第 6 条）后去掉，文件与 main 相同。
 - `src/app/api/workforce/jobs/**` 与 `src/app/(main)/workforce/**`：作业页不加按钮。
 - `src/lib/tender-auto-analysis/alerts.ts` 的完成通知（`:130-254`，归 FIX-16）。
 - `src/lib/runtime-architecture/runtime-architecture-baseline.json`：不改。
@@ -91,7 +91,7 @@
 
 ### D1 关键步骤与可继续的条件（全部确定性）
 
-**关键步骤** = 招投标确定性计划里综合汇总以外的每一步。FIX-20 之后，综合汇总因执行失败会被降级、不再让 Job 停下；剩下的步骤一旦失败，第 9 步就到不了。
+**关键步骤**（只在本文里用来说明动机，规格不定义它）= 招投标确定性计划里综合汇总以外的每一步。FIX-20 之后，综合汇总因执行失败会被降级、不再让 Job 停下；剩下的步骤一旦失败，第 9 步就到不了。可继续判定本身不区分哪一步失败：FIX-20 之前就停在综合汇总上的旧 Job 也可继续（第 3 条）。第一轮修订（C2）删掉了规格里「关键步骤 SHALL 定义为…」那一句，它与「旧 Job 停在综合汇总可继续」的场景对不上。
 
 **可继续**需要同时满足下面八条。判定写成纯函数，放在新文件 `src/lib/tender-workforce/continue-eligibility.ts`（不连数据库，CI 单测可以直接引用），由 `trigger-service.ts` 读出数据后调用；不读错误原文。
 
@@ -103,28 +103,35 @@
    - 契约类与权限类的码（`workforce_task_invalid`、`HANDOFF_*`、`handoff_build_failed`、`no_tool`、执行策略类、鉴权拒绝类）不可继续：这说明持久状态坏了，或权限变了，重跑那一步也没用。
 4. **没有执行中或等待审批的步骤。**
 5. **分析记录。** 按幂等键找到的分析记录为 `AGENT_FAILED`，且错误码不是 `cancelled`。
-6. **文件指纹不变。** 分析记录的 `sourceHashFingerprint` 等于当前文件包重新算出的指纹，算法与发起时相同（`analysis-run-service.ts` 建记录那一段：`getTenderPackageDocuments(projectId, { failOnMissingHash: true })` 后 `computePackageFingerprint`）。缺内容指纹的，同样判为不可继续。重算是只读的：新函数 `computeCurrentWorkforcePackageFingerprint`（`analysis-run-service.ts`）多带一个本 change 给 `tender-auto-analysis/package.ts` 加的选项 `noHashBackfill`，缺内容指纹、有存储地址的文件不读存储、不回写指纹，直接按缺指纹算（见 Risks「重算指纹只读」）。
+6. **文件包没变（第一轮修订 A1 改写）。** 对照**这次分析记录里记下的文件集合**判两件事，不看页数与解析状态：
+   - 记下的文件都还在、内容指纹没变。记下的集合是 `TenderAnalysisRunDocument`（文件号 + 当时的内容指纹），一键分析建记录时由 `tenderAnalysisRun.create` 的嵌套 `documents.create` 与 `sourceHashFingerprint` 一起写入，用的是同一组文件（`analysis-run-service.ts` 建记录那一段，`computePackageFingerprint(docs)` 与 `documents: { create: docs.map(…) }`），开工时核实过齐全，所以没有停下回报。文件被删时这一行随之级联删掉（`schema.prisma` 的 `onDelete: Cascade`），所以先拿记下的集合按发起时同一算法重算指纹（`computePackageFingerprintFromPairs`），与记录上的 `sourceHashFingerprint` 对照，删了一份就对不上；再逐份对照项目文件现在的 `contentHash`，替换了内容就对不上。记下的集合为空、记录上没有指纹，都判为变了。
+   - 分析开始之后（项目文件 `createdAt` 晚于分析记录的 `createdAt`）没有新进来的、按来源属于招标文件包（FIX-19 的 `isTenderPackageDocument`）的可分析文件（`isAnalyzableFileType`）。分析开始前就在、当时没被选进来的文件（比如超过 80 页被选包规则跳过的）不算。
+   - 原来的写法是按选包规则（`getTenderPackageDocuments`）重算整包指纹。选包规则跳过解析失败的文件（`package.ts:195`）和 80 页以上的文件（`:201`），而分析自己的第 2 步就会写入页数与解析失败（`tools.ts:609-617`、`page-parse.ts:308`）：含一份 80 页以上的文件、或第 2 步有一份解析失败的分析，用户什么都没改也永远判为「文件包已变化」（正确性审查 C1，已复现）。
+   - 判定纯函数是 `workforcePackageUnchanged`（`continue-eligibility.ts`），读数据在 `trigger-service.ts` 的 `readWorkforcePackageUnchanged`：只读分析记录、记录文件与项目文件三张表，不读存储、不回写指纹（FIX-18 对卡片接口的同一要求）。
 7. **继续次数没到上限。** 这个 Job 已有的审计 `tender.workforce.continued` 少于 2 条（D7）。
 8. **执行次数够用（开工复核时改为严格小于）。** 失败步骤清零后，全 Job 的尝试次数之和，加上还没完成的步骤数（状态不是 `completed` / `skipped` / `partially_executed` 的，与依赖推进认的「已完成」同一口径，`persist.ts:139-145`），**小于** `maxToolCalls`。执行器每一轮开头先判 `toolCalls >= maxToolCalls`（`executor.ts:270-279`），做完最后一步之后还要再开一轮才转去校验（见 Context「执行次数上限」），所以必须给这一轮留出余量：恰好等于上限时，第 9 步会把分析记录改成待审阅，但下一轮开头撞上上限，Job 停在「需要人工处理」。初稿写的是「不超过」，开工复核时发现差一，协调会话定 A（2026-11-30，Lucas 授权「按推荐」）。
 
-**拒绝原因**（中文，只取第一条命中；前七句对应上面八条，按条目顺序判定；后三句在持锁时判定）：
+**拒绝原因**（中文，只取第一条命中；共十一句。前八句在锁外按下面的顺序判定，后三句在持锁时判定）。判定顺序就是 `evaluateTenderJobContinue` 的代码顺序：第 3 条里的契约码在第 4、5 条之前判（第一轮修订 C1 把规格的表改成与代码一致，代码不动）。
 - 第 1 条不满足（不是最新）：「这次分析已不是最新的一次，请在最新那次上操作」
 - 第 1 条不满足（不是确定性计划）：「这次分析不支持从中途继续，请重新分析」
-- 第 2、4、5 条不满足，或第 3 条里没有失败步骤：「这次分析没有停在失败的步骤上」
+- Job 已在排队或执行中、而且已被继续过（多半是别人刚点了继续，第一轮修订 A4 新加）：「这次分析已经有人继续了，进度见上面。」
+- 第 2 条不满足，或第 3 条里没有失败步骤：「这次分析没有停在失败的步骤上」
 - 第 3 条里有契约或权限类的码：「这次的执行记录不完整，请重新分析」
+- 第 4、5 条不满足：「这次分析没有停在失败的步骤上」
 - 第 6 条：「投标文件包已变化，请重新分析」
 - 第 7 条：「这次分析已经继续过 2 次，请重新分析」
 - 第 8 条：「这次分析的执行次数已接近上限，请重新分析」
 - 持锁复查发现旧管线有一单在跑（D2）：沿用 FIX-18 的 `SINGLE_ENTRY_TEXT.blockedByLegacy`「这个项目已经有一次招标文件分析在进行，进度见本页顶部「招标文件分析」一栏；那一次分析结束后再点。」（`single-entry-rules.ts:55-56`），码 `ACTIVE_JOB_EXISTS`
 - 等锁超过 10 秒（D2）：沿用 `SINGLE_ENTRY_TEXT.startInProgress`「这个项目正有一次分析在启动，过几秒再试。」（`:63`），码 `ACTIVE_JOB_EXISTS`
-- 事务里任何一处条件更新没命中：「状态已变化，请刷新后再试」
+- 事务里任何一处条件更新没命中：「这次分析的状态刚刚有变化，请按卡片上的最新状态操作。」（第一轮修订 A4：原来的「状态已变化，请刷新后再试」叫人刷新，但卡片本来就在定时读取，刷新不是用户该做的事）
 
-持锁复查时这个 Job 已不是最新、或已继续满 2 次，用前面对应的那句。
+持锁复查时这个 Job 已不是最新、或已继续满 2 次，用前面对应的那句。两个请求同时继续同一个 Job 时，后进锁的那个若在对方生效之前就判定过，得到「状态刚刚有变化」那句；若在对方生效之后才判定，锁外就得到「已经有人继续了」那句（C6）。
 
 被否决的备选：
 - **任何失败都可继续。** 契约损坏时，重跑那一步还是同样的错误；权限变化应走既有的身份恢复。
 - **「失败」状态的 Job 也可继续（`model_failed` / `external_timeout`）。** 见 Context：这两种 Job 往往没有失败步骤，或者留着一个「执行中」的步骤，第 3、4 条本来就过不了；要放行，就得在继续时把终态 Job 里的「执行中」步骤也处理掉，等于在处理器认领之外再开一个回收边界（`processor.ts:310-368` 的注释写明那是唯一回收边界）。G1 推荐只放行需要人工处理。
 - **不查文件指纹。** 新上传的补遗不会进这次分析，第 1 步的清单是旧的，用户却以为分析已包含它。
+- **按选包规则重算整包指纹（初稿与实施时）。** 见第 6 条：第 2 步写回的页数与解析状态会改变选包结果，用户没改文件也判为变了（第一轮修订 A1）。
 - **所有尝试次数一起清零，绕开上限。** 上限就失去意义了；每一次继续只清失败的那几步，再用第 7 条封顶。
 - **第 8 条用「不超过」（初稿）。** 边界上的 Job 继续后跑完却停在「需要人工处理」，与「Job 为已完成」的场景矛盾。
 
@@ -145,6 +152,7 @@
      - `idempotencyKey` 不动：它是每一步固定的 `ar2:{runId}:{stepKey}:{toolName}:step`，不含尝试次数（`agent-runtime-v2/idempotency.ts:16-22`）。认领时写回同一行的同一个值，与普通重试完全相同，不会撞唯一约束 `@@unique([orgId, idempotencyKey])`（`prisma/schema.prisma:5550`）。
    - 调用域回调（下一步）。
    - `appendAgentRunEventInTx` 写 `job.resumed`（既有类型，用户可见，时间线显示「已恢复执行」，`presentation.ts:201`），payload `{ trigger: "continue_from_failed_step", stepKeys, principalUserId, humanActorUserId, continueRound }`。`principalUserId` 取 `metadata.initiatedByUserId`（只记录；执行主体照旧由处理器认领时重新解析）。
+   - 加固（第一轮修订 A8）：调用方给的 `eventPayload` 先展开，`trigger`、`stepKeys`、`principalUserId`、`humanActorUserId` 写在后面，不能被覆盖；调用方给的 `fromErrorCodes` 在运行时侧与 `["blocked_graph", "verification_failed"]` 取交集，不能放宽；JSDoc 写明调用方必须持有业务域的发起锁；源码断言钉住全仓只有 `trigger-service.ts` 调它。
 5. **域回调（招投标，分析记录与审计）**：
    - `tenderAnalysisRun.updateMany`，条件是幂等键、`AGENT_FAILED`、错误码不是 `cancelled`。改为 `AGENT_ANALYZING`，清掉 `errorCode` / `errorMessageSanitized` / `failedAt`。`workerCursor` 不动，第 3 步就靠它续跑。命中必须为 1 行。
    - 用 `writeAuditLog(tx, …)` 写审计 `tender.workforce.continued`（`targetType = workforce_job`，`targetId = jobId`，`userId` = 点击的人，`afterData` 带重置的步骤键与这是第几次继续）。审计与重置同生同灭，D6、D7 数轮次才可靠。
@@ -180,10 +188,12 @@
   1. 路由开头的 `requireTenderAnalysisWrite`（`route.ts:50`），与「开始 / 重新分析」同一个判定；
   2. 缺 `jobId` 回 400「缺少 jobId」（与 `cancel` 相同）；
   3. 组织开关没开回 403 `FEATURE_DISABLED`「投标 AI 分析（数字员工）尚未在当前环境开放」（`trigger-service.ts:117-123`）；
-  4. 当前用户过不了用户级开关回 403 `WORKFORCE_DISABLED`「你的账号还没开通 AI 数字员工分析，不能在卡片上发起。」：即 FIX-18 的 `canUserStartFromCard`，组织开关加用户级开关，角色按岗位派生，与建作业时同一算法（`job.ts:149-158`）。两句都与「开始 AI 分析」现在的返回相同（`trigger-service.ts:117-123`、`:142-151`，路由映射 `route.ts:101-106`）。
-  5. Job 归属校验：沿用 `tenderJobWhere`（组织 + 项目 + `workDomain` + `runType`，`single-entry.ts:67-76`），与 `cancel` 相同（`trigger-service.ts:270-273`），不属于回 404；
-  6. 锁外判定 D1，不可继续回 409；之后进 D2 的持锁事务。
-- 身份：继续以后仍以发起人的身份执行，处理器每次认领都重新校验发起人是否在职、是否仍是成员（`principal.ts:55-107`）。点击的人记在恢复事件的 `humanActorUserId` 与审计的 `userId` 上。模型费用的月度预检按发起人算（`ai/client.ts:173-185`）。继续不新建 Job，不占组织的 AI 任务额度（那是新建 Job 时的检查，`route.ts:119-125`）。见 G5。
+  4. 点击的人不是项目所属组织的有效成员（`getOrgMembership` 的 `status = "active"`）回 403「无权修改该项目」（第一轮修订 A2，与项目写权限被拒同一句，返回里不带码）。项目写权限只看项目负责人与项目成员角色，被移出组织、但仍是项目负责人或项目管理员成员的人还能过 `requireProjectWriteAccess`（这是 TASKFLOW「FIX-21 后续 4」，本次不改它）；不加这一条，他能继续别人的 Job，并以在职发起人的身份跑完（安全审查 S1，已实测）。卡片接口的 `continuable` 用同一判定。`single-entry.ts` 不改；
+  5. 当前用户过不了用户级开关回 403 `WORKFORCE_DISABLED`「你的账号还没开通 AI 数字员工分析，不能在卡片上发起。」：即 FIX-18 的 `canUserStartFromCard`，组织开关加用户级开关，角色按岗位派生，与建作业时同一算法（`job.ts:149-158`）。第 3、5 两句都与「开始 AI 分析」现在的返回相同（`trigger-service.ts:117-123`、`:142-151`，路由映射 `route.ts:101-106`）。
+  6. Job 归属校验：沿用 `tenderJobWhere`（组织 + 项目 + `workDomain` + `runType`，`single-entry.ts:67-76`），与 `cancel` 相同（`trigger-service.ts:270-273`），不属于回 404；
+  7. 锁外判定 D1，不可继续回 409；之后进 D2 的持锁事务。
+- 请求体不是对象回 400「无效的请求体」；`jobId` 不是字符串（数字、对象、数组）回 400「jobId 无效」，同文件的 `cancel` 同样判（第一轮修订 A9：原来会在 `.trim()` 上抛错、回 500）。意外出错回 500「继续失败，请稍后重试」。
+- 身份：继续以后仍以发起人的身份执行，处理器每次认领都重新校验发起人是否在职、是否仍是成员（`principal.ts:55-107`）；不复查发起人的用户级开关（见 Risks「不复查发起人的用户级开关」）。点击的人记在恢复事件的 `humanActorUserId` 与审计的 `userId` 上。模型费用的月度预检按发起人算（`ai/client.ts:173-185`）。继续不新建 Job，不占组织的 AI 任务额度（那是新建 Job 时的检查，`route.ts:119-125`）。见 G5。
 - 返回码见规格。409 的原因用 D1 的中文句子；旧管线在跑、等锁超时两种带码 `ACTIVE_JOB_EXISTS`，与卡片发起此时的返回相同（`tender/analysis-single-entry`「一键分析发起时旧管线在跑就不新建」「等锁超时时返回「正在启动」」），其余 409 只有 `error`。
 
 被否决的备选：
@@ -192,14 +202,19 @@
 
 ### D5 项目卡片
 
-- `getTenderWorkforceAnalysisStatus`（`trigger-service.ts:413-526`）多返回 `continuable: boolean` = D1 判定成立且当前用户 `canStart`，只读。组织没开一键分析时直接 `false`、不多查；`canStart` 为 `false` 时不算判定；判定抛错时取 `false`，接口其余部分照常返回（与 FIX-18 三个字段同一兜底写法，`:473-508`）。文件指纹只在 D1 第 1、2、5 条成立时才重算（D1 第 6 条），其余情况不读文件包；重算只读，不读存储、不回写指纹（FIX-18 对卡片接口的同一要求，`single-entry.test.ts`「卡片接口的文件提示不调 getTenderPackageDocuments」）。
+- `getTenderWorkforceAnalysisStatus`（`trigger-service.ts:413-526`）多返回 `continuable: boolean` = D1 判定成立、当前用户 `canStart`，且是组织有效成员（A2），只读。组织没开一键分析时直接 `false`、不多查；`canStart` 为 `false` 时不算判定；判定抛错时取 `false`，接口其余部分照常返回（与 FIX-18 三个字段同一兜底写法，`:473-508`）。文件包只在 D1 第 1、2、5 条成立时才读（D1 第 6 条），其余情况不读；只读三张表，不读存储、不回写指纹，也不调 `getTenderPackageDocuments`（FIX-18 对卡片接口的同一要求，`single-entry.test.ts`「卡片接口的文件提示不调 getTenderPackageDocuments」）。
 - 卡片显示由 FIX-18 的纯函数 `buildAgentCardView` 决定（`agent-card-view.ts:220-325`，FIX-18 design D11）：
   - `AgentCardPayload` 加可选 `continuable`；`AgentCardView` 加 `continueButton: null | { label: "从失败的这一步继续"; disabled }`，`startButton` 加 `secondary: boolean`。
   - 能用卡片发起、不在启动中、作业不是排队 / 分析中，且 `continuable` 为 true 时：`continueButton` 为主按钮，`startButton` 仍是「重新分析」、`secondary = true`；否则 `continueButton = null`，`startButton` 与今天相同（`secondary = false`）。
   - 正在启动时（自己点的或接口 `starting`）：`continueButton = null`，`startButton` 为不可点的「正在启动…」，与今天相同。
   - 卡片组件：「从失败的这一步继续」用发起按钮那一组类（`agent-card.tsx:44-45`），`secondary` 的「重新分析」用「取消」那一组类（`:47-48`），不新增颜色。
+  - 两个按钮同时出现时，`AgentCardView.buttonHint` 给按钮下面一行浅灰小字「「从失败的这一步继续」保留已做完的步骤，只补做没做完的；「重新分析」从第一步重来，用时更长。」（第一轮修订 A5），只有一个按钮时为 `null`。
+  - 窄屏（第一轮修订 A3）：外层 `flex flex-wrap`，左栏 `min-w-0 flex-1 basis-60`，按钮区 `flex shrink-0 flex-wrap`。390 宽时两个按钮换到左栏下面，不再把左栏挤到 32px；宽屏时按钮位置不变。
 - 点「从失败的这一步继续」走与「开始 / 重新分析」同一个发起流程：`reduceCardStart` 的 `click` → 请求成功 `request_ok` → 下一次读取成功 `load_ok` 结束「正在启动」；请求失败时先重新读取、读完才 `request_failed_reloaded` 写入原因（FIX-18 design D10）。请求体 `{ action: "continue", jobId }`，不带 `requestId`（继续靠 Job 与步骤的条件更新防重，不靠请求号）。
+- 被拒的原因（第一轮修订 A4）：`reduceCardStart` 写原因时同时记下重新读到的作业号与作业状态（`startError.jobStatus`）；`buildAgentCardView` 只在作业号相同、且状态也相同时显示这句。别人点了继续、作业跑完，状态一变，红字就不再显示。FIX-18 原有的「开始 / 重新分析」被拒没有作业时 `jobStatus` 为 `null`，行为不变。
+- 收尾窗口（第一轮修订 A6）：作业已「需要你处理」/「失败」、分析记录还在「AI 数字员工分析中」时（收尾还没写完），卡片显示「正在整理分析记录…」并继续每 8 秒读取（与作业已完成、记录还在分析中的写法相同）。原来这时 `continuable` 为 false 且不再轮询，卡片可能永远不出现继续按钮。
 - 继续之后，卡片清掉「已经通知过结束」的记号（`agent-card.tsx:101`），这次分析再次结束时照常调用 `onAnalysisFinished`，下方审阅面板随之刷新。记号的变化写成纯函数 `reduceTerminalNotify`：同一张作业又回到排队 / 分析中就清掉（自己点继续成功后的那次读取就是这样；别人点的继续，卡片在轮询里读到分析中也一样）。不在请求成功的分支里直接清：FIX-18 的接线断言钉住了那一段只派发 `request_ok`。
+- 清掉记号的那一刻（第一轮修订 A12），`reduceTerminalNotify` 返回 `refresh: true`，卡片调一次 `onAnalysisFinished` 让下方面板刷新：面板上停着的「AI 分析未完成」随之变成分析中，不必等到这次分析结束。
 - 继续时拿项目锁的那一下，FIX-18 的卡片接口试拿锁会报「正在启动」（FIX-18 design D10），这是实情，不另处理。
 - 继续之后 Job 从「需要人工处理」回到排队：仍在 FIX-18 的活跃阻断集里（旧管线照旧被挡，组织开着时文案仍是「AI 数字员工正在分析这个项目（或在等人处理）…」）；进入 `TENDER_JOB_RUNNING_STATUSES`，卡片接口的 `packageHint` 随之为 `null`、卡片不再显示发起按钮、显示「取消」，与任何排队中的作业相同。继续要求组织开着一键分析，所以 D5「组织关了时等人处理不算在跑」那一支不受影响。
 - 规格：主规格「项目卡片显示原因」（FIX-18 改过）与 `tender/analysis-single-entry` 的三条（只看到卡片上的发起按钮、正在启动、卡片按钮）以主规格当前原文为底，各只改本次要改的几处（MODIFIED）。
@@ -215,11 +230,13 @@
 - 收尾（`job-failure-surfacing.ts:84-128`）算出 n，通过 `failWorkforceTenderAnalysisRun` 传给 `notifyTenderRunFailed`。
 - 失败通知的去重键：第 0 轮保持 `tender-run-failed:{runId}:{userId}`，旧数据完全不变；第 n 轮为 `tender-run-failed:{runId}:r{n}:{userId}`。
 - 审计 `tender.workforce.failed_surfaced` 每轮一条：每轮的分析记录状态 CAS 会重新成立一次，审计跟着它写。
-- 收尾时再判一次 D1，结果传给通知；可继续时把末句改为「可在项目里点「从失败的这一步继续」，或重新发起分析。」（现在的末句在 `alerts.ts:49`）。
+- 收尾时再判一次 D1，结果传给通知；可继续、而且这位收件人能在卡片上点继续时，把末句改为「可在项目里点「从失败的这一步继续」，或重新发起分析。」（现在的末句在 `alerts.ts:49`）。
   - 判定在调用 `failWorkforceTenderAnalysisRun` 之前做，第 5 条按「这条记录即将收尾为未完成、不是取消」代入，不等记录真的改完。否则记录还在「分析中」，第 5 条永远不成立。
-  - 这里的「可继续」只看 D1 八条，不看收件人的 `canStart`；收件人点进卡片后，按钮是否出现由卡片接口按他本人判定。
+  - 末句按收件人分别选（第一轮修订 A10）：收件人是组织有效成员、且过得了 `canUserStartFromCard`（按他本人的岗位派生角色）时用「点继续」那句，否则用普通末句「可在项目里重新发起分析。」。原来这里只看 D1 八条，没开通账号的收件人也被叫去点一个他卡片上没有的按钮。判定出错按过不了。
+  - 文案细分（第一轮修订 A11）：可继续且原因是 AI 账户余额不足（`model_quota_exhausted`）时末句为「充值后可在项目里点「从失败的这一步继续」，或重新发起分析。」；本组织本月 AI 费用已达上限（`org_ai_budget_exhausted`）时为「调高本组织本月 AI 费用上限后可在项目里点「从失败的这一步继续」，或重新发起分析。」（修订清单写的是「充值后」，费用上限不是充值能解的，按原因写，报告里说明）；继续满 2 次之后那一轮为「已继续过 2 次，可在项目里重新发起分析。」；第 1 轮起正文在「已停止」后加「（继续后再次停止）」。从未继续过的 Job，去重键与正文与改动前一致，只有可继续时的末句变了。
   - 收尾改完记录、发通知之前，若有人已经点了继续，通知读到记录回到「分析中」就不发（`alerts.ts:88`），人已经在处理，不再打扰。
   - 判定抛错时按不可继续写末句，收尾照常。
+- 迟到的收尾（第一轮修订 A7）：收尾的分析记录条件更新原来只看记录状态。上一轮的收尾若在有人点了继续、记录回到分析中之后才执行，会把新一轮的记录改成未完成。现在 `failWorkforceTenderAnalysisRun` 接一个可选的同事务条件 `guard`，收尾传 `tenderSurfaceStillCurrent`：在同一事务里先 `SELECT … FROM "AgentRun" … FOR UPDATE` 锁住 Job 行，确认它仍是「失败」/「需要人工处理」，再重数一次审计 `tender.workforce.continued`，与开头算出的轮次相同才改记录；任一条不成立就放弃，不改记录、不写审计、不发通知。锁的顺序是 AgentRun 行 → 分析记录，与继续（D2：AgentRun 行 → 步骤 → 分析记录）同向，不会交叉等待。旧管线的失败不传 `guard`，行为不变。
 
 被否决的备选：
 - **用分析记录的 `attemptCount` 记轮次。** 那一列在旧管线里表示重试次数，通知会据此写出「（已尝试 N 次）」（`alerts.ts:46-48`），语义混了。
@@ -245,20 +262,21 @@
 4. **脱敏**：遵守。接口与通知只有固定中文与步骤名；规格里写了 SHALL NOT。
 5. **不爬登录页**：不涉及。
 6. **邮箱分离**：不涉及。
-7. **确定性优先**：遵守。判定是查表与比较，继续动作零模型调用；继续之后的执行沿用既有步骤，不多调。
+7. **确定性优先**：遵守。判定是查表与比较，继续动作零模型调用。继续不新增调用点；失败步骤在既有调用点上重跑，次数有上限，比重新分析少（第一轮修订 C10）。
 8. **测试注册**：遵守。`continue-eligibility.test.ts` 进 `scripts/test-all.sh` 与 `scripts/test-ci-unit.sh`；`continue-from-failed-db.isolated.test.ts` 进 `scripts/test-all.sh`。
 
 ## 验证方式
 
 - `npx tsx src/lib/tender-workforce/__tests__/continue-eligibility.test.ts`（纯函数）：
   - D1 八条逐条正反例；
-  - 拒绝原因只取第一条，十句原因逐字（旧管线在跑、等锁超时两句与 `SINGLE_ENTRY_TEXT` 是同一份文字）；
+  - 拒绝原因只取第一条，十一句原因逐字（旧管线在跑、等锁超时两句与 `SINGLE_ENTRY_TEXT` 是同一份文字）；
+  - 文件包判定 `workforcePackageUnchanged`：页数与解析状态不参与；删一份、换内容、分析开始后新进一份招标文件判为变了；分析开始前就在的文件、系统生成的文件、不可分析的格式不算新文件；
   - 旧 Job 停在综合汇总（`synthesis_failed`）可继续；「失败」状态的 Job 不可继续；
   - 契约 / 权限码不可继续；
   - 继续次数 0 / 1 可、2 不可；
   - 执行次数边界（比上限少 1 可、恰好等于上限不可）；
   - 执行失败码集合取自 `synthesis-degrade.ts` 与 `constants.ts`；
-  - 源码断言：重算文件包指纹带 `noHashBackfill`、`trigger-service.ts` 不直接调 `getTenderPackageDocuments`；`continue-eligibility.ts` 不引用 `@/lib/db`；`trigger-service.ts` 不出现 `.agentRun.update` / `.agentRunStep.update`，继续经 `runWithTenderStartLock`，锁内先 `hasLegacyRunInFlight`、再测试注入口与 `supersedeLegacyRetryPending`、再无条件 `hasLegacyRunInFlight`。
+  - 源码断言：`trigger-service.ts` 不调 `getTenderPackageDocuments`、`package.ts` 与 main 相同；全仓只有 `trigger-service.ts` 调 `continueFailedWorkforceStepsInTx`（A8）；`continue-eligibility.ts` 不引用 `@/lib/db`；`trigger-service.ts` 不出现 `.agentRun.update` / `.agentRunStep.update`，继续经 `runWithTenderStartLock`，锁内先 `hasLegacyRunInFlight`、再测试注入口与 `supersedeLegacyRetryPending`、再无条件 `hasLegacyRunInFlight`。
 - 隔离库 `NODE_ENV=test npx tsx src/lib/tender-workforce/__tests__/continue-from-failed-db.isolated.test.ts`：
   - 预置第 3 步失败（带检查点）与第 5 步失败的确定性计划 Job，先用真处理器跑到「需要人工处理」、分析记录收尾为「AI 分析未完成」；
   - 走路由：只读成员 403、过不了用户级开关 403、组织没开 403、别的项目 404、缺 `jobId` 400；
@@ -271,8 +289,9 @@
   - 失败步骤上预置 `evidenceJson.continuation.deadlineCuts`，继续后被清掉；
   - 身份：发起人 A、点击的人 B，恢复事件与审计各自记对；由 `processQueuedWorkforceJobs` 认领；
   - 卡片接口 `continuable`；响应里搜不到错误码、指纹与锁的键。
+  - 第一轮修订补的：发起时页数为空、第 2 步写成 120 页后仍可继续；两份文件里一份第 2 步解析失败仍可继续；删一份 / 换内容 / 新传一份招标文件不可继续（A1，改动前的代码上前两条失败）；新判定不读存储、不回写指纹（B4，用 `PRODUCT_CONTENT_LOCAL_STORE` 与 `putPrivateBlob` 放真文件）；被移出组织的项目负责人 / 项目管理员 403、卡片 `continuable` 为 false（A2）；畸形 `jobId` 400（A9）；迟到的上一轮收尾不改新一轮的记录（A7）；按收件人选末句、第 1 / 2 轮的正文与末句（A10 / A11）；持锁时才发现不是最新 / 继续满 2 次、组织关了一键分析时卡片 `continuable` 为 false、`resume.ts` 条件更新没命中时整个事务回滚、继续动作不调模型（B8）；项目里另有更早的 Job 时继续最新那张（B1）；被拒时另一条失败待重试记录仍为失败（B2）；失败步骤的半截产出被清掉（B3）；继续与重新分析同时发起时至少一个 200、剩下在跑的那一单不是需要人工处理（B7）。
   - 改动前的代码上，这些用例应失败：`continue` 返回 400「未知的 action」，卡片接口没有 `continuable`。
-- 扩展的测试：`job-failure-surfacing-db.isolated.test.ts`（同一轮重放仍一条）、`job-failure-surfacing.test.ts`（卡片：两个按钮、次按钮的类、点继续时「正在启动…」合成一个按钮、过不了用户级开关不显示继续、继续后清「已通知」记号；失败通知末句）。
+- 扩展的测试：`job-failure-surfacing-db.isolated.test.ts`（同一轮重放仍一条）、`job-failure-surfacing.test.ts`（卡片：两个按钮、次按钮的类、点继续时「正在启动…」合成一个按钮、过不了用户级开关不显示继续、继续后清「已通知」记号；失败通知末句；第一轮修订补：窄屏换行的类、两个按钮下的说明、被拒原因随作业状态消失、收尾窗口继续轮询、清记号时刷新面板、各种末句）。
 - 回归：
   - `t1b-integration.test.ts`、`phase2c1-pause-resume.test.ts`、`t5-p11-resumability.test.ts`、`alerts.test.ts`、`single-entry.test.ts`、`single-entry-db.isolated.test.ts` 通过数不变；
   - `bash scripts/test-runtime-architecture.sh` 末行 `runtime-architecture guards PASS`；
@@ -283,10 +302,13 @@
 
 - **余额还没充值就点了继续。** 失败的那一步会再失败一次（2 次尝试），Job 又停下，通知写明余额不足。每次继续只清失败的那几步，最多继续 2 次，所以不会无限重试。
 - **之前走过验证的 Job（`verification_failed`）继续后，修复轮次已用完。** 验证次数按已有记录累加（`verifier.ts:384-387`），再要修复就直接转人工。只有验证通过才会完成；报告里写明。
-- **文件指纹在锁外判定。** 判定之后、提交之前上传的补遗不会让这次继续被拒。上传不拿项目锁，锁内重算也关不上这个窗口；窗口里上传的文件与正常分析中途上传一样处理（第 3 步按记录上的文件快照分析，`v2-resumable-workforce.ts:68-86`），下一次重新分析会纳入。
-- **重算指纹只读。** 卡片读接口与收尾都会判可继续；`getTenderPackageDocuments` 原本遇到缺内容指纹、有存储地址的文件会读存储补写（`tender-auto-analysis/package.ts:210-224`），FIX-18 已经要求卡片接口不这样做。所以给它加只读选项 `noHashBackfill`（默认不带，原有调用方行为不变），判可继续时带上：缺指纹的文件按缺指纹算、判为文件包已变化。发起时那份文件包已经补写过指纹，只读不会把原本可继续的 Job 误判；之后才进来、又缺指纹的文件，本来就让指纹变了。
-- **FIX-19 改了文件包认哪些文件。** FIX-19 之前发起的旧 Job，若项目里有系统生成的文件，当时的指纹含它们，现在不含，判为文件包已变化、不可继续；「12-3」能否继续以上线后卡片为准（报告里写明待生产实测）。
+- **文件包在锁外判定。** 判定之后、提交之前上传的补遗不会让这次继续被拒。上传不拿项目锁，锁内再判也关不上这个窗口；窗口里上传的文件与正常分析中途上传一样处理（第 3 步按记录上的文件快照分析，`v2-resumable-workforce.ts:68-86`），下一次重新分析会纳入。
+- **文件包判定只对照记下的集合（第一轮修订 A1）。** 分析开始前就在、当时被选包规则跳过的文件（比如 80 页以上），继续时不算「新进来的」，继续后的分析照旧不含它，与这次分析开始时一致；之后点「重新分析」会按选包规则重新选（80 页以上那份仍会被跳过，这是选包规则的问题，已登记 TASKFLOW 待定）。判「新进来的」用文件的 `createdAt` 晚于分析记录的 `createdAt`，两者都是数据库写入时间；替换内容按内容指纹比，不看时间。
+- **FIX-19 改了文件包认哪些文件。** 第一轮修订之后，文件包判定对照的是记录里记下的集合，系统生成的文件只要还在、内容没变，就不会让 FIX-19 之前发起的旧 Job 判为变了；分析开始后才进来的系统生成文件按 FIX-19 的来源口径不算新文件。「12-3」能否继续仍以上线后卡片为准（报告里写明待生产实测）。
 - **继续之后以发起人的身份花钱。** 见 D4 与 G5。
+- **不复查发起人的用户级开关（第一轮修订 C9，本次不改代码）。** 继续时查的是点击的人；发起人的用户级开关在建作业时查过一次，之后处理器每次认领只校验发起人在职、仍是成员（`principal.ts:55-107`），不查开关，审批恢复也是这样。影响面：发起人的数字员工开关在作业停下之后被关掉，另一位开通了的同事点继续，作业仍以发起人的身份跑完，费用记在发起人名下、按发起人做月度预检。最多 2 次，每次只重跑失败的步骤。要堵上得改运行时的身份规则（处理器认领时加查开关），与审批恢复一起改，不在本次。
+- **组织关了一键分析，通知仍说可以继续（第一轮修订 C11）。** 收尾时判 D1 不看组织开关，按收件人选末句时看 `canUserStartFromCard`（含组织开关），所以作业停下前组织已经关了一键分析时，A10 之后末句已是普通的「可在项目里重新发起分析。」。剩下的窗口只有：通知发出之后组织才关，通知里写着点继续，卡片上却没有按钮（卡片接口组织关了就 `continuable = false`）。这个窗口很窄，不另处理。
+- **迟到的收尾（第一轮修订 A7）。** 收尾在同一事务里先锁 Job 行再改记录，与继续的锁顺序同向。收尾的 `guard` 重数轮次要多一次 `AuditLog` 计数（有索引）。
 - **继续被拒时回滚旧管线标记，「开始 / 重新分析」不回滚。** 两边在「标记后再查到旧管线在跑」这一处的落库不同；继续这样做是为了「被拒绝的请求不改任何数据」。被回滚的那几条失败待重试记录照旧可被定时任务重试，与继续之前相同。
 
 ## Migration Plan
@@ -319,7 +341,7 @@
 **G5 继续以谁的身份执行**
 - A（推荐）发起人。与审批恢复相同；处理器每次认领都重新校验发起人；点击的人记在事件与审计上；费用按发起人预检。后果：发起人离职后继续会转为需要人工处理（身份失效），只能重新分析。
 - B 改成点击的人。后果：要改 `metadata.initiatedByUserId`，那是防伪造的保留键（`job.ts:88-107`），处理器的身份恢复语义跟着变。
-- 推荐 A：不动运行时的身份规则；点击的人本来就要过 `canStart`。
+- 推荐 A：不动运行时的身份规则；点击的人本来就要过 `canStart`，第一轮修订还要求他是组织有效成员（A2）。发起人的用户级开关继续时不复查，见 Risks（C9）。
 
 **G6 合并顺序**
 - 推荐 FIX-20 → FIX-18 → 本 change。本 change 依赖 FIX-20 的错误码、原因规则与执行失败码集合，依赖 FIX-18 的 `canStart`、锁与卡片纯函数，并改同一张卡片的按钮与同一个 POST 接口。（2026-11-30：FIX-20、FIX-18 都已合并。）
@@ -341,9 +363,27 @@ Evan 2026-11-22 看过修订版：「GATE 按你的推荐来」——上面「�
 - 卡片：按钮写进 `agent-card-view.ts` 的 `buildAgentCardView`；点继续走 `reduceCardStart`，请求期间显示「正在启动…」（D5）。由此 `tender/analysis-single-entry` 的三条要求不再成立或不完整，补三个 MODIFIED，以主规格原文为底。
 - `tender/analysis-failure-surfacing` 两个 MODIFIED 以 FIX-18 归档后的主规格原文为底重写（保留「卡片「正在启动…」期间除外」与「当前用户能用卡片发起」）。
 - FIX-15：「截断次数被清」写清是步骤级 `evidenceJson.continuation.deadlineCuts`；任务级 `metadata.plannerDeadlineCuts` 在确定性计划 Job 上不存在、不碰；与认领 / 开轮门槛、「同一步满 3 次按失败计」不冲突（Context）。
-- 实施时对齐（不改范围）：重算文件包指纹改为只读（`package.ts` 加 `noHashBackfill`，见 D1 第 6 条与 Risks），因为 FIX-18 已要求卡片接口不读存储、不回写指纹；卡片「已通知结束」的记号写成纯函数 `reduceTerminalNotify`，同一张作业回到分析中就清（D5）。
+- 实施时对齐（不改范围）：重算文件包指纹改为只读（`package.ts` 加 `noHashBackfill`；第一轮修订 A1 改了判法后已去掉，见文末），因为 FIX-18 已要求卡片接口不读存储、不回写指纹；卡片「已通知结束」的记号写成纯函数 `reduceTerminalNotify`，同一张作业回到分析中就清（D5）。
 - 隔离库「跑完」用例改用第 5 步失败的 Job（第 5 步在 canonical V2 模式下只做投影、不调模型，处理器能在库里真跑完）；第 3 步检查点单独一组，用本机假模型服务验证已做完的内容段不再发给模型。规格场景随之改写。
 
 **协调会话定的两处（会改变对外行为）**
 - D1 第 8 条由「不超过上限」改为「小于上限」（A）。
 - 继续在锁内照 FIX-18「开始 / 重新分析」停掉旧管线失败待重试的那一单（B），新增规格要求「继续时停掉旧管线失败后的自动重试」。FIX-18 主规格「一键分析发起时停掉旧管线失败后的自动重试」写的是发起后「再新建作业」，与它同组的「一键分析发起时旧管线在跑就不新建」把发起限定为开始或重新分析，所以那条仍成立，不写 MODIFIED，在新能力里引用它的口径。
+
+## 第一轮修订（2026-11-30，main `989b703c`）
+
+五个维度（正确性、安全、规格一致性、使用流畅、测试变异）审查了头 `a3b83a47`，协调会话定了修订清单。只有 A1 是合并前必须修的。改了对外行为或文案的条目，四件套、代码、测试、报告一起改；逐条的处理与提交号见报告「第一轮修订」一节。
+
+**改了对外行为或文案**
+- A1：文件包判定改为对照记录里记下的文件集合，不看页数与解析状态（D1 第 6 条）；去掉 `noHashBackfill`，`package.ts` 回到 main。
+- A2：继续要求点击的人是项目所属组织的有效成员，否则 403「无权修改该项目」；卡片 `continuable` 同一判定（D4、D5）。
+- A3 / A5 / A6 / A4 卡片部分 / A12：卡片窄屏换行、两个按钮下的说明、收尾窗口继续轮询、被拒原因随作业状态消失、清记号时刷新面板（D5）。
+- A4：新增「这次分析已经有人继续了，进度见上面。」，「状态已变化」那句改成不叫人刷新，原因从十句变十一句（D1）。
+- A7：迟到的上一轮收尾不改新一轮的记录（D6）。
+- A9：畸形 `jobId`、请求体不是对象回 400（D4）。
+- A10 / A11：失败通知按收件人选末句；余额不足 / 本组织费用上限 / 继续满 2 次各有末句；第 1 轮起写「（继续后再次停止）」（D6）。
+
+**不改对外行为**
+- A8：`resume.ts` 新函数的加固（D2）。
+- C1–C6：规格表的顺序与代码一致；删掉「关键步骤」的定义；返回表补 500 与两种 400；FIX-15 主规格「被截止中止的累计次数有上限」写 MODIFIED（继续时清零）；FIX-15 收尾那条 RENAMED 为「…每个 Job 每一轮只收尾一次」再 MODIFIED（openspec 1.15 下 RENAMED 加 MODIFIED 归档演练通过）；并发场景写明判定时机。
+- C9–C11：Risks 补「不复查发起人的用户级开关」「组织关了一键分析，通知仍说可以继续」；硬纪律第 7 条改写。
