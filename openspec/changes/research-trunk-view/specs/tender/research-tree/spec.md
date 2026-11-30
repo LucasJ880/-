@@ -20,7 +20,7 @@
 
 ### Requirement: 发起接口的错误响应
 
-发起接口 SHALL：请求体不是 JSON 对象时返回 400「无效的请求体」；`action` 不是 `start` / `rerun_branch` / `cancel` / `exclude_record` / `restore_record` 之一时返回 400「不支持的操作」；缺编号或给了不认识的支时返回 400；`jobId` 不是本项目的调研 Job 时返回 404；在不是最新的一棵上重新查时返回 409；项目不是招投标项目时返回 409；别的请求正在发起同一项目、等了 2 秒仍没建好时返回 409「正在开始调研，请稍后再看」；任务运行时没开时返回 503；额度不够时返回 429；其它失败返回 500。错误响应 SHALL NOT 含原始错误文本。
+发起接口 SHALL：请求体不是 JSON 对象时返回 400「无效的请求体」；`action` 不是 `start` / `rerun_branch` / `cancel` / `exclude_record` / `restore_record` 之一时返回 400「不支持的操作」；缺编号或给了不认识的支时返回 400；`jobId` 不是本项目的调研 Job 时返回 404；在不是最新的一棵上重新查时返回 409；项目不是招投标项目时返回 409；别的请求正在发起同一项目、等了 2 秒仍没建好时返回 409「正在开始调研，请稍后再看」；任务运行时没开时返回 503；额度不够时返回 429；其它失败返回 500（发起「开始调研失败，请稍后重试」、重新查「重新查没有成功，请稍后重试」）。错误响应 SHALL NOT 含原始错误文本。
 
 #### Scenario: 坏请求
 - **WHEN** 请求体是 `[1,2]`、坏 JSON，或 `action` 是 `"explode"` / `1`，或重新查给了不认识的支
@@ -64,11 +64,11 @@
 
 ### Requirement: 树干汇总只写摘要
 
-树干 SHALL 确定性地汇总（不调模型），写进情报室 `summaryJson.researchTree`：版本、jobId、状态、起止时间、每支的键、类别、中文名、短状态、理由、查到条数、记录数、已核实条数、未查到原因与用量、条款三问的答案、核对一步的状态与已核实 / 总条数与是否换了模型、待反查、未追的线索（只有类别）、全树用量；重查树的树干 SHALL 把沿用的那几支一起汇总。它 SHALL NOT 含金额、单价、摘录、页码、正文、网址、被挡站或模型写的自由文字；待反查 SHALL NOT 收带数字、货币、@ 或域名的名字。已核实条数 SHALL 是核对当时的（之后的人工剔除以读取接口为准）。没有情报室时 SHALL NOT 新建，树干结果写明没写入。
+树干 SHALL 确定性地汇总（不调模型），写进情报室 `summaryJson.researchTree`：版本、jobId、状态、起止时间、每支的键、类别、中文名、短状态、理由、查到条数、记录数、已核实条数、未查到原因与用量、条款三问的答案、核对一步的状态与已核实 / 总条数与是否换了模型、待反查、未追的线索（只有类别）、全树用量；重查树的树干 SHALL 把沿用的那几支一起汇总。它 SHALL NOT 含金额、单价、摘录、页码、正文、网址、被挡站或模型写的自由文字；待反查 SHALL NOT 收带数字、货币、@ 或域名的名字。已核实条数 SHALL 是核对当时的（之后的人工剔除以读取接口为准）。没有情报室时 SHALL NOT 新建，树干结果 `researchTrunk` 写明没写入。
 
 #### Scenario: 树干写摘要
 - **WHEN** 一棵树跑完
-- **THEN** `summaryJson.researchTree` 有每支状态、记录数、已核实条数与核对结果，没有网址、金额、单价、页码与摘录（`tree2-research-tree-job-db.isolated.test.ts`、`tree4-research-verify.test.ts`）
+- **THEN** `summaryJson.researchTree` 有每支状态、记录数、已核实条数与核对结果，没有网址、金额、单价、页码与摘录，情报室别的键不变（`tree2-research-tree-job-db.isolated.test.ts`、`tree4-research-verify.test.ts`）
 
 #### Scenario: 重查树的树干
 - **WHEN** 重查同类项目一支的树跑完
