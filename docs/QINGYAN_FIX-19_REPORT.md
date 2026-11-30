@@ -14,12 +14,14 @@
 | TASKFLOW | FIX-19（「Phase F（续）— 情报串联」表末尾新增一行，状态 `[~]`），另登记 8 条「编号待定」后续任务 |
 | 来源 | 2026-11-22 生产实测，项目「12-3」：生成的「China Supplier Sourcing Brief v1」被当成招标文件包的「主文件」纳入分析 |
 | GATE | 1（判定口径）= **白名单 + 旧数据兜底**（协调会话 2026-11-29 按推荐定，Lucas 授权「按照你的推荐来做」；取代 2026-11-22 定的纯白名单）；2（生产只读核对）= **不再是合并前提，改为合并后跑一次**（同上）；3 = A 人逐个点「重新分析」；4 = A 报价导入不进包；5 = A 外部链接不进包（3–5 为 Lucas 2026-11-22 授权按推荐定） |
-| 分支 | `claude/zen-turing-azudvx-fix19`。四件套在 `58ff6dac`；开工时合入 main `6caa3a99`（合并提交 `83995a83`，没有冲突）；门禁都在合入后的代码上跑 |
+| 分支 | `claude/zen-turing-azudvx-fix19`。四件套在 `58ff6dac`；开工时合入 main `6caa3a99`（合并提交 `83995a83`，没有冲突）；写完后 main 前进到 `a0b13e53`（FIX-20、CHAIN-2e、TREE-4），再合入一次（`c955f9c6`，没有冲突），相关测试与门禁在它上面重跑（§5.5） |
 | PR | 由协调会话开（本会话只提交到本地分支） |
 
 ## 1. 开工前复核
 
-**合入 main**：`git fetch && git merge origin/main`（`6caa3a99`，落后 546 个提交），没有冲突。`openspec/config.yaml`、`openspec/specs/**`、`prisma/`、`package*.json` 都取 main 的，本分支没有改它们。
+**合入 main**：`git fetch && git merge origin/main`（`6caa3a99`，落后 546 个提交），没有冲突；写完后再合入 `a0b13e53`，也没有冲突。`openspec/config.yaml`、`openspec/specs/**`、`prisma/`、`package*.json` 都取 main 的，本分支没有改它们。
+
+第二次合入改了四件套引用的 `tender-workforce/tools.ts`（校验输入 `:552-572`、页级解析 `:574-652`）、`trigger-service.ts`（`:134-145`、`:155-172`）、`v1/projects/route.ts`（建项写文件 `:212-222`，写入的字段没变）、`scripts/test-all.sh`（`:637`），四件套与本报告已按 `a0b13e53` 更正。
 
 **四件套的行号按 main 重新核对**（脚本列出四件套里的 120 个 `文件:行号`，逐个看目标行）。对不上的以代码为准改了四件套，主要几处：
 
@@ -28,7 +30,7 @@
 | `generate-docs.ts:445-530`、`:516-528`、`:470`、`:499`、`:524-525`、8 种标题 `:36-45` | 落库 `:432-481`、写 `ProjectDocument` `:467-479`、存储路径 `:425`、标题 `:389`、来源 `:475-476`、5 种标题 `:27-33` + 询价单标题 `sheet-download.ts:47-49` | RFQ-PDF-1 重写了生成落库，停用了国内供应商简报与技术确认表（`pdf-doc-types.ts:18-25`），新增供应商询价单 |
 | `china-supplier-brief-panel.tsx:29,53` | 文件已删 | RFQ-PDF-1 |
 | `org-award-intel-slots.tsx:415` | `:421` | |
-| `tools.ts:501-521`、`:530-557` | 校验输入 `:513-533`、页级解析 `:535-613` | |
+| `tools.ts:501-521`、`:530-557` | 校验输入 `:552-572`、页级解析 `:574-652` | |
 | `process-next/route.ts:105-124`、`:166,206,225`、`:50-58` | `:111-120`、`:172,212,231`、`:51-59` | FIX-17 |
 | `store.ts:30`、`workspace-view.ts:78` | `:42`、`:82` | CHAIN-3d |
 | `gather.ts:199` | `:201` | |
@@ -74,7 +76,7 @@
 
 ### 2.1 写入 `ProjectDocument` 的入口：来源值与存储目录核对表
 
-在 main `6caa3a99` 上逐个核对；历史一栏用 `git log --all`（本仓库的其它分支引用带着完整历史，能追到根提交 `dbca99b1`，2026-03-18）。`git log --all -G 'projectDocument\.(create|createMany|upsert)\(' -- src` 碰过写入行的非测试文件恰好就是这 6 个，没有已删除的写入方。
+在 main `6caa3a99` 上逐个核对，合入 `a0b13e53` 后再核对一次（`v1/projects/route.ts` 只换了系统用户邮箱的常量，写文件的字段没变）；历史一栏用 `git log --all`（本仓库的其它分支引用带着完整历史，能追到根提交 `dbca99b1`，2026-03-18）。`git log --all -G 'projectDocument\.(create|createMany|upsert)\(' -- src` 碰过写入行的非测试文件恰好就是这 6 个，没有已删除的写入方。
 
 | 入口 | 位置 | `source` | 存储地址 | 内容指纹 | 历史版本 | 判定结果 |
 |---|---|---|---|---|---|---|
@@ -83,7 +85,7 @@
 | 投标准备清单 | `checklist/route.ts:58-71` | `"ai_checklist"` | 没有；`url` 为 `internal://bid-checklist` | 不写 | 39 个版本全是 `"ai_checklist"` | 不进 |
 | 客户报价 PDF | `quotation-pdf.ts:84` | `"generated_customer_quotation"` | `projects/<pid>/generated/customer-quotation-…`（`:75`） | 不写 | 37 个版本全是这个值，路径都在 `generated/` 下 | 不进 |
 | 报价工具导入 | `import-service.ts:137-140` | `"quote_import"` | `projects/<pid>/quote-imports/<quoteId>/…`（`:137`） | 写 | 41 个版本全是 `"quote_import"`，路径都在 `quote-imports/` 下 | 不进 |
-| 外部系统建项（BidToGo） | `v1/projects/route.ts:211-221` | 不写 → 默认 `"external_link"` | 不写 `blobUrl`；`url` 为外部链接 | 不写 | 从 `665bcbec`（2026-03-22）起一直不写来源、存储地址与指纹 | 不进（没有存储内容） |
+| 外部系统建项（BidToGo） | `v1/projects/route.ts:212-222` | 不写 → 默认 `"external_link"` | 不写 `blobUrl`；`url` 为外部链接 | 不写 | 从 `665bcbec`（2026-03-22）起一直不写来源、存储地址与指纹 | 不进（没有存储内容） |
 
 - `source` 与 `blobUrl` 两列是同一个提交 `839a57e4`（2026-04-01）加进来的，上传接口在同一个提交里就写 `"upload"`；之前只有外部系统建项写这张表，那些行没有存储地址。
 - 所以按代码历史，生产上不该有被兜底规则纳入的行（生产只读核对第 2 条预期 0 行）。兜底是给手工修数、脚本这类代码之外写进来的行留的余地。
@@ -179,7 +181,7 @@
 
 建 `ProjectDocument` 夹具、可能受影响的其它测试（本分支上跑过，全过）：`intel-bidpackage-access-db.isolated`（148）、`research-branches-db.isolated`（15）、`web-next-step-db.isolated`（103）、`page-parse-nul-db.isolated`（33）、`files-access-db.isolated`（60）、`quote-ops-contract`（75）、`collab-wiring`（97）、`corporate-memory t3-integration`（43）、`review-helpers`（19）。
 
-### 5.3 门禁（本分支最终代码）
+### 5.3 门禁（第一次合入后的代码，实现提交 `10178ebe`；第二次合入后的重跑见 §5.5）
 
 | 门禁 | 结果 |
 |---|---|
@@ -212,6 +214,23 @@
 | 招标询价 自动起草第 1 轮 DB 端到端（RFQ-AUTO-2） | 是 |
 
 全量里本 change 相关的几项：`document-source` 53 / 0、`FIX-19 package source DB` 26 / 0、`Tender T1B Workforce 集成` 43 / 0、`招标自动分析包就绪门` 21 / 0、`招标 package 覆盖率` 65 / 0、`招标输入完整性门` 16 过。
+
+### 5.5 第二次合入 main（`a0b13e53`）后重跑
+
+全量没有再跑（CPU 紧，按约定只跑一次；§5.4 是在第一次合入后的代码上跑的）。第二次合入带进来的是 FIX-20、CHAIN-2e、TREE-4，其中碰到本 change 相关文件的是 `tender-workforce/tools.ts`、`analysis-run-service.ts`、`trigger-service.ts`（FIX-20）与 `v1/projects/route.ts`（只换常量）。在 `c955f9c6` 上重跑：
+
+| 项 | 结果 |
+|---|---|
+| `document-source` / `package-ready` / `package-coverage` / `package-fingerprint` / `obs-p4-page-limit` / `input-completeness` / `memo-v2` | 53 / 21 / 65 / 28 / 13 / 16 / 16 过，0 失败 |
+| `files-route-guard` / `project-routes-guard` | 17 / 98 过 |
+| `package-source-db.isolated`、`t1b-integration`（隔离库） | 26 / 43 过，0 失败 |
+| FIX-20 新增的 `synthesis-degrade-db.isolated`、`job-failure-surfacing-db.isolated`、`job-failure-surfacing` | 55 / 21 / 57 过，0 失败 |
+| `npm run typecheck` | 退出码 0 |
+| `npm run test:ci`（CI 环境变量） | `CI unit subset PASS`，0 个 ✗ |
+| `npm run lint:baseline`、`check-test-registry.sh`（已注册 741）、`test-runtime-architecture.sh` | 全 PASS |
+| `openspec validate --specs --strict` / change `--strict` | 168 过 / valid |
+| 归档演练 | `+ 9`，之后 `validate --specs --strict` 169 过 0 失败 |
+| `git diff origin/main -- prisma/ package.json package-lock.json vercel.json openspec/config.yaml openspec/specs .claude/launch.json` | 空 |
 
 ## 6. 没验证到的
 
@@ -279,7 +298,9 @@ FIX-18、FIX-22 与 BIDPAGE 新写的隔离库夹具，凡建 `ProjectDocument` 
 - `83995a83`：合入 main `6caa3a99`。
 - `6f4052e7`：测试先行（新测试与既有测试的新用例、注册）。
 - `10178ebe`：实现（判定模块、选包、就绪、覆盖、agent 技能、项目情报、备忘录、业主回复、分析详情标签）。
-- 之后一个提交：四件套按新口径与 main 行号修订、本报告、TASKFLOW、`prod-check.sql` 注释。
+- `247c6270`：四件套按新口径与 main 行号修订、本报告、TASKFLOW、`prod-check.sql` 注释。
+- `c955f9c6`：合入 main `a0b13e53`。
+- 最后一个提交：四件套与本报告的行号按 `a0b13e53` 更正，记下第二次合入后的重跑结果。
 - 只提交到本地分支，没有 push，没有开 PR（由协调会话推）。
 
 ## 12. 多维审查

@@ -1,7 +1,7 @@
 # Tasks：系统生成的文件不进招标文件包（FIX-19）
 
 开工前提（缺一不开工）：
-- 把 main 合入本分支再开工（2026-11-30 合入 main `6caa3a99`，没有冲突；含 FIX-13 #546、FIX-17、FIX-21 及之后的合并），对合入后的代码核对四件套引用的每个行号，对不上的以代码为准改四件套。
+- 把 main 合入本分支再开工（2026-11-30 合入 main `6caa3a99`，没有冲突；含 FIX-13 #546、FIX-17、FIX-21 及之后的合并），对合入后的代码核对四件套引用的每个行号，对不上的以代码为准改四件套。写完后 main 又前进到 `a0b13e53`（FIX-20、CHAIN-2e、TREE-4），再合入一次（没有冲突），行号按它更正，相关测试与门禁重跑（报告 §5.5）。
 - 开工前先跑一遍将要触碰模块的已注册测试，记下基线通过数：`package-ready` 15、`package-coverage` 62、`package-fingerprint` 28、`obs-p4-page-limit` 13、`input-completeness` 12、`memo-v2` 16、`files-route-guard` 17、`project-routes-guard` 98、`t1b-integration`（隔离库）40，全部 0 失败。
 
 合并前提：
@@ -72,9 +72,10 @@
   - `npm run lint:baseline` PASS（无新增 error fingerprint）；改动的 18 个文件 `npx eslint` 无输出。
   - `bash scripts/test-runtime-architecture.sh` PASS（9 过）。
   - `bash scripts/check-test-registry.sh` OK。
-  - `npx openspec validate tender-package-exclude-generated --strict` valid；`npx openspec validate --specs --strict` 167 过。
-  - 归档演练：仓库副本里 `openspec archive tender-package-exclude-generated --yes` 建出 `tender/analysis-package-inputs`（9 条，带 Purpose），之后 `openspec validate --specs --strict` 168 过 0 失败。
-  - `git diff origin/main -- prisma/ package.json package-lock.json vercel.json openspec/config.yaml openspec/specs .claude/launch.json` 为空。
+  - `npx openspec validate tender-package-exclude-generated --strict` valid；`npx openspec validate --specs --strict` 168 过（合入 `a0b13e53` 后）。
+  - 归档演练：仓库副本里 `openspec archive tender-package-exclude-generated --yes` 建出 `tender/analysis-package-inputs`（9 条，带 Purpose），之后 `openspec validate --specs --strict` 169 过 0 失败（合入 `a0b13e53` 后）。
+  - 合入 `a0b13e53` 后重跑相关测试、typecheck、CI 子集与门禁，全过（报告 §5.5）；全量只在第一次合入后跑了一次。
+  - `git diff origin/main -- prisma/ package.json package-lock.json vercel.json openspec/config.yaml openspec/specs .claude/launch.json` 为空（`origin/main` = `a0b13e53`）。
 
 ## 7. 报告与 TASKFLOW
 
@@ -105,7 +106,7 @@
     8. 项目结构化摘要卡读 8 份不分来源的文件（`structured-summary.ts:38-50`，由 `intelligence-extractor.ts` 调用）。
   - 同时把「FIX-21 后续 1」一行引用的 `intelligence-extractor.ts:346-369` 改为本 change 之后的 `:357-380`。
   - verify：报告存在，含「没有开关，合并即在生产生效」与「合并后要人做的事」两节。
-  - verify：`grep -n "^| FIX-19 |" docs/QINGYAN_MUSE_BRIDGE_TASKFLOW.md` 有一行（`:351`）。
+  - verify：`grep -n "^| FIX-19 |" docs/QINGYAN_MUSE_BRIDGE_TASKFLOW.md` 有一行（合入 `a0b13e53` 后在 `:361`）。
   - verify：`grep -c "| 待定 |" docs/QINGYAN_MUSE_BRIDGE_TASKFLOW.md` 为 48（合入 main 后写之前为 40，+8）。
 
 ## Workflow follow-up

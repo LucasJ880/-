@@ -2,7 +2,7 @@
 
 ## Context
 
-本文行号以 main `6caa3a99` 为准（开工时合入本分支的那个 main，含 FIX-13 / 17 / 21 及之后的 FIX-14 / 23 / 24 / 25 / 26a、CHAIN-2b–4d、BIDPAGE-1–6、TREE-1–3、RFQ-PDF-1）。描述「改成什么样」时给的是本分支改动后的位置。
+本文行号以 main `a0b13e53` 为准。开工时合入 main `6caa3a99`（含 FIX-13 / 17 / 21 及之后的 FIX-14 / 23 / 24 / 25 / 26a、CHAIN-2b–4d、BIDPAGE-1–6、TREE-1–3、RFQ-PDF-1），写完后又合入 `a0b13e53`（FIX-20、CHAIN-2e、TREE-4；改了 `tender-workforce/tools.ts`、`trigger-service.ts`、`v1/projects/route.ts` 等，相关行号已按它更正）。描述「改成什么样」时给的是本分支改动后的位置。
 
 **生成的文件怎么进了文件包**
 - 「一键生成文档」卡片（`src/components/project-generate/project-generate-menu.tsx:10-17` 六个选项，`:94` 发请求）调用 `POST /api/projects/:id/generate-pdf`。另外 3 个入口调用同一个接口：
@@ -31,10 +31,10 @@
   - `enqueue-package.ts:191`（入队）
   - `:374`（重新分析）
   - `enqueue.ts:100`（上传后按文件入队）
-- 一键 AI 分析：`src/lib/tender-workforce/tools.ts:513-533`（校验输入这一步）→ `analysis-run-service.ts:133`。LLM 计划与确定性计划都从这一步开始（`deterministic-plan.ts:59`）。
+- 一键 AI 分析：`src/lib/tender-workforce/tools.ts:552-572`（校验输入这一步）→ `analysis-run-service.ts:133`。LLM 计划与确定性计划都从这一步开始（`deterministic-plan.ts:59`）。
 - 执行摘要算当前指纹：`executive-brief.ts:368-375`。
 - 后面的步骤都按记下的清单走：
-  - 页级解析：`worker.ts:360-379`、`tools.ts:535-613`
+  - 页级解析：`worker.ts:360-379`、`tools.ts:574-652`
   - 抽取与澄清：`extract.ts:37-60`、`clarifications.ts:30-50`
   - V2 分析器输入：`v2-persist.ts:60-124`
 - 建分析记录的只有三处（`enqueue-package.ts:250`、`:452`、`analysis-run-service.ts:191`），全都先经选包函数。单条记录的重新分析接口也转到 `reanalyzeTenderPackage`（`review.ts:216-255`）。
@@ -53,7 +53,7 @@
 | 投标准备清单 | `src/app/api/projects/[id]/checklist/route.ts:58-71` | `"ai_checklist"`（常量 `:17`） | 没有；`url` 为 `internal://bid-checklist`（`:18`），`fileType "json"` | 不写 | 39 个版本全是 `"ai_checklist"` |
 | 客户报价 PDF | `src/lib/quote-engine/quotation-pdf.ts:84` | `"generated_customer_quotation"` | `projects/<pid>/generated/customer-quotation-…`（`:75`） | 不写 | 37 个版本全是这个值 |
 | 报价工具导入供应商报价 | `src/lib/quote-engine/import/import-service.ts:137-140` | `"quote_import"` | `projects/<pid>/quote-imports/<quoteId>/…`（`:137`） | 写（`:139`），随后做页级解析（`:166`） | 41 个版本全是 `"quote_import"` |
-| 外部系统建项（BidToGo，`POST /api/v1/projects`） | `src/app/api/v1/projects/route.ts:211-221` | 不写 → 库默认 `"external_link"`（`prisma/schema.prisma:1847`） | 不写 `blobUrl`；`url` 为外部链接 | 不写 | 从 `665bcbec`（2026-03-22）起一直不写来源、存储地址与指纹 |
+| 外部系统建项（BidToGo，`POST /api/v1/projects`） | `src/app/api/v1/projects/route.ts:212-222` | 不写 → 库默认 `"external_link"`（`prisma/schema.prisma:1847`） | 不写 `blobUrl`；`url` 为外部链接 | 不写 | 从 `665bcbec`（2026-03-22）起一直不写来源、存储地址与指纹 |
 
 - `source` 与 `blobUrl` 两列是同一个提交 `839a57e4`（2026-04-01）加进来的，上传接口在同一个提交里就写 `"upload"`。在那之前只有外部系统建项写这张表，那些行是 `external_link`、没有存储地址。
 - 所以按代码历史，生产上不该有「来源为 `external_link`、却有存储内容、又不在系统目录下」的行；生产只读核对第 2 条预期为 0。兜底规则是给代码之外写进来的行（手工修数、脚本）留的余地，见 D1。
@@ -152,7 +152,7 @@
 | 今后新增的写入入口 | 未知 | 不写 `source` 时用默认值 `external_link` | 写 `upload` 才进；不写来源又不存内容的不进；不写来源却存在系统目录外的会被兜底纳入（`document-source.test.ts` 的写入方清单会先失败，逼新入口先定来源值） |
 
 外部链接现在进包时的情况：
-- `fileType` 取外部传来的 `file_type`，缺省为 `"link"`（`v1/projects/route.ts:217`）。`"link"` 不可分析，被静默跳过。
+- `fileType` 取外部传来的 `file_type`，缺省为 `"link"`（`v1/projects/route.ts:218`）。`"link"` 不可分析，被静默跳过。
 - 若外部给的是 `"pdf"` 等可分析类型，parseStatus 停在默认的 pending（`schema.prisma:1843`）。没有存储地址时解析函数直接返回、不改状态（`parse-content.ts:98`）。选包时它既没有指纹，也读不出内容，于是：
   - 一键分析、分析投标文件、重新分析、上传后与就绪后的自动入队，都要求不缺指纹，一律以「缺少内容指纹」失败（`package.ts:200-203,216-218`；`enqueue-package.ts:191-203`；`analysis-run-service.ts:133-145`）；
   - 就绪判断永远是「仍在处理」（`package-ready.ts:75-85`）。
@@ -261,7 +261,7 @@
      - 重新分析的键里带时间戳（`enqueue-package.ts:461-466`），一键分析的键按作业算（`analysis-run-service.ts:162`），两者都不受影响。
      - 这是既有缺陷，同一项目的指纹回到旧值时都会发生。本次不修（`enqueue-package.ts` 由 FIX-18 改），写进报告「没做的」，另开任务。
    - 改派到一键分析的组织：
-     - FIX-18 合并前，自动路径用固定的 `requestId`（`enqueue-package.ts:611`）重放已有任务（`trigger-service.ts:130-140`），不会自动重跑。
+     - FIX-18 合并前，自动路径用固定的 `requestId`（`enqueue-package.ts:611`）重放已有任务（`trigger-service.ts:134-145`），不会自动重跑。
      - FIX-18 按它推荐的做法 B 合并后，这类组织上传后、处理完后都不再自动发起分析。
      - 两种情况都要人点卡片的「重新分析」。
    - 生产上两个开关的实际值，仓库里查不到（`docs/QINGYAN_TENDER_FLOW_BASELINE.md:172`）。
@@ -273,7 +273,7 @@
    - 不在时，说明它最新的一份分析没有纳入生成文件，再单独查它较早那份待审分析的文件清单。
 2. 逐个打开项目页，按组织走的流程点「重新分析」：
    - 点之前，先按第 4 条记下旧分析上的要求确认与矩阵标注：重新分析之后它们要人重做，合规记忆带不回来。
-   - 一键分析组织：点「AI 数字员工 · 投标分析」卡片上的「重新分析」。这一步取消旧任务，按新清单再建（`trigger-service.ts:151-168`）。FIX-18 合并后，这是页面上唯一的发起按钮。
+   - 一键分析组织：点「AI 数字员工 · 投标分析」卡片上的「重新分析」。这一步取消旧任务，按新清单再建（`trigger-service.ts:155-172`）。FIX-18 合并后，这是页面上唯一的发起按钮。
    - 旧流程组织：点分析面板的「重新分析当前投标文件包」。键里带时间戳，不会撞上面的唯一键（`enqueue-package.ts:461-466`）。同一项目 5 分钟内最多 3 次（`constants.ts:17-18`）。
    - 不要等自动入队：它按指纹建键，会撞上面的唯一键。空态的「分析投标文件」也按指纹建键，但它只在项目还没有分析时出现，受影响的项目用不到。
 3. 新的分析清单只含招标文件包的文件。在分析面板核对「上传 N · 纳入分析 N」，文件列表里不再有「China Supplier Sourcing Brief」。
@@ -409,7 +409,7 @@
    - 受影响项目的重新分析是人发起的既有调用。只有 D6 第 3 条的情况（没改派、旧流程自动开关开着）会多出一轮，走的也是既有的自动路径。
 8. **测试注册**：
    - `document-source.test.ts` 注册进 `scripts/test-all.sh` 与 `scripts/test-ci-unit.sh`。
-   - `package-source-db.isolated.test.ts` 注册进 `scripts/test-all.sh`，写法同 `requirement-batch-confirm-db.isolated.test.ts`（`test-all.sh:634`）。
+   - `package-source-db.isolated.test.ts` 注册进 `scripts/test-all.sh`，写法同 `requirement-batch-confirm-db.isolated.test.ts`（`test-all.sh:637`）。
    - `bash scripts/check-test-registry.sh` 通过，不动 `ci/test-registry-baseline.txt`。
 
 ## 验证方式

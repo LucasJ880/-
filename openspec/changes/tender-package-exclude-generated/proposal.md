@@ -3,7 +3,7 @@
 TASKFLOW：FIX-19（`docs/QINGYAN_MUSE_BRIDGE_TASKFLOW.md`「Phase F（续）— 情报串联」表；2026-11-22 生产实测修复）
 
 > 开工前提：
-> - 开工时把 main `6caa3a99` 合入本分支（含 FIX-13 #546、FIX-17、FIX-21，以及之后合并的 FIX-14 / 23 / 24 / 25 / 26a、CHAIN-2b–4d、BIDPAGE-1–6、TREE-1–3、RFQ-PDF-1 等）。本 change 的行号都按 `6caa3a99` 写。
+> - 开工时把 main `6caa3a99` 合入本分支（含 FIX-13 #546、FIX-17、FIX-21，以及之后合并的 FIX-14 / 23 / 24 / 25 / 26a、CHAIN-2b–4d、BIDPAGE-1–6、TREE-1–3、RFQ-PDF-1 等），写完后又合入 `a0b13e53`（FIX-20、CHAIN-2e、TREE-4）。本 change 的行号都按 `a0b13e53` 写。
 >
 > 生产只读核对（`docs/acceptance/fix-19/prod-check.sql`）**不再是合并前提**：
 > - 2026-11-22 23:30 UTC 交给 Lucas 的只读查询一直拿不到结果。协调会话 2026-11-29 按推荐定（Lucas 授权「按照你的推荐来做」）：把第 2 条查的那类行直接写进判定（白名单 + 旧数据兜底，见 design D1），不再等数据。
@@ -122,7 +122,7 @@ TASKFLOW：FIX-19（`docs/QINGYAN_MUSE_BRIDGE_TASKFLOW.md`「Phase F（续）—
     - 项目里有一份待解析的外部链接 PDF 时，「下一步」一直说「招标文件正在解析」。
   - 理由：两处各有自己的主规格，口径都写成「项目有文件 → 有招标文件」（`openspec/specs/tender/web-next-step/spec.md:38`、`openspec/specs/tender/bid-workspace/spec.md:72`）。改它们要对两个能力写 MODIFIED、改各自的隔离库测试，而且只影响提示文字，不影响分析读什么。
   - 另开任务，改用本次的共享判定。
-- 不改外部 API 建项（`src/app/api/v1/projects/route.ts:211-221`）写入的外部链接行。不修外部链接让文件流水线反复空转的既有问题：可分析类型的外部链接停在待解析，`parse-content.ts:98` 没有存储地址就直接返回，`project-file-manager.tsx:169` 的循环就一直不结束。另开任务。
+- 不改外部 API 建项（`src/app/api/v1/projects/route.ts:212-222`）写入的外部链接行。不修外部链接让文件流水线反复空转的既有问题：可分析类型的外部链接停在待解析，`parse-content.ts:98` 没有存储地址就直接返回，`project-file-manager.tsx:169` 的循环就一直不结束。另开任务。
 - 不改 `enqueue-package.ts`、`enqueue.ts`、`trigger-service.ts`：入队、幂等、取代的逻辑都不动，这三个文件由 FIX-18 改。
   - 不修旧流程幂等键的既有缺陷。之前有同指纹的分析时，不强制新建的入队会撞唯一键，详见 design D6。写进报告「没做的」，另开任务。
 - 不补救已有分析：不自动改写旧分析的文档清单与结果，不自动重跑。上线后由人在受影响的项目里重新分析（design D6）。
