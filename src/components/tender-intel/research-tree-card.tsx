@@ -81,7 +81,7 @@ export const RECORDS_REQUEST_CARD_TEXT = {
   drafted: "已起草，去看申请卡",
   canDraftMark: "· 可申请公开",
   /** 有起草信息时的只读提示（没有时用调研树原来那句，与没有本功能时一样） */
-  readOnlyNote: "只有能改项目的人可以开始、重新查、停止、剔除或起草资料申请",
+  readOnlyNote: "只有能改项目的人可以开始、重新查、停止、剔除、补页或起草资料申请",
   draftedMark: "· 已起草申请",
   dialogTitle: "起草资料申请",
   fieldTitle: "标题",

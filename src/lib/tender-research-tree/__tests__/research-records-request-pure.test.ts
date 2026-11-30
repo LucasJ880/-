@@ -31,7 +31,8 @@ import {
   type RecordsRequestTrigger,
 } from "../records-request";
 import { BRANCH_STEP_IDS, RESEARCH_STEP_IDS } from "../fork-rules";
-import type { ResearchAwardRecordV1 } from "../types";
+import { VERIFY_STATUSES } from "../verify";
+import type { ResearchAwardRecordV1, VerifyStatusCode } from "../types";
 
 let pass = 0;
 let fail = 0;
@@ -94,7 +95,11 @@ console.log("\n[两种触发]");
 /* ── 只有已核实的金额算「有」 ── */
 console.log("\n[只有已核实的金额算有]");
 {
-  for (const status of ["not_checked", "unverifiable", "single_source", "contradicted", "basis_unclear", "name_pending", "manual_unverified"]) {
+  const realStatuses: VerifyStatusCode[] = [...VERIFY_STATUSES, "not_checked"];
+  ok(realStatuses.includes("manual_unverified"), "核对状态表里有 TREE-6 的「人工提供未复读」（manual_unverified）", realStatuses);
+  const uncounted = realStatuses.filter((s) => s !== "verified" && s !== "excluded" && s !== "rejected");
+  ok(uncounted.length === 7, "除已核实、人工剔除、被拒外的核对状态共 7 种（新增状态要在这里过一遍）", uncounted);
+  for (const status of uncounted) {
     const c = cand({ winner: "Acme", amount: "1.00", status });
     ok(!hasCountedAmount(c) && triggerKindOf(c) === "winner_no_amount", `有金额但核对状态「${status}」：金额不算数，仍触发（网页上写个金额压不住按钮）`);
   }
@@ -147,6 +152,15 @@ console.log("\n[记录 → 候选]");
   ok(c.winner === "Acme Bins Ltd" && c.priorTender === "RFT-2021-07" && c.buyer === "Ministry of X" && c.year === 2021 && c.amount === null && c.status === "single_source", "取中标方、往期标名、采购方、年份、合同额与核对状态（外来文字去掉控制字符）", c);
   const broken = candidateOf({ ...rec, fields: null, year: 20.5, amount: "  " } as unknown as ResearchAwardRecordV1, { status: "not_checked", excluded: true });
   ok(broken.winner === null && broken.year === null && broken.amount === null && broken.excluded === true, "字段形状不对：按没有处理，不出错", broken);
+  /* TREE-6 一键送页的记录（来源 manual、核对状态「人工提供未复读」）：算网页来的，不可信 */
+  const manual = candidateOf({ ...rec, source: "manual", referenceNumber: "W8486-21ABCD", amount: "50000.00" } as unknown as ResearchAwardRecordV1, { status: "manual_unverified", excluded: false });
+  const mt = recordsRequestTriggersOf(PRIOR, [manual]);
+  const mp = pre(project(), mt);
+  ok(
+    manual.source === "web" && mt.length === 1 && mt[0]!.kind === "winner_no_amount" && mp.instrumentNumbers.length === 0 && mp.startDate === null && mp.gapItemsZh[0]!.endsWith("：金额是人工提供、没复读"),
+    "人工补页的记录：按网页来源算（编号、年份不进正文，金额不算数，缺口句写「金额是人工提供、没复读」）",
+    { manual, mp },
+  );
 }
 
 /* ── 编号：只收联邦数据的；网页上的往期标名 / 编号一律只进缺口句（未核实） ── */
@@ -273,20 +287,40 @@ console.log("\n[标题、用途、缺口句]");
   ok(p.purposeZh === "核对本采购方上一期合同的中标金额（来自调研树「往期同标」）", "用途句");
   ok(p.gapItemsZh[0] === "2021 年中标方 Acme ［Bins］ ＜Ltd＞：没查到金额", "缺口句「2021 年中标方 〈…〉：没查到金额」，外来文字的 [ ] < > 换全角", p.gapItemsZh);
   ok(p.gapItemsZh[1] === "中标方 Beta：金额没核实", "有金额但没核实：写「金额没核实」", p.gapItemsZh);
-  const wording: Array<[string, string]> = [
-    ["basis_unclear", "金额口径不明"],
-    ["name_pending", "中标方名字待确认"],
-    ["single_source", "金额只有一个来源"],
-    ["contradicted", "金额前后对不上"],
-    ["manual_unverified", "金额是人工提供、没复读"],
-    ["not_checked", "金额没核实"],
-    ["unverifiable", "金额没核实"],
-    ["some_future_status", "金额没核实"],
-  ];
-  for (const [status, phrase] of wording) {
-    const g = pre(project(), [trig(cand({ recordId: `w-${status}`, winner: "Gamma", amount: "100.00", status }))]).gapItemsZh[0];
+  /* 每一种真实的核对状态（verify.ts 的 VERIFY_STATUSES + not_checked）都列出来；null = 有金额也不触发、没有缺口句 */
+  const wording: Record<VerifyStatusCode, string | null> = {
+    excluded: null,
+    rejected: null,
+    unverifiable: "金额没核实",
+    contradicted: "金额前后对不上",
+    name_pending: "中标方名字待确认",
+    manual_unverified: "金额是人工提供、没复读",
+    single_source: "金额只有一个来源",
+    basis_unclear: "金额口径不明",
+    verified: null,
+    not_checked: "金额没核实",
+  };
+  ok(
+    JSON.stringify(Object.keys(wording).sort()) === JSON.stringify([...VERIFY_STATUSES, "not_checked"].sort()),
+    "缺口句措辞表覆盖全部真实核对状态（verify.ts 增减状态时这里会红）",
+    Object.keys(wording),
+  );
+  ok(
+    Object.keys(T.amountByStatus).every((k) => (VERIFY_STATUSES as readonly string[]).includes(k)),
+    "按状态的措辞只用真实的核对状态名",
+    Object.keys(T.amountByStatus),
+  );
+  for (const [status, phrase] of Object.entries(wording) as Array<[VerifyStatusCode, string | null]>) {
+    const c = cand({ recordId: `w-${status}`, winner: "Gamma", amount: "100.00", status });
+    if (phrase === null) {
+      ok(triggerKindOf(c) === null && recordsRequestTriggersOf(PRIOR, [c]).length === 0, `有金额、核对状态「${status}」：不触发、没有缺口句`);
+      continue;
+    }
+    const g = pre(project(), [trig(c)]).gapItemsZh[0];
     ok(g === `中标方 Gamma：${phrase}`, `有金额、核对状态「${status}」：缺口句写「${phrase}」`, g);
   }
+  const future = cand({ recordId: "w-future", winner: "Gamma", amount: "100.00", status: "some_future_status" as VerifyStatusCode });
+  ok(pre(project(), [trig(future)]).gapItemsZh[0] === "中标方 Gamma：金额没核实", "认不出的状态（以后新增、表里没写）：兜底写「金额没核实」");
   ok(pre(project(), [trig(cand({ recordId: "w-none", winner: "Gamma", status: "single_source" }))]).gapItemsZh[0] === "中标方 Gamma：没查到金额", "没有金额：不管核对状态都写「没查到金额」");
   ok(p.gapItemsZh.includes("网页上的年份：2021（未核实），没算进起止日期") && p.startDate === null, "网页记录的年份：只进缺口句", p);
   ok(gapText("[a](http://x) <b>") === "［a］(http://x) ＜b＞", "全角替换");

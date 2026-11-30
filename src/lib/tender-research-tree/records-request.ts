@@ -29,7 +29,7 @@ import {
 } from "@/lib/procurement-records/identity";
 import { RESEARCH_STEP_IDS } from "./fork-rules";
 import { hostOf } from "./official-sources";
-import type { ResearchAwardRecordV1 } from "./types";
+import type { ResearchAwardRecordV1, VerifyStatusCode } from "./types";
 
 /** 出现「起草资料申请」的支：只有往期同标（同类项目的初查、补查、放宽找的都是别家的合同，申请公开的对象不对） */
 export const RECORDS_REQUEST_BRANCH_KEYS = Object.freeze([RESEARCH_STEP_IDS.priorAwards] as const);
@@ -50,13 +50,13 @@ export const RECORDS_REQUEST_TEXT_ZH = Object.freeze({
   noAmount: "没查到金额",
   amountUnverified: "金额没核实",
   /** 有金额、没核实时按核对状态说清楚是哪里没核实（其余状态——未核对、未能核对等——写「金额没核实」） */
-  amountByStatus: Object.freeze({
+  amountByStatus: Object.freeze<Partial<Record<VerifyStatusCode, string>>>({
     basis_unclear: "金额口径不明",
     name_pending: "中标方名字待确认",
     single_source: "金额只有一个来源",
     contradicted: "金额前后对不上",
     manual_unverified: "金额是人工提供、没复读",
-  }) as Readonly<Record<string, string>>,
+  }),
   knownPriorNoResult: "知道有上一期合同、没查到结果",
   priorTitle: "往期招标：",
   unverifiedSuffix: "（未核实）",
@@ -109,7 +109,7 @@ export type RecordsRequestCandidate = {
   amount: string | null;
   year: number | null;
   /** 核对状态（verify.ts 的 VerifyStatus；没核对完是 not_checked） */
-  status: string;
+  status: VerifyStatusCode;
   excluded: boolean;
 };
 
@@ -124,7 +124,7 @@ function clean(v: unknown, max: number): string | null {
 }
 
 /** 交接单里的一条记录 + 它的核对状态 → 候选（字段形状不对的按没有处理） */
-export function candidateOf(record: ResearchAwardRecordV1, verdict: { status: string; excluded: boolean }): RecordsRequestCandidate {
+export function candidateOf(record: ResearchAwardRecordV1, verdict: { status: VerifyStatusCode; excluded: boolean }): RecordsRequestCandidate {
   const fields = record.fields && typeof record.fields === "object" ? record.fields : {};
   return {
     recordId: record.recordId,

@@ -27,9 +27,10 @@ import {
   type ResearchRecordsRequestView,
 } from "./records-request";
 import type { Jurisdiction } from "@/lib/procurement-records/identity";
+import type { VerifyStatusCode } from "./types";
 
 /** 读取接口算好的每条记录的核对状态（按剔除重算过的） */
-export type RecordVerdictLookup = ReadonlyMap<string, { status: string; excluded: boolean }>;
+export type RecordVerdictLookup = ReadonlyMap<string, { status: VerifyStatusCode; excluded: boolean }>;
 
 export type RecordsRequestLoadInput = {
   orgId: string;

@@ -397,7 +397,11 @@ console.log("起草资料申请（TREE-7）");
   );
   okc(text(html(withRr(rr()), false)).includes(RECORDS_REQUEST_CARD_TEXT.readOnlyNote), "有起草信息时：只读提示里写了起草资料申请");
   okc(text(html(doneView, false)).includes(RESEARCH_TREE_TEXT.readOnlyNote) && !text(html(doneView, false)).includes("起草资料申请"), "没有起草信息时：只读提示与没有本功能时一样，不提起草");
-  okc(RESEARCH_TREE_TEXT.readOnlyNote === "只有能改项目的人可以开始、重新查、停止或剔除", "调研树原来那句只读提示一字未改");
+  okc(RESEARCH_TREE_TEXT.readOnlyNote === "只有能改项目的人可以开始、重新查、停止、剔除或补页", "调研树原来那句只读提示（TREE-6 的）一字未改");
+  okc(
+    RECORDS_REQUEST_CARD_TEXT.readOnlyNote === RESEARCH_TREE_TEXT.readOnlyNote.replace("或补页", "、补页或起草资料申请"),
+    "有起草信息时的只读提示 = 原来那句 + 起草资料申请（补页没丢）",
+  );
   const all = [m, ro, done, d, du].map(text).join("\n");
   okc(!/research_|recordId|branchKey|records-request|autoDraftKey|CA-ON|CA-FED|OTHER|Job|null|undefined|PROC/.test(all), "没有内部说法", all.match(/research_|recordId|branchKey|records-request|autoDraftKey|CA-ON|CA-FED|OTHER|Job|null|undefined|PROC/g));
 }
