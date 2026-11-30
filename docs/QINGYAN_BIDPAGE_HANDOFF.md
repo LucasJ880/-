@@ -8,19 +8,19 @@
 2. 第一条命令：`git fetch origin && git log --oneline -5 origin/main && openspec list`（看 main 走到哪、有没有进行中的 change）。
 3. 正在做的那个 change 用 `/opsx:continue <change>` 或 `/opsx:apply <change>` 接着做，不要重开。
 
-## 1. 当前状态（2026-11-29）
+## 1. 当前状态（2026-11-30）
 
 | 项 | 值 |
 |---|---|
-| 当前 main | `d3d962eb`（#601 BIDPAGE-5 合并后；2026-11-29 20:52 UTC 核对） |
+| 当前 main | `6caa3a99`（#604 BIDPAGE-5 归档合并后；2026-11-30 核对） |
 | 工作分支 | `claude/laughing-curie-2b9s1v`（每个 PR 合并后从最新 main 重开同名分支做下一个） |
 | BIDPAGE-1 | **已合并**（#557，`d1b0d3e2`，2026-11-23）；开关默认关，合并后页面无变化；生产部署：**已部署**——2026-11-23 04:41 UTC `release-drift`（workflow_dispatch，run 45113342662）读到线上 `deployedCommit = f9c73ba`，即 main 当时的最新提交，`d1b0d3e` 是它的祖先（中间只多了 FIX-21 的归档 #560）。合并后约 1.5 分钟那次查时线上还是 `212613e`（太早）。开关没设，页面与改版前相同（开关是否确实未设：未核实，会话看不到生产环境变量）；归档 `2026-11-23-bid-page-v2-shell`（主规格 `tender/bid-page` 13 条），归档 PR 见下表 |
 | BIDPAGE-3 | **已合并**（#564，`c376be86`，2026-11-23 09:31）；开关默认关；生产部署：**已部署**——2026-11-23 09:47 UTC `release-drift`（workflow_dispatch，run 45150109772）读到线上 `deployedCommit = c376be8`，与 main 一致；合并后约 1 分钟那次（run 45147965079）线上还是 `2a0eb96`（太早）。开关没设，页面与改版前相同（开关是否确实未设：未核实，会话看不到生产环境变量）；归档 `2026-11-23-quote-line-mode-persist`（主规格 `tender/quote-line-mode` 15 条、`tender/bid-page` 改 3 条），归档 PR 见下表 |
 | BIDPAGE-4 | **已合并**（#581，`4b6c3dd4`，2026-11-23）；开关默认关；生产部署：**已部署**——2026-11-23 13:50 UTC `release-drift`（workflow_dispatch，run 45187960729）读到线上 `deployedCommit = 4b6c3dd`，与 main 一致。开关没设，页面与改版前相同（开关是否确实未设：未核实，会话看不到生产环境变量）；归档 `2026-11-23-quote-lump-sum-mode`（主规格新增 `tender/quote-lump-sum-mode` 19 条、`tender/quote-line-mode` 改 6 条；1 个子代理逐字核对主规格与增量一致），归档 PR 见下表 |
 | BIDPAGE-6 | **已合并**（#587，`8a866cd8`，2026-11-23 17:34 UTC）；开关默认关；生产部署：**已部署**——2026-11-23 17:48 UTC `release-drift`（workflow_dispatch，run 45231665741）读到线上 `deployedCommit = 8a866cd`，与 main 一致；合并后约 3 分钟那次（run 45229549529）线上还是 `5eade65`（太早）；开关没设，页面与改版前相同（开关是否确实未设：未核实，会话看不到生产环境变量）；归档 `2026-11-23-quote-one-step-confirm`（主规格新增 `tender/quote-one-step-confirm` 23 条、`tender/quote-line-mode` 改 2 条、`tender/bid-page` 改 3 条、`notifications/click-targets` 加 1 条；归档前在增量里补了新能力的 Purpose、把「按招标方价格表导出」正文缩到 500 字以内，主规格只由归档生成；1 个子代理逐字核对主规格与增量一致），归档 PR 见下表；报告 `docs/QINGYAN_BIDPAGE-6_REPORT.md` |
 | BIDPAGE-5 | **已合并**（#601，`d3d962eb`，2026-11-29 20:52 UTC）；开关默认关；生产部署：**已部署**——2026-11-29 21:10 UTC `release-drift`（workflow_dispatch，run 46310599800）读到线上 `deployedCommit = d3d962e`，即 #601 的合并提交；工作流报失败是因为 main 已前进到 `e87dc3c`（#603，只有交接文档）。合并后约 7 分钟那次（run 46309570869）线上还是 `79f1b1c`（太早）。开关没设，页面与改版前相同（开关是否确实未设：未核实，会话看不到生产环境变量）；归档 `2026-11-29-quote-margin-advice-market`（主规格新增 `tender/quote-margin-advice` 20 条；归档前增量已有 Purpose、每条正文都在 500 字以内，没再改；1 个子代理逐字核对主规格与增量），归档 PR 见下表；报告 `docs/QINGYAN_BIDPAGE-5_REPORT.md` |
-| 正在做 | BIDPAGE-5 归档小 PR；之后 BIDPAGE-2 |
-| 下一步 | BIDPAGE-2 `bid-page-sourcing-step`（找供应商与询价一步；FIX-26b 询价明细里的供应商原价给谁看，等 Lucas 拍板前先按现状） |
+| 正在做 | BIDPAGE-2 `bid-page-sourcing-step`：实现、六维审查与修改完成，交叉验证 → 开 PR → 合并前问 Lucas 一件事（RFQ-PDF-2 同文件，见 §4「BIDPAGE-2」）；报告 `docs/QINGYAN_BIDPAGE-2_REPORT.md` |
+| 下一步 | BIDPAGE-7 `bid-page-documents-step`（第 ③ 步出文件；③ 的「内部项目分析 PDF」按金额门处理，见 §4） |
 
 | change | ID | 状态 | PR | 分支 |
 |---|---|---|---|---|
@@ -28,8 +28,8 @@
 | `quote-line-mode-persist` | BIDPAGE-3 | 已合并、已归档 | #564（合并 `c376be86`）；归档 #572（合并 `325cbdc0`） | `claude/laughing-curie-2b9s1v` |
 | `quote-lump-sum-mode` | BIDPAGE-4 | 已合并、已归档 | #581（合并 `4b6c3dd4`）；归档 #582（合并 `9ff1b29e`） | `claude/laughing-curie-2b9s1v` |
 | `quote-one-step-confirm` | BIDPAGE-6 | 已合并、已归档 | #587（合并 `8a866cd8`）；归档 #589（合并 `96113ce4`） | `claude/laughing-curie-2b9s1v` |
-| `quote-margin-advice-market` | BIDPAGE-5 | 已合并、归档中 | #601（合并 `d3d962eb`）；归档小 PR（本次） | `claude/laughing-curie-2b9s1v` |
-| `bid-page-sourcing-step` | BIDPAGE-2 | 未开始 | — | — |
+| `quote-margin-advice-market` | BIDPAGE-5 | 已合并、已归档 | #601（合并 `d3d962eb`）；归档 #604（合并 `6caa3a99`） | `claude/laughing-curie-2b9s1v` |
+| `bid-page-sourcing-step` | BIDPAGE-2 | 审查完、待开 PR | 见报告 | `claude/laughing-curie-2b9s1v` |
 | `bid-page-documents-step` | BIDPAGE-7 | 未开始 | — | — |
 | `bid-page-zh-copy` | BIDPAGE-8 | 未开始 | — | — |
 
@@ -52,11 +52,11 @@
 | 不确定处 2 | `engineConfigSchema` 非严格、`engineOf` 用 `safeParse`，加可选字段不会让旧数据失败；不认识的做法值只丢自己（`.catch`）；专业模式保存的表头不收做法字段 | 任务书附录 C；BIDPAGE-3 design D1 |
 | 不确定处 1 / 4 | 逐行只用引擎一套算法，四个数取引擎；Σ行合计与引擎合计差 ≤ Σ(数量 × 0.005)（数量带小数的行再各加 0.005），数量大时可达上百加元；行毛利率接近整体但不总相同 | 任务书附录 C；BIDPAGE-3 design D4；报告 §6 第 4 条请 Evan 确认 |
 | BIDPAGE-3 出入 | 七条（proposal）：没有财务查看权的人看不到报价合计；不恢复编辑；逐行只配只供货；提交批准仍在专业模式；行实际从招标分析带入；差额上限；类别与说明细节 | `openspec/changes/archive/2026-11-23-quote-line-mode-persist/proposal.md`；报告 §6 |
-| 不确定处 3 | 未核实（BIDPAGE-2 时复现） | — |
+| 不确定处 3 | 用现在的代码复现不出来：有截标日时 `replyBy` 为空只会是询价单没生成成功，而这时入口不可发、抽屉打不开（审查 ① 核过 `build.ts`、`web-entry.ts`）。新页面把几种原因分开写（没有截标日 / 有截标日、入口可发 → 「请尽快」/ 有截标日、入口不可发 → 「还算不出来：原因」）；生产上的情形：**未核实**，留到预发 | BIDPAGE-2 design D7；proposal 出入 2 |
 | 不确定处 5 | 实现会话连不上生产库，未核实；BIDPAGE-6 用合成数据回归（0 份 / 1 份 / 已有另一份 / 两份已批准没选 / 另一份已中标）；只读查询在 `docs/acceptance/bidpage-6/prod-check.sql`，留给 Lucas / Evan 跑 | BIDPAGE-6 design「Migration Plan」 |
 | BIDPAGE-1「下一步」规则 | 「已定」「有未定的报价」挪到找供应商之前；招标分析那条只在没往下走时命中；新增「看供应商回复，把报价录入」；询价按每家供应商最近一次算（共 8 条出入） | `openspec/changes/archive/2026-11-23-bid-page-v2-shell/design.md` D3；主规格 `tender/bid-page` |
 | BIDPAGE-1 金额门 | 内部成本权限（`resolveQuoteCapabilities`）∧ 财务查看权（`canReadAll`），与报价引擎开关无关；只决定新页面挂不挂带金额的旧组件，不是数据保护 | design D4 / D5 |
-| BIDPAGE-1 临时出入 | 看不到金额的人在新页面 ① ② 暂时不能起草询价、编辑报价。起草询价由 BIDPAGE-2 恢复；编辑报价**不恢复**——Evan 2026-11-22 对 CHAIN-2e 的答复 ①（`docs/QINGYAN_CHAIN-2b_REPORT.md` §6 第 4 条）：不是项目负责人的投标同事不新建、编辑、批准报价，谁做报价谁就是负责人（负责人有财务特权）；逐行表本身就是成本，编辑必须看见成本 | BIDPAGE-1 design D5；BIDPAGE-3 design D7 |
+| BIDPAGE-1 临时出入 | 看不到金额的人在新页面 ① ② 暂时不能起草询价、编辑报价。起草询价已由 BIDPAGE-2 恢复（能编辑项目 = 项目管理员 / 负责人 / 组织管理员；operator 本来就没有项目写权限）；编辑报价**不恢复**——Evan 2026-11-22 对 CHAIN-2e 的答复 ①（`docs/QINGYAN_CHAIN-2b_REPORT.md` §6 第 4 条）：不是项目负责人的投标同事不新建、编辑、批准报价，谁做报价谁就是负责人（负责人有财务特权）；逐行表本身就是成本，编辑必须看见成本 | BIDPAGE-1 design D5；BIDPAGE-3 design D7 |
 
 ## 4. 已知问题与没验证到的地方
 
@@ -126,9 +126,25 @@
     - 补两句测试：豁免里「不说查过」的条件（有计入依据、有检索结果时「检索显示货品约 800,000 加元」要去掉）、词表里「中标 / 授标」单独一句；
     - 下一个改 `src/lib/bid-page-v2/margin-advice/contract.ts` 的 change 顺手做。
   - 浏览器抽检用本机假模型（`$S/browser/fake-openai.js`，端口 3999）与夹具 `bp5-fixture.ts`（`bpshot_proj5a` 有依据、`bpshot_proj5b` 没有），都在会话草稿区，不入库。
+- **BIDPAGE-2 的做法与留下的事**（细节见 `openspec/changes/bid-page-sourcing-step/design.md`，归档后在 `openspec/changes/archive/` 下；报告 `docs/QINGYAN_BIDPAGE-2_REPORT.md`）：
+  - 新页面 ① 是一张「本项目的供应商」表（`src/components/bid-page-v2/sourcing-step.tsx`，位置 `#project-suppliers`）+ 三个新接口（`/api/projects/{id}/bid-page/suppliers` GET / POST、`…/{supplierId}` PATCH）+ 服务 `src/lib/bid-page-v2/sourcing/`。采购工作台链接卡、关联供应商卡不进新页面；询价区只给能看金额的人、挂在表下方（新页面模式 `bidPage`）。
+  - 共用组件加了只给新页面的可选属性：询价抽屉 `initialSupplierIds` / `v2Copy`、审批面板 `v2Copy`、询价区 `bidPage`。不传时的输出与 main 相同（`sourcing-step.test.tsx` 第 12 节钉了 7 个静态渲染 sha256；审查 ④ 在浏览器里挂载点击 56 组、接口 93 项与 main 0 差异）。**以后有意改这三个组件的旧页面路径时，按 `__tests__/sourcing-shared-render.tsx` 文件头的录法重录基线。**
+  - 开关开着时「「需求」」→「「招标要求」」只在出口替换（`sourcing/copy-server.ts` 的 `copyForOrg` / `userMessageForOrg`：入口、送审、`tender-rfq/service.ts` 附件失败、`execute.ts` 发信前、附件预览 409）；三个文案纯模块（`web-entry-pure.ts`、`attachment-view.ts`、`auto-draft-pure.ts`）一字不改，`sourcing.test.ts` 钉了它们的 sha256（以后有意改时更新哈希）。招标要求页签上的自动起草两处不改（proposal 出入 1，**请 Lucas 确认**）。
+  - 询价入口在开关开着、看的人是组织在职成员（或超级管理员）时，可选名单并进本项目表里在用、状态正常的供应商（不并「不用了」的），多给 `bidPage.hasCloseDate`。
+  - **跨轨道（合并前必须看）**：
+    - **RFQ-PDF-2**（`rfq-sheet-template-v2`，分支 `claude/adoring-feynman-w8btkv`，未开 PR，最后提交 2026-11-23）也改 `rfq-web-entry-drawer.tsx` 的「回复截止」兜底文字、`tender-rfq/service.ts`、`web-entry.ts`。本 change 让抽屉原来的 `title` / `replyText` 两行一字不动（`git merge-tree` 与该分支无冲突；它与 main 在 `generate-docs.ts` 上另有冲突，与本 change 无关），新页面「回复截止」在有截标日、入口可发却没有日期时写「请尽快」——它先合后合都对。合并前问 Lucas（结果写在报告 §6）。
+    - **CHAIN-2e（#556）**：新文件 `src/lib/bid-page-v2/sourcing/amounts-gate.ts` 调 `resolveQuoteCapabilities(access, { financeManage })`；CHAIN-2e 把签名改成 `{ finance }`，**后合的那个要连这个文件一起改**（与汇总接口同一判定，审查 ③ 8 种身份两边一致）。合并后告知协调会话（「青砚招投标线交接」），结果补记在这里。
+  - **打开开关前必须修**：「下一步」对看不到金额的人在「起草询价 / 询价待批」两步写「另外：这一步要项目负责人或有财务查看权的同事来做」（`next-step.ts`），BIDPAGE-2 之后对能编辑的人不再成立；要改 `next-step.test.ts`（CHAIN-2e 在改），等 CHAIN-2e 合并后改（proposal 出入 8）。
+  - **main 既有问题（另开任务，已建任务建议）**：询价入口给不出 `identity_leak` / `sensitive_leak`——`web-entry.ts` 预构建失败时把已确认要求数记成 0，纯函数先判「0 条」；要求含招标身份信息时入口写「还没有已确认的要求」。主规格 `tender/supplier-identity-guard` 写的是入口给 `identity_leak`。开关关着时不能改，BIDPAGE-2 不修（proposal 出入 10）。
+  - 其它 main 既有、不在本 change 范围的（审查发现）：入口对任何项目读者（包括已离开组织的）给最近 100 家供应商的邮箱；`GET /inquiries` 对项目读者给完整报价（CHAIN-2e）；回到浏览器标签页只刷新汇总、不刷新 ① 的表与询价区（BIDPAGE-1 的做法）；`src/lib/trade/website-inquiry.ts:721`、`src/lib/revenue-spine/factory-knowledge.ts:164` 用不分大小写 `equals` 比邮箱，`_` `%` 会被当通配符（BIDPAGE-2 自己的已修）。
+  - **留给 BIDPAGE-8**：抽屉送审撞上轮次锁时的出路「查看询价轮次」指向 `#rfq-rounds`，看不到金额的人页面上没有这一块（点了没反应）；抽屉「（可空）」与新页面「（可不填）」两种写法；服务端说明里的「问供应商要价」（执行器、附件预览 409，开关开着时只换了「需求」，新页面上的共用面板已换成「起草询价」）；投标决定「不投（No-Go…）」提醒、审批面板的「PDF」、抽屉里「如 Edmonton, AB」这几处英文。
+  - 已知小毛病（不改）：添加供应商后表先于入口回来时，新那一行会短暂写「这家现在不能询价」，入口回来即消失。
+  - 「让系统去找」照采购工作台两步调既有接口，带 `useLlm: false`（不调用模型）；按钮要供应商情报开通、能编辑、真的是本组织在职成员（超级管理员也要是成员：供应商情报接口不给平台旁路）。
+  - 寻源建议入口要自动建池与供应商情报都开通、在职成员（或超级管理员）、能看金额（卡上有可比授标金额与市场价）；家数与寻源建议卡同一个 `loadAnalysisAndPool`。
+  - 本地浏览器抽检的坑（演示数据在会话草稿区，不入库）：`qingyan_dev` 的演示组织要配 `modulesJson`（`{ enabled: ["bids","projects","supply_chain"] }`）——有成员身份时路由门要求模块已配置，空配置一律把普通成员送去 `/tasks`（上面「本地浏览器抽检的演示账号」那条的原因就是这个）；「能编辑、看不到金额」的人要是项目管理员（operator 没有项目写权限）、岗位不能带 `project.finance.read`（系统的「招投标」岗位带 assigned 范围的财务查看权）；开发服务器要 `QINGYAN_ALLOWED_DB_ENDPOINT_PREFIXES=localhost` 才能建审批卡（不设时本机写入被运行隔离拦下，送审回 500「生成审批卡没有成功」），要 `CHROME_EXECUTABLE_PATH=/opt/pw-browsers/chromium` 才能生成询价单 PDF；真实发信另有 `QINGYAN_ALLOW_REAL_EMAIL_NON_PROD`，不设，抽检也不点「批准并发送」。
 - **写文件时 `\u` 转义会被解码成真字符**（BIDPAGE-6 踩过两次）：经工具参数写进文件的 `\u200B`、`\u202E` 之类会变成不可见的方向 / 零宽字符，GitHub 会弹双向文字警告。要写转义就用脚本写 `\\u…`；`quote-confirm.test.ts` 第 10 节扫 BIDPAGE-6 的源码与测试。
 - **只杀自己的进程**：停门禁时别用 `pkill -f "npx tsx"`（BIDPAGE-6 误杀过同时在跑的审查子代理的测试）；按 cwd 或 PID 杀。
-- **本地浏览器抽检的演示账号**：`qingyan_dev` 的演示组织 `bpshot_org` 没有行业包；纯会计岗位的人会被路由门送到 `/accounting`，挂上「招投标」岗位以后项目页仍被路由门挡住（原因未核实，与 BIDPAGE 无关）。BIDPAGE-6 的「只有编辑权限」那一步改用他本人的会话直接调接口。夹具在会话草稿区，不入库。
+- **本地浏览器抽检的演示账号**：`qingyan_dev` 的演示组织 `bpshot_org` 没有行业包；纯会计岗位的人会被路由门送到 `/accounting`，挂上「招投标」岗位以后项目页仍被路由门挡住——原因（BIDPAGE-2 核实）：组织的 `modulesJson` 是空的，有成员身份时路由门对空模块配置一律不放行（`navigation/filter.ts` `modulesOk`），见 BIDPAGE-2 那条。BIDPAGE-6 的「只有编辑权限」那一步改用他本人的会话直接调接口。夹具在会话草稿区，不入库。
 
 ## 5. 上线时要设的环境变量（八个都合并、预发验收通过后，由 Evan / Lucas 设）
 
@@ -145,6 +161,8 @@
 3. `TENDER_QUOTE_ENGINE_ENABLED` 在生产已开（未核实，任务书说已开）。
 3a. **FIX-26 的审计裁剪先合**（BIDPAGE-6）：新页面「另起新版」沿用既有修订审计，`beforeData` 里有原版的估算成本与毛利率（`sourceCost` / `sourceMargin`），没有财务查看权的组织管理员、项目管理员能在审计详情里读到（审查 ③ 实测）。FIX-26 计划写入侧去掉、读取侧裁剪。**BIDPAGE-5 起还包括「采用 AI 建议」的审计**：`QUOTE_UPDATED` 的 `beforeData` / `afterData` 里有 `sellingPrice` 与 `targetMarginPct`（`afterData.via = "ai_margin_advice"`），两数相乘就是成本（审查 ③ 实测）。
 3b. 生产上已有的待批准、已批准报价与负责人在职情况：跑 `docs/acceptance/bidpage-6/prod-check.sql`（只读）。负责人不是在职成员的项目，「提交给负责人」没人收到。
+3c. **「下一步」那句「这一步要项目负责人或有财务查看权的同事来做」改掉**（BIDPAGE-2 proposal 出入 8；CHAIN-2e 合并后改 `next-step.ts` 与 `next-step.test.ts`）。
+3d. Lucas 对 BIDPAGE-2 报告 §6 的确认项（招标要求页签上的两处「需求」、FIX-26b 与新表报价列、「让系统去找」与自动建池的关系）。
 4. **开关开着时每次进页签都会先闪一下整个旧页面**（入口第一次渲染必须是旧 `BidTab` 才能保证「开关关 = 零变化」；旧组件的取数先于入口执行，所以必定先闪）。这与验收第 1 条「只看到下一步 + 三个分区」不符，CHAIN-2e 合并后也不会消失。打开开关前要么由 Lucas / Evan 明确接受，要么另起一个 change 解决（例如服务端渲染时就知道开关结果——要改项目页取数，届时再评估）。（BIDPAGE-1 交叉验证 2026-11-23 指出）
 
 ## 6. 本地跑测试
