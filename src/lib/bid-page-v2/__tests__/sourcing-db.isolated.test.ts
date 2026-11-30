@@ -804,7 +804,7 @@ async function main() {
     for (const [label, P] of [["要求未确认", PNOREQ], ["要求含采购方名称", PID], ["有一张待批卡（带审批信息与正文）", P12], ["没有截标日", PNOCLOSE]] as const) {
       const routeRes = await getEntry(P);
       const expected = await mainEntryText(P);
-      ok(routeRes.status === 200 && routeRes.text === expected && !("bidPage" in routeRes.body), `开关关着读询价入口（${label}）：整份 JSON 与 main 上入口路由逐字节相同，没有 bidPage`, routeRes.text === expected ? undefined : { route: routeRes.text.slice(0, 600), main: expected.slice(0, 600) });
+      ok(routeRes.status === 200 && routeRes.text === expected && !("bidPage" in routeRes.body), `开关关着读询价入口（${label}）：整份 JSON 与按 main 上入口路由的写法重算的结果逐字节相同，没有 bidPage`, routeRes.text === expected ? undefined : { route: routeRes.text.slice(0, 600), main: expected.slice(0, 600) });
     }
     const offNoReq = (await getEntry(PNOREQ)).body as unknown as EntryBody;
     const offId = (await getEntry(PID)).body as unknown as EntryBody;
@@ -953,7 +953,7 @@ async function main() {
     const bigOffRes = await getEntry(PBIG);
     const bigOff = bigOffRes.body as unknown as EntryBody;
     ok(activeInOrg > 101 && !bigOff.suppliers.some((s) => [sOld, sOldInq, sOldRej, sOldInact, sOldCanc].includes(s.id)) && bigOff.suppliers.length === 100, "开关关着：组织在用供应商超过 100 家，最早的那几家不在可选名单里（名单与改动前相同）", { activeInOrg, n: bigOff.suppliers.length });
-    ok(bigOffRes.text === (await mainEntryText(PBIG)) && !("bidPage" in bigOff), "开关关着：这个项目的整份入口响应也与 main 上入口路由逐字节相同");
+    ok(bigOffRes.text === (await mainEntryText(PBIG)) && !("bidPage" in bigOff), "开关关着：这个项目的整份入口响应也与按 main 上入口路由的写法重算的结果逐字节相同");
     v2On();
     const bigOn = (await getEntry(PBIG)).body as unknown as EntryBody;
     const onIds = bigOn.suppliers.map((s) => s.id);

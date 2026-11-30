@@ -407,6 +407,10 @@ const asyncChecks = (async () => {
   const legacy = now.drawerEmpty!;
   ok(legacy.includes("组织里还没有供应商。") && legacy.includes("href=\"/suppliers\"") && !legacy.includes("先在上面「添加供应商」"), "（对照）改版前的抽屉空名单照旧指向供应商库");
   ok(now.drawerNoReplyBy!.includes("请尽快（项目没有截标日）") && now.drawerReplyBy!.includes("（截标日前留出余量）"), "（对照）改版前的「回复截止」照旧");
+  // 询价区不传 bidPage 时的取数与界面：静态渲染只拍到「加载中」，取数后的分支用源码断言看住（浏览器比对见审查 ④）
+  const secSrc = stripComments(read("src/components/inquiry/project-inquiry-section.tsx"));
+  ok(/if \(v2\) loadRounds\(\);\s*else reloadAll\(\);/.test(secSrc) && /const loadEntry = useCallback\(\(\) => \{\s*if \(v2\) \{\s*bidPageRef\.current\?\.onChanged\(\);\s*return;\s*\}\s*apiFetch\(`\/api\/projects\/\$\{projectId\}\/tender-rfq\/entry`\)/.test(secSrc), "询价区不传 bidPage：首次照旧取入口与轮次，loadEntry 照旧自己取");
+  ok(/\{!v2 && \(\s*<button/.test(secSrc) && /\{canManage && ready && !v2 && \(/.test(secSrc) && /\{ready && !v2 && \(\s*<RfqWebEntryDrawer/.test(secSrc) && /\{canManage && entryError && !v2 && \(/.test(secSrc), "询价区不传 bidPage：「问供应商要价」按钮、按钮旁的说明、自己的抽屉、入口出错那句都照旧在");
   const legacyTab = stripComments(read("src/components/project-detail/tabs/bid-tab.tsx"));
   ok(!/bidPage=|v2Copy|initialSupplierIds/.test(legacyTab), "改版前的页面不传任何新页面属性");
 }
