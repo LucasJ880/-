@@ -5,9 +5,9 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { tenderJobStopMessageZh, tenderJobStopReason, type TenderStopStep } from "../job-failure-surfacing";
-import { tenderFailureSummary } from "@/lib/tender-auto-analysis/alerts";
+import { tenderFailureSourceKey, tenderFailureSummary } from "@/lib/tender-auto-analysis/alerts";
 import { projectAgentCardNotes } from "../trigger-service";
-import { buildAgentCardView, type AgentCardPayload } from "../agent-card-view";
+import { buildAgentCardView, CARD_START_IDLE, reduceCardStart, reduceTerminalNotify, type AgentCardPayload } from "../agent-card-view";
 
 let pass = 0;
 let fail = 0;
@@ -102,6 +102,68 @@ console.log("job-failure-surfacing");
   const legacy = tenderFailureSummary({ projectName: "P", errorCode: "empty_analysis", attemptCount: 2, stopReason: "Some legacy message" });
   ok(legacy === "「P」的 AI 分析已停止：模型调用全部失败，未产出有效分析（已尝试 2 次）。可在项目里重新发起分析。", "不是「卡在第」开头的（legacy）摘要照旧", legacy);
   ok(tenderFailureSummary({ projectName: "P", errorCode: "needs_human", attemptCount: 0 }).includes("分析卡住，需要处理"), "Job 错误码有白话原因");
+}
+
+// ── FIX-20b：从失败的这一步继续——卡片按钮、正在启动、「已通知结束」的记号、失败通知末句与去重键 ──
+{
+  type CardJob = NonNullable<AgentCardPayload["job"]>;
+  const job = (status: CardJob["status"]): CardJob => ({ jobId: "j1", status, progress: { totalTasks: 9, completedTasks: 4, activeTasks: 0, blockedTasks: 1 }, createdAt: "2026-11-22T00:00:00.000Z", needsYou: { title: "需要人工处理" } });
+  const failedRun = { id: "r1", status: "AGENT_FAILED", summaryText: null, completedAt: null, failureReason: "卡在第 3 步〈Canonical V2 包级分析〉：AI 账户余额不足，请联系平台管理员充值" };
+  const view = (p: Partial<AgentCardPayload>, clientStarting = false) =>
+    buildAgentCardView({ data: { enabled: true, job: job("NEEDS_YOU"), latestAnalysisRun: failedRun, canStart: true, starting: false, packageHint: null, ...p }, clientStarting, startError: null });
+
+  const two = view({ continuable: true });
+  ok(two.continueButton?.label === "从失败的这一步继续" && two.continueButton.disabled === false, "可继续时两个按钮：主按钮「从失败的这一步继续」", two.continueButton);
+  ok(two.startButton?.label === "重新分析" && two.startButton.secondary === true && two.startButton.restart === true, "可继续时两个按钮：「重新分析」为次按钮", two.startButton);
+  ok(two.notes.some((n) => n.key === "failure-reason" && n.text === failedRun.failureReason), "可继续时两个按钮：卡片照常显示这句原因", two.notes);
+  const one = view({ continuable: false });
+  ok(one.continueButton === null && one.startButton?.label === "重新分析" && one.startButton.secondary === false, "不可继续时：只有既有的「重新分析」（主按钮）", { c: one.continueButton, s: one.startButton });
+  ok(view({}).continueButton === null, "旧接口没有 continuable：按不可继续");
+  const noAccount = view({ continuable: true, canStart: false });
+  ok(noAccount.continueButton === null && noAccount.startButton === null && noAccount.notes.some((n) => n.key === "failure-reason"), "过不了用户级开关的人：看到原因，不显示「重新分析」，也不显示「从失败的这一步继续」（这次分析可继续也一样）", { c: noAccount.continueButton, s: noAccount.startButton });
+  const working = view({ continuable: true, job: job("WORKING") });
+  ok(working.continueButton === null && working.startButton === null && working.showCancel, "作业已回到分析中（接口还带着旧的 continuable）：不显示继续，显示「取消」");
+  // 点了继续：与开始 / 重新分析同一段状态转移（reduceCardStart）
+  const clicked = reduceCardStart(CARD_START_IDLE, { type: "click" });
+  const startingView = view({ continuable: true }, clicked.starting);
+  ok(clicked.starting && startingView.statusLine === "正在启动…" && startingView.continueButton === null && startingView.startButton?.label === "正在启动…" && startingView.startButton.disabled === true && startingView.startButton.secondary === false, "点的是继续：状态行「正在启动…」，只有一个不可点的「正在启动…」，没有「重新分析」", { statusLine: startingView.statusLine, c: startingView.continueButton, s: startingView.startButton });
+  const serverStarting = view({ continuable: true, starting: true });
+  ok(serverStarting.statusLine === "正在启动…" && serverStarting.continueButton === null && serverStarting.startButton?.disabled === true, "别人正在启动（接口 starting）时同样只剩「正在启动…」");
+  const failed = reduceCardStart(reduceCardStart(clicked, { type: "click" }), { type: "request_failed_reloaded", message: "状态已变化，请刷新后再试", reloaded: { job: job("NEEDS_YOU") }, shownJobId: "j1" });
+  const afterFail = buildAgentCardView({ data: { enabled: true, job: job("NEEDS_YOU"), latestAnalysisRun: failedRun, canStart: true, starting: false, packageHint: null, continuable: false }, clientStarting: failed.starting, startError: failed.startError });
+  ok(!failed.starting && afterFail.errorLine === "状态已变化，请刷新后再试" && afterFail.statusLine.startsWith("AI 分析需要处理") && afterFail.startButton?.disabled === false, "继续被拒：重新读取之后把原因写在当前状态下面，按钮恢复可点", { errorLine: afterFail.errorLine, statusLine: afterFail.statusLine });
+
+  // 「已通知结束」的记号：同一张作业回到排队 / 分析中就清掉，这次分析结束时照常再通知
+  let m: string | null = null;
+  const step = (status: string, jobId = "j1") => {
+    const r = reduceTerminalNotify(m, { jobId, status });
+    m = r.mark;
+    return r.notify;
+  };
+  ok(step("NEEDS_YOU") === true && m === "j1", "第一次停下：通知一次「分析结束」并记下作业号");
+  ok(step("NEEDS_YOU") === false, "同一张作业仍停着：不再通知");
+  ok(step("WORKING") === false && m === null, "被继续、回到分析中：清掉记号");
+  ok(step("COMPLETED") === true, "继续后跑完：卡片再次调用「分析结束」回调（面板刷新）");
+  ok(step("COMPLETED") === false && step("COMPLETED", "j2") === true, "之后不重复通知；换了一张作业照常通知");
+  ok(reduceTerminalNotify("j9", null).notify === false && reduceTerminalNotify("j9", { jobId: "j1", status: "QUEUED" }).mark === "j9", "没有作业、或别的作业在排队时记号不变");
+
+  // 卡片源码接线
+  const cardTsx = readFileSync(path.join(process.cwd(), "src/components/tender-analysis/agent-card.tsx"), "utf8");
+  ok(/\{view\.continueButton && job \? \([\s\S]{0,200}onClick=\{\(\) => void start\(false, job\.jobId\)\}[\s\S]{0,120}className=\{START_BUTTON_CLASS\}/.test(cardTsx), "卡片：「从失败的这一步继续」用发起按钮那一组类，点了走同一个 start（带作业号）");
+  ok(/className=\{startButton\.secondary \? SECONDARY_BUTTON_CLASS : START_BUTTON_CLASS\}/.test(cardTsx) && /onClick=\{\(\) => void cancel\(\)\} disabled=\{busy\} className=\{SECONDARY_BUTTON_CLASS\}/.test(cardTsx), "卡片：可继续时「重新分析」用与「取消」相同的那一组类（SECONDARY_BUTTON_CLASS）");
+  ok(/continueJobId \? \{ action: "continue", jobId: continueJobId \} : \{ action: restart \? "restart" : "start", requestId: requestIdRef\.current \}/.test(cardTsx), "卡片：点继续时请求体为 { action: continue, jobId }");
+  ok(/const next = reduceTerminalNotify\(lastTerminalNotifiedRef\.current, data\?\.job \?\? null\);\s*lastTerminalNotifiedRef\.current = next\.mark;\s*if \(!next\.notify\) return;/.test(cardTsx), "卡片：「已通知结束」的记号由 reduceTerminalNotify 决定（继续后清掉记号）");
+
+  // 失败通知：可继续时换末句；第 n 轮的去重键带 r{n}
+  const stop = "卡在第 3 步〈Canonical V2 包级分析〉：AI 账户余额不足，请联系平台管理员充值";
+  ok(tenderFailureSummary({ projectName: "P", errorCode: "model_quota_exhausted", attemptCount: 0, stopReason: stop, continuable: true }) === `「P」的 AI 分析已停止：${stop}。可在项目里点「从失败的这一步继续」，或重新发起分析。`, "可继续时的通知末句");
+  ok(tenderFailureSummary({ projectName: "P", errorCode: "model_quota_exhausted", attemptCount: 0, stopReason: stop, continuable: false }).endsWith(`${stop}。可在项目里重新发起分析。`), "不可继续时末句不变");
+  ok(tenderFailureSourceKey("run_1") === "tender-run-failed:run_1" && tenderFailureSourceKey("run_1", 0) === "tender-run-failed:run_1" && tenderFailureSourceKey("run_1", 2) === "tender-run-failed:run_1:r2", "去重键：第 0 轮与改动前相同，第 n 轮带 r{n}");
+  const surf = readFileSync(path.join(process.cwd(), "src/lib/tender-workforce/job-failure-surfacing.ts"), "utf8");
+  const iRound = surf.indexOf("countTenderJobContinued(db");
+  const iJudge = surf.indexOf("assumeRunStoppedNotCancelled: true");
+  const iFail = surf.indexOf("await failWorkforceTenderAnalysisRun(");
+  ok(iRound > -1 && iJudge > iRound && iFail > iJudge && /notification: \{ round, continuable \}/.test(surf), "收尾：先数轮次、再按即将收尾判可继续，然后才改记录，把两者交给失败通知");
 }
 
 // ── 源码断言 ──

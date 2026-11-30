@@ -31,12 +31,18 @@ const REASON_TEXT: Record<string, string> = {
   workforce_failed: "分析过程中出错",
 };
 
+/** 失败通知的末句（FIX-20b：停下时可以「从失败的这一步继续」就换成第二句） */
+export const TENDER_FAILURE_NEXT_STEP = "可在项目里重新发起分析。";
+export const TENDER_FAILURE_NEXT_STEP_CONTINUABLE = "可在项目里点「从失败的这一步继续」，或重新发起分析。";
+
 export function tenderFailureSummary(input: {
   projectName: string | null;
   errorCode: string | null;
   attemptCount: number;
   /** CHAIN-0c：分析记录上写的「卡在第 N 步〈…〉：…」（确定性中文）；有就用它，替代按错误码查的那句 */
   stopReason?: string | null;
+  /** FIX-20b：停下时可继续（一键分析的收尾按 design D1 判定后传入）；不传按不可继续 */
+  continuable?: boolean;
 }): string {
   const reason =
     (input.stopReason && input.stopReason.startsWith("卡在第") ? input.stopReason : null) ||
@@ -46,11 +52,16 @@ export function tenderFailureSummary(input: {
   // 包2：workforce 域 run 的 attemptCount 恒 0（重试在 Job 层）——不显示误导性次数
   const attempts =
     input.attemptCount > 0 ? `（已尝试 ${input.attemptCount} 次）` : "";
-  return `${proj}的 AI 分析已停止：${reason}${attempts}。可在项目里重新发起分析。`;
+  const nextStep = input.continuable ? TENDER_FAILURE_NEXT_STEP_CONTINUABLE : TENDER_FAILURE_NEXT_STEP;
+  return `${proj}的 AI 分析已停止：${reason}${attempts}。${nextStep}`;
 }
 
-export function tenderFailureSourceKey(runId: string): string {
-  return `tender-run-failed:${runId}`;
+/**
+ * 去重键前缀。FIX-20b：一键分析每「从失败的这一步继续」一次就是新的一轮，第 n 轮（n ≥ 1）带 `r{n}`；
+ * 第 0 轮（从未继续过，以及旧管线）与改动前相同。
+ */
+export function tenderFailureSourceKey(runId: string, round = 0): string {
+  return round > 0 ? `tender-run-failed:${runId}:r${round}` : `tender-run-failed:${runId}`;
 }
 
 /** 收件人：项目负责人 + 发起人（去重、去空）。 */
@@ -66,8 +77,13 @@ export function resolveFailureRecipients(input: {
 /**
  * 对进入终态 FAILED 的 run 发一次站内通知（幂等、best-effort）。
  * 调用方不需要 await 结果正确性——本函数自行吞掉所有异常。
+ * FIX-20b：opts.round = 一键分析的第几轮（去重键带上它），opts.continuable = 停下时可继续（换末句）。
  */
-export async function notifyTenderRunFailed(runId: string): Promise<void> {
+export async function notifyTenderRunFailed(
+  runId: string,
+  opts?: { round?: number; continuable?: boolean },
+): Promise<void> {
+  const round = opts?.round && opts.round > 0 ? Math.floor(opts.round) : 0;
   try {
     const run = await db.tenderAnalysisRun.findUnique({
       where: { id: runId },
@@ -98,6 +114,7 @@ export async function notifyTenderRunFailed(runId: string): Promise<void> {
       errorCode: run.errorCode,
       attemptCount: run.attemptCount,
       stopReason: run.errorMessageSanitized,
+      continuable: opts?.continuable === true,
     });
 
     for (const userId of recipients) {
@@ -112,8 +129,8 @@ export async function notifyTenderRunFailed(runId: string): Promise<void> {
         summary,
         entityType: "tender_analysis_run",
         entityId: run.id,
-        sourceKey: `${tenderFailureSourceKey(run.id)}:${userId}`,
-        metadata: { errorCode: run.errorCode, attemptCount: run.attemptCount },
+        sourceKey: `${tenderFailureSourceKey(run.id, round)}:${userId}`,
+        metadata: { errorCode: run.errorCode, attemptCount: run.attemptCount, ...(round > 0 ? { round } : {}) },
       });
     }
     console.log(

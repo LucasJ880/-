@@ -124,6 +124,9 @@ async function main() {
     ok(n3.every((n) => (n.summary ?? "").includes("卡在第 3 步") && (n.summary ?? "").includes("重新发起分析") && !(n.summary ?? "").includes("ANALYSIS_EMPTY") && !(n.summary ?? "").includes("/var/task")), "通知摘要写明卡在第 3 步与重新发起，不含原始错误文本", n3.map((n) => n.summary));
     await onWorkforceJobStopped({ runId: j3 });
     ok((await auditsOf(j3)) === 1 && (await notesOf(r3.id)).length === 2, "重放收尾：审计仍一条、通知仍各一条");
+    // FIX-20b：按轮收尾——从未继续过的是第 0 轮，去重键与改动前相同；「失败」状态不可继续，末句仍是「可在项目里重新发起分析。」
+    const k3 = await db.notification.findMany({ where: { orgId: ORG, entityType: "tender_analysis_run", entityId: r3.id }, select: { userId: true, sourceKey: true, summary: true } });
+    ok(k3.length === 2 && k3.every((n) => n.sourceKey === `tender-run-failed:${r3.id}:${n.userId}` && (n.summary ?? "").endsWith("。可在项目里重新发起分析。") && !(n.summary ?? "").includes("从失败的这一步继续")), "同一轮（第 0 轮）：去重键与改动前相同，不可继续时末句不变", k3.map((n) => [n.sourceKey, n.summary]));
 
     // —— 4. 已待审阅的不改 ——
     const p4 = await mkProject();

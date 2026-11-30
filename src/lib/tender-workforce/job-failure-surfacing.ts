@@ -10,6 +10,10 @@
  *
  * 纪律：原因只用确定性的中文（步骤名 + 查表），不复述原始错误文本；不读开关；不发出站；
  * 收尾失败只记日志，绝不影响 Job（调用方 try/catch）。
+ *
+ * FIX-20b（design D6）：按轮收尾。一轮从发起、或从一次「从失败的这一步继续」开始，到停下为止；
+ * 轮次 = 审计 tender.workforce.continued 的条数。每一轮分析记录的状态 CAS 会重新成立一次，审计跟着写一条；
+ * 失败通知第 n 轮的去重键带 r{n}。改记录之前先判这次停下可不可以继续（第 5 条按即将收尾代入），结果交给通知换末句。
  */
 
 import { db } from "@/lib/db";
@@ -25,6 +29,7 @@ import {
 } from "@/lib/workforce-runtime/read-model/stop-reason";
 import { isModelQuotaExhaustedText, STEP_ERROR_MODEL_QUOTA_EXHAUSTED } from "@/lib/workforce-runtime/constants";
 import { buildWorkforceTenderIdempotencyKey, failWorkforceTenderAnalysisRun, TENDER_WORKFORCE_ANALYSIS_VERSION } from "./analysis-run-service";
+import { countTenderJobContinued, readTenderJobContinueEligibility } from "./trigger-service";
 
 export const TENDER_JOB_FAILED_SURFACED_AUDIT_ACTION = "tender.workforce.failed_surfaced" as const;
 
@@ -103,8 +108,22 @@ export async function surfaceTenderJobStopped(runId: string): Promise<SurfaceRes
   const failedStepCode = steps.find((s) => s.status === "failed")?.errorCode;
   const errorCode = failedStepCode || job.errorCode || (job.status === "needs_human" ? "needs_human" : "workforce_failed");
 
+  // FIX-20b：轮次与「停下时可继续」在改记录之前算；出错不挡收尾（数轮次出错按第 0 轮，判定出错按不可继续写末句）
+  let round = 0;
+  let continuable = false;
+  try {
+    round = await countTenderJobContinued(db, job.orgId, job.id);
+    if (typeof meta.projectId === "string") {
+      const r = await readTenderJobContinueEligibility({ orgId: job.orgId, projectId: meta.projectId, jobId: job.id, assumeRunStoppedNotCancelled: true });
+      continuable = r?.ok === true;
+    }
+  } catch (err) {
+    console.warn("[tender-job-surfacing] 判定能否继续失败，按不可继续写通知：", err instanceof Error ? err.name : "unknown");
+    continuable = false;
+  }
+
   // 只改仍在「分析中」的那条（既有 CAS）；改了才会发既有失败通知
-  const { updated } = await failWorkforceTenderAnalysisRun({ orgId: job.orgId, jobId: job.id, errorCode, errorMessage: message });
+  const { updated } = await failWorkforceTenderAnalysisRun({ orgId: job.orgId, jobId: job.id, errorCode, errorMessage: message, notification: { round, continuable } });
   if (!updated) return { surfaced: false, reason: "already_terminal" };
 
   const run = await db.tenderAnalysisRun.findFirst({
@@ -121,7 +140,7 @@ export async function surfaceTenderJobStopped(runId: string): Promise<SurfaceRes
       action: TENDER_JOB_FAILED_SURFACED_AUDIT_ACTION,
       targetType: "workforce_job",
       targetId: job.id,
-      afterData: { analysisRunId: run.id, jobStatus: job.status, errorCode, message, actor: "system" },
+      afterData: { analysisRunId: run.id, jobStatus: job.status, errorCode, message, actor: "system", round, continuable },
     });
   }
   return { surfaced: true };
