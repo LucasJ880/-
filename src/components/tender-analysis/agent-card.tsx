@@ -126,7 +126,7 @@ export function TenderAnalysisAgentCard({ projectId, onAnalysisFinished, onCanSt
       reportCanStart(cardCanStartReport(body.agent));
       hasLoadedRef.current = true;
       setData(body.agent);
-      dispatchStart({ type: "load_ok", seq });
+      dispatchStart({ type: "load_ok", seq, job: body.agent.job });
       return body.agent;
     } catch {
       const report = cardReportOnLoadFailure(hasLoadedRef.current);

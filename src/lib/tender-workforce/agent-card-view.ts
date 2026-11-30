@@ -30,6 +30,11 @@ export type AgentCardPayload = {
     finalSummary?: string;
     createdAt: string;
     completedAt?: string;
+    /**
+     * FIX-20b 第二轮修订 Y1：作业停下（需要人工处理 / 失败，不含等审批）不到 2 分钟——收尾窗口。
+     * 服务端按自己的时钟算；旧接口没有时按 false
+     */
+    wrapUpWindow?: boolean;
     /** FIX-20：有步骤在重试时（整句由服务端拼好） */
     retrying?: { stepIndex: number; stepTitle: string; attempt: number; maxRetries: number; reasonZh: string; running: boolean; sentenceZh: string };
     /** FIX-20：进行中而有失败步骤时的停止原因整句 */
@@ -54,6 +59,18 @@ export type AgentCardPayload = {
   /** FIX-20b：最近一次分析可以从失败的这一步继续（只对能用卡片发起的人为 true；旧接口没有时按 false） */
   continuable?: boolean;
 };
+
+/** 收尾窗口（第二轮修订 Y1）：作业停下之后这么久以内，分析记录还在「分析中」才当作收尾还没写完 */
+export const TENDER_CARD_WRAP_UP_WINDOW_MS = 2 * 60_000;
+
+/**
+ * 作业是不是刚停下、还在收尾窗口里（第二轮修订 Y1，服务端调用）：原始状态是需要人工处理或失败（等审批不算），
+ * 停下时刻（作业行最后一次更新）距现在不到 2 分钟。时刻都取服务端的，不看客户端时钟、不靠客户端计次。
+ */
+export function tenderJobInWrapUpWindow(input: { rawStatus: string; stoppedAt: Date; now: Date }): boolean {
+  if (input.rawStatus !== "needs_human" && input.rawStatus !== "failed") return false;
+  return input.now.getTime() - input.stoppedAt.getTime() < TENDER_CARD_WRAP_UP_WINDOW_MS;
+}
 
 /** 卡片与面板上的固定文案 */
 export const AGENT_CARD_TEXT = {
@@ -167,8 +184,11 @@ export type CardStartEvent =
   | { type: "click" }
   /** 发起请求成功；loadSeq = 此刻最后一次读取的序号（请求成功前已发出的读取不算） */
   | { type: "request_ok"; loadSeq: number }
-  /** 序号为 seq 的读取成功 */
-  | { type: "load_ok"; seq: number }
+  /**
+   * 序号为 seq 的读取成功；job = 这次读到的作业（第二轮修订 Y3：作业号或状态与被拒时记下的不同就清掉被拒原因）。
+   * 不带 job 时不动被拒原因（FIX-18 的用法）
+   */
+  | { type: "load_ok"; seq: number; job?: { jobId: string; status: string } | null }
   /**
    * 发起请求失败，且失败后的重新读取已经结束：reloaded = 重新读到的数据（读取也失败时为 null），
    * shownJobId = 此刻卡片正在显示的作业号。
@@ -176,6 +196,15 @@ export type CardStartEvent =
   | { type: "request_failed_reloaded"; message: string; reloaded: Pick<AgentCardPayload, "job"> | null; shownJobId: string | null }
   /** 点了「取消」：清掉上一次的启动失败原因 */
   | { type: "clear_error" };
+
+/** 被拒原因还挂在这张作业的这个状态上（作业号相同；记了状态时状态也相同） */
+function startErrorStillCurrent(
+  err: NonNullable<CardStartState["startError"]>,
+  job: { jobId: string; status: string } | null,
+): boolean {
+  if ((job?.jobId ?? null) !== err.jobId) return false;
+  return err.jobStatus === undefined || (job?.status ?? null) === err.jobStatus;
+}
 
 /**
  * 状态转移：
@@ -190,9 +219,12 @@ export function reduceCardStart(state: CardStartState, event: CardStartEvent): C
       return { starting: true, endAfterSeq: null, startError: null };
     case "request_ok":
       return { ...state, endAfterSeq: event.loadSeq };
-    case "load_ok":
-      if (state.endAfterSeq !== null && event.seq > state.endAfterSeq) return { ...state, starting: false, endAfterSeq: null };
-      return state;
+    case "load_ok": {
+      // 第二轮修订 Y3：作业号或状态一变就清掉被拒原因，之后状态绕一圈回到原值也不会再出现
+      const next = state.startError && event.job !== undefined && !startErrorStillCurrent(state.startError, event.job) ? { ...state, startError: null } : state;
+      if (next.endAfterSeq !== null && event.seq > next.endAfterSeq) return { ...next, starting: false, endAfterSeq: null };
+      return next;
+    }
     case "request_failed_reloaded":
       return {
         starting: false,
@@ -336,7 +368,9 @@ export function buildAgentCardView(input: AgentCardViewInput): AgentCardView {
   }
 
   // FIX-20b（A6）：作业已停下（需要你处理 / 失败）而分析记录还在「分析中」——收尾窗口，与已完成而记录还在分析中一样写「正在整理分析记录…」
-  const stoppedButRecordAnalyzing = !starting && run?.status === "AGENT_ANALYZING" && (job?.status === "NEEDS_YOU" || job?.status === "FAILED");
+  // 第二轮修订 Y1：只在收尾窗口里（服务端说作业停下不到 2 分钟、不是等审批）才算「收尾还没写完」，过了窗口按普通的停下状态显示、不再轮询
+  const stoppedButRecordAnalyzing =
+    !starting && run?.status === "AGENT_ANALYZING" && (job?.status === "NEEDS_YOU" || job?.status === "FAILED") && job?.wrapUpWindow === true;
   const organizing = run?.status === "AGENT_ANALYZING" && (job?.status === "COMPLETED" || stoppedButRecordAnalyzing);
   let startButton: AgentCardView["startButton"] = null;
   let continueButton: AgentCardView["continueButton"] = null;

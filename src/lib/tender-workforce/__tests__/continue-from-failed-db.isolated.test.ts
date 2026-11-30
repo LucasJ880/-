@@ -98,6 +98,7 @@ async function main() {
   const { buildWorkforceTenderIdempotencyKey, TENDER_WORKFORCE_ANALYSIS_VERSION } = await import("@/lib/tender-workforce/analysis-run-service");
   const { buildTenderAnalysisGoal } = await import("@/lib/tender-workforce/trigger-service");
   const { surfaceTenderJobStopped } = await import("@/lib/tender-workforce/job-failure-surfacing");
+  const { setTenderSurfaceHookForTests } = await import("@/lib/tender-workforce/surface-test-hook");
   const { setTenderStartBeforeSupersedeHookForTests } = await import("@/lib/tender-workforce/single-entry");
   const { computePackageFingerprint, getTenderPackageDocuments } = await import("@/lib/tender-auto-analysis/package");
   const { buildAnalyzerInputForRun } = await import("@/lib/tender-auto-analysis/v2-persist");
@@ -757,6 +758,23 @@ async function main() {
       await db.organizationMember.updateMany({ where: { orgId: ORG, userId: EXPA }, data: { status: "inactive" } });
       const ry = track(await cont(await userOf(EXPA), y.projectId, y.jobId));
       ok(ry.status === 403 && ry.body.error === TEXT.notMember && (await continuedAudits(y.jobId)).length === 0, "被移出组织、项目成员行仍是 project_admin 的人点继续：403，不写审计（A2，照审查 X9）", ry.body);
+
+      // 第二轮修订 Y5（X3）：被移出组织、但仍在用户级开关名单里的发起人，失败通知用普通末句；能在卡片上继续的项目负责人仍提示继续
+      const EXINIT = await mkUser("exinit", true);
+      const z = await seedStoppedJob({ label: "g12c", initiator: EXINIT, owner: CLICKER });
+      // 模拟这一轮的收尾还没走：记录回到分析中、清掉第一次收尾发的通知，发起人被移出组织后才收尾
+      await db.tenderAnalysisRun.update({ where: { id: z.analysisRunId }, data: { status: "AGENT_ANALYZING", errorCode: null, errorMessageSanitized: null, failedAt: null } });
+      await db.notification.deleteMany({ where: { orgId: ORG, entityId: z.analysisRunId } });
+      await db.organizationMember.updateMany({ where: { orgId: ORG, userId: EXINIT }, data: { status: "inactive" } });
+      const zs = await surfaceTenderJobStopped(z.jobId);
+      const zNotes = await failureNotes(z.analysisRunId);
+      const zInit = zNotes.find((n) => n.userId === EXINIT)?.summary ?? "";
+      const zOwner = zNotes.find((n) => n.userId === CLICKER)?.summary ?? "";
+      ok(
+        zs.surfaced && zInit.endsWith(TEXT.tailPlain) && !zInit.includes("从失败的这一步继续") && zOwner.endsWith(TEXT.tailContinueQuota),
+        "被移出组织、但仍在用户级开关名单里的发起人：失败通知用普通末句；项目负责人（能在卡片上继续）仍提示继续（第二轮修订 X3）",
+        zNotes.map((n) => [n.userId === EXINIT ? "exinit" : n.userId === CLICKER ? "owner" : "other", n.summary]),
+      );
     }
 
     /* ══════════ 13. 持锁时才发现的变化、组织关了开关、域回调回滚（B8） ══════════ */
@@ -832,6 +850,92 @@ async function main() {
       ok(ok0 === true && bad1 === false, "Job 仍停着、轮次一致才放行；轮次对不上就不改", { ok0, bad1 });
     }
 
+    /* ══════════ 14b. 迟到的收尾走真实入口 surfaceTenderJobStopped（第二轮修订 Y2，照复核探针 P1） ══════════ */
+    console.log("\n[14b 迟到的收尾：真实入口]");
+    try {
+      // (1) 迟到的那次收尾算完轮次（第 0 轮）之后、开事务之前，有人点了继续：收尾不改新一轮的记录
+      const p1 = await seedStoppedJob({ label: "g14b1" });
+      const notes1 = (await failureNotes(p1.analysisRunId)).length;
+      let r1: Res | null = null;
+      setTenderSurfaceHookForTests(async (phase, jobId) => {
+        if (phase === "before_record_update" && jobId === p1.jobId && !r1) r1 = track(await cont(uClicker, p1.projectId, p1.jobId));
+      });
+      const late1 = await surfaceTenderJobStopped(p1.jobId);
+      setTenderSurfaceHookForTests(null);
+      const rec1 = await recordOf(p1.analysisRunId);
+      ok(
+        (r1 as Res | null)?.status === 200 && !late1.surfaced && rec1.status === "AGENT_ANALYZING" && (await jobOf(p1.jobId)).status === "queued" && (await surfacedAudits(p1.jobId)) === 1 && (await failureNotes(p1.analysisRunId)).length === notes1,
+        "迟到的第 0 轮收尾（真实入口）开事务前已有人继续：记录仍是分析中、Job 在排队，不多写收尾审计、不多发通知（Y2，X1）",
+        { cont: (r1 as Res | null)?.status, late1, record: rec1.status, surfaced: await surfacedAudits(p1.jobId) },
+      );
+      // 本组织的并发作业额度有硬上限：断言完就把排队的作业标成已取消
+      await db.agentRun.update({ where: { id: p1.jobId }, data: { status: "cancelled" } });
+
+      // (2) 迟到的那次收尾在事务里确认 Job 仍停着之后、改记录之前停住，这时有人点继续：
+      //     收尾锁着 Job 行（FOR UPDATE），继续等它提交后才改 Job 与记录；最后记录是分析中、继续成功
+      const p2 = await seedStoppedJob({ label: "g14b2" });
+      let contP: Promise<Res> | null = null;
+      let inGuard = 0;
+      setTenderSurfaceHookForTests(async (phase, jobId) => {
+        if (phase !== "in_guard" || jobId !== p2.jobId || contP) return;
+        inGuard += 1;
+        contP = cont(uClicker, p2.projectId, p2.jobId);
+        // 继续若不必等这把锁就会在这段时间里先提交（去掉 FOR UPDATE 时就是这样）；等着锁就一直到 3 秒
+        await Promise.race([contP, sleep(3_000)]);
+      });
+      const late2 = await surfaceTenderJobStopped(p2.jobId);
+      setTenderSurfaceHookForTests(null);
+      const r2 = contP ? track(await (contP as Promise<Res>)) : null;
+      const rec2 = await recordOf(p2.analysisRunId);
+      ok(
+        inGuard === 1 && r2?.status === 200 && !late2.surfaced && rec2.status === "AGENT_ANALYZING" && (await jobOf(p2.jobId)).status === "queued" && (await continuedAudits(p2.jobId)).length === 1,
+        "迟到的收尾已确认 Job 停着、还没改记录时有人点继续：继续等收尾提交后才生效，记录最后是分析中（Y2，X2：Job 行的 FOR UPDATE 是必需的）",
+        { inGuard, cont: r2?.status, body: r2?.body, late2, record: rec2.status },
+      );
+      await db.agentRun.update({ where: { id: p2.jobId }, data: { status: "cancelled" } });
+
+      // (3) Job 已被别的恢复路径放回排队（不写继续审计，轮次没变），这一轮的收尾才走到改记录：不改记录（Y5，X4：要看 Job 状态，不只看轮次）
+      const p3 = await seedStoppedJob({ label: "g14b3" });
+      await db.tenderAnalysisRun.update({ where: { id: p3.analysisRunId }, data: { status: "AGENT_ANALYZING", errorCode: null, errorMessageSanitized: null, failedAt: null } });
+      setTenderSurfaceHookForTests(async (phase, jobId) => {
+        if (phase === "before_record_update" && jobId === p3.jobId) {
+          await db.agentRun.update({ where: { id: p3.jobId }, data: { status: "queued", errorCode: null, errorMessage: null, nextAttemptAt: new Date() } });
+        }
+      });
+      const late3 = await surfaceTenderJobStopped(p3.jobId);
+      setTenderSurfaceHookForTests(null);
+      const rec3 = await recordOf(p3.analysisRunId);
+      ok(
+        !late3.surfaced && rec3.status === "AGENT_ANALYZING" && (await continuedAudits(p3.jobId)).length === 0,
+        "Job 已被别的恢复路径放回排队、轮次没变：收尾不把记录改成未完成（Y5，X4）",
+        { late3, record: rec3.status },
+      );
+      await db.agentRun.update({ where: { id: p3.jobId }, data: { status: "cancelled" } });
+    } finally {
+      setTenderSurfaceHookForTests(null);
+    }
+
+    /* ══════════ 15. 收尾窗口由服务端按停下时刻算（第二轮修订 Y1，照复核探针 P2） ══════════ */
+    console.log("\n[15 收尾窗口]");
+    {
+      const { buildAgentCardView } = await import("@/lib/tender-workforce/agent-card-view");
+      const w = await seedStoppedJob({ label: "g15" });
+      const cardJob = async () => ((await agentGet(uClicker, w.projectId)).job ?? {}) as { status?: string; wrapUpWindow?: boolean };
+      const justStopped = await cardJob();
+      ok(justStopped.status === "NEEDS_YOU" && justStopped.wrapUpWindow === true, "卡片接口：作业刚停下（不到 2 分钟）时 job.wrapUpWindow 为 true（Y1）", justStopped);
+      // 历史卡死的记录：作业 3 分钟前停下，分析记录一直停在「分析中」
+      await db.tenderAnalysisRun.update({ where: { id: w.analysisRunId }, data: { status: "AGENT_ANALYZING", errorCode: null, errorMessageSanitized: null, failedAt: null } });
+      await db.$executeRaw`UPDATE "AgentRun" SET "updatedAt" = now() - interval '3 minutes' WHERE id = ${w.jobId}`;
+      const stuckCard = await agentGet(uClicker, w.projectId);
+      const stuckView = buildAgentCardView({ data: stuckCard as never, clientStarting: false, startError: null });
+      ok((stuckCard.job as { wrapUpWindow?: boolean }).wrapUpWindow === false && stuckView.poll === false && stuckView.footer.organizing === false, "作业 3 分钟前停下、分析记录一直在「分析中」：wrapUpWindow 为 false，卡片不再轮询、不写「正在整理…」（Y1）", { wrapUpWindow: (stuckCard.job as { wrapUpWindow?: boolean }).wrapUpWindow, poll: stuckView.poll, organizing: stuckView.footer.organizing });
+      // 等审批：读模型同样投影成「需要你处理」，但不算收尾窗口
+      await db.$executeRaw`UPDATE "AgentRun" SET status = 'awaiting_approval', "updatedAt" = now() WHERE id = ${w.jobId}`;
+      const approval = await cardJob();
+      ok(approval.status === "NEEDS_YOU" && approval.wrapUpWindow === false, "等审批（刚改的状态）：同样是「需要你处理」，wrapUpWindow 为 false（Y1）", approval);
+      await db.agentRun.update({ where: { id: w.jobId }, data: { status: "cancelled" } });
+    }
+
     /* ══════════ 11. 不外露内部文本 ══════════ */
     console.log("\n[11 不外露内部文本]");
     const all = postBodies.join("\n");
@@ -840,6 +944,7 @@ async function main() {
   } finally {
     setWorkforceSynthesisModelForTests(null);
     setTenderStartBeforeSupersedeHookForTests(null);
+    setTenderSurfaceHookForTests(null);
     await fake.close().catch(() => undefined);
     await db.notification.deleteMany({ where: { orgId: ORG } }).catch(() => undefined);
     await db.auditLog.deleteMany({ where: { orgId: ORG } }).catch(() => undefined);

@@ -7,7 +7,7 @@ import path from "node:path";
 import { tenderJobStopMessageZh, tenderJobStopReason, type TenderStopStep } from "../job-failure-surfacing";
 import { tenderFailureSourceKey, tenderFailureSummary } from "@/lib/tender-auto-analysis/alerts";
 import { projectAgentCardNotes } from "../trigger-service";
-import { buildAgentCardView, CARD_START_IDLE, reduceCardStart, reduceTerminalNotify, type AgentCardPayload } from "../agent-card-view";
+import { buildAgentCardView, CARD_START_IDLE, reduceCardStart, reduceTerminalNotify, TENDER_CARD_WRAP_UP_WINDOW_MS, tenderJobInWrapUpWindow, type AgentCardPayload } from "../agent-card-view";
 
 let pass = 0;
 let fail = 0;
@@ -143,12 +143,48 @@ console.log("job-failure-surfacing");
   ok(view({ job: job("NEEDS_YOU") }, false, { startError: failed.startError }).errorLine === REJECT, "作业还停在原来的状态：红字照常显示");
   const reloadFailed = reduceCardStart(clicked, { type: "request_failed_reloaded", message: "x", reloaded: null, shownJobId: "j1" });
   ok(reloadFailed.startError?.jobStatus === undefined && view({ job: job("WORKING") }, false, { startError: reloadFailed.startError }).errorLine === "x", "重新读取也失败（不知道当时的状态）：只按作业号判断，与 FIX-18 相同");
-  // A6：作业停下、分析记录还在分析中（收尾窗口）——继续读，写「正在整理分析记录…」
-  const windowView = view({ continuable: false, latestAnalysisRun: { id: "r1", status: "AGENT_ANALYZING", summaryText: null, completedAt: null } });
-  ok(windowView.poll === true && windowView.footer.organizing === true, "作业已停下、分析记录还在「分析中」：继续每 8 秒读、显示「正在整理分析记录…」（第一轮修订 A6）", { poll: windowView.poll, organizing: windowView.footer.organizing });
-  const failedWindow = view({ job: job("FAILED"), latestAnalysisRun: { id: "r1", status: "AGENT_ANALYZING", summaryText: null, completedAt: null } });
-  ok(failedWindow.poll === true && failedWindow.footer.organizing === true, "作业失败、分析记录还在「分析中」：同样继续读");
+  // 第二轮修订 Y3（照复核日志 p-card-error 的三步）：停着时被拒 → 别人继续、回到分析中 → 又停下回到原来的状态，红字不再出现
+  const y3a = reduceCardStart(failed, { type: "load_ok", seq: 20, job: { jobId: "j1", status: "NEEDS_YOU" } });
+  const y3b = reduceCardStart(y3a, { type: "load_ok", seq: 21, job: { jobId: "j1", status: "WORKING" } });
+  const y3c = reduceCardStart(y3b, { type: "load_ok", seq: 22, job: { jobId: "j1", status: "NEEDS_YOU" } });
+  ok(
+    y3a.startError?.message === REJECT &&
+      view({ job: job("NEEDS_YOU") }, false, { startError: y3a.startError }).errorLine === REJECT &&
+      y3b.startError === null &&
+      view({ job: job("WORKING") }, false, { startError: y3b.startError }).errorLine === null &&
+      y3c.startError === null &&
+      view({ job: job("NEEDS_YOU") }, false, { startError: y3c.startError }).errorLine === null,
+    "被拒原因：作业状态变过一次就清掉，之后又回到原来的状态也不再出现（第二轮修订 Y3）",
+    { a: y3a.startError, b: y3b.startError, c: y3c.startError },
+  );
+  ok(reduceCardStart(failed, { type: "load_ok", seq: 23, job: { jobId: "j2", status: "NEEDS_YOU" } }).startError === null && reduceCardStart(failed, { type: "load_ok", seq: 24, job: null }).startError === null, "读到别的作业、或没有作业：同样清掉被拒原因（Y3）");
+  ok(reduceCardStart(failed, { type: "load_ok", seq: 25 }).startError?.message === REJECT && reduceCardStart(reloadFailed, { type: "load_ok", seq: 26, job: { jobId: "j1", status: "WORKING" } }).startError?.message === "x", "读取不带作业（FIX-18 的用法）时不动被拒原因；被拒时不知道状态的只按作业号判断（Y3）");
+  // A6 / 第二轮修订 Y1：作业停下不到 2 分钟（服务端说在收尾窗口里）、分析记录还在分析中——继续读，写「正在整理分析记录…」
+  const ANALYZING = { id: "r1", status: "AGENT_ANALYZING", summaryText: null, completedAt: null };
+  const windowView = view({ continuable: false, latestAnalysisRun: ANALYZING, job: { ...job("NEEDS_YOU"), wrapUpWindow: true } });
+  ok(windowView.poll === true && windowView.footer.organizing === true, "收尾窗口里（作业停下不到 2 分钟）、分析记录还在「分析中」：继续每 8 秒读、显示「正在整理分析记录…」（A6 / Y1）", { poll: windowView.poll, organizing: windowView.footer.organizing });
+  const failedWindow = view({ job: { ...job("FAILED"), wrapUpWindow: true }, latestAnalysisRun: ANALYZING });
+  ok(failedWindow.poll === true && failedWindow.footer.organizing === true, "作业失败、在收尾窗口里、分析记录还在「分析中」：同样继续读");
+  const stuck = view({ continuable: false, latestAnalysisRun: ANALYZING, job: { ...job("NEEDS_YOU"), wrapUpWindow: false } });
+  ok(stuck.poll === false && stuck.footer.organizing === false && stuck.startButton?.label === "重新分析", "过了收尾窗口（历史卡死的记录、收尾钩子出错）：按普通的停下状态显示，不轮询、不写「正在整理…」，照常有「重新分析」（Y1）", { poll: stuck.poll, organizing: stuck.footer.organizing, s: stuck.startButton });
+  ok(view({ continuable: false, latestAnalysisRun: ANALYZING }).poll === false, "旧接口没有 wrapUpWindow：按不在窗口里（Y1）");
+  // 第二轮修订 X6：正在启动时不算收尾窗口（「正在启动…」优先，不写「正在整理…」）
+  const startingInWindow = view({ continuable: false, latestAnalysisRun: ANALYZING, job: { ...job("NEEDS_YOU"), wrapUpWindow: true } }, true);
+  ok(startingInWindow.statusLine === "正在启动…" && startingInWindow.footer.organizing === false && startingInWindow.poll === true, "正在启动时：即使在收尾窗口里也不写「正在整理分析记录…」，照常轮询（第二轮修订 X6）", { statusLine: startingInWindow.statusLine, organizing: startingInWindow.footer.organizing });
   ok(view({ continuable: true }).poll === false && view({ continuable: true }).footer.organizing === false, "收尾写完（记录为「AI 分析未完成」）之后不再轮询");
+  // 收尾窗口由服务端按作业行最后一次更新的时间算：需要人工处理 / 失败、不到 2 分钟；等审批不算
+  const t0 = new Date("2026-11-30T10:00:00.000Z");
+  const at = (ms: number) => new Date(t0.getTime() + ms);
+  ok(
+    TENDER_CARD_WRAP_UP_WINDOW_MS === 120_000 &&
+      tenderJobInWrapUpWindow({ rawStatus: "needs_human", stoppedAt: t0, now: at(30_000) }) &&
+      tenderJobInWrapUpWindow({ rawStatus: "failed", stoppedAt: t0, now: at(119_999) }) &&
+      !tenderJobInWrapUpWindow({ rawStatus: "needs_human", stoppedAt: t0, now: at(120_000) }) &&
+      !tenderJobInWrapUpWindow({ rawStatus: "needs_human", stoppedAt: t0, now: at(3 * 86_400_000) }) &&
+      !tenderJobInWrapUpWindow({ rawStatus: "awaiting_approval", stoppedAt: t0, now: at(10_000) }) &&
+      !tenderJobInWrapUpWindow({ rawStatus: "running", stoppedAt: t0, now: at(10_000) }),
+    "收尾窗口：需要人工处理 / 失败、停下不到 2 分钟才算；满 2 分钟、历史卡死、等审批、还在跑都不算（Y1）",
+  );
 
   // 「已通知结束」的记号：同一张作业回到排队 / 分析中就清掉、刷新一次面板，这次分析结束时照常再通知
   let m: string | null = null;
@@ -174,6 +210,7 @@ console.log("job-failure-surfacing");
   ok(/className=\{startButton\.secondary \? SECONDARY_BUTTON_CLASS : START_BUTTON_CLASS\}/.test(cardTsx) && /onClick=\{\(\) => void cancel\(\)\}[^>]*className=\{SECONDARY_BUTTON_CLASS\}/.test(cardTsx), "卡片：可继续时「重新分析」用与「取消」相同的那一组类（SECONDARY_BUTTON_CLASS）");
   ok(/continueJobId \? \{ action: "continue", jobId: continueJobId \} : \{ action: restart \? "restart" : "start", requestId: requestIdRef\.current \}/.test(cardTsx), "卡片：点继续时请求体为 { action: continue, jobId }");
   ok(/const next = reduceTerminalNotify\(lastTerminalNotifiedRef\.current, data\?\.job \?\? null\);\s*lastTerminalNotifiedRef\.current = next\.mark;\s*if \(next\.refresh\) \{\s*onAnalysisFinished\?\.\(\);\s*return;\s*\}\s*if \(!next\.notify\) return;/.test(cardTsx), "卡片：「已通知结束」的记号由 reduceTerminalNotify 决定；清掉记号时刷新一次面板（A12）");
+  ok(/setData\(body\.agent\);\s*dispatchStart\(\{ type: "load_ok", seq, job: body\.agent\.job \}\);/.test(cardTsx), "卡片：读取成功时派发 load_ok，带上读到的作业（作业号与状态），被拒原因据此清掉（第二轮修订 Y3）");
   ok(/\{view\.buttonHint \? \(\s*<div className="text-xs text-muted"[^>]*>\s*\{view\.buttonHint\}/.test(cardTsx), "卡片：渲染按钮下面那行浅灰说明（A5）");
   ok(/<div className="flex flex-wrap items-center justify-between gap-3">\s*<div className="min-w-0 flex-1 basis-60">/.test(cardTsx.replace(/\{\/\*[\s\S]*?\*\/\}\s*/g, "")) && /<div className="flex shrink-0 flex-wrap items-center gap-2">/.test(cardTsx), "卡片：窄屏整块换行，左栏 min-w-0 flex-1 basis-60，按钮区可换行（A3：390 宽时左栏不被挤成一条）");
 
@@ -193,7 +230,17 @@ console.log("job-failure-surfacing");
   const iRound = surf.indexOf("countTenderJobContinued(db");
   const iJudge = surf.indexOf("assumeRunStoppedNotCancelled: true");
   const iFail = surf.indexOf("await failWorkforceTenderAnalysisRun(");
-  ok(iRound > -1 && iJudge > iRound && iFail > iJudge && /guard: \(tx\) => tenderSurfaceStillCurrent\(tx, \{ orgId, jobId: job\.id, round \}\)/.test(surf) && /notification: \{ round, continuable, recipientCanContinue: /.test(surf), "收尾：先数轮次、再按即将收尾判可继续，然后在同一个事务里确认 Job 仍停着、轮次没变才改记录（A7），把轮次 / 可继续 / 按收件人判定交给失败通知");
+  ok(iRound > -1 && iJudge > iRound && iFail > iJudge && /notification: \{ round, continuable, recipientCanContinue: /.test(surf), "收尾：先数轮次、再按即将收尾判可继续，然后改记录，把轮次 / 可继续 / 按收件人判定交给失败通知");
+  // 第二轮修订 Y2：收尾把 guard 交给 failWorkforceTenderAnalysisRun，guard 用的是开头算出的那个 round（不在 guard 里重数），锁 Job 行用 FOR UPDATE
+  const surfCode = surf.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+  const failCall = surfCode.slice(surfCode.indexOf("await failWorkforceTenderAnalysisRun("), surfCode.indexOf("if (!updated)"));
+  const guardBody = failCall.slice(failCall.indexOf("guard:"), failCall.indexOf("notification:"));
+  ok(
+    /guard: async \(tx\) => \{\s*const current = await tenderSurfaceStillCurrent\(tx, \{ orgId, jobId: job\.id, round \}\);/.test(guardBody) && /return current;\s*\},\s*$/.test(guardBody) && !/countTenderJobContinued/.test(guardBody) && /let round = 0;[\s\S]*round = await countTenderJobContinued\(db, job\.orgId, job\.id\);/.test(surfCode.slice(0, surfCode.indexOf("await failWorkforceTenderAnalysisRun("))),
+    "收尾：guard 交给 failWorkforceTenderAnalysisRun，用开头算出的 round 调 tenderSurfaceStillCurrent，guard 返回它的结论（Y2）",
+    guardBody,
+  );
+  ok(/SELECT status FROM "AgentRun" WHERE id = \$\{input\.jobId\} FOR UPDATE`/.test(surfCode) && /SURFACED_STATUSES\.has\(rows\[0\]\.status\)/.test(surfCode), "收尾：确认 Job 仍停着时用 FOR UPDATE 锁住 Job 行、并看 Job 状态（Y2 / X4）");
 }
 
 // ── 源码断言 ──

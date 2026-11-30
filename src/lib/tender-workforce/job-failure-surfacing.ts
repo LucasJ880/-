@@ -32,6 +32,7 @@ import { buildWorkforceTenderIdempotencyKey, failWorkforceTenderAnalysisRun, TEN
 import type { Prisma } from "@prisma/client";
 import { canUserStartFromCard } from "./single-entry";
 import { countTenderJobContinued, isActiveOrgMember, readTenderJobContinueEligibility } from "./trigger-service";
+import { runTenderSurfaceHookForTests } from "./surface-test-hook";
 
 export const TENDER_JOB_FAILED_SURFACED_AUDIT_ACTION = "tender.workforce.failed_surfaced" as const;
 
@@ -148,12 +149,18 @@ export async function surfaceTenderJobStopped(runId: string): Promise<SurfaceRes
 
   // 只改仍在「分析中」的那条（既有 CAS），且在同一个事务里确认 Job 仍停着、轮次没变（A7）；改了才会发既有失败通知
   const orgId = job.orgId;
+  await runTenderSurfaceHookForTests("before_record_update", job.id);
   const { updated } = await failWorkforceTenderAnalysisRun({
     orgId,
     jobId: job.id,
     errorCode,
     errorMessage: message,
-    guard: (tx) => tenderSurfaceStillCurrent(tx, { orgId, jobId: job.id, round }),
+    // round 是开头算出的那个（不在这里重数）：Job 已被继续过，审计条数就对不上
+    guard: async (tx) => {
+      const current = await tenderSurfaceStillCurrent(tx, { orgId, jobId: job.id, round });
+      await runTenderSurfaceHookForTests("in_guard", job.id);
+      return current;
+    },
     notification: { round, continuable, recipientCanContinue: (userId) => recipientCanContinue(orgId, userId) },
   });
   if (!updated) return { surfaced: false, reason: "already_terminal" };

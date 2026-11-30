@@ -77,6 +77,7 @@ import {
   tenderJobWhere,
   type TenderStartLockResult,
 } from "./single-entry";
+import { tenderJobInWrapUpWindow } from "./agent-card-view";
 
 /**
  * "同类活跃分析 Job"判定集（§10）：定义挪到 single-entry-rules.ts（FIX-18：旧管线发起时按同一集合判一键分析在跑），
@@ -565,6 +566,11 @@ export type TenderAnalysisAgentStatus = {
     createdAt: string;
     completedAt?: string;
     /**
+     * FIX-20b 第二轮修订 Y1：作业停下（需要人工处理 / 失败，不含等审批）不到 2 分钟，卡片在这段收尾窗口里
+     * 若读到分析记录还在「分析中」才继续轮询；停下时刻取作业行最后一次更新的时间，按服务端时钟算
+     */
+    wrapUpWindow: boolean;
+    /**
      * FIX-20：有步骤在重试时（取计划顺序第一个）——步骤序号、步骤名、第几次、最多几次、
      * 原因白话与整句。只由步骤状态 / 尝试次数 / 错误码查表得出，不含错误原文与错误码。
      */
@@ -678,7 +684,7 @@ export async function getTenderWorkforceAnalysisStatus(input: {
   const latestJob = await db.agentRun.findFirst({
     where: tenderJobWhere(input.orgId, input.projectId),
     orderBy: { createdAt: "desc" },
-    select: { id: true },
+    select: { id: true, status: true, updatedAt: true },
   });
 
   let job: TenderAnalysisAgentStatus["job"] = null;
@@ -701,6 +707,7 @@ export async function getTenderWorkforceAnalysisStatus(input: {
         finalSummary: v.finalSummary,
         createdAt: v.createdAt,
         completedAt: v.completedAt,
+        wrapUpWindow: tenderJobInWrapUpWindow({ rawStatus: latestJob.status, stoppedAt: latestJob.updatedAt, now: new Date() }),
         ...projectAgentCardNotes(v),
       };
     }
