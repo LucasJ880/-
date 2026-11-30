@@ -46,7 +46,7 @@ function task(input: {
 
 const WAVE1 = [RESEARCH_STEP_IDS.clauses, RESEARCH_STEP_IDS.priorAwards, RESEARCH_STEP_IDS.similar];
 
-export function buildResearchTreePlan(): ServerAuthoredPlanV1 {
+function allTasks(): ServerAuthoredTaskV1[] {
   const branchCount = BRANCH_STEP_IDS.length;
   const maxDepth = Math.max(...BRANCH_STEP_IDS.map((id) => BRANCH_DEFS[id].depth));
   if (branchCount > RESEARCH_TREE_LIMITS.MAX_BRANCHES_PER_TREE) throw new Error("调研树分支数超过上限");
@@ -111,23 +111,96 @@ export function buildResearchTreePlan(): ServerAuthoredPlanV1 {
       expectedOutput: "情报室 summaryJson.researchTree：每支状态与用量、待反查、未追的线索（不含金额与摘录）。",
     }),
   ];
+  return tasks;
+}
 
+const COMMON_ASSUMPTIONS = [
+  "图与分叉由服务端规则决定，模型只在分支内决定下一步搜索、读页或结束。",
+  "全部步骤只产生机器分析记录与线索，不发邮件、不建待批卡、不写报价与供应商库。",
+];
+
+function trunkCriterion() {
+  return [
+    {
+      id: "c1_trunk_summarized",
+      evidenceStepIds: [RESEARCH_STEP_IDS.trunk],
+      description: "tender_research_trunk 返回树干已汇总（每支都有交接单）。",
+      verificationType: "tool_result" as const,
+    },
+  ];
+}
+
+export function buildResearchTreePlan(): ServerAuthoredPlanV1 {
+  const tasks = allTasks();
   return {
     contractVersion: WORKFORCE_PLAN_CONTRACT_VERSION,
     objective: RESEARCH_TREE_GOAL,
     summary: "服务端固定七步：三个第一波分支 → 两个按分叉规则决定的第二波分支 → 核对 → 确定性树干汇总。",
-    assumptions: [
-      "图与分叉由服务端规则决定，模型只在分支内决定下一步搜索、读页或结束。",
-      "全部步骤只产生机器分析记录与线索，不发邮件、不建待批卡、不写报价与供应商库。",
-    ],
-    completionCriteria: [
-      {
-        id: "c1_trunk_summarized",
-        evidenceStepIds: [RESEARCH_STEP_IDS.trunk],
-        description: "tender_research_trunk 返回树干已汇总（每支都有交接单）。",
-        verificationType: "tool_result",
-      },
-    ],
+    assumptions: [...COMMON_ASSUMPTIONS],
+    completionCriteria: trunkCriterion(),
     tasks,
   };
 }
+
+/* ───────────────────────────── 重查树（TREE-5） ───────────────────────────── */
+
+/** 可以重新查的支（核对与树干不单独重查） */
+export type RerunBranchKey = (typeof BRANCH_STEP_IDS)[number];
+
+/**
+ * 重查一支时计划里的步骤：被重查的那一支、依赖它的第二波分支、核对（重查条款一支时没有）、树干。计划之外的支由调研
+ * 工具读沿用的那一棵树的结果（design D4）。
+ */
+export const RERUN_STEPS: Readonly<Record<RerunBranchKey, readonly string[]>> = Object.freeze({
+  [RESEARCH_STEP_IDS.clauses]: [RESEARCH_STEP_IDS.clauses, RESEARCH_STEP_IDS.trunk],
+  [RESEARCH_STEP_IDS.priorAwards]: [RESEARCH_STEP_IDS.priorAwards, RESEARCH_STEP_IDS.wave2Full, RESEARCH_STEP_IDS.wave2Relaxed, RESEARCH_STEP_IDS.verify, RESEARCH_STEP_IDS.trunk],
+  [RESEARCH_STEP_IDS.similar]: [RESEARCH_STEP_IDS.similar, RESEARCH_STEP_IDS.wave2Relaxed, RESEARCH_STEP_IDS.verify, RESEARCH_STEP_IDS.trunk],
+  [RESEARCH_STEP_IDS.wave2Full]: [RESEARCH_STEP_IDS.wave2Full, RESEARCH_STEP_IDS.wave2Relaxed, RESEARCH_STEP_IDS.verify, RESEARCH_STEP_IDS.trunk],
+  [RESEARCH_STEP_IDS.wave2Relaxed]: [RESEARCH_STEP_IDS.wave2Relaxed, RESEARCH_STEP_IDS.verify, RESEARCH_STEP_IDS.trunk],
+});
+
+export function isRerunBranchKey(v: unknown): v is RerunBranchKey {
+  return typeof v === "string" && Object.prototype.hasOwnProperty.call(RERUN_STEPS, v);
+}
+
+/** 整棵树计划里这一步声明的上游（重查树沿用结果时只并这些，与运行时「只看声明的上游」一致） */
+export function fullTreeUpstreamOf(stepKey: string): readonly string[] {
+  return allTasks().find((t) => t.id === stepKey)?.dependsOn ?? [];
+}
+
+/** 整棵树的全部步骤键（含核对与树干） */
+export const ALL_RESEARCH_STEP_KEYS: readonly string[] = Object.freeze(allTasks().map((t) => t.id));
+
+/**
+ * 重查树计划里的步骤：重查的那一支要跑的（RERUN_STEPS），加上「沿用不到」的步骤（上一棵停在中途、没完成的）及受它们
+ * 影响的步骤。这样新树里每一步要么本树跑，要么有确定的、已完成的来源，不会把更早一棵的旧结果和新结果混在一起。
+ */
+export function rerunStepKeys(branchKey: RerunBranchKey, missing: Iterable<string>): Set<string> {
+  const keep = new Set<string>(RERUN_STEPS[branchKey]);
+  for (const k of missing) {
+    if (isRerunBranchKey(k)) for (const x of RERUN_STEPS[k]) keep.add(x);
+    else if (k === RESEARCH_STEP_IDS.verify) keep.add(k);
+  }
+  keep.add(RESEARCH_STEP_IDS.trunk);
+  return keep;
+}
+
+/** 重查树的计划：整棵树的步骤里取 RERUN_STEPS 那几步，依赖只留计划里的 */
+export function buildResearchRerunPlan(branchKey: RerunBranchKey, steps?: ReadonlySet<string>): ServerAuthoredPlanV1 {
+  const keep = new Set(steps ?? RERUN_STEPS[branchKey]);
+  const tasks = allTasks()
+    .filter((t) => keep.has(t.id))
+    .map((t) => ({ ...t, dependsOn: (t.dependsOn ?? []).filter((d) => keep.has(d)) }));
+  const label = BRANCH_DEFS[branchKey].labelZh;
+  return {
+    contractVersion: WORKFORCE_PLAN_CONTRACT_VERSION,
+    objective: RESEARCH_RERUN_GOAL,
+    summary: `重新查「${label}」：只跑这一支与受它影响的步骤，其余沿用上一次调研的结果。`,
+    assumptions: [...COMMON_ASSUMPTIONS, "计划之外的支沿用上一棵调研树已完成的结果，只读、不改。"],
+    completionCriteria: trunkCriterion(),
+    tasks,
+  };
+}
+
+/** 作业中心里重查树的标题（不含项目名） */
+export const RESEARCH_RERUN_GOAL = "情报调研：重新查其中一支（只读公开网页，不对外发送）";

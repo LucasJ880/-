@@ -60,6 +60,7 @@ import { sanitizeUntrusted } from "./prompt";
 import { createHash } from "node:crypto";
 import { runClausesBranch } from "./clauses-run";
 import { runVerifyStep } from "./verify-run";
+import { inheritFromOf, inheritedBlockedSitesOf, withInheritedEvidence } from "./rerun";
 import { branchDone as done, branchYield as yieldSlice, modelOfLogs } from "./results";
 import { allowReadableUrl, checkFact, internalNumberTokens, outboundBlockReason, OUTBOUND_BLOCK_ZH, urlBlockReason } from "./guards";
 import { RESEARCH_TREE_LIMITS, RESEARCH_TREE_TIMING, effectiveBranchLimits, effectiveTreeLimits, type BranchLimits } from "./limits";
@@ -82,7 +83,7 @@ import {
   type ResearchProjectRow,
   type ResearchStore,
 } from "./deps";
-import { RESEARCH_HANDOFF_VERSION, type FoundFact, type ResearchHandoffV1 } from "./types";
+import { RESEARCH_HANDOFF_VERSION, type FoundFact, type ResearchAwardRecordV1, type ResearchHandoffV1 } from "./types";
 
 export type BranchRunDeps = { external: ResearchExternalDeps; store: ResearchStore };
 
@@ -200,13 +201,30 @@ export async function runResearchBranch(ctx: AdapterContext, deps: BranchRunDeps
   const jc = checkResearchJob(job, ctx.orgId);
   if (!jc.ok) return { ok: false, error: jc.error };
 
+  // 重查树（TREE-5）：计划之外的支按沿用表读已完成的结果（第二波的分叉、核对员的记录都看合起来的）
+  const ownUpstream = Object.keys(ctx.priorEvidence ?? {});
+  const inheritSources = inheritFromOf(job?.metadata);
+  const inheritedBlocked = inheritedBlockedSitesOf(job?.metadata);
+  try {
+    ctx = await withInheritedEvidence(ctx, { orgId: ctx.orgId, projectId: jc.projectId, metadata: job?.metadata, load: store.loadInheritedOutputs });
+  } catch {
+    return done(staticHandoff(def, "unavailable", internalErrorZh(def)));
+  }
+
   if (def.notWired) return done(staticHandoff(def, "unavailable", TEXT_ZH.notWired));
 
   // 第二波：按分叉规则决定跑不跑
   let alreadyCovered: string[] = [];
   let reasonZh: string | null = null;
   if (def.wave === 2) {
-    const up = (key: string) => handoffFromOutput(ctx.priorEvidence?.[key]);
+    // 人已经标成「这条不对」的记录（本项目任何一棵树里）不算查到了：不让它压住第二波
+    let excluded: (record: ResearchAwardRecordV1) => boolean = () => false;
+    try {
+      if (store.loadExclusionCheck) excluded = await store.loadExclusionCheck(ctx.orgId, jc.projectId);
+    } catch {
+      return done(staticHandoff(def, "unavailable", internalErrorZh(def)));
+    }
+    const up = (key: string) => withoutExcluded(handoffFromOutput(ctx.priorEvidence?.[key]), excluded);
     const d =
       def.stepId === RESEARCH_STEP_IDS.wave2Full
         ? decideWave2Full(up(RESEARCH_STEP_IDS.priorAwards))
@@ -230,6 +248,15 @@ export async function runResearchBranch(ctx: AdapterContext, deps: BranchRunDeps
   } catch {
     return done(staticHandoff(def, "unavailable", internalErrorZh(def)));
   }
+  // 重查树：沿用的几支在它们那一棵里读过的网址也算「这棵树读过」（同一网址一棵树只读一次，按合起来的那棵算）
+  let inheritedRows: Awaited<ReturnType<ResearchStore["loadCursorRows"]>> = [];
+  if (Object.keys(inheritSources).length > 0 && store.loadInheritedCursorRows) {
+    try {
+      inheritedRows = await store.loadInheritedCursorRows(ctx.orgId, jc.projectId, inheritSources);
+    } catch {
+      return done(staticHandoff(def, "unavailable", internalErrorZh(def)));
+    }
+  }
   if (!project || project.orgId !== ctx.orgId || project.workDomain !== "tender") {
     return done(staticHandoff(def, "unavailable", TEXT_ZH.projectMissing));
   }
@@ -244,6 +271,9 @@ export async function runResearchBranch(ctx: AdapterContext, deps: BranchRunDeps
         ctx,
         def,
         ext,
+        // 重查树：本树新查的支排在前面（核对的读页次数先给新记录），上一次被挡的站不再读
+        preferBranches: ownUpstream,
+        inheritedBlockedSites: inheritedBlocked,
         initiatedByUserId: jc.initiatedByUserId,
         limits: effectiveBranchLimits("full", settings),
         state,
@@ -323,10 +353,17 @@ export async function runResearchBranch(ctx: AdapterContext, deps: BranchRunDeps
     reasonZh,
     req,
     state,
-    treeReads: treeReadIndex(rows, def.stepId),
+    treeReads: treeReadIndex([...rows, ...inheritedRows], def.stepId),
+    inheritedBlocked,
     historyOverflow: rows.length > RESEARCH_TREE_LIMITS.CURSOR_MAX_ROWS,
   });
   return loop.run();
+}
+
+/** 去掉人工剔除的记录（只改这一份副本，不改步骤结果） */
+function withoutExcluded(h: ResearchHandoffV1 | null, excluded: (record: ResearchAwardRecordV1) => boolean): ResearchHandoffV1 | null {
+  if (!h || !Array.isArray(h.records)) return h;
+  return { ...h, records: h.records.filter((r) => r && !excluded(r)) };
 }
 
 /** 第二波的「已经查过的」：上游收下的事实（类型与值）、记录的网址与读过的网址 */
@@ -401,8 +438,10 @@ type LoopInput = {
   /** 招标要求里的数量与合同期（交给模型与可比度用） */
   req: RequirementFactsRow;
   state: BranchCursorState;
-  /** 这棵树里别的支请求过的网址（同一网址在一棵树内只读一次） */
+  /** 这棵树里别的支请求过的网址（同一网址在一棵树内只读一次；重查树含沿用的几支读过的） */
   treeReads: Map<string, TreeReadEntry>;
+  /** 重查树：上一次被挡过的站（这一支不再读） */
+  inheritedBlocked: readonly string[];
   historyOverflow: boolean;
 };
 
@@ -849,7 +888,7 @@ class BranchLoop {
       this.reader = session.forBranch({
         branchKey: this.i.def.stepId,
         budget: { remaining: Math.max(0, this.i.limits.reads - used), used },
-        blockedSites: [...this.st.blockedSites.keys()],
+        blockedSites: [...new Set([...this.st.blockedSites.keys(), ...this.i.inheritedBlocked])],
         // 给读完之后的那次提取留够一轮
         deadlineAt: this.sliceDeadline - RESEARCH_TREE_TIMING.MIN_TURN_MS,
         allowUrl: (url: URL) => this.allowUrl(url),
