@@ -232,7 +232,7 @@ async function main() {
     ok(h.world.log.some((l) => l.url === A) && !h.world.log.some((l) => l.url === B), "只读了模型选的那一页");
     ok(!JSON.stringify(h.prompts.map((p) => p.userPrompt)).includes("987654") && !JSON.stringify(h.prompts).includes("876543"), "提示里没有估值与我方报价");
     ok(h.prompts.every((p) => p.deadlineAt !== undefined && p.tenderStage === "triage"), "每次模型请求都带截止时间");
-    ok(/<untrusted>[\s\S]*Acme Bins Ltd[\s\S]*<\/untrusted>/.test(h.prompts[2]!.userPrompt), "页面正文放在不可信块里交给模型");
+    ok(/^<untrusted ([0-9a-f]{12})>$[\s\S]*Acme Bins Ltd[\s\S]*^<\/untrusted \1>$/m.test(h.prompts[2]!.userPrompt), "页面正文放在不可信块里交给模型（块标记带这一次请求的随机串，TREE-6）");
 
     // 已经交过单：再执行原样交回，不再发请求、不再写
     const before = { rows: h.rows.length, calls: h.prompts.length, searches: h.searches.length, net: h.world.log.length };
@@ -692,7 +692,7 @@ async function main() {
     h.world.handlers.set(A, () => html(AWARD_PAGE));
     await runResearchBranch(h.ctx(RESEARCH_STEP_IDS.priorAwards), h.deps);
     const last = h.prompts[3]!.userPrompt;
-    const outside = last.replace(/<untrusted>[\s\S]*?<\/untrusted>/g, "");
+    const outside = last.replace(/^<untrusted ([0-9a-f]{12})>$[\s\S]*?^<\/untrusted \1>$/gm, "");
     ok(last.includes("Acme Bins Ltd") && !outside.includes("Acme") && !outside.includes("example-city"), "已收下的事实、搜索词、网址都在不可信块里", outside.slice(0, 600));
   }
   {

@@ -558,6 +558,10 @@ NODE_ENV=test npx tsx src/lib/tender-research-tree/__tests__/research-verify-db.
 npx tsx src/lib/tender-research-tree/__tests__/research-trunk-view-pure.test.ts
 NODE_ENV=test npx tsx src/lib/web-reader/__tests__/tree5-research-trunk-view-db.isolated.test.ts
 npx tsx src/components/tender-intel/__tests__/research-tree-card.test.tsx
+# 情报调研树（TREE-6 一键送页）
+npx tsx src/lib/tender-research-tree/__tests__/research-intake-pure.test.ts
+npx tsx src/lib/web-reader/__tests__/tree6-research-intake.test.ts
+npx tsx src/components/tender-intel/__tests__/research-intake-dialog.test.tsx
 npx tsx src/components/tender-analysis/__tests__/research-clauses-card.test.tsx
 npx tsx src/lib/tender-rfq/__tests__/tracker-pure.test.tsx
 NODE_ENV=test npx tsx src/lib/tender-rfq/__tests__/tracker-db.isolated.test.ts
