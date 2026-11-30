@@ -132,7 +132,7 @@ const disabled = (h: string, k: string) => new RegExp(`<button[^>]*disabled=""[^
   ok(noticeForQuote(n6, { id: "q1", updatedAt: "2026-11-23T00:00:00.000Z" }) === n6 && noticeForQuote(n6, { id: "q1", updatedAt: "2099-01-01T00:00:00.000Z" }) === n6 && noticeForQuote(n6, { id: "q2", updatedAt: "2026-11-23T00:00:00.000Z" }) === null && noticeForQuote(null, { id: "q1", updatedAt: "x" }) === null, "BIDPAGE-6 的提示：同一份报价不管修改时间都显示，换开别的报价不显示");
   ok(/<QuoteActionBar\s+key=\{view\.quote\.id\}/.test(step) && /<QuoteActionBar\s+key=\{view\.quote\.id\}/.test(lump), "换开另一份报价时主按钮区重新挂上（确认框、退回原因、上一份的提示不带到这一份）");
   const page = stripComments(read("src/components/bid-page-v2/bid-page-v2.tsx"));
-  ok(/const onBidChanged = useCallback\(\(\) => \{\s*userTouched\.current = true;\s*onRefresh\?\.\(\);/.test(page) && /<QuoteStep projectId=\{projectId\} onBidChanged=\{onBidChanged\} \/>/.test(page), "在 ② 里做过操作算自己开合过：刷新后「下一步」换了指向也不把 ② 收起");
+  ok(/const onBidChanged = useCallback\(\(\) => \{\s*userTouched\.current = true;\s*onRefresh\?\.\(\);/.test(page) && /<QuoteStep projectId=\{projectId\} onBidChanged=\{onBidChanged\} onExportChange=\{setPriceExport\} \/>/.test(page), "在 ② 里做过操作算自己开合过：刷新后「下一步」换了指向也不把 ② 收起");
   ok(/frozenNoteZh\(view\.quote\.status, view\.capabilities\.canEdit\)/.test(step) && /frozenZh\(view\.quote\.status, view\.capabilities\.canEdit\)/.test(lump), "锁定说明按看的人有没有编辑权限写");
 }
 

@@ -821,6 +821,10 @@ run_test "BIDPAGE-5 AI 毛利建议 DB+HTTP（开关 / 守卫与门 / 别的项�
 run_test "BIDPAGE-2 第 ① 步：来源先后、在用与不用了、每家询价状态、报价单元格与排序、预先勾选与不可点原因、请求校验与邮箱对照、回复截止几种写法、让系统去找的写法、「招标要求」只换四个字符、纯模块未改、审计字面量（纯函数 + 源码断言）" "npx tsx src/lib/bid-page-v2/__tests__/sourcing.test.ts"
 run_test "BIDPAGE-2 第 ① 步页面：表与报价列、读表出错与空表、按钮与只读、让系统去找两步请求（不调用模型）、寻源建议入口、起草询价与预先勾选、入口不可发、待批卡审批面板、写后刷新、看不到金额、询价区新页面模式、共用组件不传新属性与改动前相同（渲染 + 注入 fetch + 源码断言）" "npx tsx src/components/bid-page-v2/__tests__/sourcing-step.test.tsx"
 run_test "BIDPAGE-2 第 ① 步 DB+HTTP（表的行 / 来源 / 在用与不用了 / 询价状态取卡 / 报价门 / 添加与改状态含并发 / 让系统去找条件 / 寻源建议家数 / 守卫与门 / 白名单与不外发 / 起草仍待批 / 开关关时入口与送审、Muse、执行器、预览逐字不变 / 开关开着写「招标要求」；隔离库执行，否则跳过）" "NODE_ENV=test npx tsx src/lib/bid-page-v2/__tests__/sourcing-db.isolated.test.ts"
+# BIDPAGE-7（openspec change bid-page-documents-step）：第 ③ 步「出文件」按用途分组
+run_test "BIDPAGE-7 第 ③ 步：七行与分组、挑最新与以前生成的文件、金额门过滤、中文名称与时间、下载地址与改版前菜单同输出、出错说明、成功时的提醒、生成流程（注入 fetch：多轮 / 12 次 / 请求失败）、读列表（纯函数 + 源码断言）" "npx tsx src/lib/bid-page-v2/__tests__/documents.test.ts"
+run_test "BIDPAGE-7 第 ③ 步页面：三组七行、每行时间与版本与过期、按钮与正在生成、出错与提醒只在那一行、起草提醒、内部项目分析与价格表的金额门、③ 里导出价格表、以前生成的文件、读取中与出错、开关关时改版前菜单与 main 相同（渲染 + 源码断言）" "npx tsx src/components/bid-page-v2/__tests__/documents-step.test.tsx"
+run_test "BIDPAGE-7 第 ③ 步文件列表接口 DB+HTTP（开关与守卫 / 全部记录不只最近 30 份 / 金额门滤两类 / 以前做法的文件只给类型版本时间 / 不回 metaJson / 只读；隔离库执行，否则跳过）" "NODE_ENV=test npx tsx src/lib/bid-page-v2/__tests__/documents-db.isolated.test.ts"
 
 # 组织驾驶舱 × FDE 任务书 A-1（openspec change org-cockpit-posts）：岗位注册表穷举——纯逻辑，无 DB
 run_test "组织驾驶舱 岗位注册表（A-1）" "npx tsx src/lib/cockpit/__tests__/posts.test.ts"
