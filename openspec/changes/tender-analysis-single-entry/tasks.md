@@ -73,7 +73,7 @@
 
 ## 5. 验收
 
-- [ ] 5.1 跑全部门禁并截图。
+- [x] 5.1 跑全部门禁并截图。
   - verify：
     - `npm test` 对照既有失败清单没有新增；
     - `npm run test:ci` PASS；
@@ -85,7 +85,7 @@
     - `OPENSPEC_TELEMETRY=0 openspec validate tender-analysis-single-entry --strict` valid；
     - 1.1 记下的模块测试通过数不减；
     - 本地夹具组织截图 5 张，存 `docs/acceptance/fix-18/`，内容按 design「验证方式」。
-- [ ] 5.2 写 `docs/QINGYAN_FIX-18_REPORT.md` 与 `docs/acceptance/fix-18/prod-check.sql`，并在 `docs/QINGYAN_MUSE_BRIDGE_TASKFLOW.md` 的 FIX 序列里加 FIX-18 一行，状态 `[~]`，同时登记后续任务。
+- [x] 5.2 写 `docs/QINGYAN_FIX-18_REPORT.md` 与 `docs/acceptance/fix-18/prod-check.sql`，并在 `docs/QINGYAN_MUSE_BRIDGE_TASKFLOW.md` 的 FIX 序列里加 FIX-18 一行，状态 `[~]`，同时登记后续任务。
   - 报告内容：
     - 入口与改动后的去向；
     - 四句文案与各入口的码；
