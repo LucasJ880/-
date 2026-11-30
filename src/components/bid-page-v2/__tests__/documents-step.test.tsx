@@ -230,6 +230,7 @@ console.log("\n━━━ 9. 开关关着时改版前的页面不变（规格「�
   const now = renderLegacyGenerateMenu();
   for (const [k, v] of Object.entries(now)) ok(sha256(v) === BASELINE[k], `改版前菜单的静态渲染与 main 相同：${k}`, sha256(v));
   ok(now.menuCanManage.includes("一键生成文档") && now.menuCanManage.includes("选择生成"), "录的是改版前菜单本身");
+  ok(now.menuNoManage === "", "没有编辑权限时改版前菜单什么都不渲染（那个基线就是空串的 sha256）");
   const legacy = ["src/components/project-detail/tabs/bid-tab.tsx", "src/components/project-generate/project-generate-menu.tsx", "src/app/api/projects/[id]/generate-pdf/route.ts", "src/app/api/projects/[id]/bid-draft/route.ts", "src/lib/projects/generate/generate-docs.ts"];
   for (const f of legacy) ok(!/documents-step|bid-page-v2\/documents/.test(read(f)), `改版前的 ${f.split("/").slice(-2).join("/")} 不引用 ③ 的新组件与新模块`);
   const pageSrc = stripComments(read("src/components/bid-page-v2/bid-page-v2.tsx"));
