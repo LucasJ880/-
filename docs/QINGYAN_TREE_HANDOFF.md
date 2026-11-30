@@ -5,8 +5,8 @@
 
 | 项 | 值 |
 |---|---|
-| 最后更新 | 2026-11-29（第 7 次：TREE-3 #584 已合并、归档小 PR；TREE-4 挑错复核「可以合」、待变基后门禁；TREE-5 实现与八维度审查已改、挑错进行中；TREE-6 / 7 / 8 开工调研已做） |
-| 当前 main | `077b5c17`（#584 TREE-3 合并，2026-11-29）；TREE-2 合并提交 `58508ecc`、归档 #583 `e77e2c72`。TREE-1 合并提交 `99bd7e18`、归档 #567 `86a85724` |
+| 最后更新 | 2026-11-30（第 9 次：TREE-4 #594 已合并并归档；TREE-5 挑错复核「可以合」、等变基；TREE-6 挑错「改完再合」在改；TREE-7 / 8 挑错进行中） |
+| 当前 main | `00b5b7a0`（#594 TREE-4，2026-11-30；其前 #604 BIDPAGE-5 归档 `6caa3a99`、#601 BIDPAGE-5、CHAIN-3d / 3e、#580 FIX-24、#591 TREE-3 归档 `2f515081`）；TREE-4 归档小 PR 见 TASKFLOW；TREE-3 合并提交 `077b5c17`；TREE-2 合并提交 `58508ecc`、归档 #583 `e77e2c72`。TREE-1 合并提交 `99bd7e18`、归档 #567 `86a85724` |
 | 工作分支 | `claude/awesome-maxwell-9wh9m6`（会话指定的唯一可推送分支；八个 PR 依次从它开：上一个合并后把它重置到最新 main 再做下一个） |
 | 授权 | Evan 2026-11-22 20:08：TREE-0 ～ TREE-8 全权交给实现者，PR 自行合并，条件是至少七维度子 agent 独立审查 + 一个挑错子 agent 亲自重跑验证 + 每条意见有去向 + 基于最新 main 重跑门禁。**不在授权内**：改预发 / 生产环境变量与开关、买付费数据、对外发送、改数据库结构、改任务运行时、绕过访问限制 |
 
@@ -18,19 +18,24 @@
 | TREE-1 | `public-page-reader` | 已合并（2026-11-23，合并提交 `99bd7e18`）；已归档进 `openspec/specs/tender/public-page-reader/spec.md` | PR [LucasJ880/-#559](https://github.com/LucasJ880/-/pull/559)；归档 [LucasJ880/-#567](https://github.com/LucasJ880/-/pull/567) |
 | TREE-2 | `research-tree-runtime` | 已合并（2026-11-23，合并提交 `58508ecc`，PR 头 `7236a466`）；已归档进 `openspec/specs/tender/research-tree/spec.md` | PR [LucasJ880/-#575](https://github.com/LucasJ880/-/pull/575)；归档 [LucasJ880/-#583](https://github.com/LucasJ880/-/pull/583)（`e77e2c72`） |
 | TREE-3 | `research-branches-awards` | 已合并（2026-11-29，合并提交 `077b5c17`，PR 头 `abde5d4e`）；已归档进 `openspec/specs/tender/research-branches/spec.md`（新）与 `research-tree/spec.md`（改 10 条、删 1 条） | PR [LucasJ880/-#584](https://github.com/LucasJ880/-/pull/584)；归档小 PR 见 TASKFLOW |
-| TREE-4 | `research-cross-verify` | 四件套 + 实现 + 八维度审查已改；挑错交叉验证「改完再合」（矛盾的认定比「同一笔」窄 → 区间旁路）→ 改（`c5fe2b7f`）→ 复核「可以合」；typecheck 补一处（`4bdaefc6`）。差：变基到 TREE-3 归档后的 main、全量门禁、tasks 5 / 6 | 本地分支 `tree4-wip`（worktree `/home/user/qy-tree4`，未推送；叠在 TREE-3 变基前的 `eb5b3d76` 上，与合并的 TREE-3 代码相同） |
-| TREE-5 | `research-trunk-view` | 四件套 + 实现 + 八维度审查已改（报告 `docs/QINGYAN_TREE-5_REPORT.md` §5，在 TREE-5 分支上）；挑错交叉验证进行中（对象 `56ff1edb`、基线 TREE-4 `4bdaefc6`） | 本地分支 `tree5-fix`（worktree `/home/user/qy-tree5b`，未推送；叠在 `tree4-wip` 上）；旧的 `tree5-wip`（`/home/user/qy-tree5`）作废 |
-| TREE-6 | `research-page-intake` | 未开始 | — |
-| TREE-7 | `research-records-request-draft` | 未开始 | — |
-| TREE-8 | `research-buyer-question` | 未开始 | — |
+| TREE-4 | `research-cross-verify` | 已合并（2026-11-30，合并提交 `00b5b7a0`，PR 头 `70943885`）；已归档进 `openspec/specs/tender/research-verify/spec.md`（新，12 条）与 `research-tree/spec.md`（改 7 条）、`research-branches/spec.md`（改 1 条） | PR [LucasJ880/-#594](https://github.com/LucasJ880/-/pull/594)；归档小 PR 见 TASKFLOW |
+| TREE-5 | `research-trunk-view` | 四件套 + 实现 + 八维度审查已改；挑错交叉验证「改完再合」→ 改（`3d6cb1fb`：停下的重查树整组退回上一次、剔除按内容指纹认、DB 测试挪进 `web-reader/__tests__/`）→ 复核「可以合」；下一步变基到 main（TREE-4 已归档）、MODIFIED 对齐主规格、全量、开 PR | 本地分支 `tree5-fix`（worktree `/home/user/qy-tree5b`，未推送；叠在旧的 TREE-4 `4bdaefc6` 上）；旧的 `tree5-wip`（`/home/user/qy-tree5`）作废 |
+| TREE-6 | `research-page-intake` | 四件套 + 实现 + 七维度审查已改；挑错交叉验证（对象 `dd97e67b`、基线 TREE-5 `3d6cb1fb`）「改完再合」：撤回的补页在重算停下 / 没发起成时它的记录仍「已核实」进区间——在改（另有 5 条建议一起改，见 §2） | 本地分支 `tree6-wip`（worktree `/home/user/qy-tree6`，未推送；叠在 `tree5-fix` 上） |
+| TREE-7 | `research-records-request-draft` | 四件套 + 实现 + 七维度审查已改；变基到 TREE-5 `3d6cb1fb`（`3a000ae8`，view.ts 两处冲突按 `loadShownSteps` 解，改动与变基前逐行相同）；挑错交叉验证进行中 | 本地分支 `tree7-wip`（worktree `/home/user/qy-tree7`，未推送） |
+| TREE-8 | `research-buyer-question` | 四件套 + 实现 + 七维度审查已改；变基到 TREE-5 `3d6cb1fb`（`475b155a`，无冲突）；挑错交叉验证进行中 | 本地分支 `tree8-wip`（worktree `/home/user/qy-tree8`，未推送） |
 
 ## 2. 正在做的与下一步
+
+- **TREE-4 已合并**：[LucasJ880/-#594](https://github.com/LucasJ880/-/pull/594)（`00b5b7a0`，2026-11-30）。合并前最后一轮：分支 `7af6194a`（变基到 main `6caa3a99`，BIDPAGE-5 动过 `scripts/` 与代码 → 全量）765/775，10 项失败与 main 基线逐条相同；`test:ci`、typecheck、`lint:baseline`、测试注册、架构、openspec 与主规格严格 167/167 都过；main 一侧按 D-28（报告 §4）。之后只加了报告 / 交接两处文档（`70943885`），CI `validate-lint-typecheck-test-build` 在 `70943885` 上 success（2026-11-30 00:03 UTC），合并时 main 仍是 `6caa3a99`。
+- **生产部署**（2026-11-30 00:04 UTC `release-drift` 手动触发，[运行 119](https://github.com/LucasJ880/-/actions/runs/46326669899)）：线上 `deployedCommit` = `6caa3a9`——**包含 TREE-1、TREE-2、TREE-3**（`077b5c17` 是它的祖先），**不含 TREE-4**（`00b5b7a0`）。工作流照例报「生产部署落后于 main，需要手动 `vercel --prod`」：生产部署由 Lucas / Evan 手动做，实现者不做。开关默认关，生产行为不变；开关的生产值实现者不读，**未核实**。TREE-4 只加了读取接口的核对视图与剔除动作（开关关 → 404），情报页签不变。
+- **TREE-4 归档核对**：`openspec archive research-cross-verify --yes` 后，一个子 agent 逐块核对：research-verify 12 条 ADDED（25 个场景）与 delta 逐字节相同、主规格没有别的内容；research-tree 7 条 MODIFIED 与 delta 逐字节相同、其余 13 条与归档前（`00b5b7a0`）逐字节相同；research-branches 1 条 MODIFIED 相同、其余 13 条不变；归档目录 7 个文件与原件相同（tasks.md 只有第 5 条打勾）；`openspec validate --specs --strict` 168/168。TREE-4 报告表头原写「13 条、改 research-tree 5 条」，实为 12 条、7 条，已更正。
+- **TREE-6 挑错交叉验证去向**（详见 TREE-6 报告 §5，开 PR 时补）：① 撤回的补页的记录在重算停下 / 发不起来时仍「已核实」→ 读取时按撤回改「未能核对」、移出区间（改完再合）；② 书签小工具同一文档连点两次交旧内容 → 改；③ 核对员提示的补页说明只在有补页时加，分支提示版本号与随机串块标记保留、PR 写明；④ 补页正文挪到 `/api/files` 不认的前缀（保守）；⑤ `/research-intake` 开关关时 404（main 是 302 到落地页）写明；⑥ 截图 / PDF 上限降到 4 MB（Vercel 函数请求体 4.5 MB，**未核实**）、请求体按上限分块读；⑦ tasks 与交接开 PR 时补。
 
 - **TREE-3 已合并**：[LucasJ880/-#584](https://github.com/LucasJ880/-/pull/584)（`077b5c17`，2026-11-29）。合并前最后一轮：分支 `b0a1115f`（变基到 main `8a866cd8`，它动过 `scripts/` → 按 D-26 全量）755/765 vs main `8a866cd8` 751/761，10 项失败逐条相同；`test:ci`、typecheck、`lint:baseline`、测试注册、架构、openspec 两边都过。之后 main 只合了 BIDPAGE-6 归档（#589，docs / openspec）→ 变基到 `96113ce4`（代码 0 行差异）+ 快门禁 + CI（`validate-lint-typecheck-test-build` 在 `abde5d4e` 上 success，2026-11-29 17:19 UTC）。挑错交叉验证 + 五轮复核，最后「可以合」（报告 §5）。
 - **生产部署**（2026-11-29 17:20 UTC `release-drift` 手动触发，[运行 115](https://github.com/LucasJ880/-/actions/runs/46289034815)）：线上 `deployedCommit` = `96113ce`——**包含 TREE-1、TREE-2**（`58508ecc` 是它的祖先），**不含 TREE-3**（`077b5c17`）。工作流照例报「生产部署落后于 main，合并后需要手动 `vercel --prod`」：生产部署由 Lucas / Evan 手动做，实现者不做。开关默认关，生产行为不变；开关的生产值实现者不读，**未核实**。TREE-3 的卡片只在招标要求页（开关关 → 读取接口 404 → 不渲染），情报页签不变。
 - **TREE-3 归档核对**：`openspec archive research-branches-awards --yes` 后，一个子 agent 逐块核对：research-branches 14 条 ADDED、research-tree 10 条 MODIFIED 与 delta 逐字相同，REMOVED 的「条款一支本批不查」已去掉，其余 10 条与归档前逐字相同；归档目录与原件逐字相同；`openspec validate --specs --strict` 164/164。
 - **TREE-2 已合并**：[LucasJ880/-#575](https://github.com/LucasJ880/-/pull/575)（`58508ecc`，2026-11-23），归档 #583（`e77e2c72`）。上一次部署核对（运行 106）时线上是 `9ff1b29`、不含 TREE-2；运行 115 时已含。
-- **下一步**：TREE-3 归档小 PR 合并 → `tree4-wip` 变基到 main（`git rebase --onto origin/main eb5b3d76 tree4-wip`；`eb5b3d76` 与合并的 TREE-3 在 `src/lib/tender-research-tree`、`web-reader`、`tender-intel` 组件与 `api/projects` 下代码相同）→ tasks 5 / 6 打勾、TASKFLOW TREE-4 → `[~]`、本文件 → 分支与 main 全量门禁 → 报告 §4 → 推到工作分支、开 PR → CI → 合并 → 归档。然后 TREE-5（`tree5-fix` 再变基到 TREE-4 的最终提交，挑错结论处理完）。TREE-6 / 7 / 8 的开工调研要点见 §6「给 TREE-6 / 7 / 8（开工调研 2026-11-29）」。
+- **下一步**：TREE-4 归档小 PR 合并 → TREE-5（`tree5-fix`，挑错结论处理完，变基到 main，MODIFIED 同样对齐 TREE-3 / TREE-4 归档后的主规格并做归档演练）→ TREE-6 / 7 / 8 依次（七维度审查都已改；挑错交叉验证见上表；每个都变基到前一个合并后的 main 再全量）。TREE-6 / 7 / 8 的开工调研要点见 §6「给 TREE-6 / 7 / 8」。
 - **门禁锁**：本机内存有限，同一时间只跑一个 `npm test`；实现者与挑错子 agent 都用 `flock <scratchpad>/gate.lock` 包起来。
 
 ## 3. 开工核对（2026-11-23）
@@ -72,6 +77,7 @@
 - **D-25（TREE-2）四份既有测试的工具数断言**改为「原 9 个分析工具逐个不变 + 两个调研工具」，`t5-seg2-v2-spine` 的 `runFence` 名单加两项并加更严的 14d。design D18。
 - **D-26（合并流程）main 在审查期间移动时怎么办**：全量门禁跑完后 main 又动了——新提交动了本 PR 改的文件或共享测试设施（`scripts/`、`prisma/`、`package*.json`、`agent-runtime*`、`workforce-runtime`、`web-reader`、`tender-research-tree`、`tender-workforce`、`ai/model-policy`）→ 变基、分支与同一 main 各跑一遍全量重来；否则（例如只动 docs / openspec）→ 变基 + 快速门禁（openspec、测试注册、架构、typecheck、本 change 的测试）+ GitHub CI 绿。理由：main 一天合十几次，每次都全量重跑永远追不上；只动文档的提交不改变代码与测试的结果。
 - **D-27（合并流程）门禁失败项的比法**：分支的失败项必须逐条都在同一 main 新库基线的失败项里，不许有新增；main 多出的失败项要看日志确认与本 PR 无关（例：`4b6c3dd4` 上「Mention Gateway M2-A Identity DB」夹具撞 `(orgId, channel)` 唯一约束，分支两次都过）。日志里有二进制字符时 `grep` 要加 `-a`，否则统计行被吞。
+- **D-28（合并流程）main 动了代码、但没碰本 PR 的文件时的基线**：分支变基后照 D-26 重跑全量；main 一侧不再重跑整遍，基线 = 上一次 main 全量基线的失败项 + 新 main 上逐个跑它这次新增或改过的测试（都过才算）。理由：main 上新合的提交只加了别的轨道的测试与代码，与本 PR 不交叉；上一次基线的 10 项失败与它们无关。TREE-4 用过两次（main `e9a3f209` 的 6 个、`6caa3a99` 的 4 个，见 TREE-4 报告 §4）。
 
 ## 5. 判断点与「不确定处」的结论
 

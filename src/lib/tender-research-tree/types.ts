@@ -10,7 +10,7 @@ export const RESEARCH_HANDOFF_VERSION = "research-handoff/v1" as const;
 export const RESEARCH_TREE_SUMMARY_VERSION = 1 as const;
 
 /** 分支类别：① 条款、② 往期同标、③ 同类项目（限量）、第二波甲（全量）、第二波乙（放宽） */
-export type BranchKind = "clauses" | "prior_awards" | "similar" | "similar_full" | "similar_relaxed";
+export type BranchKind = "clauses" | "prior_awards" | "similar" | "similar_full" | "similar_relaxed" | "verify";
 
 /**
  * 分支状态：查到 / 没查到 / 被挡（整支没查到且读过被挡的页）/ 到上限（整支没查到且额度用完）/ 未接通 /
@@ -90,6 +90,46 @@ export type ResearchAwardRecordV1 = {
   comparability: AwardComparability;
 };
 
+/* ───────────────────────────── 核对（TREE-4） ───────────────────────────── */
+
+export const RESEARCH_VERIFY_VERSION = "research-verify/v1" as const;
+
+export type VerifyStatusCode =
+  | "excluded"
+  | "rejected"
+  | "unverifiable"
+  | "contradicted"
+  | "name_pending"
+  | "single_source"
+  | "basis_unclear"
+  | "verified"
+  | "not_checked";
+
+/** 核对一步交回的东西：核对项（只有值与网址）、每条的重读 / 重查结果（不含上下文原文）、没算人工剔除的状态 */
+export type VerifyHandoffV1 = {
+  version: typeof RESEARCH_VERIFY_VERSION;
+  items: Array<{
+    recordId: string;
+    branchKey: string;
+    source: "web" | "open_data";
+    url: string;
+    referenceNumber: string | null;
+    values: Partial<Record<"winner" | "amount" | "quantity" | "buyer" | "year", string>>;
+    amount: string | null;
+    quantity: string | null;
+    year: number | null;
+    basis: ScopeBasisTag[];
+    unitPrice: string | null;
+    currency: "CAD" | "USD" | null;
+  }>;
+  checks: Array<{ recordId: string; outcome: "ok" | "rejected" | "unverifiable"; missing: Array<"winner" | "amount" | "quantity">; reasonZh: string | null }>;
+  verdicts: Array<{ recordId: string; status: VerifyStatusCode; statusZh: string; reasonsZh: string[]; contradicts: string[] }>;
+  /** 核对用的模型、是否换成了与查找不同的模型；没请求模型为 null */
+  verifier: { model: string | null; switched: boolean; noteZh: string | null } | null;
+  verifiedCount: number;
+  total: number;
+};
+
 /* ───────────────────────────── 条款结论（TREE-3） ───────────────────────────── */
 
 export const RESEARCH_CLAUSES_VERSION = "research-clauses/v1" as const;
@@ -145,6 +185,8 @@ export type BranchUsage = {
   modelCalls: number;
   blockedSites: number;
   elapsedMs: number;
+  /** 这一支实际用过的模型（TREE-4；旧单没有 → 按空处理） */
+  models?: string[];
 };
 
 export type ResearchHandoffV1 = {
@@ -163,6 +205,8 @@ export type ResearchHandoffV1 = {
   records?: ResearchAwardRecordV1[];
   /** 条款结论（条款支；别的支为 null；旧单没有这一项，按 null 处理） */
   clauses?: ClauseFindingsV1 | null;
+  /** 核对结果（核对一步，TREE-4；别的支为 null） */
+  verify?: VerifyHandoffV1 | null;
   notFound: NotFoundEntry[];
   suggestedBranches: SuggestedBranch[];
   usage: BranchUsage;
@@ -173,7 +217,7 @@ export type ResearchHandoffV1 = {
 };
 
 /** 树干摘要里的用量：不列被挡站数（查到了的支在树干里不提被挡；被挡明细只在分支的交接单里） */
-export type TrunkUsage = Omit<BranchUsage, "blockedSites">;
+export type TrunkUsage = Omit<BranchUsage, "blockedSites" | "models">;
 
 export type TrunkBranchSummary = {
   key: string;
@@ -185,7 +229,20 @@ export type TrunkBranchSummary = {
   foundCount: number;
   /** 授标记录数（条款支与旧单为 0） */
   recordCount: number;
+  /** 其中核对时已核实的条数（TREE-4；没有核对一步的旧单为 0）。之后的人工剔除不改这里，读取接口按剔除重算 */
+  verifiedCount: number;
   notFound: NotFoundEntry[];
+  usage: TrunkUsage;
+};
+
+/** 树干摘要里的核对一步（TREE-4）：状态、已核实 / 总条数、是否换了模型；不放金额、网址与原因句 */
+export type TrunkVerifySummary = {
+  status: BranchStatus;
+  statusZh: string;
+  verifiedCount: number;
+  total: number;
+  /** 核对用的模型是不是换成了查找没用过的；没有请求模型为 null */
+  modelSwitched: boolean | null;
   usage: TrunkUsage;
 };
 
@@ -206,5 +263,7 @@ export type ResearchTreeSummaryV1 = {
   unchasedLeads: Array<{ kind: string }>;
   /** 条款三问的答案（没有条款结论为 null） */
   clauses: TrunkClausesSummary | null;
+  /** 核对一步（TREE-4；没有这一步的旧单为 null） */
+  verify?: TrunkVerifySummary | null;
   usage: TrunkUsage;
 };

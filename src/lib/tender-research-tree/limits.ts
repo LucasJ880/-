@@ -56,6 +56,11 @@ export const RESEARCH_TREE_LIMITS = Object.freeze({
   CLAUSE_CITATIONS_PER_QUESTION: 3,
   /** 条款员：每棵树最多几次模型请求（config 第 7 条例外二、任务书 TREE-3：一次） */
   CLAUSE_MODEL_REQUESTS_PER_TREE: 1,
+  /** 核对员（TREE-4）：每棵树最多核对几条记录、重读几页、重查几次联邦数据、请求几次模型（config 例外二：一次） */
+  VERIFY_MAX_RECORDS: 30,
+  VERIFY_READS: WEB_READER_LIMITS.MAX_READS_PER_BRANCH,
+  VERIFY_OPEN_DATA_QUERIES: 5,
+  VERIFY_MODEL_REQUESTS_PER_TREE: 1,
 });
 
 /** 截止与让出（毫秒） */

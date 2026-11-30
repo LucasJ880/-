@@ -95,10 +95,18 @@ export function buildResearchTreePlan(): ServerAuthoredPlanV1 {
       expectedOutput: handoffNote,
     }),
     task({
+      id: RESEARCH_STEP_IDS.verify,
+      title: "调研核对",
+      description: "核对五个分支交回的授标记录：另读一遍网址逐字找值，看来源、公司名、口径与矛盾（只拿值与网址，不带分支的推理）。",
+      dependsOn: [...BRANCH_STEP_IDS],
+      preferredTool: RESEARCH_BRANCH_TOOL,
+      expectedOutput: "交一张 research-handoff/v1 交接单，附 research-verify/v1：每条记录的核对状态与原因。",
+    }),
+    task({
       id: RESEARCH_STEP_IDS.trunk,
       title: "调研树干：汇总",
-      description: "确定性汇总五个分支的交接单（不调模型），把每支状态、条数、未查到原因与用量写进情报室摘要。",
-      dependsOn: [...BRANCH_STEP_IDS],
+      description: "确定性汇总五个分支与核对的交接单（不调模型），把每支状态、条数、已核实条数、未查到原因与用量写进情报室摘要。",
+      dependsOn: [...BRANCH_STEP_IDS, RESEARCH_STEP_IDS.verify],
       preferredTool: RESEARCH_TRUNK_TOOL,
       expectedOutput: "情报室 summaryJson.researchTree：每支状态与用量、待反查、未追的线索（不含金额与摘录）。",
     }),
@@ -107,7 +115,7 @@ export function buildResearchTreePlan(): ServerAuthoredPlanV1 {
   return {
     contractVersion: WORKFORCE_PLAN_CONTRACT_VERSION,
     objective: RESEARCH_TREE_GOAL,
-    summary: "服务端固定六步：三个第一波分支 → 两个按分叉规则决定的第二波分支 → 确定性树干汇总。",
+    summary: "服务端固定七步：三个第一波分支 → 两个按分叉规则决定的第二波分支 → 核对 → 确定性树干汇总。",
     assumptions: [
       "图与分叉由服务端规则决定，模型只在分支内决定下一步搜索、读页或结束。",
       "全部步骤只产生机器分析记录与线索，不发邮件、不建待批卡、不写报价与供应商库。",
