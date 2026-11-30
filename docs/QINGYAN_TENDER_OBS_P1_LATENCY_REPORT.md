@@ -33,7 +33,8 @@ harness 语义天然不变。探针 OBS-P1-LAYER-01 长期值守这条边界。
 对 cron 自调用是双重陷阱。
 
 **防风暴五层**：① 本批 `yieldedContinuations > 0` 才触发（链式节拍被真实工作
-限速）；② 每 invocation 至多一次；③ depth 硬上限 25（超限退回 cron 节拍，
+限速）（FIX-15 起：本批 `yieldedContinuations > 0`，或因时间不足留下的工作
+`skippedForBudget + deadlineContinuations > 0`，才触发）；② 每 invocation 至多一次；③ depth 硬上限 25（超限退回 cron 节拍，
 不失败；400 页包预计 ~20 hop 仍在内）；④ env 未配置默认 OFF；⑤ child 走完整
 `requireCronSecret` + 非生产隔离防线。与常规 cron 重叠由既有 CAS+lease 兜底。
 

@@ -2,6 +2,7 @@
 
 # dependencies
 /node_modules
+/ci/openspec/node_modules
 /.pnp
 .pnp.*
 .yarn/*

@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import {
   isAccessError,
   missingOrgResponse,
@@ -8,6 +8,7 @@ import {
 import { approveAnalysisRun } from "@/lib/tender-auto-analysis/review";
 import { maybeAutoDraftRfq } from "@/lib/tender-rfq/auto-draft-service";
 import { maybeAutoSupplierRun } from "@/lib/tender-intel/auto-supplier-run";
+import { maybeAutoStartResearchTree } from "@/lib/tender-research-tree/auto-start";
 
 /**
  * POST — REVIEW_REQUIRED → APPROVED（需项目写权限）
@@ -56,6 +57,16 @@ export async function POST(
   const rfqAutoDraft = result.idempotent
     ? null
     : await maybeAutoDraftRfq({ orgId, projectId, runId: result.runId, userId: access.user.id, trigger: "approve_run" });
+  // TREE-5：招标要求已确认 → 每个项目自动起一次情报调研树（响应发出以后再做，批准不等它；开关关立刻返回；出错只记日志；
+  // 重复批准不触发）。不在请求里调用时（脚本、测试）就地做完
+  if (!result.idempotent) {
+    const autoStart = { orgId, projectId, runId: result.runId, userId: access.user.id, role: access.user.role };
+    try {
+      after(() => maybeAutoStartResearchTree(autoStart).then(() => undefined));
+    } catch {
+      await maybeAutoStartResearchTree(autoStart);
+    }
+  }
 
   return NextResponse.json({
     ok: true,

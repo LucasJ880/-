@@ -14,6 +14,7 @@ import {
   WORKFORCE_CONTINUATION_MAX_DEPTH,
 } from "@/lib/workforce-runtime/constants";
 import {
+  continuationTriggerInputFrom,
   shouldFireContinuationTrigger,
   fireContinuationTrigger,
   logContinuationTriggerResult,
@@ -60,12 +61,13 @@ export async function GET(request: NextRequest) {
 
     // 包1：本批有让出 → after() 在响应发出后 fire-and-forget 自触发下一
     // tick（不占本 invocation 的处理预算，也绝不等 child 的完整响应）。
+    // FIX-15（G2 = A）：因时间不足未认领 / 因截止交还的工作同样算「留下工作」。
     // 防风暴五层见 self-trigger.ts 头注释；env 未配置默认 OFF。
     // 观测语义：metadata 只记"已安排触发"；after() 内记录真实结果
     // （accepted / http_rejected / unknown_after_timeout / send_failed），
     // 两者都不代表下一轮已认领——那由 child 自己的 AutomationRun 证明。
     const continuationScheduled = shouldFireContinuationTrigger({
-      yieldedContinuations: workforce.yieldedContinuations,
+      ...continuationTriggerInputFrom(workforce),
       depth,
     });
     if (continuationScheduled) {
@@ -88,6 +90,9 @@ export async function GET(request: NextRequest) {
         trigger: isContinuation ? "continuation" : "schedule",
         depth,
         workforceYieldedContinuations: workforce.yieldedContinuations,
+        // FIX-15 D8：因整次调用剩余不足 80 秒没认领的任务数 / 因截止交还队列的时间片数
+        workforceSkippedForBudget: workforce.skippedForBudget,
+        workforceDeadlineContinuations: workforce.deadlineContinuations,
         continuationScheduled,
       },
     };

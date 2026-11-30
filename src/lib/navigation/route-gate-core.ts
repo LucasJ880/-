@@ -21,7 +21,7 @@ export type RouteGateRule =
       kind: "nav";
       /** 任一导航项（连父链）可见即放行 */
       navKeys: readonly string[];
-      /** 当前企业内有 active 项目成员关系也放行（仅 /projects/*；项目内可见性由接口按项目判定） */
+      /** 当前企业内有 active 项目成员关系也放行（仅 /projects/* 与 /research-intake；项目内可见性由接口按项目判定） */
       allowProjectMember?: true;
       /** 当前企业无 active 成员身份也放行（仅 /organizations 列表：「前往组织」） */
       allowWithoutMembership?: true;
@@ -141,6 +141,8 @@ export const ROUTE_GATE_TABLE: readonly RouteGateEntry[] = [
   // PROC-1：资料申请台账 / 申请详情属于「采购情报」（与候选项目、设置同一入口）
   { pattern: "/projects/intelligence/records", rule: nav("nav-intel-monitor") },
   { pattern: "/suppliers", rule: nav("nav-suppliers") },
+  // TREE-6：调研树的补页页面（书签小工具打开的那一页）随项目详情放行；能补哪些项目由页面与补页接口按项目写权限判定
+  { pattern: "/research-intake=", rule: { kind: "nav", navKeys: ["route-project-detail"], allowProjectMember: true } },
 
   // ── 品牌增长 / 内容运营 ──
   { pattern: "/marketing", rule: nav("growth-hub") },

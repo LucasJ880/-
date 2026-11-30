@@ -30,6 +30,7 @@ import {
   type QuoteLineItemData,
 } from "@/lib/quote/types";
 import type { CheckItem, CheckSeverity } from "@/lib/quote/rules";
+import { legacyQuoteActionErrorZh } from "@/lib/quote/finance-view";
 
 // ── AI Response Types ──
 
@@ -91,6 +92,18 @@ interface Props {
   onApplyDraft: (draft: AiDraftResult) => void;
   onAiReviewChange?: (risk: "low" | "medium" | "high" | null) => void;
   status: string;
+  /**
+   * FIX-26：能不能编辑这份报价单——不能时不出 AI 自动流、AI 起草（草稿只能应用到能编辑的报价单里；接口也会拒），
+   * 不自动请求模板推荐，模板与检查项的「应用」按钮不可点
+   */
+  canEdit: boolean;
+  /**
+   * FIX-26：看的人有没有财务查看权——没有时不出「AI 深度审查」（审查要把成本与利润率交给模型，接口只给有财务查看权的人，D6），
+   * 「输出版本」不出「内部成本表」。能看不能编辑的人（会计岗 + 只读项目角色）照样能做 AI 审查。
+   */
+  showCost: boolean;
+  /** 一开始展开哪一块（不传按状态自动选；测试里用来静态渲染「输出版本」） */
+  initialSection?: "template" | "checks" | "ai" | "review" | "export";
 }
 
 const SEVERITY_STYLE: Record<CheckSeverity, { icon: typeof CheckCircle2; color: string; bg: string }> = {
@@ -120,10 +133,14 @@ export function QuoteAiPanel({
   onApplyDraft,
   onAiReviewChange,
   status,
+  canEdit,
+  showCost,
+  initialSection,
 }: Props) {
-  // Adaptive initial section: empty → template, has data → checks, confirmed → review
+  // Adaptive initial section: empty → template, has data → checks, confirmed → review（不能编辑的人没有审查区块 → checks）
   const [expandedSection, setExpandedSection] = useState<string | null>(() => {
-    if (status !== "draft") return "review";
+    if (initialSection) return initialSection;
+    if (status !== "draft") return showCost ? "review" : "checks";
     if (lines.length === 0) return "template";
     return "checks";
   });
@@ -139,9 +156,12 @@ export function QuoteAiPanel({
   const [aiDraft, setAiDraft] = useState<AiDraftResult | null>(null);
   const [aiDraftLoading, setAiDraftLoading] = useState(false);
   const [aiDraftApplied, setAiDraftApplied] = useState(false);
+  /** 起草 / 审查没成功时的原因（403 时是接口给的那句；不再静默） */
+  const [aiDraftError, setAiDraftError] = useState<string | null>(null);
 
   const [aiReview, setAiReview] = useState<AiReviewResult | null>(null);
   const [aiReviewLoading, setAiReviewLoading] = useState(false);
+  const [aiReviewError, setAiReviewError] = useState<string | null>(null);
 
   const issues = checks.filter((c) => c.severity !== "passed");
   const passed = checks.filter((c) => c.severity === "passed");
@@ -171,10 +191,10 @@ export function QuoteAiPanel({
   }, [projectId]);
 
   useEffect(() => {
-    if (status === "draft" && !aiTemplateFetched) {
+    if (status === "draft" && canEdit && !aiTemplateFetched) {
       fetchAiTemplate();
     }
-  }, [status, aiTemplateFetched, fetchAiTemplate]);
+  }, [status, canEdit, aiTemplateFetched, fetchAiTemplate]);
 
   // ── AI: Draft Generation ──
   const fetchAiDraft = useCallback(async () => {
@@ -189,10 +209,13 @@ export function QuoteAiPanel({
       if (res.ok) {
         const data = await res.json();
         setAiDraft(data.draft);
+        setAiDraftError(null);
         setExpandedSection("ai");
+      } else {
+        setAiDraftError(legacyQuoteActionErrorZh(res.status, await res.json().catch(() => null), "AI 起草"));
       }
     } catch {
-      // ignore
+      setAiDraftError(legacyQuoteActionErrorZh(0, null, "AI 起草"));
     } finally {
       setAiDraftLoading(false);
     }
@@ -208,11 +231,14 @@ export function QuoteAiPanel({
       if (res.ok) {
         const data = await res.json();
         setAiReview(data.review);
+        setAiReviewError(null);
         setExpandedSection("review");
         onAiReviewChange?.(data.review?.overallRisk ?? null);
+      } else {
+        setAiReviewError(legacyQuoteActionErrorZh(res.status, await res.json().catch(() => null), "AI 审查"));
       }
     } catch {
-      // ignore
+      setAiReviewError(legacyQuoteActionErrorZh(0, null, "AI 审查"));
     } finally {
       setAiReviewLoading(false);
     }
@@ -256,7 +282,7 @@ export function QuoteAiPanel({
   return (
     <div className="flex w-80 shrink-0 flex-col gap-3">
       {/* ── AI 自动流入口 ── */}
-      {lines.length === 0 && status === "draft" && (
+      {lines.length === 0 && status === "draft" && canEdit && (
         <button
           onClick={handleAutoFlow}
           disabled={autoFlowLoading}
@@ -313,7 +339,7 @@ export function QuoteAiPanel({
             <button
               type="button"
               onClick={fetchAiTemplate}
-              disabled={status !== "draft"}
+              disabled={status !== "draft" || !canEdit}
               className="mb-2 flex w-full items-center justify-center gap-1.5 rounded-md border border-border/40 px-3 py-1.5 text-[10px] text-muted hover:bg-muted/5 disabled:opacity-50"
             >
               <RefreshCw size={9} />
@@ -326,13 +352,13 @@ export function QuoteAiPanel({
               key={t}
               type="button"
               onClick={() => onTemplateChange(t)}
-              disabled={status !== "draft"}
+              disabled={status !== "draft" || !canEdit}
               className={cn(
                 "flex w-full items-start gap-2.5 rounded-lg border px-3 py-2 text-left transition-colors",
                 header.templateType === t
                   ? "border-accent/40 bg-accent/5"
                   : "border-border/40 hover:border-accent/20 hover:bg-muted/5",
-                status !== "draft" && "opacity-60"
+                (status !== "draft" || !canEdit) && "opacity-60"
               )}
             >
               <div className={cn(
@@ -387,7 +413,7 @@ export function QuoteAiPanel({
                       {check.suggestion && (
                         <p className="mt-0.5 text-[10px] text-muted">{check.suggestion}</p>
                       )}
-                      {check.actionType && status === "draft" && (
+                      {check.actionType && status === "draft" && canEdit && (
                         <button
                           type="button"
                           onClick={() => onApplyCheckAction(check)}
@@ -437,7 +463,8 @@ export function QuoteAiPanel({
         )}
       </PanelSection>
 
-      {/* ── 区块 3: AI 草稿生成 ── */}
+      {/* ── 区块 3: AI 草稿生成（只给能编辑的人） ── */}
+      {canEdit && (
       <PanelSection
         title="AI 草稿生成"
         icon={<Zap size={13} />}
@@ -449,6 +476,7 @@ export function QuoteAiPanel({
             <p className="text-[10px] text-muted leading-snug">
               基于项目资料、询价记录和供应商报价，自动生成结构化报价草稿。生成后需确认方可写入。
             </p>
+            {aiDraftError && <p role="alert" className="text-[10px] leading-snug text-[#a63d3d]">{aiDraftError}</p>}
             <button
               type="button"
               onClick={fetchAiDraft}
@@ -535,8 +563,10 @@ export function QuoteAiPanel({
           </div>
         )}
       </PanelSection>
+      )}
 
-      {/* ── 区块 4: AI 深度审查 ── */}
+      {/* ── 区块 4: AI 深度审查（只给有财务查看权的人，与接口一致） ── */}
+      {showCost && (
       <PanelSection
         title="AI 深度审查"
         icon={<ShieldCheck size={13} />}
@@ -553,6 +583,7 @@ export function QuoteAiPanel({
                 : "检查报价完整性、合理性和竞争力。建议在确认前执行。"
               }
             </p>
+            {aiReviewError && <p role="alert" className="text-[10px] leading-snug text-[#a63d3d]">{aiReviewError}</p>}
             <button
               type="button"
               onClick={fetchAiReview}
@@ -667,9 +698,11 @@ export function QuoteAiPanel({
               {aiReviewLoading ? <Loader2 size={10} className="animate-spin" /> : <RefreshCw size={10} />}
               重新审查
             </button>
+            {aiReviewError && <p role="alert" className="text-[10px] leading-snug text-[#a63d3d]">{aiReviewError}</p>}
           </div>
         )}
       </PanelSection>
+      )}
 
       {/* ── 区块 5: 输出选项 ── */}
       {status === "confirmed" && (
@@ -681,7 +714,7 @@ export function QuoteAiPanel({
         >
           <div className="space-y-1.5">
             <ExportButton icon={<FileText size={12} />} label="客户报价单" desc="不含成本明细，正式对外报价" />
-            <ExportButton icon={<FileSpreadsheet size={12} />} label="内部成本表" desc="含完整成本结构和利润率" />
+            {showCost && <ExportButton icon={<FileSpreadsheet size={12} />} label="内部成本表" desc="含完整成本结构和利润率" />}
             <ExportButton icon={<Mail size={12} />} label="报价邮件" desc="基于报价数据生成商务邮件" />
           </div>
         </PanelSection>

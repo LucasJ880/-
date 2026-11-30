@@ -77,6 +77,8 @@ async function main(): Promise<void> {
   const fx = await seedWorkforceFixture("t1b");
   const fxB = await seedWorkforceFixture("t1b_orgb");
   const cleanupProjects: string[] = [];
+  /** FIX-19：每个建了文件的项目里那份「一键生成文档」的生成简报（不该进分析清单） */
+  const generatedBriefIds = new Map<string, string>();
 
   async function seedTenderProject(
     name: string,
@@ -103,6 +105,7 @@ async function main(): Promise<void> {
           contentHash: `hash_rfp_${project.id}`,
           parseStatus: "done",
           pageCount: 2,
+          source: "upload",
         },
         select: { id: true },
       });
@@ -115,9 +118,27 @@ async function main(): Promise<void> {
           contentHash: `hash_add_${project.id}`,
           parseStatus: "done",
           pageCount: 1,
+          source: "upload",
         },
         select: { id: true },
       });
+      // FIX-19：「一键生成文档」生成的简报（已解析、有指纹、有页面）——不是招标文件，不进分析清单
+      const briefUrl = `/api/files/projects/${project.id}/generated/china_supplier_brief-v1-1764000000000.pdf`;
+      const brief = await db.projectDocument.create({
+        data: {
+          projectId: project.id,
+          title: "China Supplier Sourcing Brief v1",
+          url: briefUrl,
+          blobUrl: briefUrl,
+          fileType: "pdf",
+          contentHash: `hash_brief_${project.id}`,
+          parseStatus: "done",
+          pageCount: 1,
+          source: "generated",
+        },
+        select: { id: true },
+      });
+      generatedBriefIds.set(project.id, brief.id);
       await db.projectDocumentPage.createMany({
         data: [
           {
@@ -153,6 +174,17 @@ async function main(): Promise<void> {
               "The supplier shall provide installation within 30 days of order.",
             ].join("\n"),
             charCount: 120,
+            parseStatus: "done",
+            extractionMethod: "unpdf",
+          },
+          {
+            documentId: brief.id,
+            pageNumber: 1,
+            contentText: [
+              "China Supplier Sourcing Brief",
+              "Suppliers must quote FOB Ningbo and provide a 3 year warranty.",
+            ].join("\n"),
+            charCount: 92,
             parseStatus: "done",
             extractionMethod: "unpdf",
           },
@@ -496,6 +528,32 @@ async function main(): Promise<void> {
     `T1B-06: canonical TenderAnalysisRun 终态 REVIEW_REQUIRED（实测 ${domainRun?.status}）`,
   );
 
+  // FIX-19：校验输入这一步建的分析清单与 canonical run 的文件都只有两份上传文件，没有生成简报
+  {
+    const t0 = await db.agentRunStep.findFirst({
+      where: { runId: jobId, stepKey: "t0_validate" },
+      select: { outputJson: true },
+    });
+    const out = (t0?.outputJson ?? {}) as { documents?: Array<{ documentId?: string }> };
+    const manifestIds = (out.documents ?? []).map((d) => d.documentId);
+    const briefId = generatedBriefIds.get(projectA);
+    ok(
+      manifestIds.length === 2 && !!briefId && !manifestIds.includes(briefId),
+      `FIX-19: workforce 分析清单只有 2 份上传文件，没有生成简报（实测 ${manifestIds.length} 份）`,
+      { manifestIds, briefId },
+    );
+    const runDocs = domainRun
+      ? await db.tenderAnalysisRunDocument.findMany({
+          where: { runId: domainRun.id },
+          select: { documentId: true },
+        })
+      : [];
+    ok(
+      runDocs.length === 2 && !runDocs.some((d) => d.documentId === briefId),
+      `FIX-19: canonical run 的文件清单只有 2 份上传文件（实测 ${runDocs.length} 份）`,
+    );
+  }
+
   if (domainRun) {
     const [reqCount, factCount, refCount, sectionRisks, clarifications] =
       await Promise.all([
@@ -837,6 +895,23 @@ async function main(): Promise<void> {
       "T1B-14/§37: legacy 分析入口照常可用（新项目 enqueued=true）",
       legacy,
     );
+    {
+      const freshBrief = generatedBriefIds.get(freshProject);
+      const legacyDocs = legacy.runId
+        ? await db.tenderAnalysisRunDocument.findMany({
+            where: { runId: legacy.runId },
+            select: { documentId: true },
+          })
+        : [];
+      ok(
+        legacy.documentCount === 2 &&
+          legacyDocs.length === 2 &&
+          !!freshBrief &&
+          !legacyDocs.some((d) => d.documentId === freshBrief),
+        `FIX-19: 旧流程入队新建的分析只含 2 份上传文件，没有生成简报（实测 ${legacy.documentCount} 份）`,
+        legacy,
+      );
+    }
     // 已有同指纹 workforce 结果（REVIEW_REQUIRED）的项目：legacy 幂等复用
     // 到同一 canonical run——域收敛的正确交互，非回归（reanalyze 仍可强制新跑）
     const legacyOnAnalyzed = await enqueueTenderPackageAnalysis({

@@ -1,6 +1,8 @@
 import { createCompletion } from "@/lib/ai/client";
 import { asLegacyReasoningEffort, resolveModelPolicy } from "@/lib/ai/model-policy";
-import { getRuntimeV2Limits } from "./flags";
+import { isInvocationAbortError } from "@/lib/ai/abort-error";
+import { getRuntimeV2Limits, planInvocationModelCall } from "./flags";
+import type { RuntimeExecutionBudget } from "./adapters";
 import {
   PlannerOutputSchema,
   type PlannerOutput,
@@ -32,11 +34,52 @@ export type PlannerInput = {
     taskKinds: string[];
   }>;
   agentRunId?: string;
+  /**
+   * FIX-15 D3（workforce_job 专用，server-only）：本次 serverless 调用的时间预算。
+   * 传入时规划的模型请求带超时（min(90 秒, 截止 − 15 秒 − 现在)），可用时间不足 40 秒不发。
+   * 不传 = 不带超时，与以前相同。
+   */
+  executionBudget?: RuntimeExecutionBudget;
 };
 
 export type PlannerResult =
   | { ok: true; plan: PlannerOutput; source: "template" | "model" }
-  | { ok: false; error: string; clarification?: string };
+  | {
+      ok: false;
+      error: string;
+      clarification?: string;
+      /**
+       * FIX-15：规划因整次调用的截止没有完成——"cut" = 请求被截止中止，"skip" = 可用时间不够没有发出。
+       * 调用方（workforce 处理器）据此交还队列、不按失败计次。
+       */
+      invocationDeadline?: "cut" | "skip";
+    };
+
+type PlannerModelInvoke = (input: {
+  systemPrompt: string;
+  userPrompt: string;
+  timeoutMs?: number;
+}) => Promise<string>;
+
+/**
+ * 测试接缝（FIX-15）：仅 NODE_ENV=test 可注入规划模型替身（记下超时、按需抛中止错误）。
+ * 存在 globalThis（Symbol key）：tsx 下动态 import 与静态 import 可能得到两个模块实例，
+ * module-level 变量会互不可见（与 tender-workforce 风险分析接缝同一做法）。生产路径恒走统一 Model Runtime。
+ */
+const PLANNER_STUB_KEY = Symbol.for("qingyan.agentRuntimeV2.plannerModelStub");
+
+function plannerModelOverrideForTests(): PlannerModelInvoke | null {
+  if (process.env.NODE_ENV !== "test") return null;
+  const fn = (globalThis as Record<symbol, unknown>)[PLANNER_STUB_KEY];
+  return typeof fn === "function" ? (fn as PlannerModelInvoke) : null;
+}
+
+export function setRuntimeV2PlannerModelForTests(fn: PlannerModelInvoke | null): void {
+  if (process.env.NODE_ENV !== "test") {
+    throw new Error("setRuntimeV2PlannerModelForTests 仅允许在 NODE_ENV=test 下调用");
+  }
+  (globalThis as Record<symbol, unknown>)[PLANNER_STUB_KEY] = fn ?? undefined;
+}
 
 function allowedToolSet(tools: ToolDescriptor[]): Set<string> {
   return new Set(tools.map((t) => t.name));
@@ -317,28 +360,42 @@ ${workerLines}`
     },
   });
 
+  // FIX-15 D3：开工时就定下发不发、超时多少、截止是否起作用
+  const call = planInvocationModelCall("planner", input.executionBudget);
+  if (!call.send) {
+    return {
+      ok: false,
+      error: "INVOCATION_DEADLINE: 整次调用剩余时间不够发起规划请求",
+      invocationDeadline: "skip",
+    };
+  }
+
   try {
     const policy = resolveModelPolicy({
       role: "planner",
       orgId: input.orgId,
       userId: input.userId,
     });
-    const text = await createCompletion({
-      systemPrompt: system,
-      userPrompt: user,
-      temperature: 0.1,
-      maxTokens: 2500,
-      orgId: input.orgId,
-      userId: input.userId,
-      agentRunId: input.agentRunId,
-      workflow: "planner",
-      ...(policy.upgraded
-        ? {
-            model: policy.model,
-            reasoningEffort: asLegacyReasoningEffort(policy.reasoningEffort),
-          }
-        : {}),
-    });
+    const stub = plannerModelOverrideForTests();
+    const text = stub
+      ? await stub({ systemPrompt: system, userPrompt: user, timeoutMs: call.timeoutMs })
+      : await createCompletion({
+          systemPrompt: system,
+          userPrompt: user,
+          temperature: 0.1,
+          maxTokens: 2500,
+          orgId: input.orgId,
+          userId: input.userId,
+          agentRunId: input.agentRunId,
+          workflow: "planner",
+          ...(call.timeoutMs !== undefined ? { timeoutMs: call.timeoutMs } : {}),
+          ...(policy.upgraded
+            ? {
+                model: policy.model,
+                reasoningEffort: asLegacyReasoningEffort(policy.reasoningEffort),
+              }
+            : {}),
+        });
     const jsonMatch = text.trim().match(/\{[\s\S]*\}/);
     if (!jsonMatch) {
       return { ok: false, error: "Planner model returned no JSON" };
@@ -351,6 +408,14 @@ ${workerLines}`
     if (result.ok) return { ...result, source: "model" };
     return result;
   } catch (err) {
+    // 被整次调用的截止中止（只按错误类型判定）→ 交还队列；90 秒上限到点与其它错误照旧失败
+    if (call.deadlineBound && isInvocationAbortError(err)) {
+      return {
+        ok: false,
+        error: "INVOCATION_DEADLINE: 规划请求被整次调用的截止中止",
+        invocationDeadline: "cut",
+      };
+    }
     return {
       ok: false,
       error: err instanceof Error ? err.message : String(err),

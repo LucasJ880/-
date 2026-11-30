@@ -2,6 +2,7 @@
  * 招标自动分析 — 用户可见中文标签（禁止前端直接展示原始 enum）
  */
 
+import { isTenderPackageDocument, type DocumentOriginFields } from "@/lib/files/document-source";
 import type { TenderAnalysisStatus, WorkerStep } from "./constants";
 
 export const STATEMENT_KIND_LABELS: Record<string, string> = {
@@ -58,6 +59,35 @@ export function runStatusLabel(status: string | null | undefined): string {
 export function requirementReviewLabel(status: string | null | undefined): string {
   if (!status) return "待确认";
   return REQUIREMENT_REVIEW_LABELS[status] || status;
+}
+
+/** FIX-19：旧分析文件列表里不属于招标文件包的文件（系统生成的文件、报价导入等）显示的角色标签 */
+export const NOT_TENDER_PACKAGE_ROLE_LABEL = "不是上传的招标文件（重新分析后不再纳入）";
+
+/**
+ * 分析文件列表的角色标签（分析详情接口用）。不属于招标文件包的文件（与选包同一判定，
+ * src/lib/files/document-source.ts）不论记录时是什么角色都标 NOT_TENDER_PACKAGE_ROLE_LABEL，
+ * 记录里的角色值不改；其余按角色，未知角色显示「主文件」。
+ */
+export function packageDocumentRoleLabel(role: string, origin: DocumentOriginFields): string {
+  if (!isTenderPackageDocument(origin)) return NOT_TENDER_PACKAGE_ROLE_LABEL;
+  switch (role) {
+    case "ADDENDUM":
+      return "补遗";
+    case "ATTACHMENT":
+    case "SUPPLEMENT":
+      return "附件";
+    case "PRICING":
+      return "报价";
+    case "FORM":
+      return "表格";
+    case "DRAWING":
+      return "图纸";
+    case "UNKNOWN":
+      return "未分类";
+    default:
+      return "主文件";
+  }
 }
 
 export type ProgressLabelInput = {

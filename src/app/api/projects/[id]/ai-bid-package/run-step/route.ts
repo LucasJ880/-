@@ -3,6 +3,12 @@
  *
  * 每次调用只执行 1 步，确保单次 HTTP 不超 Vercel 60s 限制。
  * 前端逐步调用直到所有步骤完成。
+ *
+ * 权限（FIX-21）：第一步要项目写权限，在读请求体之前。
+ * 响应对不是平台管理员的调用者只给安全视图（src/lib/agent-tasks/dto.ts 头注释的约定）：data 为空对象，
+ * 这一步失败或带报错时 error 换成固定提示；库里照旧写入完整输出与原始报错，平台管理员看得到。
+ * 调技能时不传组织：守卫之后项目的组织就是它自己的组织，static-bridge 的组织比较不会起作用（design D8）。
+ * 完成通知的摘要按实际完成的步骤拼（FIX-26：报价那步因看不到成本跳过时不写「已全部完成」，见 bidPackageDoneSummaryZh）。
  */
 
 import { NextResponse } from "next/server";
@@ -12,9 +18,39 @@ import { runStaticSkill, STATIC_SKILL_TOOL_NAMES } from "@/lib/agent-core/skills
 import { runStepCheck } from "@/lib/agent/checker";
 import type { SkillResult } from "@/lib/agent/types";
 import { notifyProjectMembers } from "@/lib/notifications/create";
+import { requireProjectWriteAccess } from "@/lib/projects/access";
+import { isPlatformAdmin } from "@/lib/rbac/platform-admin";
+import { AI_BID_PACKAGE_TEMPLATE } from "@/lib/agent/templates/ai-bid-package";
+import { bidPackageDoneSummaryZh, isCostHiddenSkipOutput } from "@/lib/quote/finance-view";
+
+/**
+ * 与 src/lib/agent-tasks/dto.ts 的 SAFE_STEP_ERROR_MESSAGE 一字不差。src/lib/agent-tasks 是 runtime-architecture
+ * 冻结面，新文件不能导入它（scripts/test-runtime-architecture.sh 的 NEW_FROZEN_MODULE_IMPORTER_FORBIDDEN），
+ * 所以在这里照抄；两处一字不差由 src/lib/projects/__tests__/project-routes-guard.test.ts 按源码文本比较（CI 子集里跑）。
+ */
+const SAFE_STEP_ERROR_MESSAGE = "处理失败，请稍后重试或联系管理员";
+
+/** 完成通知里每一步的叫法：按模板的步骤标题（文档摘要 / 情报分析 / 报价草稿 / 邮件草稿），模板里没有的技能用这一步自己的标题 */
+const STEP_LABELS: Record<string, string> = Object.fromEntries(AI_BID_PACKAGE_TEMPLATE.steps.map((s) => [s.skillId, s.title]));
+
+function parseStepOutput(outputJson: string | null): unknown {
+  if (!outputJson) return null;
+  try {
+    return JSON.parse(outputJson);
+  } catch {
+    return null;
+  }
+}
 
 export const POST = withAuth(async (request, routeCtx, user) => {
   const { id: projectId } = await routeCtx.params;
+  const access = await requireProjectWriteAccess(request, projectId);
+  if (access instanceof NextResponse) return access;
+  // 平台管理员保留原始输出与原始报错；其余人（含以岗位预览身份访问的 super_admin）只拿安全视图
+  const diagnostic = isPlatformAdmin(access.user);
+  const stepError = (raw: string | undefined, failed: boolean) =>
+    diagnostic ? raw : failed || raw ? SAFE_STEP_ERROR_MESSAGE : undefined;
+
   const body = await request.json();
   const taskId = body.taskId as string | undefined;
 
@@ -22,8 +58,9 @@ export const POST = withAuth(async (request, routeCtx, user) => {
     return NextResponse.json({ error: "缺少 taskId" }, { status: 400 });
   }
 
+  // 只认本项目的一键投标方案任务：同项目里别的类型的 AgentTask（如 custom_flow）按「任务不存在」处理，不执行
   const task = await db.agentTask.findUnique({
-    where: { id: taskId, projectId },
+    where: { id: taskId, projectId, taskType: "ai_bid_package" },
     include: { steps: { orderBy: { stepIndex: "asc" } } },
   });
 
@@ -71,7 +108,7 @@ export const POST = withAuth(async (request, routeCtx, user) => {
       skillId: nextStep.skillId,
       title: nextStep.title,
       success: false,
-      error: `未知技能: ${nextStep.skillId}`,
+      error: stepError(`未知技能: ${nextStep.skillId}`, true),
     });
   }
 
@@ -110,7 +147,7 @@ export const POST = withAuth(async (request, routeCtx, user) => {
       skillId: nextStep.skillId,
       title: nextStep.title,
       success: false,
-      error: errMsg,
+      error: stepError(errMsg, true),
       durationMs: Date.now() - t0,
     });
   }
@@ -158,10 +195,18 @@ export const POST = withAuth(async (request, routeCtx, user) => {
         },
       });
 
+      const doneSummary = bidPackageDoneSummaryZh(
+        task.steps
+          .filter((s) => s.id === nextStep.id || s.status === "completed")
+          .map((s) => ({
+            label: STEP_LABELS[s.skillId] ?? s.title,
+            costHiddenSkipped: isCostHiddenSkipOutput(s.id === nextStep.id ? result.data : parseStepOutput(s.outputJson)),
+          })),
+      );
       notifyProjectMembers(projectId, user.id, {
         type: "agent_task",
         title: "AI 投标方案已生成",
-        summary: "文档摘要、情报分析、报价草稿和邮件草稿已全部完成，可前往 AI 工作台查看",
+        summary: doneSummary,
         entityType: "agent_task",
         entityId: taskId,
         priority: "high",
@@ -182,8 +227,8 @@ export const POST = withAuth(async (request, routeCtx, user) => {
     title: nextStep.title,
     success: result.success,
     summary: result.summary,
-    data: result.data,
-    error: result.error,
+    data: diagnostic ? result.data : {},
+    error: stepError(result.error, !result.success),
     durationMs,
   });
 });
