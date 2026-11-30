@@ -77,6 +77,16 @@ GATE ① 的前提「谁做报价谁就是该项目负责人」在代码里**成
 
 关键变异（交叉验证后第二轮另 8 处：直接返回 `r.matrix`、`canViewCostOf` 的 `||` 改 `&&`、`hiddenProjects` 去掉 `!`、`costUnconfirmed` 写死、整页原因的 unconfirmed 写死、两处 unconfirmed 分支删掉、格子短句不换——全部被抓住。第一轮，逐个改坏再跑对应测试）：分析面板 `{false && result.costHidden && (`、单个报价页客户视图分支走不到、读取失败丢掉接口原因、保存 403 判断失效、比价矩阵 `canView: true`、追踪页 `canViewCost: true`、兜底不标 `unconfirmed`、换算说明不过滤、卡片照旧显示「去创建报价」——9 处全部被抓住。
 
+门禁（第四轮，2026-11-29 / 30 合并前，代码提交 `9e854488` = 合入 main `e87dc3c8`；11-29 共四次合入 main：`8a866cd8` BIDPAGE-6 → `7333e95c`，`5f3570c9` TREE-3 / CHAIN-4d → `1b8ea807`，`d665fd1b` CHAIN-3d → `9cb50bad`，`e87dc3c8` CHAIN-3d 归档 / CHAIN-3e / BIDPAGE-5 → `9e854488`；冲突都只在 TASKFLOW）：
+
+| 项 | 结果 |
+|---|---|
+| 全量（新建 `qy_full_c2e3`，`npm test < /dev/null`） | `762/773 通过, 11 失败`：10 项与 main 基线逐条相同；第 11 项是 BIDPAGE-5「AI 毛利建议 DB+HTTP」的一条断言（见下），改后单独重跑 46 / 0 |
+| BIDPAGE-6 / BIDPAGE-3 / 4 / CHAIN-3d 相邻测试（合入后单独跑） | `bid-page-v2` 103、`lump-sum-editor` 30、`quote-actions` 45、`quote-step` 64、`quote-confirm-db` 79、`quote-confirm` 66、`b3-ledger-producer` 18、`quote-ops-contract` 75、`quote-engine-contract` 43、`finance-access` 59、本 change 隔离库 155、`next-step` 124、`quote-line-db` 64、`lump-sum-db` 72、`tracker-db` 61、`compare` 80、`tracker-pure` 108，全部退出码 0 |
+| typecheck / 主规格严格校验 | 0 错误 / 167 / 167（CHAIN-3d 给 `loadWorkspaceContext` 加的必填参数不影响本分支） |
+
+**与 BIDPAGE-5 的交互**：BIDPAGE-5（#601）的两个接口（`…/bid-page/quotes/[quoteId]/margin-advice` 与 `…/adopt`）第一步是 `requireQuoteAccess(…, "edit")`，第二步才是逐行报价的金额门。本 change 起「能编辑」也要财务查看权（GATE ①），没有财务查看权的项目操作员在第一步就 403「无权执行该报价操作」，到不了金额门那句「…有财务查看权的同事…」。仍是 403、不调模型、不写库，界面上这类人本来就看不到毛利建议按钮；只是 BIDPAGE-5 隔离库测试那条断言写死了金额门的文字。本分支把那一条断言改成新的拒绝顺序（`src/lib/bid-page-v2/__tests__/margin-advice-db.isolated.test.ts`，只改这一行与一行注释），已告知 BIDPAGE 会话。
+
 门禁（第三轮，2026-11-23 合入 main `c339cb40` 后，代码提交 `534049a3`；main 这段带进来 FIX-14、FIX-24 之前的询价改动、FIX-25、FIX-26a、BIDPAGE-3 / 4、CHAIN-2c / 2d、TREE-1 / 2 等，与本 change 同改的代码文件没有，冲突只在 TASKFLOW 与两个测试注册脚本，两边的行都保留）：
 
 | 项 | 命令 | 结果 |
@@ -117,7 +127,9 @@ GATE ① 的前提「谁做报价谁就是该项目负责人」在代码里**成
 
 **上线前提：打开 `TENDER_QUOTE_ENGINE_ENABLED` 之前必须修 legacy 报价接口**（审查安全 1，TASKFLOW「编号待定」）。`src/app/api/projects/[id]/quotes/**`、`…/quotes/[quoteId]/ai/review` 与 `src/lib/agent/skills/quote.ts` 仍按项目读权限把引擎报价的成本与毛利给项目读者，只读成员还能用 PATCH 把报价改成 approved——绕过 GATE ①。本 change 只收住报价引擎自己的 14 个路由文件。
 
-**合并前提（协调会话执行）**：有生产只读权限的人跑 `docs/acceptance/chain-2e/prod-check.sql`（`BEGIN READ ONLY … ROLLBACK`，不含金额）。第 1 段是负责人是系统账号的已派发招投标项目数，第 2 段是其中有已报价询价的项目名单，第 3 段是每个有招投标项目的组织里企业负责人有没有绑组织范围的财务查看权（只出组织名与人数）。第 1 段不为 0 时，先由组织管理员在这些项目的「项目成员」里把做报价的同事设为主负责人，再合并；第 3 段见下面第 4 条。SQL 已在隔离库上验证过语法与逻辑（带回滚的 fixture：2 个系统账号项目、1 个有已报价询价、1 个有真人负责人的项目不计；3 个企业负责人里 1 个已绑、1 个没绑、1 个被 DENY，另一组织全绑，没有招投标项目的组织不列）。
+**合并前提（协调会话执行；2026-11-29 起改为合并后执行，见下）**：有生产只读权限的人跑 `docs/acceptance/chain-2e/prod-check.sql`（`BEGIN READ ONLY … ROLLBACK`，不含金额）。第 1 段是负责人是系统账号的已派发招投标项目数，第 2 段是其中有已报价询价的项目名单，第 3 段是每个有招投标项目的组织里企业负责人有没有绑组织范围的财务查看权（只出组织名与人数）。第 1 段不为 0 时，先由组织管理员在这些项目的「项目成员」里把做报价的同事设为主负责人，再合并；第 3 段见下面第 4 条。SQL 已在隔离库上验证过语法与逻辑（带回滚的 fixture：2 个系统账号项目、1 个有已报价询价、1 个有真人负责人的项目不计；3 个企业负责人里 1 个已绑、1 个没绑、1 个被 DENY，另一组织全绑，没有招投标项目的组织不列）。
+
+**2026-11-29 改为先合并、合并后再跑核查（Lucas：「按照你的推荐来做」）**：生产只读查询一直没有结果，本会话不连生产。协调会话的推荐是不再等：合并当天最坏的情况是部分投标同事暂时看不到比价落地价、不能在报价引擎里新建 / 编辑报价，页面上有一句写明原因和找谁的话（「这个项目还没有指定负责人，请找组织管理员…」），由组织管理员补主负责人即可恢复；而不合并，比价落地价与报价引擎的内部数字继续对所有能读项目的人可见。所以 `prod-check.sql` 改为**合并后第一件要做的事**：第 1 段不为 0 时按第 2 段名单补主负责人；第 3 段为 false 的组织知会企业负责人，或由平台管理员给他绑「老板」岗位。
 
 合并后：
 
