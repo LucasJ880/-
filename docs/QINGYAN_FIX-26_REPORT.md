@@ -206,6 +206,14 @@ M 14 个全部抓住；G 12 个抓住 9 个，没抓住的 3 个是预期行为�
 
 ## 6. 门禁
 
+**合并前最后一轮（2026-11-30，CHAIN-2e #556 已合并，本分支已合入 main，PR base 改为 main）**：
+
+| 项 | 结果 |
+|---|---|
+| 全量（`0d84683b` = 合入 main `ce5cb3bb`，新建 `qy_full_fix26b`） | `768/779 通过, 11 失败`：10 项与基线逐条相同；第 11 项是本 change 的审计守卫——main 上新合的 TREE-4（#594）在 `src/lib/tender-research-tree/exclusions.ts` 加了一处 `afterData` 展开的审计写入，守卫按设计要求人看过再登记。核对：只展开 `{ reason }`（排除原因，已清洗）另带 `recordId`，没有成本与毛利 → 登记进名单并写明理由，重跑 42 / 0 |
+| 再合入 main `a0b13e53`（含 FIX-20 #607）后 | typecheck 0；`legacy-quote-finance-view` 113 / 0、`audit-detail-redaction` 42 / 0、`legacy-quote-finance-db` 209 / 0；FIX-21 `intel-bidpackage-access-db` 155 / 0；FIX-20 `synthesis-degrade-db` 55 / 0、`job-failure-surfacing-db` 21 / 0（FIX-20 改完成通知、本 change 改一键投标方案完成摘要，两处一起跑过）；主规格严格校验 168 / 168；测试注册 742 个、基线 66 条 |
+
+
 本轮（挑错交叉验证修订后，`b67d7a48` 的源码；全新库 `qy_full_fix26`：`DROP DATABASE` / `CREATE DATABASE` 后 `prisma migrate deploy`）。最终头在 `b67d7a48` 之上只改了本报告与 `tasks.md`（文档），在最终头上又跑了一遍测试注册校验与两种 `openspec validate`，结果相同：
 
 | 命令 | 结果 |
