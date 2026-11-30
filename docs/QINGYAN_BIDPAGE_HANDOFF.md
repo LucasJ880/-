@@ -12,7 +12,7 @@
 
 | 项 | 值 |
 |---|---|
-| 当前 main | `989b703c`（#634 BIDPAGE-8 归档合并后；八个 change 都已合并并归档） |
+| 当前 main | `8ce5f03e`（#635 BIDPAGE-8b 合并后；之前 `989b703c` 是 #634 BIDPAGE-8 归档） |
 | 工作分支 | `claude/laughing-curie-2b9s1v`（每个 PR 合并后从最新 main 重开同名分支做下一个） |
 | BIDPAGE-1 | **已合并**（#557，`d1b0d3e2`，2026-11-23）；开关默认关，合并后页面无变化；生产部署：**已部署**——2026-11-23 04:41 UTC `release-drift`（workflow_dispatch，run 45113342662）读到线上 `deployedCommit = f9c73ba`，即 main 当时的最新提交，`d1b0d3e` 是它的祖先（中间只多了 FIX-21 的归档 #560）。合并后约 1.5 分钟那次查时线上还是 `212613e`（太早）。开关没设，页面与改版前相同（开关是否确实未设：未核实，会话看不到生产环境变量）；归档 `2026-11-23-bid-page-v2-shell`（主规格 `tender/bid-page` 13 条），归档 PR 见下表 |
 | BIDPAGE-3 | **已合并**（#564，`c376be86`，2026-11-23 09:31）；开关默认关；生产部署：**已部署**——2026-11-23 09:47 UTC `release-drift`（workflow_dispatch，run 45150109772）读到线上 `deployedCommit = c376be8`，与 main 一致；合并后约 1 分钟那次（run 45147965079）线上还是 `2a0eb96`（太早）。开关没设，页面与改版前相同（开关是否确实未设：未核实，会话看不到生产环境变量）；归档 `2026-11-23-quote-line-mode-persist`（主规格 `tender/quote-line-mode` 15 条、`tender/bid-page` 改 3 条），归档 PR 见下表 |
@@ -22,9 +22,9 @@
 | BIDPAGE-2 | **已合并**（#608，`959a6352`，2026-11-30 02:45 UTC）；开关默认关；生产部署：**已部署**——2026-11-30 03:04 UTC `release-drift`（workflow_dispatch，run 46344748972）读到线上 `deployedCommit = 400c718`，与 main 一致，`959a635` 是它的祖先（之后只多了 #612 交接文档）；合并后约 1 分钟那次（run 46342896758）线上还是 `75445b2`（太早）。开关没设，页面与改版前相同（开关是否确实未设：未核实，会话看不到生产环境变量）；归档 `2026-11-30-bid-page-sourcing-step`（主规格新增 `tender/bid-page-sourcing` 22 条、`tender/bid-page` 改 3 条、`tender/rfq-supplier-attachment` 改 3 条、`tender/supplier-identity-guard` 改 1 条、`tender/rfq-web-entry` 加 2 条；1 个子代理按要求切块重放增量、与主规格逐字节比对，五个文件全部一致，未提到的要求逐字节未变，strict 172/172），归档 PR 见下表；报告 `docs/QINGYAN_BIDPAGE-2_REPORT.md` |
 | BIDPAGE-7 | **已合并**（#622，`ede98fde`，2026-11-30 10:56 UTC）；开关默认关；生产部署：**已部署**——2026-11-30 11:10 UTC `release-drift`（workflow_dispatch，run 46406793893）读到线上 `deployedCommit = ede98fd`，即 #622 的合并提交；合并后约 1 分钟那次（run 46404717225）线上还是 `7445ecf`（太早）。开关没设，页面与改版前相同（开关是否确实未设：未核实，会话看不到生产环境变量）；归档 `2026-11-30-bid-page-documents-step`（主规格新增 `tender/bid-page-documents` 17 条、`tender/bid-page` 改 3 条），归档 PR 见下表；报告 `docs/QINGYAN_BIDPAGE-7_REPORT.md` |
 | BIDPAGE-8 | **已合并**（#627，`0dcbb457`，2026-11-30 17:04 UTC）；开关默认关；生产部署：**已部署**——2026-11-30 17:19 UTC `release-drift`（workflow_dispatch，run 46471994270）读到线上 `deployedCommit = 0dcbb45`，即 #627 的合并提交，与 main 一致；合并后约 11 分钟那次（run 46471250383）线上还是 `6f4d383`（太早，Vercel 17:18 才建这次的生产部署）。开关没设，页面与改版前相同（开关是否确实未设：未核实，会话看不到生产环境变量）；归档 `2026-11-30-bid-page-zh-copy`（主规格新增 `tender/bid-page-chinese-ui` 10 条，`tender/bid-page`、`tender/bid-page-sourcing`、`tender/quote-line-mode` 各改 1 条，`tender/rfq-web-entry` 加 1 条；主规格 strict 181 / 181；1 个子代理以 `0dcbb457` 为基准逐块比对：10 + 1 条新增与 3 条改动逐字节同增量、改动的在原位，增量没提到的 63 条逐字节未变，4 个已有文件按增量重建与归档结果逐字节相等，归档目录 9 个文件都是不改内容的改名），归档 PR 见下表；报告 `docs/QINGYAN_BIDPAGE-8_REPORT.md` |
-| BIDPAGE-8b | 整体交叉验证查出的问题（新页面显示报价的系统标题 `PROJECT_SUPPLY_INSTALL v1`；`tender/quote-margin-advice` 与 `tender/bid-page-chinese-ui` 矛盾）的修复 `bid-page-acceptance-fixes`：已实施，六维审查与交叉验证都通过（门禁 801 / 811 与基线相同；独立验收脚本 PR 上 21 / 0、main 上 10 / 11），**PR #635 待 Lucas / Evan 拍板合并**——第九个 PR，不在八个 PR 的自行合并授权内（审查 ⑤ 指出，按保守的一方）。报告 `docs/QINGYAN_BIDPAGE-8b_REPORT.md`；本 PR 也带着验收前报告、本交接与总交接索引 |
-| 正在做 | 八个 change 都已合并并归档；整体交叉验证做完（五个子代理），验收前报告 `docs/QINGYAN_BIDPAGE_PREACCEPTANCE_REPORT.md`；BIDPAGE-8b PR #635 等人拍板 |
-| 下一步 | ① Lucas / Evan 定验收前报告 §6（首屏先渲染旧页面、#635 合并、验收 5 的价格表验法与口径、验收 7 的标题理解、config.yaml 第 7 条）；② #635 合并后跑 `openspec archive bid-page-acceptance-fixes --yes`（独立小 PR，子代理核对主规格与增量；归档预演 +1、改 2，strict 181 / 181）并确认部署；③ 打开开关前过 §5 前置条件；预发验收与设开关由 Evan / Lucas 做，不在实现者授权内 |
+| BIDPAGE-8b | **已合并**（#635，`8ce5f03e`，2026-11-30 20:12 UTC；Lucas 2026-11-30 授权「你来合并」——第九个 PR，不在八个 PR 的自行合并授权内）；修整体交叉验证查出的「新页面显示报价的系统标题 `PROJECT_SUPPLY_INSTALL v1`」与 `tender/quote-margin-advice` / `tender/bid-page-chinese-ui` 规格矛盾；开关后面，开关关零变化；生产部署：**已部署**——2026-11-30 20:24 UTC `release-drift`（workflow_dispatch，run 46505753262）读到线上 `deployedCommit = 8ce5f03`，即 #635 的合并提交，与 main 一致；归档 `2026-11-30-bid-page-acceptance-fixes`（主规格 `tender/quote-one-step-confirm` 加 1 条、`tender/quote-margin-advice`、`tender/quote-line-mode` 各改 1 条；strict 181 / 181；1 个子代理以 `8ce5f03e` 为基准逐块比对：1 条新增与 2 条改动逐字节同增量、改动的在原位，增量没提到的 56 条逐字节未变，归档目录 7 个文件都是不改内容的改名），归档 PR 见下表；报告 `docs/QINGYAN_BIDPAGE-8b_REPORT.md`；本 PR 也带进了验收前报告、本交接与总交接索引 |
+| 正在做 | 八个 change + BIDPAGE-8b 都已合并；BIDPAGE-8b 归档小 PR（本次）；之后出「首屏不先渲染旧页面」的四件套给 Lucas 看 |
+| 下一步 | ① BIDPAGE-8b 归档 PR 合并、部署确认；② 新 change「首屏不先渲染旧页面」（暂名 `bid-page-first-render`，Lucas 2026-11-30 定「另起 change 修掉」）：只出四件套（`/opsx:propose`）交 Lucas 看，**不先动代码**——它同样不在八个 PR 的授权内；③ 验收前报告 §6 其余几条（验收 5 的价格表验法与口径、验收 7 的标题理解、config.yaml 第 7 条）仍等 Lucas / Evan；④ 打开开关前过 §5 前置条件；预发验收与设开关由 Evan / Lucas 做 |
 
 | change | ID | 状态 | PR | 分支 |
 |---|---|---|---|---|
@@ -36,7 +36,7 @@
 | `bid-page-sourcing-step` | BIDPAGE-2 | 已合并、已归档 | #608（合并 `959a6352`）；归档 #613（合并 `8566742c`） | `claude/laughing-curie-2b9s1v` |
 | `bid-page-documents-step` | BIDPAGE-7 | 已合并、已归档 | #622（合并 `ede98fde`）；归档 #623（合并 `be7f6ebb`） | `claude/laughing-curie-2b9s1v` |
 | `bid-page-zh-copy` | BIDPAGE-8 | 已合并、已归档 | #627（合并 `0dcbb457`）；归档 #634 | `claude/laughing-curie-2b9s1v` |
-| `bid-page-acceptance-fixes` | BIDPAGE-8b | 已实施、审查与交叉验证通过，待拍板合并 | #635 | `claude/laughing-curie-2b9s1v` |
+| `bid-page-acceptance-fixes` | BIDPAGE-8b | 已合并、已归档 | #635（合并 `8ce5f03e`）；归档 PR 待开 | `claude/laughing-curie-2b9s1v` |
 
 上线顺序：1 → 3 → 4 → 6 → 5 → 2 → 7 → 8。
 
@@ -51,6 +51,7 @@
 - Evan 2026-11-22 18:01：八个 PR 由实现者自行合并，条件见任务书「合并授权、交叉验证与交接」六条；改环境变量、打开开关、对外发东西不在授权内。
 - Lucas 2026-11-22：合并后「GitHub 上合并提交的部署状态，确认是部署了就行」。
 - Lucas 2026-11-22：附录 C 的 A、B、C「都按你推荐」。
+- Lucas 2026-11-30（会话里答复两问）：BIDPAGE-8b PR #635「你来合并（推荐）」；首屏先渲染旧页面「另起 change 修掉（推荐）」——选项里写明「也在八个 PR 授权之外，我先出四件套给你看，不先动代码」。
 - Lucas 2026-11-22：「现在起，这个项目交给你全权负责，都按照你的推荐来，合并也交给你做，PR 的审查需要用子agent多方面交叉审查，记得做好hand off」。据此：每个 change 的归档小 PR 也由实现者合并。
 
 ## 3. 判断点与不确定处的结论

@@ -4,9 +4,9 @@
 |---|---|
 | TASKFLOW | BIDPAGE-8b（BIDPAGE-1 ～ 8 都合并后、交给人验收前的整体交叉验证里查出来的问题） |
 | 起因 | 整体交叉验证（任务书「合并授权、交叉验证与交接」里「整体交叉验证」一段；4 个独立子代理从 main `0dcbb457` 出发）里合计 diff 审查代理查出：新页面「我方报价」一行与确认框显示报价的系统标题（`PROJECT_SUPPLY_INSTALL v1`）；主规格 `tender/quote-margin-advice` 与 `tender/bid-page-chinese-ui` 互相矛盾。结论汇总见验收前报告 `docs/QINGYAN_BIDPAGE_PREACCEPTANCE_REPORT.md`（另走文档 PR） |
-| OpenSpec change | `openspec/changes/bid-page-acceptance-fixes/`：`tender/quote-one-step-confirm` 加 1 条，`tender/quote-margin-advice`、`tender/quote-line-mode` 各改 1 条 |
+| OpenSpec change | `openspec/changes/bid-page-acceptance-fixes/`（归档后在 `openspec/changes/archive/2026-11-30-bid-page-acceptance-fixes/`）：`tender/quote-one-step-confirm` 加 1 条，`tender/quote-margin-advice`、`tender/quote-line-mode` 各改 1 条 |
 | 开关 | 与 BIDPAGE-1 ～ 8 同一组，默认关；改动只在新页面里起作用 |
-| 合并 | 未合并。**本 PR 是八个之外的第九个，不在任务书「实现者可以自行合并……授权只覆盖这八个」之内**（审查 ⑤ 指出，按更保守的一方为准），由 Lucas / Evan 拍板 |
+| 合并 | PR #635，2026-11-30 20:12 UTC 合并（`8ce5f03e`，合并时 PR 头 `8405b484`，CI 通过）。本 PR 是八个之外的第九个，不在任务书「实现者可以自行合并……授权只覆盖这八个」之内（审查 ⑤ 指出），Lucas 2026-11-30 在会话里答复「你来合并（推荐）」后由实现者合并；部署确认见交接 §1 |
 
 ## 1. 改了什么
 

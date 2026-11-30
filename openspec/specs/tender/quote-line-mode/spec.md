@@ -227,7 +227,7 @@
 - **THEN** 409，说明里叫去专业模式（`NODE_ENV=test DATABASE_ENVIRONMENT=isolated npx tsx src/lib/bid-page-v2/__tests__/quote-line-db.isolated.test.ts`）
 
 ### Requirement: 报价列表
-报价列表（`GET /api/projects/{id}/bid-page/quotes`）SHALL 返回每份报价的名称、编号、版本、状态、做法（逐行、只报总价或专业模式）、币种、报价合计、是否我方报价、专业模式地址，以及能否编辑、可用价格表行数、能否导出（不能时的原因）；金额 SHALL 按每份报价自己的币种写。逐行报价与总价报价 SHALL 能在 ② 里直接打开。报价没有名称时 SHALL 显示业务类型加报价编号，SHALL NOT 显示内部标题（那里可能是英文类型码）。
+报价列表（`GET /api/projects/{id}/bid-page/quotes`）SHALL 返回每份报价的名称、编号、版本、状态、做法（逐行、只报总价或专业模式）、币种、报价合计、是否我方报价、专业模式地址，以及能否编辑、可用价格表行数、能否导出（不能时的原因）；金额 SHALL 按每份报价自己的币种写。逐行报价与总价报价 SHALL 能在 ② 里直接打开。报价没有名称、或名称整串就是本报价业务类型的系统标题（「PROJECT_SUPPLY_INSTALL v1」这类，专业模式页保存时会写进名称）时 SHALL 显示业务类型加报价编号，SHALL NOT 显示系统标题。
 
 #### Scenario: 列表内容
 - **WHEN** 渲染一份逐行报价、一份总价报价与一份美元的供货加安装报价
@@ -236,6 +236,10 @@
 #### Scenario: 报价显示名
 - **WHEN** 一份报价没有名称、编号 Q-1、是供货加安装
 - **THEN** 显示「供货加安装报价 · Q-1」；有名称的显示名称（`npx tsx src/lib/bid-page-v2/__tests__/quote-line.test.ts`）
+
+#### Scenario: 名称是系统标题
+- **WHEN** 一份供货加安装报价的名称是「PROJECT_SUPPLY_INSTALL v1」（专业模式页保存时写进去的），编号 Q-1；另一份的名称是「PROJECT_SUPPLY_INSTALL v1 合成」
+- **THEN** 前者显示「供货加安装报价 · Q-1」，后者原样显示名称（`npx tsx src/lib/bid-page-v2/__tests__/quote-line.test.ts`；`NODE_ENV=test DATABASE_ENVIRONMENT=isolated npx tsx src/lib/bid-page-v2/__tests__/quote-confirm-db.isolated.test.ts`）
 
 ### Requirement: 旧的本地成本草稿提示一次、人点了才导入
 打开逐行报价时，这台电脑上有旧的本地成本草稿、里面有填了报价的行、表里有按行号对得上的行、且没提示过的，页面 SHALL 提示一次「发现这台电脑上有未保存到系统的成本草稿，导入到这份报价？」；表还是空的时 SHALL NOT 提示。人点导入后 SHALL 按行号把供应商报价、口径、币种（用不了的那一行不带入）、证据类别（草稿没写的按「估计」带入并写明）、汇率（以及报价还没填时的目标毛利率）填进表里；表里已经填了供应商报价的行 SHALL NOT 被覆盖；行不是从存下的价格表来的 SHALL 提示按行号对上、要逐行核对品名；每条说明 SHALL 自己写清楚带入了什么、没带入什么。SHALL NOT 自动保存或上传；草稿 SHALL NOT 被删除或修改；「不导入」SHALL 写明草稿留在这台电脑上、不再提示。
