@@ -6,7 +6,7 @@
 | 任务书 | `docs/QINGYAN_BIDPAGE_BID_QUOTE_REDESIGN_TASKBRIEF.md` 的「BIDPAGE-2」、验收 2 与 9、不确定处 3、附录 C 决定 A / C |
 | OpenSpec change | `openspec/changes/bid-page-sourcing-step/`：新能力 `tender/bid-page-sourcing`（22 条）；改 `tender/bid-page` 3 条、`tender/rfq-supplier-attachment` 3 条、`tender/supplier-identity-guard` 1 条；加 `tender/rfq-web-entry` 2 条 |
 | 合并 | __MERGE__ |
-| 基线 | 开工时 origin/main 是 `6caa3a99`（#604，BIDPAGE-5 归档合并后）。之后合入 main 两次（都用合并，不变基、不强推）：`32b745c8` 合入 `53d7fcb0`（TREE-4 #594 代码、#605 归档，研究树，与本 change 不交叉）；``92779811`` 合入 `ce5cb3bb`（CHAIN-2e #556：`resolveQuoteCapabilities` 签名改成 `{ finance }`，本 change 的 `amounts-gate.ts` 随之改成与汇总接口同一写法）。__BASECHECK__ |
+| 基线 | 开工时 origin/main 是 `6caa3a99`（#604，BIDPAGE-5 归档合并后）。之后合入 main 三次（都用合并，不变基、不强推）：`32b745c8` 合入 `53d7fcb0`（TREE-4 #594 代码、#605 归档，研究树，与本 change 不交叉）；`92779811` 合入 `ce5cb3bb`（CHAIN-2e #556：`resolveQuoteCapabilities` 签名改成 `{ finance }`，本 change 的 `amounts-gate.ts` 随之改成与汇总接口同一写法）；`d8f3110e` 合入 `ddedf833`（FIX-26 #588、FIX-20 #607 与归档 #609；FIX-26 的全仓审计守卫 `audit-detail-redaction.test.ts` 对本 change 新加的四处审计 42/0 通过）。__BASECHECK__ |
 | 开关 | `TENDER_BID_PAGE_V2_ENABLED` + `TENDER_BID_PAGE_V2_ORG_ALLOWLIST`，默认关，与 BIDPAGE-1 / 3 / 4 / 5 / 6 同一组 |
 
 ## 1. 做了什么
@@ -125,7 +125,7 @@ proposal 列了十四条，理由见 design。
 
 1. proposal 出入 1：招标要求页签上的两处「去『需求』…」不改（任务书前后矛盾，取 Out of scope 那一面）。
 2. 出入 9：寻源建议入口只给能看金额的人。
-3. FIX-26b（询价明细里的供应商原价给谁看）还没拍板：新表的报价列按新页面的金额门（报价内部成本权限 ∧ 财务查看权）给；询价区的轮次明细照旧接口口径，只给能看金额的人挂。
+3. FIX-26b（询价明细里的供应商原价给谁看）：Lucas 2026-11-29 答复「保持现状」（经「青砚招投标线交接」会话 2026-11-30 转告），询价里的供应商原价照旧对能读项目的人可见。新表的报价列按新页面的金额门（报价内部成本权限 ∧ 财务查看权）给，比旧接口严；询价区的轮次明细只给能看金额的人挂（新页面「不挂组件」，不是数据保护）。这一条不用再确认，只是告知。
 4. 「让系统去找」在招标分析还没批准时会被既有接口拒绝（页面写「这次没找成：项目还没有可用的招标分析…」）；它和自动建候选池互不影响（各自一次搜索）——未核实生产上两者同时跑的情形。
 5. CHAIN-2e（#556）已在本 PR 之前合并，`amounts-gate.ts` 已按新签名改好（与汇总接口同一写法）；出入 8（「下一步」那句）因此不再被挡，放到 BIDPAGE-7 一并改，打开开关前必须修。
 6. **RFQ-PDF-2**（分支 `claude/adoring-feynman-w8btkv`，未开 PR，最后提交 2026-11-23）也改询价抽屉的「回复截止」与 `tender-rfq/service.ts`、`web-entry.ts`。本 change 已做到文本上不冲突（`git merge-tree` 只剩它与 main 自己在 `generate-docs.ts` 上的冲突）、新页面写法先合后合都对；后合的那一方要重录本 change 钉的两个纯模块 sha256 与两个抽屉渲染基线（design「与在途轨道」）。合并前的答复：__RFQPDF2__
