@@ -233,7 +233,7 @@
 
 #### Scenario: 继续后跑完，面板刷新
 - **WHEN** 卡片上点了继续，这次分析随后完成
-- **THEN** 卡片再次调用「分析结束」回调（`npx tsx src/lib/tender-workforce/__tests__/job-failure-surfacing.test.ts` 源码断言：继续成功后清掉「已通知结束」的记号）
+- **THEN** 卡片再次调用「分析结束」回调（`npx tsx src/lib/tender-workforce/__tests__/job-failure-surfacing.test.ts`：同一张作业回到分析中时清掉「已通知结束」的记号，跑完再通知一次）
 
 ### Requirement: 失败通知写明可以继续
 

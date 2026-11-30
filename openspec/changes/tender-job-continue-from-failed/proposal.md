@@ -50,7 +50,8 @@ TASKFLOW：FIX-20b（FIX-20 拆出的后半，2026-11-22）。依赖 FIX-20 `ten
   - `src/lib/tender-workforce/trigger-service.ts`：读取判定所需的数据、经 FIX-18 的 `runWithTenderStartLock` 拿锁与锁内复查（`hasLegacyRunInFlight`、`supersedeLegacyRetryPending`）、分析记录改回分析中与审计（经域回调）、状态投影加 `continuable`。`src/lib/tender-workforce/single-entry.ts` 只被引用，不改。
   - `src/app/api/projects/[id]/tender-analysis/agent/route.ts`：新 action。
   - 项目卡片：`src/components/tender-analysis/agent-card.tsx` 与 FIX-18 抽出的 `src/lib/tender-workforce/agent-card-view.ts`。
-  - `src/lib/tender-workforce/job-failure-surfacing.ts`、`analysis-run-service.ts`：按轮收尾，把轮次与可继续传给通知。
+  - `src/lib/tender-workforce/job-failure-surfacing.ts`、`analysis-run-service.ts`：按轮收尾，把轮次与可继续传给通知；`analysis-run-service.ts` 另加只读重算文件包指纹的函数。
+  - `src/lib/tender-auto-analysis/package.ts`：`getTenderPackageDocuments` 加一个默认关的只读选项（缺内容指纹不读存储、不回写），原有调用方行为不变。
   - `src/lib/tender-auto-analysis/alerts.ts`：只改失败通知那几个函数（`:34-128`），不碰完成通知。
 - 测试：新增上面两个文件；扩 `job-failure-surfacing-db.isolated.test.ts`（每轮一次）、`job-failure-surfacing.test.ts`（卡片断言，FIX-18 之后对它的纯函数做用例）。
 - 合并顺序：FIX-20 → FIX-18 → 本 change。
