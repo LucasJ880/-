@@ -1,12 +1,14 @@
 -- FIX-19「系统生成的文件不进招标文件包」生产只读核对
 -- 全部是 SELECT，不写任何数据。用生产库的只读连接执行即可（psql -f 本文件，或在控制台逐段执行）。
 -- 列名、表名已按仓库 prisma/schema.prisma 核对（ProjectDocument.source 默认值是 'external_link'，所以第 2 条要看）。
--- 跑完请把四段结果原样贴回来（第 1、2 条决定能不能合并，第 3、4 条进报告）。
--- 第 3 条本来是部署后跑，现在先跑一次也无害：得到的是「现在受影响的项目」，部署后再跑一次对照。
+-- 不是合并前提（协调会话 2026-11-29 按推荐定，Lucas 授权）：判定已把第 2 条查的那类行写成「旧数据兜底」
+-- （来源为空或 external_link、有存储内容、不在生成 / 报价导入目录下 → 照常进招标文件包）。
+-- 合并部署后跑一次，把四段结果原样贴回来：第 1、2 条核对来源值与被兜底纳入的旧行（第 2 条交项目负责人逐行核对），
+-- 第 3 条是逐个点「重新分析」的名单，第 4 条看被外部链接挡住分析的项目。详见 docs/QINGYAN_FIX-19_REPORT.md。
 
 BEGIN READ ONLY;
 
--- ── 1. 来源值分布：确认没有白名单之外、实为上传的来源值 ──────────────────────
+-- ── 1. 来源值分布：看有没有 upload / external_link / 四种系统来源以外的值（有就另开任务）──
 SELECT source, "fileType", count(*) AS n,
        count(*) FILTER (WHERE "blobUrl" IS NOT NULL)     AS with_blob,
        count(*) FILTER (WHERE "contentHash" IS NOT NULL) AS with_hash,
@@ -15,8 +17,10 @@ FROM "ProjectDocument"
 GROUP BY source, "fileType"
 ORDER BY source, "fileType";
 
--- ── 2. 来源不是 upload、却有存储内容或内容指纹、又不在生成 / 报价导入目录下的行 ──
---    预期 0 行。不为 0：FIX-19 先停，看清是哪些行再定（GATE 第 2 条 A）。
+-- ── 2. 被兜底规则纳入的旧行：来源不是 upload、却有存储内容或内容指纹、又不在生成 / 报价导入目录下 ──
+--    预期 0 行（按代码历史，上传接口从 2026-04-01 建立起一直写 upload）。
+--    其中 source = 'external_link' 的行就是被兜底规则纳入的旧行：已经照常进招标文件包，交项目负责人逐行核对是不是真上传，
+--    不是的另开任务处理。source 是别的值的行不进包（系统文件却不在系统目录下，不该出现），出现也另开任务。
 SELECT id, "projectId", title, "fileType", source, "createdAt",
        "blobUrl" IS NOT NULL AS has_blob, "contentHash" IS NOT NULL AS has_hash
 FROM "ProjectDocument"
