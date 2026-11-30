@@ -830,6 +830,11 @@ run_test "BIDPAGE-2 第 ① 步 DB+HTTP（表的行 / 来源 / 在用与不用�
 run_test "BIDPAGE-7 第 ③ 步：七行与分组、挑最新与以前生成的文件、金额门过滤、中文名称与时间、下载地址与改版前菜单同输出、出错说明、成功时的提醒、生成流程（注入 fetch：多轮 / 12 次 / 请求失败）、读列表（纯函数 + 源码断言）" "npx tsx src/lib/bid-page-v2/__tests__/documents.test.ts"
 run_test "BIDPAGE-7 第 ③ 步页面：三组七行、每行时间与版本与过期、按钮与正在生成、出错与提醒只在那一行、起草提醒、内部项目分析与价格表的金额门、③ 里导出价格表、以前生成的文件、读取中与出错、开关关时改版前菜单与 main 相同（渲染 + 源码断言）" "npx tsx src/components/bid-page-v2/__tests__/documents-step.test.tsx"
 run_test "BIDPAGE-7 第 ③ 步文件列表接口 DB+HTTP（开关与守卫 / 全部记录不只最近 30 份 / 金额门滤两类 / 以前做法的文件只给类型版本时间 / 不回 metaJson / 只读；隔离库执行，否则跳过）" "NODE_ENV=test npx tsx src/lib/bid-page-v2/__tests__/documents-db.isolated.test.ts"
+# BIDPAGE-8（openspec change bid-page-zh-copy）：新页面全中文 + 英文守卫
+run_test "BIDPAGE-8 中文文案基础：中文标签表齐全且无英文、原标签表与模板默认输出与 main 相同、模板中文版只差说明、No-Go 与「问供应商要价」改写、报错与试算提示的中文写法、开关关时原样、分析不传 zh 与 main 相同" "npx tsx src/lib/bid-page-v2/__tests__/zh-copy.test.ts"
+run_test "BIDPAGE-8 英文守卫：新页面组件、文案常量与 zh-copy 没有英文界面词；写进「Pricing Method」「No-Go」会失败并指出文件与行；白名单写明来源" "npx tsx src/lib/bid-page-v2/__tests__/zh-guard.test.ts"
+run_test "BIDPAGE-8 专业模式五块：不传 zh 时源码关投影与第一屏渲染与 main 相同、zh 只用作条件、开投影没有英文、客户预览照旧英文、每行中文类别名（渲染 + 源码断言）" "npx tsx src/components/quote-engine/__tests__/pro-mode-zh.test.tsx"
+run_test "BIDPAGE-8 服务端出口 DB+HTTP（专业模式页判定 / 新页面新建的中文模板说明 / 报错与分析 / 「下一步」卡 / 询价入口不投提醒 / 撞锁出路 / 旧报价单；开关开与关；隔离库执行，否则跳过）" "NODE_ENV=test npx tsx src/lib/bid-page-v2/__tests__/zh-copy-db.isolated.test.ts"
 
 # 组织驾驶舱 × FDE 任务书 A-1（openspec change org-cockpit-posts）：岗位注册表穷举——纯逻辑，无 DB
 run_test "组织驾驶舱 岗位注册表（A-1）" "npx tsx src/lib/cockpit/__tests__/posts.test.ts"

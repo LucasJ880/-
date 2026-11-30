@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { capabilityHint, requireQuoteAccess } from "@/lib/quote-engine/access";
+import { quoteEngineErrorForProject } from "@/lib/bid-page-v2/zh-copy/server";
 import { computeForQuote, engineOf, getQuote, QuoteEngineError, updateEngineQuote, type QuoteRecord } from "@/lib/quote-engine/service";
 import { quoteHeaderSchema, type CostLinePayload, type TierPayload } from "@/lib/quote-engine/contract";
 import { getCompanyIdentity } from "@/lib/quote-engine/quotation-identity";
@@ -30,7 +31,7 @@ export async function GET(request: NextRequest, ctx: Ctx) {
     }
     return NextResponse.json({ quote: serializeInternal(q), computed, capabilities: { canViewInternal: true, canEdit: access.canEdit, canApprove: access.canApprove, ...capabilityHint(access) } });
   } catch (e) {
-    if (e instanceof QuoteEngineError) return NextResponse.json({ error: e.message, code: e.code }, { status: e.status });
+    if (e instanceof QuoteEngineError) return NextResponse.json({ error: quoteEngineErrorForProject(access.project, e.message), code: e.code }, { status: e.status });
     throw e;
   }
 }
@@ -47,7 +48,7 @@ export async function PUT(request: NextRequest, ctx: Ctx) {
     const computed = computeForQuote(q);
     return NextResponse.json({ quote: serializeInternal(q), computed });
   } catch (e) {
-    if (e instanceof QuoteEngineError) return NextResponse.json({ error: e.message, code: e.code, details: e.details ?? null }, { status: e.status });
+    if (e instanceof QuoteEngineError) return NextResponse.json({ error: quoteEngineErrorForProject(access.project, e.message), code: e.code, details: e.details ?? null }, { status: e.status });
     if (e && typeof e === "object" && "issues" in e) return NextResponse.json({ error: "输入校验失败", code: "VALIDATION", details: (e as { issues: unknown }).issues }, { status: 400 });
     throw e;
   }

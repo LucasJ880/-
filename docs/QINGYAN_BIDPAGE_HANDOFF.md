@@ -12,7 +12,7 @@
 
 | 项 | 值 |
 |---|---|
-| 当前 main | `ede98fde`（#622 BIDPAGE-7 合并后；2026-11-30 10:56 UTC） |
+| 当前 main | `9b7ad503`（#624 交接第五十九次合并后；之前 `be7f6ebb` 是 BIDPAGE-7 归档 #623） |
 | 工作分支 | `claude/laughing-curie-2b9s1v`（每个 PR 合并后从最新 main 重开同名分支做下一个） |
 | BIDPAGE-1 | **已合并**（#557，`d1b0d3e2`，2026-11-23）；开关默认关，合并后页面无变化；生产部署：**已部署**——2026-11-23 04:41 UTC `release-drift`（workflow_dispatch，run 45113342662）读到线上 `deployedCommit = f9c73ba`，即 main 当时的最新提交，`d1b0d3e` 是它的祖先（中间只多了 FIX-21 的归档 #560）。合并后约 1.5 分钟那次查时线上还是 `212613e`（太早）。开关没设，页面与改版前相同（开关是否确实未设：未核实，会话看不到生产环境变量）；归档 `2026-11-23-bid-page-v2-shell`（主规格 `tender/bid-page` 13 条），归档 PR 见下表 |
 | BIDPAGE-3 | **已合并**（#564，`c376be86`，2026-11-23 09:31）；开关默认关；生产部署：**已部署**——2026-11-23 09:47 UTC `release-drift`（workflow_dispatch，run 45150109772）读到线上 `deployedCommit = c376be8`，与 main 一致；合并后约 1 分钟那次（run 45147965079）线上还是 `2a0eb96`（太早）。开关没设，页面与改版前相同（开关是否确实未设：未核实，会话看不到生产环境变量）；归档 `2026-11-23-quote-line-mode-persist`（主规格 `tender/quote-line-mode` 15 条、`tender/bid-page` 改 3 条），归档 PR 见下表 |
@@ -21,8 +21,8 @@
 | BIDPAGE-5 | **已合并**（#601，`d3d962eb`，2026-11-29 20:52 UTC）；开关默认关；生产部署：**已部署**——2026-11-29 21:10 UTC `release-drift`（workflow_dispatch，run 46310599800）读到线上 `deployedCommit = d3d962e`，即 #601 的合并提交；工作流报失败是因为 main 已前进到 `e87dc3c`（#603，只有交接文档）。合并后约 7 分钟那次（run 46309570869）线上还是 `79f1b1c`（太早）。开关没设，页面与改版前相同（开关是否确实未设：未核实，会话看不到生产环境变量）；归档 `2026-11-29-quote-margin-advice-market`（主规格新增 `tender/quote-margin-advice` 20 条；归档前增量已有 Purpose、每条正文都在 500 字以内，没再改；1 个子代理逐字核对主规格与增量），归档 PR 见下表；报告 `docs/QINGYAN_BIDPAGE-5_REPORT.md` |
 | BIDPAGE-2 | **已合并**（#608，`959a6352`，2026-11-30 02:45 UTC）；开关默认关；生产部署：**已部署**——2026-11-30 03:04 UTC `release-drift`（workflow_dispatch，run 46344748972）读到线上 `deployedCommit = 400c718`，与 main 一致，`959a635` 是它的祖先（之后只多了 #612 交接文档）；合并后约 1 分钟那次（run 46342896758）线上还是 `75445b2`（太早）。开关没设，页面与改版前相同（开关是否确实未设：未核实，会话看不到生产环境变量）；归档 `2026-11-30-bid-page-sourcing-step`（主规格新增 `tender/bid-page-sourcing` 22 条、`tender/bid-page` 改 3 条、`tender/rfq-supplier-attachment` 改 3 条、`tender/supplier-identity-guard` 改 1 条、`tender/rfq-web-entry` 加 2 条；1 个子代理按要求切块重放增量、与主规格逐字节比对，五个文件全部一致，未提到的要求逐字节未变，strict 172/172），归档 PR 见下表；报告 `docs/QINGYAN_BIDPAGE-2_REPORT.md` |
 | BIDPAGE-7 | **已合并**（#622，`ede98fde`，2026-11-30 10:56 UTC）；开关默认关；生产部署：**已部署**——2026-11-30 11:10 UTC `release-drift`（workflow_dispatch，run 46406793893）读到线上 `deployedCommit = ede98fd`，即 #622 的合并提交；合并后约 1 分钟那次（run 46404717225）线上还是 `7445ecf`（太早）。开关没设，页面与改版前相同（开关是否确实未设：未核实，会话看不到生产环境变量）；归档 `2026-11-30-bid-page-documents-step`（主规格新增 `tender/bid-page-documents` 17 条、`tender/bid-page` 改 3 条），归档 PR 见下表；报告 `docs/QINGYAN_BIDPAGE-7_REPORT.md` |
-| 正在做 | BIDPAGE-7 归档小 PR；之后 BIDPAGE-8 |
-| 下一步 | BIDPAGE-8 `bid-page-zh-copy`（全中文 + 英文守卫，最后一个；要带的事见 §4 各 change 的「BIDPAGE-8 要做的」与 BIDPAGE-7 那条的「No-Go」） |
+| 正在做 | BIDPAGE-8 `bid-page-zh-copy`：已实施（分支 `claude/laughing-curie-2b9s1v`，提交 `9e841d77` 起），六维审查中；报告 `docs/QINGYAN_BIDPAGE-8_REPORT.md` |
+| 下一步 | BIDPAGE-8 审查意见处理 → 交叉验证 → PR → 合并 → 部署确认 → 归档；之后整体交叉验证、验收前报告、`docs/QINGYAN_TENDER_FLOW_HANDOFF.md` 索引 |
 
 | change | ID | 状态 | PR | 分支 |
 |---|---|---|---|---|
@@ -32,8 +32,8 @@
 | `quote-one-step-confirm` | BIDPAGE-6 | 已合并、已归档 | #587（合并 `8a866cd8`）；归档 #589（合并 `96113ce4`） | `claude/laughing-curie-2b9s1v` |
 | `quote-margin-advice-market` | BIDPAGE-5 | 已合并、已归档 | #601（合并 `d3d962eb`）；归档 #604（合并 `6caa3a99`） | `claude/laughing-curie-2b9s1v` |
 | `bid-page-sourcing-step` | BIDPAGE-2 | 已合并、已归档 | #608（合并 `959a6352`）；归档 #613（合并 `8566742c`） | `claude/laughing-curie-2b9s1v` |
-| `bid-page-documents-step` | BIDPAGE-7 | 已合并、归档中 | #622（合并 `ede98fde`）；归档小 PR（本次） | `claude/laughing-curie-2b9s1v` |
-| `bid-page-zh-copy` | BIDPAGE-8 | 未开始 | — | — |
+| `bid-page-documents-step` | BIDPAGE-7 | 已合并、已归档 | #622（合并 `ede98fde`）；归档 #623（合并 `be7f6ebb`） | `claude/laughing-curie-2b9s1v` |
+| `bid-page-zh-copy` | BIDPAGE-8 | 已实施、审查中 | — | `claude/laughing-curie-2b9s1v` |
 
 上线顺序：1 → 3 → 4 → 6 → 5 → 2 → 7 → 8。
 
@@ -154,6 +154,12 @@
   - 「让系统去找」照采购工作台两步调既有接口，带 `useLlm: false`（不调用模型）；按钮要供应商情报开通、能编辑、真的是本组织在职成员（超级管理员也要是成员：供应商情报接口不给平台旁路）。
   - 寻源建议入口要自动建池与供应商情报都开通、在职成员（或超级管理员）、能看金额（卡上有可比授标金额与市场价）；家数与寻源建议卡同一个 `loadAnalysisAndPool`。
   - 本地浏览器抽检的坑（演示数据在会话草稿区，不入库）：`qingyan_dev` 的演示组织要配 `modulesJson`（`{ enabled: ["bids","projects","supply_chain"] }`）——有成员身份时路由门要求模块已配置，空配置一律把普通成员送去 `/tasks`（上面「本地浏览器抽检的演示账号」那条的原因就是这个）；「能编辑、看不到金额」的人要是项目管理员（operator 没有项目写权限）、岗位不能带 `project.finance.read`（系统的「招投标」岗位带 assigned 范围的财务查看权）；开发服务器要 `QINGYAN_ALLOWED_DB_ENDPOINT_PREFIXES=localhost` 才能建审批卡（不设时本机写入被运行隔离拦下，送审回 500「生成审批卡没有成功」），要 `CHROME_EXECUTABLE_PATH=/opt/pw-browsers/chromium` 才能生成询价单 PDF；真实发信另有 `QINGYAN_ALLOW_REAL_EMAIL_NON_PROD`，不设，抽检也不点「批准并发送」。
+- **BIDPAGE-8 的做法与留下的事**（细节见 `openspec/changes/bid-page-zh-copy/design.md`；报告 `docs/QINGYAN_BIDPAGE-8_REPORT.md`）：
+  - 中文文案全在 `src/lib/bid-page-v2/zh-copy/`（labels / templates / pro-mode / rewrite / server）。专业模式五个组件只用 `zh ? 中文 : 原文`（原文不动；`zh` 只出现在条件判断、默认 false 的参数、可选属性、往下传四处），page.tsx 用 `resolveProModeZh` 判定（总开关没设不读库）。
+  - 开关关 = main 的证明：`src/lib/bid-page-v2/__tests__/zh-scan.ts` 的「关投影」指纹钉在 `pro-mode-zh.test.tsx`（main `9b7ad503` 上录；版本历史抽屉也在内）。**以后有人改这五个组件的原文（不在 zh 分支里），指纹会变、测试会失败**：确认是有意改的，就在 main 上用 `offFingerprint` 重录（录法见该测试文件头）。
+  - 询价抽屉 `rfq-web-entry-drawer.tsx` 没改（未合并的 RFQ-PDF-2 也改它）：撞锁出路在送审接口出口去链接；「目的地（可空）」与新页面「（可不填）」两种写法**留到 RFQ-PDF-2 合并后**的小改动。
+  - 网页与 Muse 共用的服务端说明里的「问供应商要价」（附件失败、执行失败等）没换：换了 Muse 也变；新页面上的共用面板 BIDPAGE-2 已在前端换。
+  - 与在途轨道：FIX-18（`claude/zen-turing-azudvx-fix18`，未合并）只与本 change 共用 `scripts/test-all.sh`、`scripts/test-ci-unit.sh`，`git merge-tree` 无冲突；RFQ-PDF-2 与本 change 无共同文件（它与 main 在 `generate-docs.ts` 上另有冲突）；FIX-26 已在 main。
 - **写文件时 `\u` 转义会被解码成真字符**（BIDPAGE-6 踩过两次）：经工具参数写进文件的 `\u200B`、`\u202E` 之类会变成不可见的方向 / 零宽字符，GitHub 会弹双向文字警告。要写转义就用脚本写 `\\u…`；`quote-confirm.test.ts` 第 10 节扫 BIDPAGE-6 的源码与测试。
 - **只杀自己的进程**：停门禁时别用 `pkill -f "npx tsx"`（BIDPAGE-6 误杀过同时在跑的审查子代理的测试）；按 cwd 或 PID 杀。
 - **本地浏览器抽检的演示账号**：`qingyan_dev` 的演示组织 `bpshot_org` 没有行业包；纯会计岗位的人会被路由门送到 `/accounting`，挂上「招投标」岗位以后项目页仍被路由门挡住——原因（BIDPAGE-2 核实）：组织的 `modulesJson` 是空的，有成员身份时路由门对空模块配置一律不放行（`navigation/filter.ts` `modulesOk`），见 BIDPAGE-2 那条。BIDPAGE-6 的「只有编辑权限」那一步改用他本人的会话直接调接口。夹具在会话草稿区，不入库。

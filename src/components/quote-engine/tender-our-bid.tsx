@@ -13,6 +13,8 @@ import { useRouter } from "next/navigation";
 import { apiFetch, apiJson } from "@/lib/api-fetch";
 import type { TenderBidResolution } from "@/lib/quote-engine/tender-bid";
 import { quoteHintLinesZh, type QuoteHintReason } from "@/lib/quote-engine/finance-hint";
+import { BID_PANEL_ZH } from "@/lib/bid-page-v2/zh-copy/pro-mode";
+import { approvedQuoteZh } from "@/lib/bid-page-v2/zh-copy/rewrite";
 
 type Payload = { bid: TenderBidResolution; capabilities: { canViewInternal: boolean; canApprove: boolean; hintReason?: QuoteHintReason } };
 const money = (n: number | null | undefined, ccy: string) => (n == null || !Number.isFinite(n) ? "—" : n.toLocaleString("en-CA", { style: "currency", currency: ccy, maximumFractionDigits: 0 }));
@@ -60,7 +62,8 @@ export function TenderOurBidCard({ projectId }: { projectId: string }) {
   );
 }
 
-export function TenderBidPanel({ projectId, quoteId, quoteStatus, canApprove, onChanged }: { projectId: string; quoteId: string; quoteStatus: string; canApprove: boolean; onChanged?: () => void }) {
+/** `zh`（BIDPAGE-8）：新页面开关开着时专业模式页写中文；不传 = 与改动前逐字相同。`TenderOurBidCard` 不变（只在改版前的页面与工作台） */
+export function TenderBidPanel({ projectId, quoteId, quoteStatus, canApprove, onChanged, zh = false }: { projectId: string; quoteId: string; quoteStatus: string; canApprove: boolean; onChanged?: () => void; zh?: boolean }) {
   const { data, reload } = useTenderBid(projectId);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -69,20 +72,20 @@ export function TenderBidPanel({ projectId, quoteId, quoteStatus, canApprove, on
   const isSelected = bid.selectedQuoteId === quoteId || bid.quote?.id === quoteId;
   const eligible = quoteStatus === "approved" || quoteStatus === "awarded";
   const select = async () => {
-    if (!window.confirm("把本报价选为 Tender 我方报价（Our Bid）？将写入审计并同步到项目「我方报价」。")) return;
+    if (!window.confirm(zh ? BID_PANEL_ZH.selectConfirm : "把本报价选为 Tender 我方报价（Our Bid）？将写入审计并同步到项目「我方报价」。")) return;
     setBusy(true); setMsg(null);
     try {
       const res = await apiFetch(`/api/projects/${projectId}/quote-engine/${quoteId}/select-bid`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) });
       const json = (await res.json()) as { error?: string; code?: string };
-      setMsg(res.ok ? "已选为我方报价" : `${json.code ?? ""} ${json.error ?? "失败"}`);
+      setMsg(res.ok ? "已选为我方报价" : zh ? json.error ?? BID_PANEL_ZH.failed : `${json.code ?? ""} ${json.error ?? "失败"}`);
       await reload(); onChanged?.();
     } finally { setBusy(false); }
   };
   return (
     <div className="rounded-xl border border-border bg-card-bg p-4 text-[11px]" data-testid="tender-bid-panel">
-      <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold">Tender Integration · 我方报价来源</h3>
-        {isSelected && bid.status === "AUTHORITATIVE" ? <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] text-emerald-800">本报价 = Tender Our Bid</span> : canApprove && eligible ? <button type="button" disabled={busy} onClick={() => void select()} className="rounded border border-accent bg-accent/10 px-2 py-1 font-medium">选为我方报价（Our Bid）</button> : <span className="text-muted">{eligible ? "需 approve 权限" : "只有 approved 报价可选为我方报价"}</span>}</div>
-      <p className="mt-1 text-muted">当前：{bid.status === "AUTHORITATIVE" && bid.quote ? `Approved Quote V${bid.quote.version}（${bid.quote.quoteNumber ?? bid.quote.id.slice(-6)}）${bid.followedRevision ? "，已自动跟随修订版本" : ""}` : bid.status === "QUOTE_REVISION_PENDING" ? `QUOTE_REVISION_PENDING — ${bid.reason}` : bid.reason}</p>
+      <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold">{zh ? BID_PANEL_ZH.title : "Tender Integration · 我方报价来源"}</h3>
+        {isSelected && bid.status === "AUTHORITATIVE" ? <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] text-emerald-800">{zh ? BID_PANEL_ZH.isOurBid : "本报价 = Tender Our Bid"}</span> : canApprove && eligible ? <button type="button" disabled={busy} onClick={() => void select()} className="rounded border border-accent bg-accent/10 px-2 py-1 font-medium">{zh ? BID_PANEL_ZH.select : "选为我方报价（Our Bid）"}</button> : <span className="text-muted">{zh ? (eligible ? BID_PANEL_ZH.needApprove : BID_PANEL_ZH.onlyApproved) : eligible ? "需 approve 权限" : "只有 approved 报价可选为我方报价"}</span>}</div>
+      {zh ? <p className="mt-1 text-muted">{bid.status === "AUTHORITATIVE" && bid.quote ? BID_PANEL_ZH.currentAuthoritative(bid.quote.version, bid.quote.quoteNumber ?? bid.quote.id.slice(-6), bid.followedRevision) : BID_PANEL_ZH.current(approvedQuoteZh(bid.reason))}</p> : <p className="mt-1 text-muted">当前：{bid.status === "AUTHORITATIVE" && bid.quote ? `Approved Quote V${bid.quote.version}（${bid.quote.quoteNumber ?? bid.quote.id.slice(-6)}）${bid.followedRevision ? "，已自动跟随修订版本" : ""}` : bid.status === "QUOTE_REVISION_PENDING" ? `QUOTE_REVISION_PENDING — ${bid.reason}` : bid.reason}</p>}
       {msg ? <p className="mt-1 text-muted">{msg}</p> : null}
     </div>
   );
