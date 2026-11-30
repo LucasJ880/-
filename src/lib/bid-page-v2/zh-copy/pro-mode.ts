@@ -128,7 +128,7 @@ export const DRAFT_NOTE_ZH = "建议行仅供参考：确认后才成为正式�
 /** 给客户的报价单（customer-quote-builder.tsx）：编辑区写中文；预览合计那一行（客户看的）照旧英文 */
 export const BUILDER_ZH = {
   title: "给客户的报价单（这里是公开给客户的行，不是内部成本）",
-  frozen: "报价已冻结（已批准、已被新版替代、已中标或已作废）：给客户的行、抬头、条款不能改，要改请建修订版本；PDF 照常可以生成。",
+  frozen: "报价已冻结（已批准、已被新版替代、已中标或已作废）：给客户的行、抬头、条款不能改，要改请另起新版；PDF 照常可以生成。",
   headerSummary: "报价单抬头（客户、项目、编号）",
   termsSummary: "条款（自由填写，可以套用组织模板）",
   exclusions: "不包含的内容（每行一条）",
@@ -187,7 +187,7 @@ export const BID_PANEL_ZH = {
   select: "选为我方报价",
   needApprove: "要有批准权限才能选",
   onlyApproved: "只有已批准或已中标的报价才能选为我方报价",
-  currentAuthoritative: (version: number, ref: string, followed: boolean) => `当前：已批准的报价 V${version}（${ref}）${followed ? "，已自动跟随修订版本" : ""}`,
+  currentAuthoritative: (version: number, ref: string, followed: boolean) => `当前：已批准的报价 V${version}（${ref}）${followed ? "，已自动跟随新版" : ""}`,
   current: (reason: string) => `当前：${reason}`,
 } as const;
 
