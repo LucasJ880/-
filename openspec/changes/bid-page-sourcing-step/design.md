@@ -272,7 +272,7 @@
 - **RFQ-PDF-2（`rfq-sheet-template-v2`，分支 `claude/adoring-feynman-w8btkv`，未开 PR，最后提交 2026-11-23）**：它也改 `rfq-web-entry-drawer.tsx` 的「回复截止」兜底文字（改成「请尽快（项目没有截标日，或离截标不到一天）」），并让 `computeReplyBy` 在截标就在眼前时返回空、入口仍可发；还改 `tender-rfq/service.ts`、`web-entry.ts`。本 change 的处理：
   - 抽屉原来那一行一字不动，新页面的写法另起一行（`replyShown`），文本上不冲突（`git merge-tree` 核对）；
   - 新页面「回复截止」在有截标日、入口可发却没有日期时写「请尽快」，不把可发时的说明当成原因——RFQ-PDF-2 先合后合都对；
-  - `service.ts`、`web-entry.ts` 两边改的地方不重叠，能自动合并。合并前问 Lucas（结果写进交接）。
+  - `service.ts`、`web-entry.ts` 两边改的地方不重叠，能自动合并。合并前问了 Lucas：Lucas 2026-11-30 答复「可以合并」：门禁与 CI 通过后合并 BIDPAGE-2；RFQ-PDF-2 以后合入时重录那 4 个测试基线。
   - **后合的那一方要重录测试基线**（交叉验证把 `merge-tree` 结果放进临时目录跑过）：RFQ-PDF-2 改了 `web-entry-pure.ts`、`attachment-view.ts` 与抽屉兜底文字，`sourcing.test.ts` 钉的两个纯模块 sha256、`sourcing-step.test.tsx` 的 `drawerNoReplyBy` / `drawerEmpty` 两个渲染基线与「改版前的「回复截止」照旧」那条对照会失败，按 `__tests__/sourcing-shared-render.tsx` 文件头重录、把对照改成它的新兜底文字即可，行为不受影响。
 
 - **CHAIN-2e #556**：本 change 不改它在改的文件。新的 `amounts-gate.ts` 调 `resolveQuoteCapabilities`，CHAIN-2e 合并时要改这一处签名（main 上目前只有汇总接口直接调它）；不复用 `quoteCellView`。合并后写进交接，并告知协调会话。
