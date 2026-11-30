@@ -181,6 +181,8 @@ console.log("\n━━━ 5. 专业模式页的判定 ━━━");
   const unwrapped = routes.filter((f) => { const t = readFileSync(f, "utf8"); return /error: e\.message/.test(t) || !/quoteEngineErrorForProject\((access\.)?project, e\.message\)/.test(t); });
   ok(routes.length === 13 && unwrapped.filter((f) => !f.endsWith("/advise/route.ts")).length === 0, "专业模式接口的报错出口都过中文改写（不原样给 e.message）", unwrapped);
   ok(/quoteEngineErrorForProject\(access\.project, e\.message\)/.test(readFileSync(`${routeDir}/[quoteId]/advise/route.ts`, "utf8")), "AI 建议接口的报错也过中文改写");
+  // tender/quote-margin-advice「专业模式的毛利建议照旧」的例外（BIDPAGE-8b）：开关开着只换建议卡标题，原文那一边照旧
+  ok(PCC_ZH.marginAdvice(18) === "AI 建议毛利率：18%（仅供参考，采用才生效）" && /\{zh \? <b>\{PCC_ZH\.marginAdvice\(advice\.margin\.marginPct\)\}<\/b> : <b>AI 建议毛利率：\{advice\.margin\.marginPct\}%（advisory，采用才生效）<\/b>\}/.test(pccSrc), "AI 毛利建议卡：中文模式标题写「仅供参考，采用才生效」，原文那一边照旧");
   const bid = read("tender-our-bid.tsx");
   const cStart = bid.indexOf("export function TenderOurBidCard");
   const card = bid.slice(cStart, bid.indexOf("\n}\n", cStart) + 2);

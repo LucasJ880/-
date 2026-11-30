@@ -490,6 +490,25 @@ async function main() {
       ok(rs.every((r) => r.status === 409 && r.body.code === "PRO_MODE_QUOTE" && String(r.body.error).includes("专业模式")) && (await snapshot(P8b)) === beforePro, "专业模式做的报价：一次定价、提交、另起新版都 409 写明去专业模式，库里不变", rs.map((r) => [r.status, r.body.code]));
     }
 
+    // —— 11c. 我方报价一行的名称不显示内部标题（BIDPAGE-8b，openspec change bid-page-acceptance-fixes） ——
+    {
+      const { createEngineQuote } = await import("@/lib/quote-engine/service");
+      const P8c = await mkProject();
+      const unnamed = await createEngineQuote({ projectId: P8c, orgId: ORG, userId: OWNER, quoteType: "PROJECT_SUPPLY_INSTALL", demo: "A" });
+      const row = await db.projectQuote.findUnique({ where: { id: unnamed.id }, select: { name: true, title: true, quoteNumber: true } });
+      await transitionQuote({ quoteId: unnamed.id, projectId: P8c, userId: OWNER, orgId: ORG, to: "review" });
+      await transitionQuote({ quoteId: unnamed.id, projectId: P8c, userId: OWNER, orgId: ORG, to: "approved" });
+      const lvU = (await list(P8c)).body as unknown as ListView;
+      const nameU = lvU.ourBid.status === "AUTHORITATIVE" ? lvU.ourBid.name : null;
+      ok(row?.name == null && row?.title === "PROJECT_SUPPLY_INSTALL v1" && lvU.ourBid.status === "AUTHORITATIVE" && lvU.ourBid.quoteId === unnamed.id && nameU === `供货加安装报价 · ${row?.quoteNumber}` && !String(nameU).includes("PROJECT_SUPPLY_INSTALL"), "专业模式建的、没起名字的报价成为我方报价：一行写「供货加安装报价 · 编号」，不显示内部标题", [row, lvU.ourBid]);
+      const named = await createEngineQuote({ projectId: P8c, orgId: ORG, userId: OWNER, quoteType: "PROJECT_SUPPLY_INSTALL", demo: "A", name: "合成命名报价" });
+      await transitionQuote({ quoteId: named.id, projectId: P8c, userId: OWNER, orgId: ORG, to: "review" });
+      await transitionQuote({ quoteId: named.id, projectId: P8c, userId: OWNER, orgId: ORG, to: "approved" });
+      await selectQuoteAsTenderBid({ projectId: P8c, quoteId: named.id, orgId: ORG, userId: OWNER });
+      const lvN = (await list(P8c)).body as unknown as ListView;
+      ok(lvN.ourBid.status === "AUTHORITATIVE" && lvN.ourBid.quoteId === named.id && lvN.ourBid.name === "合成命名报价", "起了名字的报价成为我方报价：一行写它自己的名字", lvN.ourBid);
+    }
+
     // —— 12. 谁定的：取选定记录 ——
     const P10 = await mkProject();
     const { Q: D1 } = await pricedLump(P10, 25, "D1");
