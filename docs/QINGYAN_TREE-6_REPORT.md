@@ -1,6 +1,6 @@
 # TREE-6 报告 — 一键送页（`research-page-intake`）
 
-PR：（开 PR 后填）。任务书：`docs/QINGYAN_TREE_RESEARCH_TREE_TASKBRIEF.md`「TREE-6」、判断点 7（书签小工具加粘贴框，插件以后再说）、「不确定处」第 11 条与验收第 11 条。四件套：`openspec/changes/research-page-intake/`（新能力 `tender/research-intake` 11 条 Requirement；改 `tender/research-tree`、`tender/research-verify`，加 `tender/research-view` 两条）。开关 `TENDER_RESEARCH_TREE_ENABLED` 默认关，**开关关时卡片不出现、补页接口 404、补页页面找不到**。
+PR：（开 PR 后填）。任务书：`docs/QINGYAN_TREE_RESEARCH_TREE_TASKBRIEF.md`「TREE-6」、判断点 7（书签小工具加粘贴框，插件以后再说）、「不确定处」第 11 条与验收第 11 条。四件套：`openspec/changes/research-page-intake/`（新能力 `tender/research-intake` 15 条 Requirement；`tender/research-tree` 改 2 条、加 1 条；`tender/research-verify` 改 1 条、加 2 条；`tender/research-view` 加 3 条；`navigation/route-gate` 加 1 条）。开关 `TENDER_RESEARCH_TREE_ENABLED` 默认关，**开关关时卡片不出现、补页接口 404、补页页面找不到**。
 
 ## 1. 做了什么
 
@@ -71,6 +71,8 @@ PR：（开 PR 后填）。任务书：`docs/QINGYAN_TREE_RESEARCH_TREE_TASKBRIE
 结论「可以合」。复核的数：test:ci PASS、typecheck 0、lint PASS、注册 733 / 66、openspec valid；intake-pure 170、tree6 40、补页框 67、tree6 DB 114、tree5 DB 93、verify-db 33。验收 11 的脚本 25 / 25，原来没过的两条都过了：撤回后把重算停下 →「未能核对」、剩 2 条已核实、不出区间；重算发不起来时撤回 → 同样。书签小工具在 vm 里同一文档连点两次 → 只交 VIEW-2（第二次的内容）。没有补页项的核对员请求是 v2，与 `3d6cb1fb` 一字不差。新的正文路径经 `/api/files` 取是 404。不带 content-length、分块上传 5 MB → 读到 4,718,592 字节后 413，写文件 0 次、审计 0 行。开关关 12 次都 404：请求体一次都没被拉，库的 md5 不变，存储 0、外部请求 0，读取、发起与卡片都与基线相同。变异：每处代码改动改坏都变红，只有「撤回名单读不出来时整个核对视图兜底」那一行改坏仍全绿（没有测试走到）——已补隔离库用例（注入补页审计索引读取失败：有补页记录的项目核对视图整个兜底、不出区间，没有补页记录的项目不受连累），去掉那一行后这条用例变红（核对视图变回 done、3 条、区间 21.00–25.00，正是撤回了那条被当成已核实的样子）。补了用例后 tree6 DB 118 条全过（新建的隔离库，gate 锁里跑）；typecheck（tc 锁里）0、注册 733 / 66。
 
 主会话定的两点（§7 同步写明已定）：情报室里树干写下的结论，撤回后要等下一次树干跑完才变（与剔除同一口径）；PDF 原文件仍给项目读权限的人看（证据表的「看原文件」，与项目文件同一权限）。
+
+**规格对齐（TREE-5 归档后）**：变基到 main `5c9fc938`（TREE-5 归档 #616）后，按块三方合并核对本 change 的 4 块 MODIFIED（基础 = 写 TREE-6 时 `3d6cb1fb` 上的那份、我方 = 归档后的主规格、对方 = 本 change 的 delta）：4 块 main 在那之后都没改过，原样。归档演练发现 `navigation/route-gate` 的「其余无侧栏入口的页面随相关入口放行」加上 `/research-intake` 一条后正文 583 字，严格校验超 500 报错——改成新加一条「调研树的补页页面随项目详情放行」，原来那条不改。对 main 归档演练：`openspec validate --specs --strict` 174/174。
 
 ## 6. 对既有测试的修改（逐条）
 
