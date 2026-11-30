@@ -136,17 +136,7 @@ export function RfqWebEntryDrawer({ open, onClose, projectId, entry, onChanged, 
   }
 
   const replyText = entry.preview.replyBy ? `${monthDay(entry.preview.replyBy, entry.timeZone)}（截标日前留出余量）` : "请尽快（项目没有截标日）";
-  // BIDPAGE-2 新页面：「回复截止」分几种原因写（旧页面原样用上面那句）
-  const replyShown = v2Copy
-    ? replyByTextV2({
-        replyByText: entry.preview.replyBy ? `${monthDay(entry.preview.replyBy, entry.timeZone)}（截标日前留出余量）` : null,
-        hasCloseDate: entry.bidPage?.hasCloseDate,
-        stateEnabled: entry.state.enabled,
-        stateMessage: entry.state.message,
-      })
-    : replyText;
-  // BIDPAGE-2 新页面：打开它的按钮叫「起草询价」，标题跟着写（旧页面原样）
-  const title = created ? `第 ${created.roundNumber} 轮询价已生成` : v2Copy ? SOURCING_TEXT.draft : "问供应商要价";
+  const title = created ? `第 ${created.roundNumber} 轮询价已生成` : "问供应商要价";
 
   const footer = created ? (
     <div className="flex justify-end">
@@ -163,8 +153,19 @@ export function RfqWebEntryDrawer({ open, onClose, projectId, entry, onChanged, 
     </div>
   );
 
+  // BIDPAGE-2 新页面：打开它的按钮叫「起草询价」，标题跟着写；「回复截止」分几种原因写。旧页面原样用上面的 title / replyText
+  const titleShown = v2Copy && !created ? SOURCING_TEXT.draft : title;
+  const replyShown = v2Copy
+    ? replyByTextV2({
+        replyByText: entry.preview.replyBy ? `${monthDay(entry.preview.replyBy, entry.timeZone)}（截标日前留出余量）` : null,
+        hasCloseDate: entry.bidPage?.hasCloseDate,
+        stateEnabled: entry.state.enabled,
+        stateMessage: entry.state.message,
+      })
+    : replyText;
+
   return (
-    <Drawer open={open} onClose={onClose} title={title} width="w-[560px]" footer={footer}>
+    <Drawer open={open} onClose={onClose} title={titleShown} width="w-[560px]" footer={footer}>
       {created ? (
         <div className="space-y-4 p-5">
           <p className="text-sm text-foreground">
