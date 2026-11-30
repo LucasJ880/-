@@ -10,7 +10,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
-import { USER_UPLOAD_SOURCE, isTenderPackageDocument } from "../document-source";
+import { USER_UPLOAD_SOURCE, isContentlessExternalLink, isTenderPackageDocument } from "../document-source";
 import {
   NOT_TENDER_PACKAGE_ROLE_LABEL,
   packageDocumentRoleLabel,
@@ -118,6 +118,37 @@ console.log("FIX-19 document-source");
     isTenderPackageDocument({ source: "external_link", blobUrl: UPLOAD_BLOB, url: GENERATED_BLOB, contentHash: "h" }),
     "旧数据兜底：有存储地址时只看存储地址，不看 url（COALESCE 取第一个非空）",
   );
+  ok(
+    isTenderPackageDocument({
+      source: "external_link",
+      blobUrl: "/api/files/projects/p1/1700000000000_generated_schedule.pdf",
+      url: "/api/files/projects/p1/1700000000000_generated_schedule.pdf",
+      contentHash: "h",
+    }),
+    "旧数据兜底：文件名里带 generated（不是 /generated/ 目录）→ 照常进包（目录要两侧都有斜杠）",
+  );
+  ok(
+    !isTenderPackageDocument({ source: "EXTERNAL_LINK", blobUrl: UPLOAD_BLOB, url: UPLOAD_BLOB, contentHash: "h" }) &&
+      !isTenderPackageDocument({ source: "External_Link", blobUrl: UPLOAD_BLOB, url: UPLOAD_BLOB, contentHash: "h" }),
+    "旧数据兜底只认恰好等于 external_link 的来源，大小写不同算别的来源值 → 不进包",
+  );
+}
+
+// ── 1b. 没有存储内容的外部链接（agent「标书分析」技能照旧按解析状态与角色判排除原因） ──
+{
+  ok(
+    isContentlessExternalLink({ source: "external_link", blobUrl: null, url: "https://bidtogo.example/notice.pdf", contentHash: null }) &&
+      isContentlessExternalLink({ source: null, blobUrl: "  ", url: "https://bidtogo.example/notice.pdf", contentHash: "" }),
+    "来源为空或 external_link、没有存储地址也没有指纹 → 是没有内容的外部链接",
+  );
+  ok(
+    !isContentlessExternalLink({ source: "external_link", blobUrl: UPLOAD_BLOB, url: UPLOAD_BLOB, contentHash: null }) &&
+      !isContentlessExternalLink({ source: "external_link", blobUrl: null, url: "https://blob.test/a.pdf", contentHash: "h" }) &&
+      !isContentlessExternalLink({ source: "generated", blobUrl: null, url: "internal://x", contentHash: null }) &&
+      !isContentlessExternalLink({ source: "ai_checklist", blobUrl: null, url: "internal://bid-checklist", contentHash: null }) &&
+      !isContentlessExternalLink({ source: "upload", blobUrl: null, url: "", contentHash: null }),
+    "有存储内容的旧行、系统来源（含没有存储地址的投标准备清单）、上传都不算没有内容的外部链接",
+  );
 }
 
 // ── 2. 旧分析文件列表的角色标签 ───────────────────────────────
@@ -166,8 +197,29 @@ function listSourceFiles(dir: string, out: string[] = []): string[] {
   return out;
 }
 const SRC_FILES = listSourceFiles("src");
+
+/** 取出每个匹配调用的参数文本（从左括号到配对的右括号；源码已去注释，字符串里的括号极少，够用） */
+function callBlocks(src: string, re: RegExp): string[] {
+  const out: string[] = [];
+  for (const m of src.matchAll(re)) {
+    const start = (m.index ?? 0) + m[0].length - 1;
+    let depth = 0;
+    for (let i = start; i < src.length; i++) {
+      const ch = src[i];
+      if (ch === "(") depth++;
+      else if (ch === ")") {
+        depth--;
+        if (depth === 0) {
+          out.push(src.slice(start, i + 1));
+          break;
+        }
+      }
+    }
+  }
+  return out;
+}
 {
-  const writers = SRC_FILES.filter((f) => /\bprojectDocument\s*\.\s*(create|createMany|upsert)\s*\(/.test(code(f)))
+  const writers = SRC_FILES.filter((f) => /\bprojectDocument\s*\.\s*(create|createMany|createManyAndReturn|upsert)\s*\(/.test(code(f)))
     .map((f) => relative(process.cwd(), join(process.cwd(), f)))
     .sort();
   const expected = [
@@ -183,8 +235,26 @@ const SRC_FILES = listSourceFiles("src");
     "src 非测试代码里新建 ProjectDocument 的恰好是这 6 个文件（新增写入方要先决定来源值，再改这里）",
     writers,
   );
-  const raw = SRC_FILES.filter((f) => /INSERT\s+INTO\s+"?ProjectDocument"?\s*[("]/i.test(code(f)));
-  ok(raw.length === 0, "没有用原生 SQL 写 ProjectDocument", raw);
+  const raw = SRC_FILES.filter((f) => /(INSERT\s+INTO|UPDATE)\s+"?ProjectDocument"?\s*[\s("]/i.test(code(f)));
+  ok(raw.length === 0, "没有用原生 SQL 写或改 ProjectDocument", raw);
+
+  // 嵌套写法：Project 的 documents 关系（Project.documents → ProjectDocument）在 project.create / update / upsert 里建文件
+  const nested: string[] = [];
+  for (const f of SRC_FILES) {
+    for (const block of callBlocks(code(f), /\bproject\s*\.\s*(create|createMany|createManyAndReturn|update|updateMany|upsert)\s*\(/g)) {
+      if (/\bdocuments\s*:\s*\{\s*(create|createMany|upsert|connectOrCreate)\b/.test(block)) nested.push(f);
+    }
+  }
+  ok(nested.length === 0, "没有在建项 / 改项目时嵌套新建 ProjectDocument（documents: { create … }）", nested);
+
+  // 改写来源、存储地址或链接：update / updateMany / upsert 的 data 里不许出现这三列（只有 6 个写入方定来源）
+  const rewrites: string[] = [];
+  for (const f of SRC_FILES) {
+    for (const block of callBlocks(code(f), /\bprojectDocument\s*\.\s*(update|updateMany|updateManyAndReturn|upsert)\s*\(/g)) {
+      if (/\b(source|blobUrl|url)\s*:/.test(block.replace(/\bwhere\s*:\s*\{[^{}]*\}/g, ""))) rewrites.push(f);
+    }
+  }
+  ok(rewrites.length === 0, "没有 update / updateMany / updateManyAndReturn / upsert 改写文件的来源、存储地址或链接", rewrites);
 
   const upload = code("src/app/api/projects/[id]/files/route.ts");
   ok(
@@ -247,10 +317,10 @@ const SRC_FILES = listSourceFiles("src");
 
   const intel = code("src/lib/files/intelligence-extractor.ts");
   ok(/isTenderPackageDocument\b/.test(intel) && !/not:\s*"ai_checklist"/.test(intel), "项目情报：只取同一判定认的文件，不再是「不是投标准备清单就取」");
-  ok(/\.filter\(isTenderPackageDocument\)\s*\.slice\(0,\s*10\)/.test(intel), "项目情报：先按判定过滤、再取前 10 份（10 个名额只给招标文件）");
+  ok(/\.filter\(isTenderPackageDocument\)\s*\.slice\(0,\s*10\)/.test(intel) && /where:\s*\{\s*id:\s*\{\s*in:\s*documentIds\s*\}\s*\}/.test(intel), "项目情报：先按判定过滤、再取前 10 份，正文查询只取这些 id（行为测试在隔离库 package-source-db）");
 
   const memo = code("src/lib/tender-analyst-memo/v2/pipeline.ts");
-  ok(/isTenderPackageDocument\b/.test(memo) && /source:\s*true/.test(memo), "分析师备忘录 v2 语料：只读同一判定认的文件的页面");
+  ok(/\)\s*\.filter\(isTenderPackageDocument\)/.test(memo) && /source:\s*true/.test(memo) && /documentId:\s*\{\s*in:\s*docs\.map\(/.test(memo), "分析师备忘录 v2 语料：文件按同一判定过滤后，页面只按过滤后的文件取（行为测试在隔离库 package-source-db）");
 
   const reply = code("src/lib/tender-auto-analysis/reply-resolution.ts");
   ok(/source:\s*USER_UPLOAD_SOURCE/.test(reply), "业主回复匹配：候选仍只在来源为 upload 的文件里找（常量替换字面量，语义不变）");
@@ -266,6 +336,22 @@ const SRC_FILES = listSourceFiles("src");
       !/\b(source|blobUrl|url|contentHash|contentText)\s*:/.test(docsBlock),
     "分析详情：响应的 documents 每项只有文档编号、角色、角色标签、标题、页数，没有来源、存储地址、指纹或正文",
     docsBlock,
+  );
+}
+
+// ── 5. 界面与技能回复的文案 ─────────────────────────────────
+{
+  const panel = code("src/components/tender-analysis/analysis-panel.tsx");
+  const amberRows = panel.match(/d\.roleLabel === NOT_TENDER_PACKAGE_ROLE_LABEL \? "text-amber-700"/g) ?? [];
+  ok(
+    /import\s*\{[^}]*NOT_TENDER_PACKAGE_ROLE_LABEL[^}]*\}\s*from\s*"@\/lib\/tender-auto-analysis\/display-labels"/.test(panel) && amberRows.length === 2,
+    "分析面板：文件列表里「不是上传的招标文件」那一行与排除行一样标琥珀色（新、旧两种文件列表各一处）",
+    amberRows.length,
+  );
+  const skill = code("src/lib/agent/skills/tender-analysis.ts");
+  ok(
+    skill.includes("未找到可分析的标书/招标文档：请先在「项目文件」上传招标文件（系统生成的文件、报价导入、外部链接不算）") && !skill.includes("无需分析"),
+    "agent「标书分析」技能：没有可分析的招标文件时提示先上传（不再说「无需分析」）",
   );
 }
 

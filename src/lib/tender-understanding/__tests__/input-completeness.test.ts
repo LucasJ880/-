@@ -550,7 +550,7 @@ async function run(): Promise<void> {
     assert.deepEqual(pkg.includedDocuments.map((d) => d.documentId), ["up"]);
   });
 
-  await ok("FIX-19：生成文件、报价导入、投标准备清单、没有内容的外部链接在清单里标排除（SYSTEM_GENERATED），上传照旧纳入", () => {
+  await ok("FIX-19：生成文件、报价导入、投标准备清单标排除（SYSTEM_GENERATED）；没有内容的外部链接照旧按角色与解析状态排除；上传照旧纳入", () => {
     const pkg = buildTenderPackage({
       projectId: "p1",
       inventory: [
@@ -568,14 +568,64 @@ async function run(): Promise<void> {
       ],
     });
     const by = new Map(pkg.manifest.map((m) => [m.documentId, m] as const));
-    for (const id of ["gen", "qi", "ck", "ext"]) {
+    for (const id of ["gen", "qi", "ck"]) {
       assert.equal(by.get(id)!.includedForAnalysis, false, id);
       assert.equal(by.get(id)!.exclusionReason, "SYSTEM_GENERATED", id);
       assert.equal(by.get(id)!.analysisStatus, "EXCLUDED", id);
     }
+    // 外部系统建项带来的链接：青砚没有它的内容，不纳入；原因照旧按角色 / 解析状态给（这里标题不像招标文件，是 NON_TENDER），不是系统文件
+    assert.equal(by.get("ext")!.includedForAnalysis, false);
+    assert.equal(by.get("ext")!.exclusionReason, "NON_TENDER");
     assert.equal(by.get("up")!.includedForAnalysis, true);
     assert.equal(by.get("up")!.exclusionReason, null);
     assert.equal(pkg.manifest.length, 5);
+  });
+
+  await ok("FIX-19：外部系统建项的项目（上传 RFP + 两份待解析的外部链接 PDF）照旧判不完整、补遗覆盖率 0（与改动前相同）", () => {
+    const link = (id: string, title: string) =>
+      inv({ documentId: id, title, source: "external_link", parseStatus: "pending", url: `https://bidtogo.example/${id}.pdf` });
+    const pkg = buildTenderPackage({
+      projectId: "p1",
+      inventory: [rfp(), link("notice", "Tender Notice.pdf"), link("add2", "Addendum No. 2.pdf")],
+    });
+    const c = pkg.completeness;
+    assert.equal(c.status, TENDER_PACKAGE_INCOMPLETE, JSON.stringify(c));
+    assert.equal(c.addendumCoverage, 0, JSON.stringify(c));
+    assert.equal(c.counts.TENDER_RELEVANT_DOCUMENTS, 2);
+    assert.equal(c.counts.DOCUMENTS_ANALYZED, 1);
+    assert.ok(c.reasons.some((r) => r.startsWith("补遗/修订 1 份中仅 0 份进入分析")), JSON.stringify(c.reasons));
+    assert.deepEqual(pkg.includedDocuments.map((d) => d.documentId), ["up"]);
+    for (const m of pkg.manifest.filter((x) => x.documentId !== "up")) {
+      assert.notEqual(m.exclusionReason, "SYSTEM_GENERATED", m.title);
+      assert.equal(m.includedForAnalysis, false, m.title);
+    }
+
+    const onlyLinks = buildTenderPackage({
+      projectId: "p1",
+      inventory: [link("notice", "Tender Notice.pdf"), link("add2", "Addendum No. 2.pdf")],
+    });
+    assert.equal(onlyLinks.completeness.status, TENDER_PACKAGE_INCOMPLETE, JSON.stringify(onlyLinks.completeness));
+    assert.equal(onlyLinks.includedDocuments.length, 0);
+  });
+
+  await ok("FIX-19：没有内容的外部链接即使库里残留正文也不交给模型（不进文件包）", () => {
+    const pkg = buildTenderPackage({
+      projectId: "p1",
+      inventory: [
+        rfp(),
+        inv({
+          documentId: "extText",
+          title: "Tender Notice.pdf",
+          source: "external_link",
+          url: "https://bidtogo.example/notice.pdf",
+          contentText: "Tender notice. Bidders must register before closing. ".repeat(4),
+        }),
+      ],
+    });
+    const m = pkg.manifest.find((x) => x.documentId === "extText")!;
+    assert.equal(m.includedForAnalysis, false);
+    assert.notEqual(m.exclusionReason, "SYSTEM_GENERATED");
+    assert.deepEqual(pkg.includedDocuments.map((d) => d.documentId), ["up"]);
   });
 
   await ok("FIX-19 兜底：external_link + 有存储内容 + 不在系统目录 → 照上传纳入；在 /generated/ 下 → 排除", () => {

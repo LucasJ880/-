@@ -165,6 +165,23 @@ for (const c of reFail) {
   ok(r.message === "重新分析过于频繁，请稍后再试", "reanalyze 优先透传后端 error 文案");
 }
 
+// FIX-19：重新分析遇到空文件包（只有系统生成的文件 / 报价导入 / 外部链接）→ 白话提示先上传招标文件
+{
+  const r = normalizeReanalyzeResult({
+    ok: false,
+    error: "未找到可分析的投标 PDF（需 parse 完成且有内容指纹）",
+    code: "no_package_documents",
+  } as ReanalyzePackageResult);
+  ok(
+    r.ok === false &&
+      r.code === "NO_PACKAGE_DOCUMENTS" &&
+      r.httpStatus === 422 &&
+      r.message ===
+        "这个项目还没有可以分析的招标文件：请先在右上角「项目文件」上传招标文件（系统生成的文件、报价导入、外部链接不算）。",
+    "FIX-19：reanalyze 空文件包 → 422/NO_PACKAGE_DOCUMENTS，提示先在「项目文件」上传招标文件，不透传「需 parse 完成且有内容指纹」",
+  );
+}
+
 // —— 码表自洽 ——
 {
   ok(mapReasonToOutcome("").code === "UNKNOWN", "空 reason → UNKNOWN");

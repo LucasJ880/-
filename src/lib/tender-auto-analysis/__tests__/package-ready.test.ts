@@ -140,7 +140,7 @@ console.log("tender-auto-analysis package-ready");
   ok(!r.ready && r.code === "NO_PACKAGE_DOCUMENTS" && r.documentCount === 0, "FIX-19：只有系统文件 → NO_PACKAGE_DOCUMENTS（不是已就绪）");
 }
 {
-  // 2026-08-25 之前的真上传可能落成 external_link：有存储内容、不在系统目录下 → 兜底纳入，照常参与就绪
+  // 代码之外写进来、没写来源的上传会落成 external_link（按代码历史预期没有）：有存储内容、不在系统目录下 → 兜底纳入，照常参与就绪
   const legacy = pdf({ source: "external_link", parseStatus: "pending" });
   const r = assessPackageReadiness([pdf({}), legacy]);
   ok(!r.ready && r.code === "DOCUMENT_PROCESSING" && r.documentCount === 2 && r.pendingCount === 1, "FIX-19 兜底：external_link + 有存储地址 + 不在系统目录 → 计入候选（仍在解析就挡就绪）");

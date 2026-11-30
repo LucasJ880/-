@@ -184,7 +184,7 @@ async function main(): Promise<void> {
               "China Supplier Sourcing Brief",
               "Suppliers must quote FOB Ningbo and provide a 3 year warranty.",
             ].join("\n"),
-            charCount: 110,
+            charCount: 92,
             parseStatus: "done",
             extractionMethod: "unpdf",
           },
