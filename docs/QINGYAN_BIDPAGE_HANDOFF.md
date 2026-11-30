@@ -12,7 +12,7 @@
 
 | 项 | 值 |
 |---|---|
-| 当前 main | `a4844014`（#614 FIX-15 合并后，2026-11-30；BIDPAGE-7 分支已合入） |
+| 当前 main | `ede98fde`（#622 BIDPAGE-7 合并后；2026-11-30 10:56 UTC） |
 | 工作分支 | `claude/laughing-curie-2b9s1v`（每个 PR 合并后从最新 main 重开同名分支做下一个） |
 | BIDPAGE-1 | **已合并**（#557，`d1b0d3e2`，2026-11-23）；开关默认关，合并后页面无变化；生产部署：**已部署**——2026-11-23 04:41 UTC `release-drift`（workflow_dispatch，run 45113342662）读到线上 `deployedCommit = f9c73ba`，即 main 当时的最新提交，`d1b0d3e` 是它的祖先（中间只多了 FIX-21 的归档 #560）。合并后约 1.5 分钟那次查时线上还是 `212613e`（太早）。开关没设，页面与改版前相同（开关是否确实未设：未核实，会话看不到生产环境变量）；归档 `2026-11-23-bid-page-v2-shell`（主规格 `tender/bid-page` 13 条），归档 PR 见下表 |
 | BIDPAGE-3 | **已合并**（#564，`c376be86`，2026-11-23 09:31）；开关默认关；生产部署：**已部署**——2026-11-23 09:47 UTC `release-drift`（workflow_dispatch，run 45150109772）读到线上 `deployedCommit = c376be8`，与 main 一致；合并后约 1 分钟那次（run 45147965079）线上还是 `2a0eb96`（太早）。开关没设，页面与改版前相同（开关是否确实未设：未核实，会话看不到生产环境变量）；归档 `2026-11-23-quote-line-mode-persist`（主规格 `tender/quote-line-mode` 15 条、`tender/bid-page` 改 3 条），归档 PR 见下表 |
@@ -20,8 +20,9 @@
 | BIDPAGE-6 | **已合并**（#587，`8a866cd8`，2026-11-23 17:34 UTC）；开关默认关；生产部署：**已部署**——2026-11-23 17:48 UTC `release-drift`（workflow_dispatch，run 45231665741）读到线上 `deployedCommit = 8a866cd`，与 main 一致；合并后约 3 分钟那次（run 45229549529）线上还是 `5eade65`（太早）；开关没设，页面与改版前相同（开关是否确实未设：未核实，会话看不到生产环境变量）；归档 `2026-11-23-quote-one-step-confirm`（主规格新增 `tender/quote-one-step-confirm` 23 条、`tender/quote-line-mode` 改 2 条、`tender/bid-page` 改 3 条、`notifications/click-targets` 加 1 条；归档前在增量里补了新能力的 Purpose、把「按招标方价格表导出」正文缩到 500 字以内，主规格只由归档生成；1 个子代理逐字核对主规格与增量一致），归档 PR 见下表；报告 `docs/QINGYAN_BIDPAGE-6_REPORT.md` |
 | BIDPAGE-5 | **已合并**（#601，`d3d962eb`，2026-11-29 20:52 UTC）；开关默认关；生产部署：**已部署**——2026-11-29 21:10 UTC `release-drift`（workflow_dispatch，run 46310599800）读到线上 `deployedCommit = d3d962e`，即 #601 的合并提交；工作流报失败是因为 main 已前进到 `e87dc3c`（#603，只有交接文档）。合并后约 7 分钟那次（run 46309570869）线上还是 `79f1b1c`（太早）。开关没设，页面与改版前相同（开关是否确实未设：未核实，会话看不到生产环境变量）；归档 `2026-11-29-quote-margin-advice-market`（主规格新增 `tender/quote-margin-advice` 20 条；归档前增量已有 Purpose、每条正文都在 500 字以内，没再改；1 个子代理逐字核对主规格与增量），归档 PR 见下表；报告 `docs/QINGYAN_BIDPAGE-5_REPORT.md` |
 | BIDPAGE-2 | **已合并**（#608，`959a6352`，2026-11-30 02:45 UTC）；开关默认关；生产部署：**已部署**——2026-11-30 03:04 UTC `release-drift`（workflow_dispatch，run 46344748972）读到线上 `deployedCommit = 400c718`，与 main 一致，`959a635` 是它的祖先（之后只多了 #612 交接文档）；合并后约 1 分钟那次（run 46342896758）线上还是 `75445b2`（太早）。开关没设，页面与改版前相同（开关是否确实未设：未核实，会话看不到生产环境变量）；归档 `2026-11-30-bid-page-sourcing-step`（主规格新增 `tender/bid-page-sourcing` 22 条、`tender/bid-page` 改 3 条、`tender/rfq-supplier-attachment` 改 3 条、`tender/supplier-identity-guard` 改 1 条、`tender/rfq-web-entry` 加 2 条；1 个子代理按要求切块重放增量、与主规格逐字节比对，五个文件全部一致，未提到的要求逐字节未变，strict 172/172），归档 PR 见下表；报告 `docs/QINGYAN_BIDPAGE-2_REPORT.md` |
-| 正在做 | BIDPAGE-7 `bid-page-documents-step`：六维审查与交叉验证都已完成（都没有阻断，意见逐条处理，见报告 §4）；最终提交 `9cddc203` 上跑全量门禁，过了就开 PR、合并 |
-| 下一步 | 审查意见逐条处理 → 交叉验证 → 开 PR → 合并 → 归档；之后 BIDPAGE-8 |
+| BIDPAGE-7 | **已合并**（#622，`ede98fde`，2026-11-30 10:56 UTC）；开关默认关；生产部署：__DEPLOY__；归档 `2026-11-30-bid-page-documents-step`（主规格新增 `tender/bid-page-documents` 17 条、`tender/bid-page` 改 3 条），归档 PR 见下表；报告 `docs/QINGYAN_BIDPAGE-7_REPORT.md` |
+| 正在做 | BIDPAGE-7 归档小 PR；之后 BIDPAGE-8 |
+| 下一步 | BIDPAGE-8 `bid-page-zh-copy`（全中文 + 英文守卫，最后一个；要带的事见 §4 各 change 的「BIDPAGE-8 要做的」与 BIDPAGE-7 那条的「No-Go」） |
 
 | change | ID | 状态 | PR | 分支 |
 |---|---|---|---|---|
@@ -31,7 +32,7 @@
 | `quote-one-step-confirm` | BIDPAGE-6 | 已合并、已归档 | #587（合并 `8a866cd8`）；归档 #589（合并 `96113ce4`） | `claude/laughing-curie-2b9s1v` |
 | `quote-margin-advice-market` | BIDPAGE-5 | 已合并、已归档 | #601（合并 `d3d962eb`）；归档 #604（合并 `6caa3a99`） | `claude/laughing-curie-2b9s1v` |
 | `bid-page-sourcing-step` | BIDPAGE-2 | 已合并、已归档 | #608（合并 `959a6352`）；归档 #613（合并 `8566742c`） | `claude/laughing-curie-2b9s1v` |
-| `bid-page-documents-step` | BIDPAGE-7 | 审查与交叉验证完成，待开 PR | 未开 PR | `claude/laughing-curie-2b9s1v` |
+| `bid-page-documents-step` | BIDPAGE-7 | 已合并、归档中 | #622（合并 `ede98fde`）；归档小 PR（本次） | `claude/laughing-curie-2b9s1v` |
 | `bid-page-zh-copy` | BIDPAGE-8 | 未开始 | — | — |
 
 上线顺序：1 → 3 → 4 → 6 → 5 → 2 → 7 → 8。
@@ -138,7 +139,7 @@
   - **打开开关前必须修**：「下一步」对看不到金额的人在「起草询价 / 询价待批」两步写「另外：这一步要项目负责人或有财务查看权的同事来做」（`next-step.ts` 的 `RULES_NEEDING_AMOUNTS`），BIDPAGE-2 之后对能编辑的人不再成立（proposal 出入 8）。CHAIN-2e 已合并、`next-step.test.ts` 不再被占，**放到 BIDPAGE-7 一并改**（汇总接口已有 `documents.canGenerate` 可作「能编辑」的判断；要改主规格 `tender/bid-page`「看不到金额的人要做的事」那个场景）。
   - **RFQ-PDF-2 后合时要重录的测试基线**（交叉验证跑过合并结果）：`sourcing.test.ts` 钉的 `web-entry-pure.ts`、`attachment-view.ts` sha256，`sourcing-step.test.tsx` 的 `drawerNoReplyBy`、`drawerEmpty` 两个渲染基线，以及「改版前的「回复截止」照旧」那条对照（它的兜底文字改成「请尽快（项目没有截标日，或离截标不到一天）」）。按 `__tests__/sourcing-shared-render.tsx` 文件头重录即可，行为不受影响。
   - 询价区新页面模式没有轮次时那句按项目写权限（`canManage`）分：已离开组织、能看金额的负责人会看到「在上面的表里点「起草询价」」而表上没有按钮（边角，交叉验证 O3，不改）。
-- **BIDPAGE-7 的做法与留下的事**（细节见 `openspec/changes/bid-page-documents-step/design.md`，归档后在 `openspec/changes/archive/` 下；报告 `docs/QINGYAN_BIDPAGE-7_REPORT.md`）：
+- **BIDPAGE-7 的做法与留下的事**（细节见 `openspec/changes/archive/2026-11-30-bid-page-documents-step/design.md`；报告 `docs/QINGYAN_BIDPAGE-7_REPORT.md`）：
   - 新页面 ③ 是 `src/components/bid-page-v2/documents-step.tsx`（三组七行、以前生成的文件、`PriceExportOnly`），纯逻辑 `src/lib/bid-page-v2/documents/contract.ts`、以前做法的判定 `amount-risk.ts`、列表 `service.ts` + 新接口 `GET /api/projects/{id}/bid-page/documents`（项目写权限 + 开关，全部记录至多 500 份、不回 `metaJson`、金额门）。生成仍走既有 `POST /generate-pdf`，改版前的菜单、生成接口、列表接口一字没改。
   - 改版前菜单的首屏渲染 sha256 钉在 `documents-step.test.tsx`（录法 `__tests__/documents-shared-render.tsx`）；RFQ-PDF-2 分支上的菜单首屏也是同一个值，它后合不必重录（它只在生成成功后多显示一行提醒）。
   - 下载地址的写法（`downloadHrefOf`）是改版前菜单私有函数的另一份：测试从菜单源码里取出原函数逐例对照。以后改菜单的人可以把菜单改成用这一份。
@@ -172,7 +173,7 @@
 3. `TENDER_QUOTE_ENGINE_ENABLED` 在生产已开（未核实，任务书说已开）。
 3a. **FIX-26 的审计裁剪先合**（BIDPAGE-6）：新页面「另起新版」沿用既有修订审计，`beforeData` 里有原版的估算成本与毛利率（`sourceCost` / `sourceMargin`），没有财务查看权的组织管理员、项目管理员能在审计详情里读到（审查 ③ 实测）。FIX-26 计划写入侧去掉、读取侧裁剪。**BIDPAGE-5 起还包括「采用 AI 建议」的审计**：`QUOTE_UPDATED` 的 `beforeData` / `afterData` 里有 `sellingPrice` 与 `targetMarginPct`（`afterData.via = "ai_margin_advice"`），两数相乘就是成本（审查 ③ 实测）。
 3b. 生产上已有的待批准、已批准报价与负责人在职情况：跑 `docs/acceptance/bidpage-6/prod-check.sql`（只读）。负责人不是在职成员的项目，「提交给负责人」没人收到。
-3c. ~~「下一步」那句「这一步要项目负责人或有财务查看权的同事来做」改掉~~：BIDPAGE-7 已改（分支上，合并后生效）——添加供应商、起草询价只对不能在 ① 编辑的人写「这一步要本组织在职的项目负责人或项目管理员来做」，等批准写「批准要由审批中心里的审批人来做」，录报价 / 做报价 / 定报价三步照旧看金额。
+3c. ~~「下一步」那句「这一步要项目负责人或有财务查看权的同事来做」改掉~~：BIDPAGE-7 已改（#622 合并）——添加供应商、起草询价只对不能在 ① 编辑的人写「这一步要本组织在职的项目负责人或项目管理员来做」，等批准写「批准要由审批中心里的审批人来做」，录报价 / 做报价 / 定报价三步照旧看金额。
 3e. **BIDPAGE-7 的金额门只管新页面**（design D4）：同一批人经 `GET/POST /api/projects/{id}/generate-pdf`（项目写权限；整行记录含给客户的报价单 `metaJson` 合计；能生成内部项目分析）、`GET /api/projects/{id}/files` 里生成时建的 `ProjectDocument` 镜像与 `/api/files/projects/…` 文件代理（项目读权限，能读到内部项目分析正文里的我方报价）、`GET /api/projects/{id}`（`ourBidPrice` / `winningBidPrice`）、`GET /api/projects/{id}/bid-draft`（模型写的内部注，模型看过我方报价；③ 自己为起草提醒也读这个接口，页面只用 `gates`，但浏览器网络面板里看得到整份响应）仍拿得到同样的东西。打开开关前由 Lucas / Evan 明确接受，或另起一个 change 五处一起封（BIDPAGE-7 审查 ③ 实测）。
 3f. **以前做法生成、可能带金额的文件**（BIDPAGE-7 审查 ③1）：新页面已对看不到金额的人挡住；生产上有多少请跑（只读）：
     ```sql

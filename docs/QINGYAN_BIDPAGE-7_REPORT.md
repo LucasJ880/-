@@ -4,8 +4,8 @@
 |---|---|
 | TASKFLOW | BIDPAGE-7（Phase F（续）：标书与报价页改版） |
 | 任务书 | `docs/QINGYAN_BIDPAGE_BID_QUOTE_REDESIGN_TASKBRIEF.md` 的「BIDPAGE-7」、验收 1 / 8 / 9、附录 A、附录 C 决定 A / C 与判断 G；另收 BIDPAGE-2 proposal 出入 8 |
-| OpenSpec change | `openspec/changes/bid-page-documents-step/`：新能力 `tender/bid-page-documents`（17 条）；改 `tender/bid-page` 3 条（「下一步」是确定性的查表、新页面上刷新汇总、③ 对没有编辑权限的人说明） |
-| 合并 | （待填） |
+| OpenSpec change | `openspec/changes/archive/2026-11-30-bid-page-documents-step/`（已归档）：新能力 `tender/bid-page-documents`（17 条）；改 `tender/bid-page` 3 条（「下一步」是确定性的查表、新页面上刷新汇总、③ 对没有编辑权限的人说明） |
+| 合并 | #622，2026-11-30 合并（merge commit `ede98fde`）；GitHub CI 在 PR 头 `8e254ee0` 上通过 |
 | 基线 | 开工时 origin/main 是 `25b98d7d`（#618，FIX-19 归档合并后）。之后合入 main 两次（都用合并，不变基、不强推）：`5d69bf17` 合入 `cb5f912b`（TREE-6 #617 代码与 #619 / #620 文档，研究树一键送页）；`cebc1060` 合入 `a4844014`（FIX-15 #614，数字员工一次调用守截止时间；本 change 没有走数字员工队列的作业）。两次都没有冲突、都不碰本 change 的文件 |
 | 开关 | `TENDER_BID_PAGE_V2_ENABLED` + `TENDER_BID_PAGE_V2_ORG_ALLOWLIST`，默认关，与 BIDPAGE-1 ～ 6 同一组 |
 
