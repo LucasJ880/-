@@ -138,8 +138,11 @@ export type BidPageView = {
   expanded: BidPageSection;
   sections: Record<BidPageSection, { statusZh: string }>;
   quote: { decided: boolean; amount?: { value: number; currency: string } };
-  /** 看的人能不能看金额、报价功能开没开、能不能生成文件：新页面据此决定挂不挂既有区块 */
-  viewer: { canViewAmounts: boolean; quoteAvailable: boolean; canGenerate: boolean };
+  /**
+   * 看的人能不能看金额、报价功能开没开、能不能生成文件：新页面据此决定挂不挂既有区块。
+   * hasLegacyQuotes（BIDPAGE-8）：项目有改版前的报价单，且看的人看得到金额时才有（为真）；没有时不带这个键
+   */
+  viewer: { canViewAmounts: boolean; quoteAvailable: boolean; canGenerate: boolean; hasLegacyQuotes?: true };
 };
 
 const DAY = 86_400_000;

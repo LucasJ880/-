@@ -282,6 +282,22 @@ Sunny 现在手工怎么算（需求方 2026-11-22 提供的一份真实项目�
 | 价格表单位 Each / Pack / Box / Roll / Pair / Set / Case / Bag / kg / m / ft / sqft | 保留原文（与招标方价格表一致，导出原样写回），下拉附中文：个 / 包 / 盒 / 卷 / 双 / 套 / 箱 / 袋 / 千克 / 米 / 英尺 / 平方英尺（BIDPAGE-3 补；BIDPAGE-8 守卫列为例外） |
 | 加拿大税名 GST / HST / PST | 保留原文（BIDPAGE-3 补） |
 | 币种代码 CAD / CNY / USD / EUR / GBP | 加元 / 人民币 / 美元 / 欧元 / 英镑；选币种处写「人民币（CNY）」（BIDPAGE-3 补） |
+| Total Bid / Estimated Cost / Gross Profit / Gross Margin / Markup | 税前报价 / 成本合计 / 利润 / 毛利率 / 加成率（与新页面同一叫法；BIDPAGE-8 补） |
+| Cash Required / Financing Cost / Quote Version | 资金占用 / 资金使用 / 报价版本（BIDPAGE-8 补） |
+| Cost Breakdown / Unit Economics / Quantity Tiers / MOQ / FX | 成本构成 / 单位经济 / 数量分级 / 起订量 / 汇率（BIDPAGE-8 补） |
+| Landed / piece · box · container；Cost / Sell per Piece · Box；Containers (L1) | 每件 / 每箱 / 每柜到手成本（与新页面同一叫法）；每件 / 每箱到手成本、售价；柜数（第一级）（BIDPAGE-8 补） |
+| Award（标记 awarded）/ Financial Performance / Budget vs Actual / Original Budget | 标记中标 / 项目财务表现 / 预算对比实际 / 原始预算（BIDPAGE-8 补） |
+| Upload → Extract → Review → Confirm / Suggested Category | 上传 → 抽取 → 审核 → 确认 / 建议类别（BIDPAGE-8 补） |
+| RECONCILIATION_MISMATCH / CURRENCY_CONFIRMATION_REQUIRED / AMBIGUOUS_AMOUNT_COLUMN | 对账不符 / 要确认币种 / 金额列不明（BIDPAGE-8 补） |
+| Quote header / Terms & Conditions / exclusions / assumptions | 报价单抬头 / 条款 / 不包含的内容 / 前提假设（BIDPAGE-8 补） |
+| 编辑区栏名 Section / Item / Description / Qty / Unit price / Amount / Opt / Allow / Tax | 分组 / 项目 / 说明 / 数量 / 单价 / 金额 / 可选 / 暂列 / 计税；给客户看的预览、合计一行与分组名（Section A — Base Work 等）照旧英文（BIDPAGE-8 补） |
+| Margin risk / LOW · MEDIUM · HIGH / SUBCAT | 毛利风险 / 低 · 中 · 高 / 标记组（BIDPAGE-8 补） |
+| 模板行 Removal、Caulking、Painting repair、Foreman、Overtime、Lift、Fence / Protection、Garbage bin、Parking / Delivery、Testing / Inspection / ESA | 拆旧、打胶、补漆、工长、加班、升降车、围挡与成品保护、垃圾箱、停车与送货、检测与验收（含电气安全检验）（BIDPAGE-8 补；全表在 `src/lib/bid-page-v2/zh-copy/templates.ts`） |
+| 情景 Aggressive / Recommended / Target | 进攻 / 推荐 / 目标（BIDPAGE-8 补） |
+| Customs / container（「清关」） | 报关/柜（统一写「报关」；BIDPAGE-8 补） |
+| 业务类型 INSTALL_ONLY / SERVICE / CUSTOM | 只安装 / 服务 / 自定义（BIDPAGE-8 补） |
+| 关税建议的 confidence | 把握程度（高 / 中 / 低）（BIDPAGE-8 补） |
+| 修订版本（Revise） | 另起新版（与新页面同一叫法；BIDPAGE-8 补） |
 
 实现中遇到表里没有的英文界面词：先按最直白的中文翻，记进本表，随 PR 一并提交。
 

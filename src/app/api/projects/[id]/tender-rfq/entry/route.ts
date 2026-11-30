@@ -13,6 +13,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { isBidPageV2EnabledForOrg } from "@/lib/bid-page-v2/flags";
 import { isActiveOrgMemberOrSuper } from "@/lib/bid-page-v2/sourcing/amounts-gate";
 import { requirementsTabCopyV2 } from "@/lib/bid-page-v2/sourcing/copy";
+import { draftRfqZh, noGoZh } from "@/lib/bid-page-v2/zh-copy/rewrite";
 import { requireProjectReadAccess } from "@/lib/projects/access";
 import { loadRfqWebEntry } from "@/lib/tender-rfq/web-entry";
 import { loadRfqApprovalInfo, loadRfqSendEmails } from "@/lib/tender-rfq/web-entry-approval";
@@ -59,8 +60,10 @@ export async function GET(request: NextRequest, { params }: Params) {
       ...body.state,
       message: requirementsTabCopyV2(body.state.message),
       action: body.state.action ? { ...body.state.action, label: requirementsTabCopyV2(body.state.action.label) } : null,
-      warnings: body.state.warnings.map(requirementsTabCopyV2),
+      // BIDPAGE-8：提醒里不写「No-Go」、「问供应商要价」写成新页面上的按钮名「起草询价」（这个接口只给网页；Muse 不走这条路，不变）
+      warnings: body.state.warnings.map((w) => draftRfqZh(noGoZh(requirementsTabCopyV2(w)))),
     },
+    ...(body.decisionNoGoZh ? { decisionNoGoZh: draftRfqZh(noGoZh(body.decisionNoGoZh)) } : {}),
     bidPage: { hasCloseDate: !!access.project.closeDate },
   });
 }

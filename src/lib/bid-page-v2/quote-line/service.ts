@@ -171,8 +171,8 @@ export async function listLineQuotes(input: { projectId: string; orgId: string; 
 
 export async function createLineQuote(input: { projectId: string; orgId: string; userId: string; businessType: BusinessType; name?: string | null }): Promise<{ id: string; entryMode: "LINE" | null; proModeHref: string }> {
   if (input.businessType !== "SUPPLY_ONLY") {
-    // 供货加安装 / 长期供货协议：照改版前的模板建好，从专业模式打开
-    const q = await createEngineQuote({ projectId: input.projectId, orgId: input.orgId, userId: input.userId, quoteType: BUSINESS_TYPE_TO_QUOTE_TYPE[input.businessType], name: input.name ?? null });
+    // 供货加安装 / 长期供货协议：照改版前的模板建好，从专业模式打开；BIDPAGE-8：模板行说明写中文（类别、计算方式、取值不变）
+    const q = await createEngineQuote({ projectId: input.projectId, orgId: input.orgId, userId: input.userId, quoteType: BUSINESS_TYPE_TO_QUOTE_TYPE[input.businessType], name: input.name ?? null, templateZh: true });
     return { id: q.id, entryMode: null, proModeHref: proModeHrefOf(input.projectId, q.id) };
   }
   const schedule = await usableSchedule(input.projectId);

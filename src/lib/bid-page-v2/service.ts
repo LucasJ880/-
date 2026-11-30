@@ -106,5 +106,11 @@ export async function loadBidPageFacts(input: { project: NextStepProject; userId
 
 export async function loadBidPageView(input: { project: NextStepProject; userId: string; access: BidPageAccess; now?: Date }): Promise<BidPageView> {
   const now = input.now ?? new Date();
-  return decideBidPageNextStep(await loadBidPageFacts({ ...input, now }));
+  const [facts, legacyQuotes] = await Promise.all([
+    loadBidPageFacts({ ...input, now }),
+    // BIDPAGE-8：有没有改版前的报价单（与旧报价单列表接口同一条件 orgId 为空）；只给看得到金额的人数，「更多」里据此列「旧版报价单」
+    input.access.canViewAmounts ? db.projectQuote.count({ where: { projectId: input.project.id, orgId: null } }) : Promise.resolve(0),
+  ]);
+  const view = decideBidPageNextStep(facts);
+  return legacyQuotes > 0 ? { ...view, viewer: { ...view.viewer, hasLegacyQuotes: true } } : view;
 }

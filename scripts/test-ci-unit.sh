@@ -645,6 +645,10 @@ NODE_ENV=test npx tsx src/lib/bid-page-v2/__tests__/sourcing-db.isolated.test.ts
 npx tsx src/lib/bid-page-v2/__tests__/documents.test.ts
 npx tsx src/components/bid-page-v2/__tests__/documents-step.test.tsx
 NODE_ENV=test npx tsx src/lib/bid-page-v2/__tests__/documents-db.isolated.test.ts
+npx tsx src/lib/bid-page-v2/__tests__/zh-copy.test.ts
+npx tsx src/lib/bid-page-v2/__tests__/zh-guard.test.ts
+npx tsx src/components/quote-engine/__tests__/pro-mode-zh.test.tsx
+NODE_ENV=test npx tsx src/lib/bid-page-v2/__tests__/zh-copy-db.isolated.test.ts
 # FIX-26a（openspec change quote-pdf-no-margin）：报价单 PDF 永远不印利润率
 npx tsx src/lib/quote/__tests__/export-customer-pdf.test.ts
 # FIX-26（openspec change legacy-quote-finance-gate）：旧报价单的财务查看裁剪（纯函数 + 渲染 + 源码断言）与审计详情裁剪守卫，无 DB

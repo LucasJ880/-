@@ -11,6 +11,7 @@ import { requireProjectReadAccess } from "@/lib/projects/access";
 import { hasOrgRole, hasProjectRole, isSuperAdmin } from "@/lib/rbac/roles";
 import { isWebNextStepEnabledForOrg } from "@/lib/tender-next-step/flags";
 import { loadWebNextStep } from "@/lib/tender-next-step/service";
+import { nextStepCopyForOrg } from "@/lib/bid-page-v2/zh-copy/server";
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id: projectId } = await params;
@@ -51,5 +52,6 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     userId: user.id,
     canManage,
   });
-  return NextResponse.json({ view });
+  // BIDPAGE-8：新页面开关对本组织开着时，卡上「问供应商要价」写成「起草询价」（新页面上的按钮名）、「No-Go」写成不投；关着时原样
+  return NextResponse.json({ view: nextStepCopyForOrg(orgId, view) });
 }

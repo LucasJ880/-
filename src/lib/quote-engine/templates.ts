@@ -4,8 +4,13 @@
  */
 
 import type { CostLinePayload, EngineConfig, TierPayload } from "./contract";
+import { templateDescriptionZh } from "@/lib/bid-page-v2/zh-copy/templates";
 
 type Seed = Omit<CostLinePayload, "id">;
+
+/** BIDPAGE-8：新页面新建时说明写中文（只换说明；类别、计算方式、取值不变）。不传 = 与改动前逐项相同 */
+type TemplateOpts = { zh?: boolean };
+const withZh = (lines: Seed[], opts?: TemplateOpts): Seed[] => (opts?.zh ? lines.map((l) => ({ ...l, description: templateDescriptionZh(l.description) })) : lines);
 
 const L = (p: Partial<Seed> & Pick<Seed, "category" | "description" | "calculationType">): Seed => ({
   sortOrder: 0,
@@ -28,8 +33,8 @@ const L = (p: Partial<Seed> & Pick<Seed, "category" | "description" | "calculati
 });
 
 /** Template A：Supply + Install（国内采购 → 加拿大进口 → 本地安装）的章节骨架 */
-export function templateSupplyInstallLines(): Seed[] {
-  return [
+export function templateSupplyInstallLines(opts?: TemplateOpts): Seed[] {
+  return withZh([
     L({ category: "PROCUREMENT", subcategory: "Procurement", description: "Product（供应商货值）", calculationType: "PER_UNIT", unit: "unit", sourceCurrency: "CNY" }),
     L({ category: "LOGISTICS", subcategory: "Logistics", description: "China domestic freight", calculationType: "FIXED" }),
     L({ category: "FREIGHT", subcategory: "Logistics", description: "Ocean freight", calculationType: "PER_CONTAINER", unit: "container" }),
@@ -62,12 +67,12 @@ export function templateSupplyInstallLines(): Seed[] {
     L({ category: "OTHER", subcategory: "Commercial", description: "Cash allowance（(直接成本+关税) × 1%）", calculationType: "PCT_ON_COST_SUBTOTAL", rate: 1 }),
     L({ category: "COMMISSION", subcategory: "Commercial", description: "销售提成（毛利 × 30%，从毛利中扣）", calculationType: "PCT_OF_GROSS_PROFIT", rate: 30 }),
     L({ category: "CONTINGENCY", subcategory: "Commercial", description: "Contingency（% of direct cost）", calculationType: "PERCENT_OF_COST", calculationBase: "DIRECT_COST", included: false }),
-  ].map((s, i) => ({ ...s, sortOrder: (i + 1) * 10 }));
+  ].map((s, i) => ({ ...s, sortOrder: (i + 1) * 10 })), opts);
 }
 
 /** Template A′：Supply Only（供货不安装）——采购/进口/工程支持 + Sunny 链，无安装与现场段 */
-export function templateSupplyOnlyLines(): Seed[] {
-  return [
+export function templateSupplyOnlyLines(opts?: TemplateOpts): Seed[] {
+  return withZh([
     L({ category: "PROCUREMENT", subcategory: "Procurement", description: "Product（供应商货值）", calculationType: "PER_UNIT", unit: "unit", sourceCurrency: "CNY" }),
     L({ category: "LOGISTICS", subcategory: "Logistics", description: "China domestic freight", calculationType: "FIXED" }),
     L({ category: "FREIGHT", subcategory: "Logistics", description: "Ocean freight", calculationType: "PER_CONTAINER", unit: "container" }),
@@ -83,15 +88,15 @@ export function templateSupplyOnlyLines(): Seed[] {
     L({ category: "OTHER", subcategory: "Commercial", description: "Cash allowance（(直接成本+关税) × 1%）", calculationType: "PCT_ON_COST_SUBTOTAL", rate: 1 }),
     L({ category: "COMMISSION", subcategory: "Commercial", description: "销售提成（毛利 × 30%，从毛利中扣）", calculationType: "PCT_OF_GROSS_PROFIT", rate: 30 }),
     L({ category: "CONTINGENCY", subcategory: "Commercial", description: "Contingency（% of direct cost）", calculationType: "PERCENT_OF_COST", calculationBase: "DIRECT_COST", included: false }),
-  ].map((s, i) => ({ ...s, sortOrder: (i + 1) * 10 }));
+  ].map((s, i) => ({ ...s, sortOrder: (i + 1) * 10 })), opts);
 }
 
 /** Template B：Standing Offer 的成本行骨架（单位经济在 engine.standingOffer，分级在 tiers） */
-export function templateStandingOfferLines(): Seed[] {
-  return [
+export function templateStandingOfferLines(opts?: TemplateOpts): Seed[] {
+  return withZh([
     L({ category: "FINANCING", subcategory: "Commercial", description: "Financing（% of revenue）", calculationType: "PERCENT_OF_REVENUE" }),
     L({ category: "ADMIN", subcategory: "Commercial", description: "Admin（% of revenue）", calculationType: "PERCENT_OF_REVENUE" }),
-  ].map((s, i) => ({ ...s, sortOrder: (i + 1) * 10 }));
+  ].map((s, i) => ({ ...s, sortOrder: (i + 1) * 10 })), opts);
 }
 
 export function defaultEngineConfig(quoteType: string): EngineConfig {

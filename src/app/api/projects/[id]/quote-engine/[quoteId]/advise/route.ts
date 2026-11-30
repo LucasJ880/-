@@ -6,6 +6,7 @@
  */
 import { NextResponse, type NextRequest } from "next/server";
 import { requireQuoteAccess } from "@/lib/quote-engine/access";
+import { quoteEngineErrorForProject } from "@/lib/bid-page-v2/zh-copy/server";
 import { getQuote, computeForQuote } from "@/lib/quote-engine/service";
 import { AdvisorError, adviseDutyRate, adviseMargin } from "@/lib/quote-engine/advisors";
 import { PROCUREMENT_CATEGORIES } from "@/lib/quote-engine/contract";
@@ -49,7 +50,7 @@ export async function POST(request: NextRequest, ctx: { params: Promise<{ id: st
     }
     return NextResponse.json({ error: "kind 必须是 duty | margin" }, { status: 400 });
   } catch (e) {
-    if (e instanceof AdvisorError) return NextResponse.json({ code: e.code, error: e.message }, { status: e.code === "ADVISOR_UNAVAILABLE" ? 503 : 422 });
+    if (e instanceof AdvisorError) return NextResponse.json({ code: e.code, error: quoteEngineErrorForProject(access.project, e.message) }, { status: e.code === "ADVISOR_UNAVAILABLE" ? 503 : 422 });
     const msg = e instanceof Error ? e.message : "建议器失败";
     return NextResponse.json({ error: msg }, { status: 500 });
   }
