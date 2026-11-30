@@ -12,7 +12,7 @@
  */
 import * as React from "react";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 import { CostImportPanel } from "../cost-import-panel";
@@ -155,6 +155,14 @@ console.log("\n━━━ 4. 给客户的报价单保留英文；旧行说明的�
   ok(!/\bzh\b/.test(totals) && ["Subtotal", "Taxable", "Total"].every((w) => totals.includes(w)), "给客户的报价单编辑区下面的合计一行：照旧英文（客户看的）");
   ok(/\{zh \? <span className="shrink-0 text-\[10px\] text-muted" data-testid="cost-line-category-zh">\{COST_CATEGORY_LABELS_ZH\[l\.category\] \?\? l\.category\}<\/span> : null\}/.test(pcc), "中文模式下成本明细每行多一个中文类别名");
   ok(/<input disabled=\{!editable\} value=\{l\.description\} onChange=\{\(e\) => updateLine\(l\.id, \{ description: e\.target\.value \}\)\}/.test(pcc) && !/description: zh/.test(pcc), "行说明照旧是输入框里的原文，不按中文模式改写（保存时不会写回中文）");
+  // 写进库的取值在中文模式下照旧（审查 ②③、交叉验证）
+  ok(/tierName: `Level \$\{ts\.length \+ 1\}`,/.test(pcc) && !/tierName: zh/.test(pcc), "中文模式新加分级的默认名照旧写 Level n（会进给客户的报价行）");
+  ok(/<input value=\{zh \? \(isAutoQuoteTitle\(header\.name, q\.quoteType\) \? "" : header\.name\) : header\.name\}/.test(pcc) && !/quoteTitleZh\(header\.name/.test(pcc), "名称框：中文模式下系统拼的默认标题不显示（空着），不换成中文（编辑后不会把中文写回库）");
+  const zhSave = pcc.slice(pcc.indexOf("if (!res.ok) setMsg(zh ?"), pcc.indexOf(": `${json.error ?? \"保存失败\"}"));
+  const zhTrans = pcc.slice(pcc.indexOf(": zh ? `${json.error ?? PCC_ZH.failed}"), pcc.indexOf(": `${json.error ?? \"失败\"}"));
+  const cqbSrc = read("customer-quote-builder.tsx");
+  const zhBuilderSave = cqbSrc.slice(cqbSrc.indexOf("setMsg(zh ? `${json.error === \"输入校验失败\""), cqbSrc.indexOf(": `${json.code ?? \"\"} ${json.error ?? \"保存失败\"}"));
+  ok([zhSave, zhTrans, zhBuilderSave].every((t) => t.length > 20 && t.includes("detailsZh(json.details)") && !t.includes("JSON.stringify")), "中文模式下保存 / 改状态 / 保存给客户的报价单的报错不拼 JSON（只过 detailsZh）", [zhSave.length, zhTrans.length, zhBuilderSave.length]);
 }
 
 console.log("\n━━━ 5. 专业模式页的判定 ━━━");
@@ -162,11 +170,17 @@ console.log("\n━━━ 5. 专业模式页的判定 ━━━");
   const page = readFileSync("src/app/(main)/projects/[id]/quote-engine/[quoteId]/page.tsx", "utf8");
   const server = readFileSync("src/lib/bid-page-v2/zh-copy/server.ts", "utf8");
   const fn = server.slice(server.indexOf("export async function resolveProModeZh("));
-  const fnSess = server.slice(server.indexOf("export async function resolveProModeZhForSession"), server.indexOf("export async function resolveProModeZh("));
+  const fnSess = server.slice(server.indexOf("export async function resolveProModeZhForCookies"), server.indexOf("export async function resolveProModeZh("));
   ok(/const zh = await resolveProModeZh\(id\);/.test(page) && fn.indexOf("if (!isBidPageV2EnvOn()) return false;") > 0 && fn.indexOf("if (!isBidPageV2EnvOn()) return false;") < fn.indexOf("cookies()"), "page.tsx 调 resolveProModeZh；开关没设时先返回、不读 cookie 不读库");
   ok(/const access = await requireProjectReadAccess\(/.test(fnSess) && /if \(access instanceof NextResponse\) return false;/.test(fnSess) && /return proModeZhFor\(access\.project\);/.test(fnSess) && !/db\./.test(fnSess), "判定先过项目读权限（与项目接口同一条规则），读不了一律 false；不自己查库");
   const pccSrc = read("pricing-control-center.tsx");
   ok(["CostImportPanel", "CustomerQuoteBuilder", "TenderBidPanel", "AwardProjectPanel"].every((c) => new RegExp(`<${c} [^\\n]*zh=\\{zh\\} />`).test(pccSrc)), "报价测算把中文标记往下传给四个子块");
+  // 13 个专业模式接口（[quoteId] 下 12 个 + tender-bid）：QuoteEngineError 的说明都过 quoteEngineErrorForProject
+  const routeDir = "src/app/api/projects/[id]/quote-engine";
+  const routes = [...(readdirSync(`${routeDir}/[quoteId]`, { recursive: true }) as string[]).filter((f) => f.endsWith("route.ts")).map((f) => `${routeDir}/[quoteId]/${f}`), `${routeDir}/tender-bid/route.ts`];
+  const unwrapped = routes.filter((f) => { const t = readFileSync(f, "utf8"); return /error: e\.message/.test(t) || !/quoteEngineErrorForProject\((access\.)?project, e\.message\)/.test(t); });
+  ok(routes.length === 13 && unwrapped.filter((f) => !f.endsWith("/advise/route.ts")).length === 0, "专业模式接口的报错出口都过中文改写（不原样给 e.message）", unwrapped);
+  ok(/quoteEngineErrorForProject\(access\.project, e\.message\)/.test(readFileSync(`${routeDir}/[quoteId]/advise/route.ts`, "utf8")), "AI 建议接口的报错也过中文改写");
   const bid = read("tender-our-bid.tsx");
   const cStart = bid.indexOf("export function TenderOurBidCard");
   const card = bid.slice(cStart, bid.indexOf("\n}\n", cStart) + 2);

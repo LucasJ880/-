@@ -56,7 +56,7 @@
 - **否决：把认得的英文原说明映射成中文显示**：输入框显示的与存储里的不一致，保存时会把中文写回去。
 
 ### D6：服务端说明在出口按开关换
-- **做法**：`zh-copy/server.ts` 提供 `quoteEngineErrorForProject(project, message)`：中文模式（与 D1 同一判定 `proModeZhFor`）时按 `rewrite.ts` 的表把认得的几句换成中文（整句正则，括号里照抄的原因保留），其余原样；开关没开时不读库、原样。专业模式页会调的 12 个接口出口（`quote-engine/[quoteId]/*` 与 `tender-bid`）都过它；改版前的新建接口不过。
+- **做法**：`zh-copy/server.ts` 提供 `quoteEngineErrorForProject(project, message)`：中文模式（与 D1 同一判定 `proModeZhFor`）时按 `rewrite.ts` 的表把认得的几句换成中文（整句正则，括号里照抄的原因保留），其余原样；开关没开时不读库、原样。专业模式页会调的 13 个接口出口（`quote-engine/[quoteId]/*` 12 个含 AI 建议，与 `tender-bid`）都过它（测试逐个核）；改版前的新建接口不过。
 - 确定性分析：`analyzeQuote` 加可选 `zh`（D2 同一写法，不传逐字不变），分析接口按 `proModeZhFor(access.project)` 传。
 - 只在显示时换的几句（组件中文分支里调 `rewrite.ts`）：试算的英文提示（「缺 rate」、比例、标记组、成本百分比的基数等；`computeQuote` 不改）、报错明细（`detailsZh`：试算类明细写成中文、输入校验的原始明细不写，不再拼 JSON）、导入记录里的英文说明、预算备注与预算接口的报错、我方报价说明里的「Approved Quote」、默认情景名（`DEFAULT_SCENARIOS` 的三个）、系统拼的默认标题（`PROJECT_SUPPLY_INSTALL v1` → 供货加安装 v1；名称输入框里不显示它）、版本历史与客户 PDF 列表里的生成文件标题（③ 同一个中文名）。存储都不改。
 - 「由内部成本生成草稿」的说明与 AI 建议接口的报错：服务端按 `proModeZhFor` 写中文（审查 ①⑥）。

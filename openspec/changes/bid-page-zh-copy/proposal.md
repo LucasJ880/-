@@ -35,9 +35,9 @@ TASKFLOW：BIDPAGE-8（Phase F（续）：标书与报价页改版，最后一�
 5. **询价抽屉不改**：抽屉 `rfq-web-entry-drawer.tsx` 也被还没合并的 RFQ-PDF-2（分支 `claude/adoring-feynman-w8btkv`）改着。交接里留给本 change 的两处：撞锁出路改在送审接口的出口做（效果相同）；「目的地（可空）」与新页面「（可不填）」两种写法都是中文、不影响验收第 1 条，留到 RFQ-PDF-2 合并后的小改动。抽屉里的「如 Edmonton, AB」是地名示例，不改。
 6. **共用服务端说明里的「问供应商要价」不换**：询价单附件失败、执行失败等说明网页与 Muse 共用同一句（BIDPAGE-2 定的），换了 Muse 也会变；新页面上的共用面板已在前端换成「起草询价」（BIDPAGE-2）。本 change 只换项目页「下一步」卡（只在网页）。
 7. **确定性分析的中文写法改在 `analyze.ts`**：任务书没列；分析是专业模式页上的一块，英文句子由服务端拼，只能在服务端按开关写中文（与报错同一做法；不传时逐字不变）。
+8. **工作台页签上的「下一步」卡文字会变**：任务书 Out of scope「不动工作台页」；但「下一步」卡就渲染在工作台页签上，开关开着时它写「起草询价」「不投」（组件一字不改，只在接口出口按开关换，附录 C 决定 A）。从工作台点进专业模式页，开关开着时也是中文。这是对「不动工作台页」的一处明示例外。
 9. **交接里另两处的去向**：审批面板里的「PDF」按「文件格式」白名单放行；生成文件里的英文栏目名（同事任务单等）只在文件里、不上页面，不改。共用组件（询价抽屉、询价区、审批面板）不在守卫扫描范围：它们归别的轨道，新页面写法由 BIDPAGE-2 的测试管，现扫只有抽屉里的地名示例「如 Edmonton, AB」。
 10. **已知仍是英文、按设计不改的**：给客户的行的默认值「New item / lot」（客户看的）、浏览器自带的文件选择框（随浏览器语言）、泄露自检列出的内部键名（只给开发看、很少出现）。
-8. **工作台页签上的「下一步」卡文字会变**：任务书 Out of scope「不动工作台页」；但「下一步」卡就渲染在工作台页签上，开关开着时它写「起草询价」「不投」（组件一字不改，只在接口出口按开关换，附录 C 决定 A）。从工作台点进专业模式页，开关开着时也是中文。这是对「不动工作台页」的一处明示例外。
 
 ## Capabilities
 
@@ -59,7 +59,7 @@ TASKFLOW：BIDPAGE-8（Phase F（续）：标书与报价页改版，最后一�
   - `src/app/(main)/projects/[id]/quote-engine/[quoteId]/page.tsx`：判定后给组件传中文标记；
   - `src/components/quote-engine/` 下 `pricing-control-center.tsx`、`cost-import-panel.tsx`、`customer-quote-builder.tsx`、`tender-our-bid.tsx`（只动 `TenderBidPanel`）、`award-project-panel.tsx`：可选的中文标记，不传时逐字不变；
   - `src/lib/quote-engine/templates.ts`：三个模板函数可选中文说明（默认不变）；`service.ts`：`createEngineQuote` 可选 `templateZh`（不传不变）；`analyze.ts`：可选 `zh`（不传不变）；`contract.ts` 不动；
-  - 新页面新建报价的服务（BIDPAGE-3）传 `templateZh`；专业模式的 12 个接口出口（`quote-engine/[quoteId]/*`、`tender-bid`）报错过 `quoteEngineErrorForProject`，分析接口按开关传 `zh`；
+  - 新页面新建报价的服务（BIDPAGE-3）传 `templateZh`；专业模式的 13 个接口出口（`quote-engine/[quoteId]/*` 12 个含 AI 建议、`tender-bid`）报错过 `quoteEngineErrorForProject`，分析接口按开关传 `zh`；
   - 项目页「下一步」卡接口、网页询价入口接口（已有的开关开分支里）、送审接口（撞锁出路）：开关开着时换写法；
   - `src/lib/bid-page-v2/service.ts`：汇总多给 `viewer.hasLegacyQuotes`；`flags.ts`：只看总开关的判定；`documents/contract.ts`：No-Go 改写改用共用的那一条；
   - `src/components/bid-page-v2/bid-page-v2.tsx`：旧版报价单进「更多」。

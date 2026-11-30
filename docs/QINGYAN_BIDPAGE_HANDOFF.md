@@ -156,7 +156,7 @@
   - 本地浏览器抽检的坑（演示数据在会话草稿区，不入库）：`qingyan_dev` 的演示组织要配 `modulesJson`（`{ enabled: ["bids","projects","supply_chain"] }`）——有成员身份时路由门要求模块已配置，空配置一律把普通成员送去 `/tasks`（上面「本地浏览器抽检的演示账号」那条的原因就是这个）；「能编辑、看不到金额」的人要是项目管理员（operator 没有项目写权限）、岗位不能带 `project.finance.read`（系统的「招投标」岗位带 assigned 范围的财务查看权）；开发服务器要 `QINGYAN_ALLOWED_DB_ENDPOINT_PREFIXES=localhost` 才能建审批卡（不设时本机写入被运行隔离拦下，送审回 500「生成审批卡没有成功」），要 `CHROME_EXECUTABLE_PATH=/opt/pw-browsers/chromium` 才能生成询价单 PDF；真实发信另有 `QINGYAN_ALLOW_REAL_EMAIL_NON_PROD`，不设，抽检也不点「批准并发送」。
 - **BIDPAGE-8 的做法与留下的事**（细节见 `openspec/changes/bid-page-zh-copy/design.md`；报告 `docs/QINGYAN_BIDPAGE-8_REPORT.md`）：
   - 中文文案全在 `src/lib/bid-page-v2/zh-copy/`（labels / templates / pro-mode / rewrite / server）。专业模式五个组件只用 `zh ? 中文 : 原文`（原文不动；`zh` 只出现在条件判断、默认 false 的参数、可选属性、往下传四处），page.tsx 用 `resolveProModeZh` 判定（总开关没设不读库）。
-  - 开关关 = main 的证明：`src/lib/bid-page-v2/__tests__/zh-scan.ts` 的「关投影」指纹钉在 `pro-mode-zh.test.tsx`（main `be7f6ebb` 上录）。**以后有人改这五个组件的原文（不在 zh 分支里），指纹会变、测试会失败**：确认是有意改的，就在 main 上用 `offFingerprint` 重录（录法见该测试文件头）。
+  - 开关关 = main 的证明：`src/lib/bid-page-v2/__tests__/zh-scan.ts` 的「关投影」指纹钉在 `pro-mode-zh.test.tsx`（main `9b7ad503` 上录；版本历史抽屉也在内）。**以后有人改这五个组件的原文（不在 zh 分支里），指纹会变、测试会失败**：确认是有意改的，就在 main 上用 `offFingerprint` 重录（录法见该测试文件头）。
   - 询价抽屉 `rfq-web-entry-drawer.tsx` 没改（未合并的 RFQ-PDF-2 也改它）：撞锁出路在送审接口出口去链接；「目的地（可空）」与新页面「（可不填）」两种写法**留到 RFQ-PDF-2 合并后**的小改动。
   - 网页与 Muse 共用的服务端说明里的「问供应商要价」（附件失败、执行失败等）没换：换了 Muse 也变；新页面上的共用面板 BIDPAGE-2 已在前端换。
   - 与在途轨道：FIX-18（`claude/zen-turing-azudvx-fix18`，未合并）只与本 change 共用 `scripts/test-all.sh`、`scripts/test-ci-unit.sh`，`git merge-tree` 无冲突；RFQ-PDF-2 与本 change 无共同文件（它与 main 在 `generate-docs.ts` 上另有冲突）；FIX-26 已在 main。

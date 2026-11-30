@@ -18,7 +18,7 @@
 
 #### Scenario: 预览
 - **WHEN** 中文模式下渲染给客户的报价单预览
-- **THEN** 表头仍是 Item / Description / Qty / Unit / Unit Price / Amount，合计仍是 Subtotal / Total；预览标题写「给客户的报价单预览（只含公开字段；没有成本、佣金、利润）」（`npx tsx src/components/quote-engine/__tests__/pro-mode-zh.test.tsx`）
+- **THEN** 表头仍是 Item / Description / Qty / Unit / Unit Price / Amount，合计仍是 Subtotal / Total；预览标题写「给客户的报价单预览（只含公开字段；没有成本、销售提成、利润）」（`npx tsx src/components/quote-engine/__tests__/pro-mode-zh.test.tsx`）
 
 ### Requirement: 中文标签表
 系统 SHALL 提供计算方式、定价方式、成本类别、报价状态、业务类型的中文标签表，术语按附录 A（例：按售价倒扣写「目标毛利率（按售价）」，成本加成写「成本加成率（按成本）」，草稿 / 待批准 / 已批准 / 已被新版替代 / 已中标 / 已作废）。原来的标签表 SHALL NOT 改变。

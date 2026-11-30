@@ -34,7 +34,7 @@ async function main() {
   const { db } = await import("@/lib/db");
   const { createSession } = await import("@/lib/auth/session");
   const { seedOrgAuthorizationProfiles } = await import("@/lib/authorization/seed-org-profiles");
-  const { resolveProModeZhForSession } = await import("../zh-copy/server");
+  const { resolveProModeZhForCookies } = await import("../zh-copy/server");
   const { englishLeftover } = await import("./zh-scan");
   const { createLineQuote } = await import("../quote-line/service");
   const { createEngineQuote, transitionQuote } = await import("@/lib/quote-engine/service");
@@ -122,20 +122,20 @@ async function main() {
     /* ======================= 1. 专业模式页的判定 ======================= */
     console.log("— 1. resolveProModeZh");
     const tokenOf = async (u: string) => createSession({ sub: u, email: email(u), role: "user" });
-    const [tOwner, tPadmin, tOut] = [await tokenOf(OWNER), await tokenOf(PADMIN), await tokenOf(OUTSIDER)];
+    const [tOwner, tPadmin, tOut] = [`qy_session=${await tokenOf(OWNER)}`, `qy_session=${await tokenOf(PADMIN)}`, `qy_session=${await tokenOf(OUTSIDER)}`];
     v2Off();
-    ok((await resolveProModeZhForSession(P, tOwner)) === false, "开关没设：false（负责人看自己的招投标项目也是——说明没读库就返回了）");
+    ok((await resolveProModeZhForCookies(P, tOwner)) === false, "开关没设：false（负责人看自己的招投标项目也是——说明没读库就返回了）");
     const serverSrc = readFileSync("src/lib/bid-page-v2/zh-copy/server.ts", "utf8");
     const fnPage = serverSrc.slice(serverSrc.indexOf("export async function resolveProModeZh("));
-    const fnSess = serverSrc.slice(serverSrc.indexOf("export async function resolveProModeZhForSession"), serverSrc.indexOf("export async function resolveProModeZh("));
+    const fnSess = serverSrc.slice(serverSrc.indexOf("export async function resolveProModeZhForCookies"), serverSrc.indexOf("export async function resolveProModeZh("));
     ok(fnPage.indexOf("if (!isBidPageV2EnvOn()) return false;") > 0 && fnPage.indexOf("if (!isBidPageV2EnvOn()) return false;") < fnPage.indexOf("cookies()") && fnSess.indexOf("if (!isBidPageV2EnvOn()) return false;") > 0 && fnSess.indexOf("if (!isBidPageV2EnvOn()) return false;") < fnSess.indexOf("requireProjectReadAccess"), "源码：先看总开关，没开不读 cookie、不碰库");
     v2On(ORG);
-    ok((await resolveProModeZhForSession(P, tOwner)) === true && (await resolveProModeZhForSession(P, tPadmin)) === true, "开关开、组织在名单里、招投标项目、看的人能读这个项目（负责人 / 项目管理员）：true");
-    ok((await resolveProModeZhForSession(PNT, tOwner)) === false && (await resolveProModeZhForSession(`nope_${stamp}`, tOwner)) === false, "不是招投标项目 / 没有这个项目：false");
-    ok((await resolveProModeZhForSession(P, tOut)) === false && (await resolveProModeZhForSession(P, null)) === false && (await resolveProModeZhForSession(P, "not-a-token")) === false, "别的组织的人、没登录、坏令牌：false（页面语言不透露项目在不在、属于哪个组织）");
-    ok((await resolveProModeZhForSession(PPEND, tPadmin)) === false, "还没分派的项目（项目接口对非超管当不存在）：false");
+    ok((await resolveProModeZhForCookies(P, tOwner)) === true && (await resolveProModeZhForCookies(P, tPadmin)) === true, "开关开、组织在名单里、招投标项目、看的人能读这个项目（负责人 / 项目管理员）：true");
+    ok((await resolveProModeZhForCookies(PNT, tOwner)) === false && (await resolveProModeZhForCookies(`nope_${stamp}`, tOwner)) === false, "不是招投标项目 / 没有这个项目：false");
+    ok((await resolveProModeZhForCookies(P, tOut)) === false && (await resolveProModeZhForCookies(P, null)) === false && (await resolveProModeZhForCookies(P, "qy_session=not-a-token")) === false && (await resolveProModeZhForCookies(P, "other=1")) === false, "别的组织的人、没登录、坏令牌：false（页面语言不透露项目在不在、属于哪个组织）");
+    ok((await resolveProModeZhForCookies(PPEND, tPadmin)) === false, "还没分派的项目（项目接口对非超管当不存在）：false");
     v2On();
-    ok((await resolveProModeZhForSession(PB, tOut)) === true && (await resolveProModeZhForSession(PB, tOwner)) === false, "名单为空 = 所有组织：别的组织的人看自己组织的招投标项目是 true；看不了的人照样 false");
+    ok((await resolveProModeZhForCookies(PB, tOut)) === true && (await resolveProModeZhForCookies(PB, tOwner)) === false, "名单为空 = 所有组织：别的组织的人看自己组织的招投标项目是 true；看不了的人照样 false");
     const pageSrc = readFileSync("src/app/(main)/projects/[id]/quote-engine/[quoteId]/page.tsx", "utf8");
     ok(/const zh = await resolveProModeZh\(id\);/.test(pageSrc) && /return zh \? <PricingControlCenter projectId=\{id\} quoteId=\{quoteId\} zh \/> : <PricingControlCenter projectId=\{id\} quoteId=\{quoteId\} \/>;/.test(pageSrc), "page.tsx：判定后传 zh；不是中文模式时渲染与改动前同一个元素（不带 zh）");
 
@@ -204,6 +204,25 @@ async function main() {
     ok(!!off && off.summary.some((s) => s.startsWith("Gross margin ")) && off.marginRisk.note.startsWith("margin "), "开关关：分析照旧英文", off?.summary);
     ok(!!on && [...on.summary, ...on.recommendations, ...on.missingCostItems, on.marginRisk.note].every((s) => englishLeftover(s) === null) && on.summary.some((s) => s.includes("毛利率")), "开关开：分析的每一句写中文", on?.summary);
     ok(!!on && !!off && on.marginRisk.level === off.marginRisk.level && on.marginRisk.grossMarginPct === off.marginRisk.grossMarginPct && on.summary.length === off.summary.length && on.recommendations.length === off.recommendations.length, "开与关只差写法：等级、数字、条数相同");
+    // 「由内部成本生成草稿」的说明
+    const customerQuoteRoute = await import("@/app/api/projects/[id]/quote-engine/[quoteId]/customer-quote/route");
+    const draftNote = async () => asRes(await customerQuoteRoute.POST(await mkReq(`/api/projects/${P}/quote-engine/${demo.id}/customer-quote`, OWNER, { method: "POST", body: { action: "draft" } }), q2(P, demo.id)));
+    const dnOff = await draftNote();
+    v2On(ORG);
+    const dnOn = await draftNote();
+    v2Off();
+    const noteOf = (r: Res) => String((r.body.draft as { note?: string } | undefined)?.note);
+    ok(dnOff.status === 200 && noteOf(dnOff) === "建议行仅供参考：确认后才会成为正式客户报价行（Commission / Profit / 供应商成本已按比例摊入，绝不单列）" && dnOn.status === 200 && noteOf(dnOn).startsWith("建议行仅供参考") && englishLeftover(noteOf(dnOn)) === null && JSON.stringify((dnOn.body.draft as { lines?: unknown }).lines) === JSON.stringify((dnOff.body.draft as { lines?: unknown }).lines), "生成草稿：关着时说明与改动前逐字相同，开着时写中文；建议行两边相同", [noteOf(dnOff), noteOf(dnOn)]);
+    // 财务控制没开时「标记中标并建项目预算」
+    const demo2 = await createEngineQuote({ projectId: P, orgId: ORG, userId: OWNER, quoteType: "PROJECT_SUPPLY_INSTALL", demo: "A" });
+    await transitionQuote({ quoteId: demo2.id, projectId: P, userId: OWNER, orgId: ORG, to: "review" });
+    await transitionQuote({ quoteId: demo2.id, projectId: P, userId: OWNER, orgId: ORG, to: "approved" });
+    const awardBudget = async () => asRes(await awardRoute.POST(await mkReq(`/api/projects/${P}/quote-engine/${demo2.id}/award`, OWNER, { method: "POST", body: { mode: "with_budget" } }), q2(P, demo2.id)));
+    const abOff = await awardBudget();
+    v2On(ORG);
+    const abOn = await awardBudget();
+    v2Off();
+    ok(abOff.status === 409 && String(abOff.body.error).startsWith("BUDGET_NOT_CREATED：TENDER_FINANCIAL_CONTROL_ENABLED 未开启") && abOn.status === 409 && abOn.body.code === abOff.body.code && abOn.body.error === "财务控制没有打开，建不了项目预算；报价仍是「已批准」（不建预算请点「只标记中标」）", "财务控制没开时标记中标并建预算：关着时报错照旧，开着时写中文（错误码相同）", [abOff.body.error, abOn.body.error]);
 
     /* ======================= 5. 项目页「下一步」卡与询价入口 ======================= */
     console.log("— 5. 「下一步」卡与询价入口");

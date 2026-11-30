@@ -112,14 +112,14 @@ export function PricingControlCenter({ projectId, quoteId, zh = false }: { proje
     } finally { setBusy(null); }
   };
   const revise = async () => {
-    const reason = window.prompt("修订原因（必填，将写入审计）");
+    const reason = window.prompt(zh ? PCC_ZH.revisePrompt : "修订原因（必填，将写入审计）");
     if (!reason) return;
     setBusy("revise");
     try {
       const res = await apiFetch(`/api/projects/${projectId}/quote-engine/${quoteId}/revise`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason }) });
       const json = (await res.json()) as { id?: string; error?: string };
       if (res.ok && json.id) window.location.href = `/projects/${projectId}/quote-engine/${json.id}`;
-      else setMsg(json.error ?? "修订失败");
+      else setMsg(json.error ?? (zh ? PCC_ZH.reviseFailed : "修订失败"));
     } finally { setBusy(null); }
   };
   const award = async (mode: "with_budget" | "without_budget") => {
@@ -204,7 +204,7 @@ export function PricingControlCenter({ projectId, quoteId, zh = false }: { proje
             <input value={zh ? (isAutoQuoteTitle(header.name, q.quoteType) ? "" : header.name) : header.name} disabled={!editable} onChange={(e) => setHeader((h) => ({ ...h, name: e.target.value }))} placeholder="报价名称" className="rounded border border-border bg-transparent px-2 py-1 text-sm font-semibold text-foreground" />
             <span className="rounded-full border border-border px-2 text-[10px] text-muted">{zh ? QUOTE_TYPE_LABELS_ZH[q.quoteType] ?? q.quoteType : q.quoteType}</span>
             <span className={`rounded-full px-2 text-[10px] ${q.status === "approved" || q.status === "awarded" ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "border border-border text-muted"}`}>{zh ? QUOTE_STATUS_LABELS_ZH[q.status] ?? q.status : q.status}</span>
-            <span className="text-[10px] text-muted">v{q.version}{q.sourceQuoteId ? "（修订）" : ""} · {q.quoteNumber ?? "—"} · {ccy}</span>
+            <span className="text-[10px] text-muted">v{q.version}{q.sourceQuoteId ? (zh ? PCC_ZH.revisedTag : "（修订）") : ""} · {q.quoteNumber ?? "—"} · {ccy}</span>
           </div>
           {q.revisionReason ? <p className="mt-1 text-[11px] text-muted">修订原因：{q.revisionReason}</p> : null}
           {data.computed.drift ? <p className="mt-1 text-[11px] text-amber-700">{zh ? PCC_ZH.drift : "快照与实时计算不一致（calcVersion 或数值漂移）——保存一次以刷新快照"}</p> : null}

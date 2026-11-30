@@ -69,7 +69,7 @@ export function CustomerQuoteBuilder({ projectId, quoteId, editable, currency, o
       const res = await apiFetch(`${base}/customer-quote`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ header, terms, lines: lines.map((l, i) => ({ ...l, sortOrder: (i + 1) * 10, amount: amountOf(l) })) }) });
       const json = (await res.json()) as Payload & { error?: string; code?: string; details?: unknown };
       if (!res.ok) { setMsg(zh ? `${json.error === "输入校验失败" ? BUILDER_ZH.validationFailed : json.error ?? BUILDER_ZH.saveFailed}${detailsZh(json.details)}` : `${json.code ?? ""} ${json.error ?? "保存失败"}${json.details ? "：" + JSON.stringify(json.details).slice(0, 200) : ""}`); return; }
-      setData(json); setHeader(json.header); setTerms(json.terms); setLines(json.lines); setDraft(null); setMsg("客户报价已保存"); onChanged();
+      setData(json); setHeader(json.header); setTerms(json.terms); setLines(json.lines); setDraft(null); setMsg(zh ? BUILDER_ZH.saved : "客户报价已保存"); onChanged();
     } finally { setBusy(null); }
   };
   const generateDraft = async () => {
@@ -82,7 +82,7 @@ export function CustomerQuoteBuilder({ projectId, quoteId, editable, currency, o
     } finally { setBusy(null); }
   };
   const generatePdf = async () => {
-    if (!window.confirm("生成客户报价 PDF？（服务端会先做内部字段泄露自检，命中即拒绝；旧 PDF 保留）")) return;
+    if (!window.confirm(zh ? BUILDER_ZH.pdfConfirm : "生成客户报价 PDF？（服务端会先做内部字段泄露自检，命中即拒绝；旧 PDF 保留）")) return;
     setBusy("pdf"); setMsg(null);
     try {
       const res = await apiFetch(`${base}/pdf`, { method: "POST" });

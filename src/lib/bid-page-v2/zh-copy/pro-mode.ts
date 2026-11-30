@@ -84,6 +84,9 @@ export const PCC_ZH = {
   runAnalysis: "运行分析（仅供参考）",
   marginRisk: (levelZh: string) => `毛利风险：${levelZh} · 仅供参考，不会修改报价；最终价格由人工确认。`,
   revise: "另起新版",
+  revisePrompt: "另起新版的原因（必填，会记进操作记录）",
+  reviseFailed: "另起新版没成功",
+  revisedTag: "（新版）",
   validationFailed: "有一项填得不对（如必填项为空），请检查后再保存",
   saveFailed: "保存失败",
 } as const;
@@ -139,6 +142,8 @@ export const BUILDER_ZH = {
   saveFailed: "保存失败",
   pdfFailed: "生成失败",
   save: "保存给客户的报价单",
+  saved: "给客户的报价单已保存",
+  pdfConfirm: "生成给客户的报价单 PDF？（服务端会先检查有没有内部字段，有就不生成；旧的 PDF 保留）",
   generatePdf: "生成给客户的报价单 PDF",
   fillDefaults: "填入项目默认值（客户公司、项目名称、招标编号）",
   validationFailed: "有一项填得不对（如「项目」不能为空），请检查后再保存",

@@ -12,6 +12,7 @@ import { computeQuote } from "@/lib/quote-engine/calc";
 import { analyzeQuote } from "@/lib/quote-engine/analyze";
 import { demoStandingOffer, demoSupplyInstall, templateStandingOfferLines, templateSupplyInstallLines, templateSupplyOnlyLines } from "@/lib/quote-engine/templates";
 import { noGoRfqReminderZh } from "@/lib/tender-decision-gates/gates";
+import { ProjectNotAwardedError } from "@/lib/project-finance/types";
 import { CALC_BASE_LABELS_ZH, CALCULATION_TYPE_LABELS_ZH, COST_CATEGORY_LABELS_ZH, IMPORT_STATUS_LABELS_ZH, LEVEL_LABELS_ZH, PRICING_METHOD_LABELS_ZH, QUOTE_STATUS_LABELS_ZH, QUOTE_TYPE_LABELS_ZH, SUBCATEGORY_LABELS_ZH, currencyLabelZh, subcategoryZh } from "../zh-copy/labels";
 import { TEMPLATE_DESCRIPTION_ZH, templateDescriptionZh } from "../zh-copy/templates";
 import { approvedQuoteZh, budgetErrorZh, budgetNoteZh, calcMessageZh, detailsZh, draftRfqZh, importNoteZh, isAutoQuoteTitle, nextStepTextZh, nextStepViewZh, noGoZh, quoteEngineErrorZh, quoteTitleZh, scenarioLabelZh } from "../zh-copy/rewrite";
@@ -99,6 +100,8 @@ console.log("\n━━━ 3. 改写 ━━━");
     ["检索无结果，无法给出有依据的税率建议（请人工查 CBSA 关税表）", "检索没有结果，给不出有依据的税率；请人工查加拿大边境服务局的关税表"],
     ["模型未输出 JSON", "AI 返回的内容读不懂，请再点一次"],
     ["模型 JSON 解析失败", "AI 返回的内容读不懂，请再点一次"],
+    ["BUDGET_NOT_CREATED：TENDER_FINANCIAL_CONTROL_ENABLED 未开启，无法建立项目预算；报价保持 approved（如需不建预算直接 award，请显式使用 without_budget）", "财务控制没有打开，建不了项目预算；报价仍是「已批准」（不建预算请点「只标记中标」）"],
+    ["预算创建失败，award 已回滚：timeout", "预算没建成，标记中标没有生效：timeout"],
     ["不允许 draft → awarded", "不能从「草稿」改成「已中标」"],
     ["Standing Offer 分级/单位经济存在错误", "长期供货协议的分级或单位经济有错，请先改正"],
     ["只有 approved 报价可以 award", "只有已批准的报价才能标记中标"],
@@ -111,7 +114,7 @@ console.log("\n━━━ 3. 改写 ━━━");
     ["PDF 渲染失败（客户文档不回落 HTML）：boom", "PDF 没能生成（给客户的文件不改用网页版）：boom"],
   ];
   for (const [from, to] of errs) ok(quoteEngineErrorZh(from) === to, `报错：${from.slice(0, 24)}… → 中文`, quoteEngineErrorZh(from));
-  ok(errs.every(([, to]) => englishLeftover(to.replace(/（timeout）|：boom/g, "")) === null), "这些中文写法没有英文界面词（括号里照抄的原因除外）");
+  ok(errs.every(([, to]) => englishLeftover(to.replace(/（timeout）|：timeout|：boom/g, "")) === null), "这些中文写法没有英文界面词（括号里照抄的原因除外）");
   ok(quoteEngineErrorZh("报价不存在") === "报价不存在" && quoteEngineErrorZh("action 必须是 draft") === "action 必须是 draft" && quoteEngineErrorZh("不允许 draft → awarded（多了字）") === "不允许 draft → awarded（多了字）", "认不出的、只给程序看的参数错误：原样（整句精确匹配）");
   ok(calcMessageZh("Margin ≥ 100%") === "目标毛利率不能达到或超过 100%" && calcMessageZh("当前报价没有显式 contingency") === "当前报价没有单列预备金" && calcMessageZh("Standing Offer 单位经济输入缺失") === "长期供货协议的单位经济没填全", "试算的三句英文提示写中文");
   ok(calcMessageZh("缺 rate") === "缺百分比" && calcMessageZh("「Bond」未定价（缺 rate），当前按 0 计") === "「Bond」未定价（缺百分比），当前按 0 计" && calcMessageZh("毛利为负") === "毛利为负", "「缺 rate」写成「缺百分比」（句子里的也换）；其余原样（行说明是用户数据，不动）");
@@ -121,7 +124,7 @@ console.log("\n━━━ 3. 改写 ━━━");
   ok(["rate 非法", "rate 不得为负", "SUBCAT 基数需要标签", "PERCENT_OF_COST 不能以 REVENUE 为基数（请用 PERCENT_OF_REVENUE）", "TIER_BASED 由 Standing Offer 分级承载，不作为成本行", "Phase 1 不开放自定义公式（禁 eval）"].every((m) => calcMessageZh(m) !== m && englishLeftover(calcMessageZh(m)) === null), "试算的其余几句英文提示也写中文（比例、标记组、成本百分比的基数、分级、自定义公式）");
   ok(importNoteZh("Sheet「A」未识别表头，且数值列结构不一致（候选列：C、D）——金额无法判定，相关行标 AMBIGUOUS_AMOUNT_COLUMN，需人工填写金额") === "工作表「A」未识别表头，且数值列结构不一致（候选列：C、D）——金额无法判定，相关行标成「金额列不明」，要人工填写金额", "导入说明「相关行标 …」那种写法也换");
   ok(detailsZh([{ code: "RATE_NEGATIVE", message: "rate 不得为负", lineId: "x" }, { code: "SO_X", message: "供应商单件成本无效" }]) === "：比例不能是负数；供应商单件成本无效" && detailsZh([{ code: "too_small", path: ["description"], message: "Too small" }]) === "" && detailsZh(null) === "" && detailsZh("x") === "", "报错明细：试算 / 长期供货协议的说明过中文写法连起来；输入校验的原始明细不写（不再拼 JSON）");
-  ok(budgetErrorZh("AWARD_BASELINE 版本不可再改为 ACTIVE；如需新预算请创建新版本") === "中标基线不能再改成当前预算；要新预算请新建一个版本" && budgetErrorZh("项目尚无预算，无法冻结 baseline") === "项目还没有预算，不能冻结中标基线" && budgetErrorZh("别的") === "别的", "项目预算接口的英文报错写中文");
+  ok(budgetErrorZh("AWARD_BASELINE 版本不可再改为 ACTIVE；如需新预算请创建新版本") === "中标基线不能再改成当前预算；要新预算请新建一个版本" && budgetErrorZh("项目尚无预算，无法冻结 baseline") === "项目还没有预算，不能冻结中标基线" && budgetErrorZh(new ProjectNotAwardedError().message) === "项目还没标记中标或确认合同，不能冻结中标基线" && budgetErrorZh("别的") === "别的", "项目预算接口的英文报错写中文（含冻结中标基线时项目还没中标那句）");
   ok(quoteTitleZh("PROJECT_SUPPLY_INSTALL v1") === "供货加安装 v1" && quoteTitleZh("STANDING_OFFER v3") === "长期供货协议 v3" && quoteTitleZh("我们的报价") === "我们的报价" && quoteTitleZh("FOO v1") === "FOO v1" && isAutoQuoteTitle("SUPPLY_ONLY v2", "SUPPLY_ONLY") && !isAutoQuoteTitle("SUPPLY_ONLY v2", "STANDING_OFFER") && !isAutoQuoteTitle("合成报价", "SUPPLY_ONLY"), "系统拼的默认标题只在显示时换中文；人起的名字原样");
   ok(draftRfqZh("到供应商询价：能直接发就点「问供应商要价」；不能发时那里会写明原因") === "到供应商询价：能发就点「起草询价」（批准后才发出）；不能发时那里会写明原因", "「能直接发就点…」那句写成「能发就点「起草询价」（批准后才发出）」");
   const museFiles = ["src/lib/tender-decision-gates/gates.ts", ...readdirSync("src/lib/muse-bridge", { recursive: true }).map(String).filter((f) => f.endsWith(".ts")).map((f) => `src/lib/muse-bridge/${f}`)];
@@ -143,7 +146,7 @@ console.log("\n━━━ 4. 服务端判定（开关关时原样） ━━━");
   ok(proModeZhFor(tender) === false && quoteEngineErrorForProject(tender, msg) === msg && nextStepCopyForOrg("org1", card) === card, "开关开、组织不在名单里：同上");
   process.env.TENDER_BID_PAGE_V2_ORG_ALLOWLIST = "org1";
   ok(proModeZhFor(tender) === true && quoteEngineErrorForProject(tender, msg) === "只有已批准的报价才能标记中标" && nextStepCopyForOrg("org1", card).reasonsZh[0] === "点「起草询价」", "开关开、组织在名单里：中文");
-  ok(proModeZhFor({ orgId: "org1", workDomain: "sales" }) === false && proModeZhFor({ orgId: null, workDomain: "tender" }) === false && proModeZhFor(null) === false, "不是招投标项目 / 没有组织 / 没有项目：不是中文模式");
+  ok(proModeZhFor({ orgId: "org1", workDomain: "sales" }) === false && proModeZhFor({ orgId: null, workDomain: "tender" }) === false && proModeZhFor(null) === false && quoteEngineErrorForProject({ orgId: "org1", workDomain: "sales" }, msg) === msg, "不是招投标项目 / 没有组织 / 没有项目：不是中文模式（报错原样）");
   KEYS.forEach((k, i) => (saved[i] === undefined ? delete process.env[k] : (process.env[k] = saved[i])));
 }
 

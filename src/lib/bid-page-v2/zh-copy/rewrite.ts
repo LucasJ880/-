@@ -60,6 +60,8 @@ const QUOTE_ENGINE_ERROR_ZH: ReadonlyArray<readonly [RegExp, (...m: string[]) =>
   [/^只有 approved 报价可以 award$/, () => "只有已批准的报价才能标记中标"],
   [/^只有 approved\/awarded 的报价可以成为我方报价（当前 (\w+)）$/, (_, s) => `只有已批准或已中标的报价才能选为我方报价（现在是「${statusZh(s)}」）`],
   [/^award 已回滚：我方报价同步失败（([\s\S]*)）$/, (_, why) => `标记中标没有生效：我方报价同步失败（${why}）`],
+  [/^BUDGET_NOT_CREATED：TENDER_FINANCIAL_CONTROL_ENABLED 未开启，/, () => "财务控制没有打开，建不了项目预算；报价仍是「已批准」（不建预算请点「只标记中标」）"],
+  [/^预算创建失败，award 已回滚：([\s\S]*)$/, (_, why) => `预算没建成，标记中标没有生效：${why}`],
   [/^状态 (\w+) 的导入不可编辑$/, (_, s) => `这次导入已是「${importStatusZh(s)}」，不能再改`],
   [/^状态 (\w+) 不能确认（需 REVIEW_REQUIRED）$/, (_, s) => `这次导入已是「${importStatusZh(s)}」，只有待审核的导入才能确认`],
   [/^状态 (\w+) 不能应用（需先确认）$/, (_, s) => `这次导入已是「${importStatusZh(s)}」，要先确认才能写入成本`],
@@ -161,7 +163,7 @@ const BUDGET_ERROR_ZH: Readonly<Record<string, string>> = {
   "AWARD_BASELINE 版本不可再改为 ACTIVE；如需新预算请创建新版本": "中标基线不能再改成当前预算；要新预算请新建一个版本",
   "已 SUPERSEDED 版本不可重新激活；请基于其创建新版本": "已被取代的版本不能重新激活；请在它的基础上新建一个版本",
   "项目尚无预算，无法冻结 baseline": "项目还没有预算，不能冻结中标基线",
-  "budget version not found in project/organization": "这个预算版本不存在",
+  "仅中标/合同确认（bidPhaseStatus=AWARDED / tenderStatus=won / workDomain=delivery）的项目可冻结 AWARD_BASELINE": "项目还没标记中标或确认合同，不能冻结中标基线",
 };
 
 /** 预算接口报错的中文写法：认得的几句换，其余原样 */

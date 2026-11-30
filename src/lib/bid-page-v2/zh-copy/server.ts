@@ -21,21 +21,28 @@ export function proModeZhFor(project: ProjectLike): boolean {
 const SESSION_COOKIE = "qy_session";
 
 /**
- * 给定会话令牌时的判定：总开关没开直接 false（不读库）；开着时先过项目读权限（与项目接口同一条规则 `requireProjectReadAccess`：
+ * 给定 cookie 头时的判定：总开关没开直接 false（不读库）；开着时先过项目读权限（与项目接口同一条规则 `requireProjectReadAccess`：
  * 超级管理员；或项目已分派、看的人是负责人 / 在职组织管理员 / 在职项目成员），读不了的一律 false——不让页面语言透露项目在不在、属于哪个组织。
  */
-export async function resolveProModeZhForSession(projectId: string, sessionToken: string | null | undefined): Promise<boolean> {
+export async function resolveProModeZhForCookies(projectId: string, cookieHeader: string | null | undefined): Promise<boolean> {
   if (!isBidPageV2EnvOn()) return false;
-  if (!sessionToken) return false;
-  const access = await requireProjectReadAccess(new NextRequest("http://localhost/", { headers: { cookie: `${SESSION_COOKIE}=${sessionToken}` } }), projectId);
-  if (access instanceof NextResponse) return false;
-  return proModeZhFor(access.project);
+  if (!cookieHeader || !cookieHeader.includes(`${SESSION_COOKIE}=`)) return false;
+  try {
+    // 整个 cookie 头原样转过去（会话与岗位预览等），与页面里各接口的判定一致
+    const access = await requireProjectReadAccess(new NextRequest("http://localhost/", { headers: { cookie: cookieHeader } }), projectId);
+    if (access instanceof NextResponse) return false;
+    return proModeZhFor(access.project);
+  } catch {
+    // 判定出错时按改版前写：页面照常渲染，读取失败由页面里的接口自己说明（与改动前一样）
+    return false;
+  }
 }
 
-/** 专业模式页（服务端组件）的判定：总开关没开时直接 false，不读 cookie、不读库；开着时按看的人的会话判 */
+/** 专业模式页（服务端组件）的判定：总开关没开时直接 false，不读 cookie、不读库；开着时按看的人的 cookie 判 */
 export async function resolveProModeZh(projectId: string): Promise<boolean> {
   if (!isBidPageV2EnvOn()) return false;
-  return resolveProModeZhForSession(projectId, (await cookies()).get(SESSION_COOKIE)?.value);
+  const jar = await cookies();
+  return resolveProModeZhForCookies(projectId, jar.getAll().map((c) => `${c.name}=${c.value}`).join("; "));
 }
 
 /** 专业模式接口的报错：中文模式下换认得的那几句，其余原样；不是中文模式时原样 */
