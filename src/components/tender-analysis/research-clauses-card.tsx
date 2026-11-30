@@ -19,6 +19,8 @@ export const RESEARCH_CLAUSES_TEXT = {
   downgraded: "AI 给的出处对不上标书原文，这一项按未写明处理",
   conflict: "「限定品牌」与「接受等效品」两项结论互相矛盾，请对照下面的原文自己判断",
   draftTitle: "澄清问题草稿（可复制到本页下方「正式澄清（RFI）」里使用，系统不会自动发出）",
+  /** 放在情报页签的调研树卡片里时（RFI 在「招标要求」页签） */
+  draftTitleElsewhere: "澄清问题草稿（可复制到「招标要求」页签的「正式澄清（RFI）」里使用，系统不会自动发出）",
   draftMeaning: "意思：",
   proofTitle: "等效品要交的证明",
   startedAt: "调研发起于",
@@ -77,7 +79,7 @@ function Cite({ c }: { c: ClauseCitation }) {
   );
 }
 
-function Question({ q, proof }: { q: ClauseQuestionResult; proof: ClauseCitation | null }) {
+function Question({ q, proof, elsewhere }: { q: ClauseQuestionResult; proof: ClauseCitation | null; elsewhere: boolean }) {
   const stated = q.answer !== "not_stated";
   return (
     <li className="space-y-1" data-testid={`research-clause-${q.key}`}>
@@ -103,7 +105,7 @@ function Question({ q, proof }: { q: ClauseQuestionResult; proof: ClauseCitation
       ) : null}
       {q.clarification ? (
         <div className="rounded-md border border-border/70 bg-background/60 p-2">
-          <p className="text-[11px] text-muted">{RESEARCH_CLAUSES_TEXT.draftTitle}</p>
+          <p className="text-[11px] text-muted">{elsewhere ? RESEARCH_CLAUSES_TEXT.draftTitleElsewhere : RESEARCH_CLAUSES_TEXT.draftTitle}</p>
           <p className="mt-0.5 select-all text-[11px] text-foreground">{q.clarification.en}</p>
           <p className="mt-0.5 text-[11px] text-muted">
             {RESEARCH_CLAUSES_TEXT.draftMeaning}
@@ -116,7 +118,16 @@ function Question({ q, proof }: { q: ClauseQuestionResult; proof: ClauseCitation
 }
 
 /** 展示部分（不取数，测试直接渲染） */
-export function ResearchClausesPanel({ clauses, startedAt }: { clauses: ResearchClausesView; startedAt?: string | null }) {
+export function ResearchClausesPanel({
+  clauses,
+  startedAt,
+  elsewhere = false,
+}: {
+  clauses: ResearchClausesView;
+  startedAt?: string | null;
+  /** 不在招标要求页上显示（情报页签的调研树卡片）：草稿的去处写「「招标要求」页签」 */
+  elsewhere?: boolean;
+}) {
   const when = startedAtZh(startedAt);
   const stamp = when ? <p className="text-[11px] text-muted">{`${RESEARCH_CLAUSES_TEXT.startedAt} ${when}`}</p> : null;
   if (clauses.state === "pending") {
@@ -155,7 +166,7 @@ export function ResearchClausesPanel({ clauses, startedAt }: { clauses: Research
       {f ? (
         <ul className="space-y-2">
           {f.questions.map((q) => (
-            <Question key={q.key} q={q} proof={q.key === "equivalents" ? f.proof : null} />
+            <Question key={q.key} q={q} proof={q.key === "equivalents" ? f.proof : null} elsewhere={elsewhere} />
           ))}
         </ul>
       ) : null}

@@ -131,8 +131,8 @@ export const FIELD_ZH: Record<CheckField, string> = { winner: "中标方", amoun
 const WINDOW_BEFORE = 90;
 const WINDOW_MAX = 200;
 
-/** 名字比对的归一：NFKC、去格式字符、小写、空白压成一个空格 */
-function normName(s: string): string {
+/** 名字比对的归一：NFKC、去格式字符、小写、空白压成一个空格（剔除的内容指纹也用它，exclusions.ts） */
+export function normName(s: string): string {
   return String(s ?? "").normalize("NFKC").replace(/\p{Cf}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
 }
 

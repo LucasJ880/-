@@ -71,6 +71,10 @@ export type VerifyRunInput = {
   /** 先写后发：经租约防栅栏记一条游标（写不进去抛错；租约丢了原样抛出） */
   record: (kind: CursorKind, data: Record<string, unknown>) => Promise<void>;
   sliceDeadline: number;
+  /** 重查树（TREE-5）：本树新查的支排在前面（核对的读页次数先给新记录） */
+  preferBranches?: readonly string[];
+  /** 重查树：上一次被挡过的站（不再读） */
+  inheritedBlockedSites?: readonly string[];
 };
 
 /** 核对的一次模型请求至少要留这么多时间（模型超时 + 余量）：不够就先让出 */
@@ -146,12 +150,15 @@ export async function runVerifyStep(i: VerifyRunInput): Promise<AdapterResult> {
   const st = i.state;
   if (st.finished) return branchDone(st.finished);
   const started = i.ext.now();
-  const upstream = BRANCH_STEP_IDS.map((k) => handoffFromOutput(i.ctx.priorEvidence?.[k]));
+  const prefer = new Set(i.preferBranches ?? []);
+  const order = [...BRANCH_STEP_IDS.filter((k) => prefer.has(k)), ...BRANCH_STEP_IDS.filter((k) => !prefer.has(k))];
+  const upstream = order.map((k) => handoffFromOutput(i.ctx.priorEvidence?.[k]));
   const items = verifyItemsFrom(upstream);
   const checks = st.verifyChecks;
   // 各支被挡过的站 + 核对员自己被挡过的站：都不再读（宁可少认）
   const blocked = new Map<string, string>(st.verifyBlockedSites);
   for (const h of upstream) for (const b of h?.blockedSites ?? []) if (b?.site && !blocked.has(b.site)) blocked.set(b.site, b.messageZh ?? "被挡");
+  for (const site of i.inheritedBlockedSites ?? []) if (!blocked.has(site)) blocked.set(site, "上一次被挡过");
 
   const remainingMs = () => i.sliceDeadline - i.ext.now();
   const usage = () => ({

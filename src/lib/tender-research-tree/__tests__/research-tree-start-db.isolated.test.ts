@@ -155,7 +155,7 @@ async function main() {
     ok(bad.status === 400, "请求体坏了：400", bad);
     const arr = await post(WRITER, p3, undefined, "[1,2]");
     ok(arr.status === 400, "请求体不是对象：400", arr);
-    const unk = await post(WRITER, p3, { action: "cancel" });
+    const unk = await post(WRITER, p3, { action: "explode" });
     ok(unk.status === 400 && unk.body.error === "不支持的操作", "不认识的 action：400「不支持的操作」", unk);
     const num = await post(WRITER, p3, { action: 1 });
     ok(num.status === 400, "action 不是字符串：400", num);
