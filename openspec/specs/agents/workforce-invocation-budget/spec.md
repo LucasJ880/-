@@ -117,7 +117,7 @@
 
 ### Requirement: 被截止中止的累计次数有上限
 
-同一步的模型请求被整次调用的截止中止累计满 3 次之后，再一次被截止中止时，系统 SHALL 按既有失败规则计一次尝试，错误信息 SHALL 以 `INVOCATION_DEADLINE_REPEATED` 开头，并写明此前已至少 3 次因整次调用剩余时间不够被中断、这次再被中断；按失败计次之后累计次数 SHALL 保持，之后再被截止中止 SHALL 仍按失败计次。因可用时间不够而没有发出的请求 SHALL NOT 计入次数；中间任何一次让出（包括没有发出、其它原因的让出）SHALL NOT 清零已有次数。同一个任务的规划被截止中止累计满 3 次之后，再一次 SHALL 按既有的任务级重试处理；同一个任务的规划请求 SHALL 最多 8 次（截断 3 次加任务级尝试 5 次）。
+同一步的模型请求被整次调用的截止中止累计满 3 次之后，再一次被截止中止时，系统 SHALL 按既有失败规则计一次尝试，错误信息 SHALL 以 `INVOCATION_DEADLINE_REPEATED` 开头，并写明此前已至少 3 次因整次调用剩余时间不够被中断、这次再被中断；按失败计次之后累计次数 SHALL 保持，之后再被截止中止 SHALL 仍按失败计次。因可用时间不够而没有发出的请求 SHALL NOT 计入次数；中间任何一次让出（包括没有发出、其它原因的让出）SHALL NOT 清零已有次数；用户「从失败的这一步继续」时，被重置的那一步的累计次数 SHALL 清零（见 `tender/analysis-continue-from-failed`）。同一个任务的规划被截止中止累计满 3 次之后，再一次 SHALL 按既有的任务级重试处理；同一个任务的规划请求 SHALL 最多 8 次（截断 3 次加任务级尝试 5 次）。
 
 #### Scenario: 综合第 4 次被截止中止
 - **WHEN** 一个任务的综合汇总已经被截止中止 3 次，这一次又被截止中止
@@ -143,6 +143,10 @@
 - **WHEN** 一个任务的综合汇总先被截止中止 2 次，下一次因可用时间不够没有发出，再下一次又被截止中止
 - **THEN** 累计次数为 3：没发出的那一次既不计入也不清零，这一次仍按让出处理、这一步回到待执行、尝试次数不变；再下一次被截止中止时按既有失败规则计一次尝试，错误信息以 `INVOCATION_DEADLINE_REPEATED` 开头
 - **AND** 测试 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline.test.ts` 通过；隔离库上 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline-db.isolated.test.ts` 通过
+
+#### Scenario: 从失败的这一步继续时清零
+- **WHEN** 一步上面记着 3 次截断，这一步因执行失败、尝试用尽而停下，用户点了「从失败的这一步继续」
+- **THEN** 这一步的累计次数清零，重新开跑后从 0 开始计（`NODE_ENV=test npx tsx src/lib/tender-workforce/__tests__/continue-from-failed-db.isolated.test.ts`，隔离库）
 
 ### Requirement: 整次调用剩余不足 80 秒不再认领任务
 
