@@ -1,5 +1,5 @@
 /**
- * 发起一棵情报调研树（只由人发起：项目页「开始调研」「重新查」，批准分析后自动起一次；补页后重算在 TREE-6 接入）。
+ * 发起一棵情报调研树（只由人发起：项目页「开始调研」「重新查」，批准分析后自动起一次，补页（或撤回一页）后重算那一支，TREE-6）。
  * 重新查一支 = 建一棵重查树（另一条调研 Job，计划只有这一支与受它影响的步骤，其余沿用上一棵的结果，TREE-5 D4）。
  *
  * 调研 Job 是工作域为 tender 的独立 Job：不设 metadata.projectId（一键分析按它认分析 Job，调研 Job 不能被它认出来），
@@ -81,6 +81,14 @@ async function rerunPlanOf(
   };
 }
 
+/**
+ * 同一项目发起调研树的项目级咨询锁的键（事务里 pg_try_advisory_xact_lock）。补页（TREE-6）存审计行时也拿这把锁：查「有没有
+ * 在查的树」与存之间不会有别的请求建出一棵树。
+ */
+export function researchStartLockKey(orgId: string, projectId: string): string {
+  return `tender-research-start:${orgId}:${projectId}`;
+}
+
 /** 别的请求正在发起同一项目时，等它建好（每 300 毫秒看一次，最多 2 秒） */
 async function waitForOpenJob(orgId: string, projectId: string): Promise<{ id: string; status: string } | null> {
   for (let i = 0; i < 7; i++) {
@@ -98,7 +106,10 @@ export async function startResearchTree(input: {
   role?: string | null;
   trigger: ResearchTrigger;
   requestId?: string | null;
-  /** 重新查一支（TREE-5）：沿用 baseJobId 那一棵的其余结果；发起方式一律记 human_rerun */
+  /**
+   * 重新查一支（TREE-5）：沿用 baseJobId 那一棵的其余结果；发起方式记 human_rerun——补页后重算（TREE-6）给了
+   * human_page_intake 就记它
+   */
   rerun?: { baseJobId: string; branchKey: RerunBranchKey } | null;
 }): Promise<StartResearchTreeResult> {
   if (!isResearchTreeEnabledForOrg(input.orgId)) {
@@ -109,7 +120,7 @@ export async function startResearchTree(input: {
   }
   const requestId = (input.requestId ?? "").trim().slice(0, 200) || null;
   const rerun = input.rerun ?? null;
-  const trigger: ResearchTrigger = rerun ? "human_rerun" : input.trigger;
+  const trigger: ResearchTrigger = rerun ? (input.trigger === "human_page_intake" ? "human_page_intake" : "human_rerun") : input.trigger;
   let rerunPlan: { steps: Set<string>; metadata: Record<string, unknown> } | null = null;
   if (rerun) {
     // 沿用的那一棵必须是本组织、本项目的调研 Job（不收别的项目、别的组织的 jobId）
@@ -137,7 +148,7 @@ export async function startResearchTree(input: {
     if (replayed) return { ok: true, jobId: replayed.id, reused: true, status: replayed.status };
   }
 
-  const lockKey = `tender-research-start:${input.orgId}:${input.projectId}`;
+  const lockKey = researchStartLockKey(input.orgId, input.projectId);
   const result = await db.$transaction(
     async (tx) => {
       // 同项目发起串行化：并发双击收敛为一条。用不阻塞的锁：拿不到就放掉连接、在事务外等对方建好

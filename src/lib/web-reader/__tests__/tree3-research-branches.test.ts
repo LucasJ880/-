@@ -285,7 +285,7 @@ async function main() {
     ok(h.openDataQueries.length === 2 && ho.usage.searches === 2 && h.searches.length === 0, "两个检索词各算一次搜索（模型说结束，没有网页搜索）", { q: h.openDataQueries, u: ho.usage });
     ok(h.openDataQueries.some((q) => q.includes("Office Chairs")) && h.openDataQueries.every((q) => !/987654|876543/.test(q)), "检索词来自项目名与采购方");
     const first = h.prompts[0]!.userPrompt;
-    ok(first.includes("联邦合同公开数据") && first.includes("OTHER FURNITURE") && /<untrusted>[\s\S]*CHAIRCO LTD[\s\S]*<\/untrusted>/.test(first), "全部行作为不可信资料交给模型（含不同采购方的那行）");
+    ok(first.includes("联邦合同公开数据") && first.includes("OTHER FURNITURE") && /^<untrusted ([0-9a-f]{12})>$[\s\S]*CHAIRCO LTD[\s\S]*^<\/untrusted \1>$/m.test(first), "全部行作为不可信资料交给模型（含不同采购方的那行）");
     const kinds = h.rows.map((x) => x.kind);
     ok(JSON.stringify(kinds.slice(0, 4)) === JSON.stringify(["search_sent", "open_data_result", "search_sent", "open_data_result"]) && kinds[4] === "model_call", "游标：联邦数据先记后查，都在第一次模型请求之前", kinds);
     // 续跑：不再查联邦数据，记录还在

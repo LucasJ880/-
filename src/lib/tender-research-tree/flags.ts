@@ -17,6 +17,11 @@ function envList(v: string | undefined): string[] {
   return (v ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 }
 
+/** 总开关开没开（不看组织名单）：补页页面先判这个，关着就不读用户与成员 */
+export function isResearchTreeSwitchOn(env: Record<string, string | undefined> = process.env): boolean {
+  return envBool(env.TENDER_RESEARCH_TREE_ENABLED);
+}
+
 export function isResearchTreeEnabledForOrgWithEnv(
   orgId: string | null | undefined,
   env: Record<string, string | undefined> = process.env,

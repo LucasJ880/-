@@ -34,7 +34,7 @@ import { RESEARCH_BRANCH_PROMPT_VERSION } from "./prompt";
 import { RESEARCH_TREE_LIMITS, RESEARCH_TREE_TIMING } from "./limits";
 import type { OpenDataRow } from "./awards";
 import type { ClausePage } from "./clauses";
-import type { ResearchAwardRecordV1, ResearchTreeSummaryV1 } from "./types";
+import type { IntakeKind, ResearchAwardRecordV1, ResearchTreeSummaryV1 } from "./types";
 import { chooseVerifierModel, type VerifierModelChoice } from "./verify";
 import { researchJobWhere } from "./job-query";
 
@@ -244,6 +244,27 @@ export type TenderPagesRow = {
 /** 交给模型与可比度用的招标要求（最新一次可用分析的关键事实，只读） */
 export type RequirementFactsRow = { quantity: number | null; contractDays: number | null };
 
+/**
+ * 一页人工补页（TREE-6）：一支开跑时读到的样子（正文从私有文件存储读出、哈希核对过）。网址是清洗过的（没有为 null）；
+ * 提交人带显示名（没填名字为 null）
+ */
+export type BranchIntakePage = {
+  intakeId: string;
+  kind: IntakeKind;
+  url: string | null;
+  title: string | null;
+  text: string;
+  byUserId: string | null;
+  byName: string | null;
+  at: string;
+};
+
+/** 一支的补页（TREE-6）：审计索引里的有效页数与读出来的那几页 */
+export type BranchIntakeSet = { validCount: number; pages: BranchIntakePage[] };
+
+/** 核对员读补页正文的结果（TREE-6）：读到了 / 撤回了 / 读不出来（不存在、哈希对不上、存储出错） */
+export type IntakeTextResult = { status: "ok"; text: string } | { status: "withdrawn" } | { status: "unreadable" };
+
 export type ResearchStore = {
   loadJob: (runId: string) => Promise<ResearchJobRow | null>;
   loadProject: (projectId: string) => Promise<ResearchProjectRow | null>;
@@ -269,6 +290,19 @@ export type ResearchStore = {
    * （exclusions.ts）
    */
   loadExclusionCheck?: (orgId: string, projectId: string) => Promise<(record: ResearchAwardRecordV1) => boolean>;
+  /**
+   * 人工补页（TREE-6）：本项目给这一支的有效补页。`validCount` 是审计索引里有效（没撤回）的页数（第二波照跑按它判，不看正文
+   * 读不读得出）；`pages` 是读出来的那几页（正文读不出来或哈希对不上的当不存在），最新的优先、最多 5 页。
+   * 没给这个函数的（单元测试的内存实现）当作没有补页。
+   */
+  loadBranchIntakes?: (orgId: string, projectId: string, branchKey: string) => Promise<BranchIntakeSet>;
+  /** 人工补页（TREE-6）：核对员按补页号读正文（只读本项目的） */
+  loadIntakeTexts?: (orgId: string, projectId: string, intakeIds: ReadonlyArray<string>) => Promise<Map<string, IntakeTextResult>>;
+  /**
+   * 人工补页（TREE-6）：本项目撤回了的补页号——来自这几页的记录第二波分叉不算查到了（与剔除一样；重算停下或没发起成时，
+   * 上游交接单里还留着它们）。没给这个函数的当作没有撤回。
+   */
+  loadWithdrawnIntakeIds?: (orgId: string, projectId: string) => Promise<Set<string>>;
 };
 
 /** 沿用表里那几棵：只留本组织、本项目的调研 Job */
@@ -327,6 +361,11 @@ function parseAfterData(raw: unknown): Record<string, unknown> | null {
 }
 
 export const productionStore: ResearchStore = {
+  // 人工补页（TREE-6）：存放与读取在 intake-store.ts（用到时才加载文件存储的模块）
+  loadBranchIntakes: async (orgId, projectId, branchKey) => (await import("./intake-store")).loadBranchIntakePages(orgId, projectId, branchKey),
+  loadIntakeTexts: async (orgId, projectId, intakeIds) => (await import("./intake-store")).loadIntakeTexts(orgId, projectId, intakeIds),
+  loadWithdrawnIntakeIds: async (orgId, projectId) =>
+    new Set((await (await import("./intake-store")).loadProjectIntakeIndex(orgId, projectId)).filter((e) => e.withdrawn).map((e) => e.intakeId)),
   loadInheritedOutputs: (orgId, projectId, sources) => loadInheritedOutputsFromDb(orgId, projectId, sources),
   loadInheritedCursorRows: (orgId, projectId, sources) => loadInheritedCursorRowsFromDb(orgId, projectId, sources),
   loadExclusionCheck: async (orgId, projectId) => {
