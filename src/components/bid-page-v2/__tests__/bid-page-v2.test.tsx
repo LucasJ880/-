@@ -63,6 +63,7 @@ function facts(o: Partial<BidPageFacts> = {}): BidPageFacts {
     quote: { available: true, bid: { status: "NONE", version: null, amount: null }, openDraft: null, approvedUnselected: 0 },
     documents: { canGenerate: true, generatedKinds: 0 },
     canViewAmounts: false,
+    canDraftRfq: true,
     ...o,
   };
 }
@@ -180,7 +181,13 @@ async function entryFlow() {
   ok(!html.includes("国内供应商简报"), "新页面不显示国内供应商简报面板");
   const pageSrc = stripComments(read("src/components/bid-page-v2/bid-page-v2.tsx"));
   ok(!/china-supplier-brief|ChinaSupplierBriefPanel/.test(pageSrc), "新页面不引入国内供应商简报面板");
-  ok(["SourcingStep", "QuoteStep", "ProjectQuoteSection", "ProjectGenerateMenu", "VersionHistoryDrawer"].every((c) => new RegExp(`<${c}\\b`).test(pageSrc)), "三个分区挂的组件（① 是 BIDPAGE-2 的供应商表，② 是 BIDPAGE-3 的报价区），版本历史用同一个抽屉");
+  ok(["SourcingStep", "QuoteStep", "ProjectQuoteSection", "DocumentsStep", "VersionHistoryDrawer"].every((c) => new RegExp(`<${c}\\b`).test(pageSrc)), "三个分区挂的组件（① 是 BIDPAGE-2 的供应商表，② 是 BIDPAGE-3 的报价区，③ 是 BIDPAGE-7 的文件表），版本历史用同一个抽屉");
+  // BIDPAGE-7：③ 不再挂改版前的「一键生成文档」菜单（改版前的页面照挂）；生成成功后刷新汇总，价格表导出用 ② 报来的状态
+  ok(!/ProjectGenerateMenu|project-generate-menu/.test(pageSrc) && /<ProjectGenerateMenu\b/.test(stripComments(read("src/components/project-detail/tabs/bid-tab.tsx"))), "新页面不再引用改版前的菜单；改版前的页签照挂");
+  ok(/documents: view\.viewer\.canGenerate \? \(\s*<DocumentsStep projectId=\{projectId\} canViewAmounts=\{showAmounts\} priceExport=\{priceExport\} onChanged=\{onDocumentsChanged\} \/>/.test(pageSrc), "③ 有编辑权限才挂文件表，金额门与 ② 的导出状态由页面传");
+  ok(/\) : \(\s*<div className="space-y-4">\s*<AmountsHiddenNote textZh=\{DOCUMENTS_NO_EDIT_ZH\} testId="bid-page-documents-no-edit" \/>\s*\{showAmounts \? <PriceExportOnly projectId=\{projectId\} priceExport=\{priceExport\} \/> : null\}/.test(pageSrc), "③ 没有编辑权限：那句说明；看得到金额的人另有价格表导出那一行（「下一步」「已定」会带他们来）");
+  ok(/const onDocumentsChanged = useCallback\(\(\) => \{\s*userTouched\.current = true;\s*onRefresh\?\.\(\);\s*\}, \[onRefresh\]\);/.test(pageSrc), "③ 生成成功后刷新汇总，算自己开合过（不把 ③ 收起）");
+  ok(/<QuoteStep projectId=\{projectId\} onBidChanged=\{onBidChanged\} onExportChange=\{setPriceExport\} \/>/.test(pageSrc) && /useState<PriceExportState>\(\{ kind: "loading" \}\)/.test(pageSrc), "② 把价格表导出的状态报给页面，起初是「正在读取」");
   // BIDPAGE-2：① 不再挂采购工作台链接卡与关联供应商卡（改版前的页面照挂）；询价区挂在 ① 的新组件里
   const stepSrc = stripComments(read("src/components/bid-page-v2/sourcing-step.tsx"));
   const legacyTabSrc = stripComments(read("src/components/project-detail/tabs/bid-tab.tsx"));
@@ -226,7 +233,7 @@ async function entryFlow() {
   const qElse = pageSrc.indexOf(") : (", qStart);
   const qEnd = pageSrc.indexOf("documents:", qElse);
   const yes = pageSrc.slice(qStart, qElse), no = pageSrc.slice(qElse, qEnd);
-  ok(/<QuoteStep projectId=\{projectId\} onBidChanged=\{onBidChanged\} \/>/.test(yes) && /<ProjectQuoteSection\b/.test(yes), "② 看得到金额的一支：报价区（含我方报价一行，定了以后刷新汇总）、旧版报价单");
+  ok(/<QuoteStep projectId=\{projectId\} onBidChanged=\{onBidChanged\} onExportChange=\{setPriceExport\} \/>/.test(yes) && /<ProjectQuoteSection\b/.test(yes), "② 看得到金额的一支：报价区（含我方报价一行，定了以后刷新汇总）、旧版报价单");
   ok(!/<TenderOurBidCard\b|<QuoteStep\b|<ProjectQuoteSection\b/.test(no) && /QUOTE_AMOUNTS_HIDDEN_ZH/.test(no) && /id="bid-quote-area"/.test(no), "② 看不到金额的一支：只有说明和位置，没有这些组件", no);
   ok((pageSrc.match(/<QuoteStep\b/g) ?? []).length === 1 && (pageSrc.match(/<ProjectQuoteSection\b/g) ?? []).length === 1 && (pageSrc.match(/<SourcingStep\b/g) ?? []).length === 1 && (stepSrc.match(/<ProjectInquirySection\b/g) ?? []).length === 1 && (stepSrc.match(/<SourcingSuggestionsCard\b/g) ?? []).length === 1, "这几个组件在新页面里各只出现一次（没有别处绕过金额门）");
   ok(QUOTE_AMOUNTS_HIDDEN_ZH.length < 80 && /找/.test(QUOTE_AMOUNTS_HIDDEN_ZH) && !/[A-Za-z]{3,}/.test(QUOTE_AMOUNTS_HIDDEN_ZH + SOURCING_AMOUNTS_HIDDEN_ZH), "说明是中文；② 写了找谁");
