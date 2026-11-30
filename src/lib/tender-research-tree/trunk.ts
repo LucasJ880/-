@@ -1,8 +1,8 @@
 /**
  * 情报调研树的树干（`tender_research_trunk` 的处理函数）：确定性汇总五个分支的交接单，不调模型。
  *
- * 写进情报室 summaryJson.researchTree 的只有摘要：每支的状态、条数、记录数、未查到原因与用量，条款三问的答案，
- * 待反查的中标方名，未追的线索，全树用量。不放金额、单价、摘录、页码、正文与网址（详情留在各支步骤的结果里，
+ * 写进情报室 summaryJson.researchTree 的只有摘要：每支的状态、条数、记录数、已核实条数、未查到原因与用量，条款三问
+ * 的答案，核对一步的状态与已核实 / 总条数、是否换了模型（TREE-4），待反查的中标方名，未追的线索，全树用量。不放金额、单价、摘录、页码、正文与网址（详情留在各支步骤的结果里，
  * 读取接口按 jobId 取）。
  * 项目还没有情报室时不新建（新建会让情报页签出现一个空房间），结果里写明没写入。
  */
@@ -31,6 +31,7 @@ import {
   type TrunkBranchSummary,
   type TrunkClausesSummary,
   type TrunkUsage,
+  type TrunkVerifySummary,
 } from "./types";
 
 const ZERO_USAGE: TrunkUsage = { searches: 0, reads: 0, modelCalls: 0, elapsedMs: 0 };
@@ -59,6 +60,41 @@ function clausesSummaryOf(h: ResearchHandoffV1 | null): TrunkClausesSummary | nu
   return out;
 }
 
+function usageOf(h: ResearchHandoffV1 | null): TrunkUsage {
+  return {
+    searches: num(h?.usage?.searches),
+    reads: num(h?.usage?.reads),
+    modelCalls: num(h?.usage?.modelCalls),
+    elapsedMs: num(h?.usage?.elapsedMs),
+  };
+}
+
+/** 核对一步的摘要：没有这一步（旧单）为 null；有这一步、没交回核对结果（出错停下）→ 0 / 0 */
+function verifySummaryOf(h: ResearchHandoffV1 | null): TrunkVerifySummary | null {
+  if (!h) return null;
+  const v = h.verify ?? null;
+  return {
+    status: h.status,
+    statusZh: statusLineZh(h.status, num(v?.verifiedCount), "verify"),
+    verifiedCount: num(v?.verifiedCount),
+    total: num(v?.total),
+    modelSwitched: v?.verifier ? v.verifier.switched === true : null,
+    usage: usageOf(h),
+  };
+}
+
+/** 每支核对时已核实的条数（按核对项的来源支） */
+function verifiedByBranch(h: ResearchHandoffV1 | null): Map<string, number> {
+  const out = new Map<string, number>();
+  const v = h?.verify;
+  if (!v || !Array.isArray(v.items) || !Array.isArray(v.verdicts)) return out;
+  const status = new Map(v.verdicts.map((x) => [x.recordId, x.status]));
+  for (const it of v.items) {
+    if (status.get(it.recordId) === "verified") out.set(it.branchKey, (out.get(it.branchKey) ?? 0) + 1);
+  }
+  return out;
+}
+
 /** 纯函数：从五个上游的输出算出树干摘要（不含金额、摘录、正文与网址；文字只取代码写的那几句） */
 export function summarizeTree(input: {
   jobId: string;
@@ -68,6 +104,8 @@ export function summarizeTree(input: {
 }): ResearchTreeSummaryV1 {
   const handoffs = new Map<string, ResearchHandoffV1 | null>();
   for (const id of BRANCH_STEP_IDS) handoffs.set(id, handoffFromOutput(input.priorEvidence?.[id]));
+  const verifyHandoff = handoffFromOutput(input.priorEvidence?.[RESEARCH_STEP_IDS.verify]);
+  const verified = verifiedByBranch(verifyHandoff);
   const branches: TrunkBranchSummary[] = BRANCH_STEP_IDS.map((id) => {
     const def = BRANCH_DEFS[id];
     const h = handoffs.get(id) ?? null;
@@ -81,6 +119,7 @@ export function summarizeTree(input: {
         reasonZh: null,
         foundCount: 0,
         recordCount: 0,
+        verifiedCount: 0,
         notFound: [{ reason: "unavailable", messageZh: TEXT_ZH.internalError }],
         usage: { ...ZERO_USAGE },
       };
@@ -94,17 +133,14 @@ export function summarizeTree(input: {
       reasonZh: typeof h.reasonZh === "string" ? h.reasonZh.slice(0, 200) : null,
       foundCount: foundCountOf(h),
       recordCount: recordsOf(h).length,
+      verifiedCount: verified.get(id) ?? 0,
       notFound: h.notFound
         .filter((n) => REASONS.has(n.reason) && typeof n.messageZh === "string")
         .map((n) => ({ reason: n.reason, messageZh: n.messageZh.slice(0, 200) })),
-      usage: {
-        searches: num(h.usage?.searches),
-        reads: num(h.usage?.reads),
-        modelCalls: num(h.usage?.modelCalls),
-        elapsedMs: num(h.usage?.elapsedMs),
-      },
+      usage: usageOf(h),
     };
   });
+  const verify = verifySummaryOf(verifyHandoff);
   return {
     version: RESEARCH_TREE_SUMMARY_VERSION,
     jobId: input.jobId,
@@ -115,7 +151,11 @@ export function summarizeTree(input: {
     pendingReverse: pendingReverseOf(handoffs.get(RESEARCH_STEP_IDS.priorAwards) ?? null),
     unchasedLeads: unchasedLeadsOf([...handoffs.values()]),
     clauses: clausesSummaryOf(handoffs.get(RESEARCH_STEP_IDS.clauses) ?? null),
-    usage: branches.reduce((acc, b) => addUsage(acc, b.usage), { ...ZERO_USAGE }),
+    verify,
+    usage: addUsage(
+      branches.reduce((acc, b) => addUsage(acc, b.usage), { ...ZERO_USAGE }),
+      verify?.usage ?? ZERO_USAGE,
+    ),
   };
 }
 

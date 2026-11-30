@@ -26,6 +26,8 @@ import {
 import { LUMP_ITEM_SPEC, LUMP_MARKUP_NOTE_ZH, LUMP_NOTES_MAX, LUMP_OTHER_LABEL_MAX, addableKeys, emptyLumpItem, lumpFormulaLinesZh, type LumpItem, type LumpItemKey, type LumpState, type LumpView } from "@/lib/bid-page-v2/lump-sum/contract";
 import { CurrencySelect, InquiryPicker, InvalidContext, Note, NumInput, PresetRows, money, pct, useInvalidRegistry } from "./quote-ui";
 import { QuoteActionBar, type QuoteActionDone, type QuoteActionNotice } from "./quote-actions";
+import { MarginAdvice } from "./margin-advice";
+import type { MarginAdoptResult } from "@/lib/bid-page-v2/margin-advice/contract";
 import { frozenNoteZh, type OurBidLine } from "@/lib/bid-page-v2/quote-confirm/contract";
 
 export const LUMP_TEXT = {
@@ -119,7 +121,7 @@ export function LumpTotals({ view, dirty }: { view: LumpView; dirty: boolean }) 
   );
 }
 
-export function LumpSumEditor({ projectId, view, onSaved, onClose, onConverted = () => undefined, ourBid = null, onAction = () => undefined, actionNotice = null }: { projectId: string; view: LumpView; onSaved: (v: LumpView) => void; onClose: () => void; onConverted?: (quoteId: string, entryMode: "LINE" | "LUMP_SUM") => void; ourBid?: OurBidLine | null; onAction?: (done: QuoteActionDone) => void; actionNotice?: QuoteActionNotice | null }) {
+export function LumpSumEditor({ projectId, view, onSaved, onClose, onConverted = () => undefined, ourBid = null, onAction = () => undefined, actionNotice = null, onMarginAdopted = () => undefined, marginNotice = null }: { projectId: string; view: LumpView; onSaved: (v: LumpView) => void; onClose: () => void; onConverted?: (quoteId: string, entryMode: "LINE" | "LUMP_SUM") => void; ourBid?: OurBidLine | null; onAction?: (done: QuoteActionDone) => void; actionNotice?: QuoteActionNotice | null; onMarginAdopted?: (r: MarginAdoptResult) => void; marginNotice?: string | null }) {
   const [state, setState] = useState<LumpState>(view.state);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -248,13 +250,15 @@ export function LumpSumEditor({ projectId, view, onSaved, onClose, onConverted =
           </Note>
         ))}
 
-        {/* 定价一行：目标毛利率 + 六个数与算式（BIDPAGE-5 的 AI 建议放在目标毛利率旁边） */}
+        {/* 定价一行：目标毛利率 + AI 建议（BIDPAGE-5）+ 六个数与算式 */}
         <div className="space-y-2 rounded-lg border border-border/60 px-3 py-2" data-testid="lump-pricing">
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <span className="font-medium">{LUMP_TEXT.pricing}</span>
             <span>目标毛利率（按售价）：</span>
             <NumInput label="目标毛利率" value={state.targetMarginPct} disabled={!editable} onChange={(v) => update((s) => ({ ...s, targetMarginPct: v }))} className="w-16" />
             <span>%</span>
+            {/* BIDPAGE-5：AI 毛利建议，人点了才请求；保存或换报价后旧建议收起 */}
+            <MarginAdvice key={`${view.quote.id}:${view.quote.updatedAt}`} projectId={projectId} quote={view.quote} canEdit={view.capabilities.canEdit} dirty={dirty} computedOk={view.computed.ok} costTotal={view.computed.ok ? view.computed.totals.estimatedCost : null} onAdopted={onMarginAdopted} adoptedNoticeZh={marginNotice} />
           </div>
           <LumpTotals view={view} dirty={dirty} />
         </div>

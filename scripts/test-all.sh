@@ -729,6 +729,9 @@ run_test "调研树整棵经处理器跑完 DB：六步完成、树干写情报�
 run_test "调研树三个子代理 纯函数：单价（验收合成数 23.00 / 25.00 / 21.00）、金额数量年份写法、币种、口径、可比度四项、记录组装、联邦数据行、条款规则与成段、引文核对与降级、澄清草稿（TREE-3）" "npx tsx src/lib/tender-research-tree/__tests__/research-branches-pure.test.ts"
 run_test "调研树三个子代理：条款员（不联网、至多一次请求、页码由代码填、出错不编）、往期同标先查联邦数据（占额度、外发闸、续跑）、同类授标记录与单价（假搜索 / 假模型 / 假网络，TREE-3）" "npx tsx src/lib/web-reader/__tests__/tree3-research-branches.test.ts"
 run_test "调研树三个子代理 DB：条款员读真页表只记游标、读数量与合同期、读取接口守卫与开关关 404、只给条款结果（隔离库执行，否则跳过，TREE-3）" "NODE_ENV=test npx tsx src/lib/tender-research-tree/__tests__/research-branches-db.isolated.test.ts"
+run_test "调研树核对 纯函数：八条规则逐条（逐字、两个域名或官方来源、公司名三档、口径、矛盾、只往下调、换模型、剔除）、状态优先级、建议区间只用已核实的（TREE-4）" "npx tsx src/lib/tender-research-tree/__tests__/research-verify-pure.test.ts"
+run_test "调研树核对员：重读后逐字、联邦数据按编号重查、一次换模型的 AI 核对、续跑、开关关（假网络 / 假模型 / 真读页层，TREE-4）" "npx tsx src/lib/web-reader/__tests__/tree4-research-verify.test.ts"
+run_test "调研树核对 DB：读取接口的核对视图与区间、人工剔除与恢复（守卫、开关关 404、审计一行、即刻重算）、旧单未核对（隔离库执行，否则跳过，TREE-4）" "NODE_ENV=test npx tsx src/lib/tender-research-tree/__tests__/research-verify-db.isolated.test.ts"
 run_test "招标要求页「标书条款（调研树）」卡片渲染：各状态文字、只读、404 与读取中不显示（TREE-3）" "npx tsx src/components/tender-analysis/__tests__/research-clauses-card.test.tsx"
 run_test "询价追踪页（T-2）" "npx tsx src/lib/tender-rfq/__tests__/tracker-pure.test.tsx"
 run_test "询价追踪页 DB（隔离库执行，否则跳过，T-2）" "NODE_ENV=test npx tsx src/lib/tender-rfq/__tests__/tracker-db.isolated.test.ts"
@@ -794,6 +797,9 @@ run_test "BIDPAGE-4 只报总价 DB+HTTP（开关 / 新建 / 验收 3 与 4 / �
 run_test "BIDPAGE-6 定报价只点一次：主按钮矩阵、不可点原因、确认框、请求体、通知文字与结果、跳转地址、冻结提示、导出原因、我方报价一行、接口守卫级别、事务结构、不放中标（纯函数 + 源码断言）" "npx tsx src/lib/bid-page-v2/__tests__/quote-confirm.test.ts"
 run_test "BIDPAGE-6 ② 主按钮、确认、我方报价一行、接进两个编辑器与刷新（渲染 + 源码断言）" "npx tsx src/components/bid-page-v2/__tests__/quote-actions.test.tsx"
 run_test "BIDPAGE-6 定报价 DB+HTTP（开关 / 守卫与门 / 0 份、已有另一份、两份没选、跟随新版、已中标 / 审计各一条与台账 / 修改时间与报价合计核对 / 并发 / 同步与镜像失败回滚 / 提交与通知 / 退回 / 另起新版 / 专业模式报价 / 谁定的 / 专业模式状态接口照旧；隔离库执行，否则跳过）" "NODE_ENV=test npx tsx src/lib/bid-page-v2/__tests__/quote-confirm-db.isolated.test.ts"
+run_test "BIDPAGE-5 AI 毛利建议：关键词、检索词与外发闸、检索情况、市场依据计入规则、夹取与区间、把握程度兜底、调用次数、先核对后花钱、专业模式提示词照旧、审计字面量（纯函数 + 假检索 / 假模型 + 源码断言）" "npx tsx src/lib/bid-page-v2/__tests__/margin-advice.test.ts"
+run_test "BIDPAGE-5 ②「AI 建议毛利率」按钮、不可点原因、请求中、结果面板（品类 / 建议值 / 区间 / 把握程度 / 出处 / 依据 / 检索情况）、采用与提示、接进两个编辑器（渲染 + 源码断言）" "npx tsx src/components/bid-page-v2/__tests__/margin-advice.test.tsx"
+run_test "BIDPAGE-5 AI 毛利建议 DB+HTTP（开关 / 守卫与门 / 别的项目 / 专业模式与旧版报价单 / 先核对后花钱 / 四类市场依据与计入 / 检索情况 / 没配置检索 / 模型失败不写库 / 取建议不写库 / 采用与审计 / 修改时间与算不出；隔离库执行，否则跳过）" "NODE_ENV=test npx tsx src/lib/bid-page-v2/__tests__/margin-advice-db.isolated.test.ts"
 
 # 组织驾驶舱 × FDE 任务书 A-1（openspec change org-cockpit-posts）：岗位注册表穷举——纯逻辑，无 DB
 run_test "组织驾驶舱 岗位注册表（A-1）" "npx tsx src/lib/cockpit/__tests__/posts.test.ts"

@@ -545,6 +545,9 @@ NODE_ENV=test npx tsx src/lib/web-reader/__tests__/tree2-research-tree-job-db.is
 npx tsx src/lib/tender-research-tree/__tests__/research-branches-pure.test.ts
 npx tsx src/lib/web-reader/__tests__/tree3-research-branches.test.ts
 NODE_ENV=test npx tsx src/lib/tender-research-tree/__tests__/research-branches-db.isolated.test.ts
+npx tsx src/lib/tender-research-tree/__tests__/research-verify-pure.test.ts
+npx tsx src/lib/web-reader/__tests__/tree4-research-verify.test.ts
+NODE_ENV=test npx tsx src/lib/tender-research-tree/__tests__/research-verify-db.isolated.test.ts
 npx tsx src/components/tender-analysis/__tests__/research-clauses-card.test.tsx
 npx tsx src/lib/tender-rfq/__tests__/tracker-pure.test.tsx
 NODE_ENV=test npx tsx src/lib/tender-rfq/__tests__/tracker-db.isolated.test.ts
@@ -609,6 +612,9 @@ NODE_ENV=test npx tsx src/lib/bid-page-v2/__tests__/lump-sum-db.isolated.test.ts
 npx tsx src/lib/bid-page-v2/__tests__/quote-confirm.test.ts
 npx tsx src/components/bid-page-v2/__tests__/quote-actions.test.tsx
 NODE_ENV=test npx tsx src/lib/bid-page-v2/__tests__/quote-confirm-db.isolated.test.ts
+npx tsx src/lib/bid-page-v2/__tests__/margin-advice.test.ts
+npx tsx src/components/bid-page-v2/__tests__/margin-advice.test.tsx
+NODE_ENV=test npx tsx src/lib/bid-page-v2/__tests__/margin-advice-db.isolated.test.ts
 # FIX-26a（openspec change quote-pdf-no-margin）：报价单 PDF 永远不印利润率
 npx tsx src/lib/quote/__tests__/export-customer-pdf.test.ts
 # FIX-26（openspec change legacy-quote-finance-gate）：旧报价单的财务查看裁剪（纯函数 + 渲染 + 源码断言）与审计详情裁剪守卫，无 DB
