@@ -1,6 +1,6 @@
 # TREE-7 报告 — 查不到金额就去申请公开（`research-records-request-draft`）
 
-PR：（开 PR 后填）。任务书：`docs/QINGYAN_TREE_RESEARCH_TREE_TASKBRIEF.md`「TREE-7」与「不确定处」第 9 条。四件套：`openspec/changes/research-records-request-draft/`（新能力 `tender/research-records-request` 10 条 Requirement；不改别的能力）。只在两个开关都开时出现：调研树开关 `TENDER_RESEARCH_TREE_ENABLED` 与采购记录申请的 `PROCUREMENT_RECORDS_SCHEMA_READY`；**任一个关着时情报页签、读取接口的既有字段与今天一样**（没有可显示的东西时读取接口不带 `recordsRequest` 这个键、只读提示一字不差，与没有本功能时逐字一致；PROC-1 关时对它的表零查询）。
+PR：（开 PR 后填）。任务书：`docs/QINGYAN_TREE_RESEARCH_TREE_TASKBRIEF.md`「TREE-7」与「不确定处」第 9 条。四件套：`openspec/changes/research-records-request-draft/`（新能力 `tender/research-records-request` 9 条 Requirement；不改别的能力）。只在两个开关都开时出现：调研树开关 `TENDER_RESEARCH_TREE_ENABLED` 与采购记录申请的 `PROCUREMENT_RECORDS_SCHEMA_READY`；**任一个关着时情报页签、读取接口的既有字段与今天一样**（没有可显示的东西时读取接口不带 `recordsRequest` 这个键、只读提示一字不差，与没有本功能时逐字一致；PROC-1 关时对它的表零查询）。
 
 经过四轮修改：
 1. **设计更正**（`950a18d5`）：原稿写「往期同标与补查两支」，第二波甲 `research_wave2_full` 其实是「同类项目（补查）」，找的是别家的合同——只看往期同标一支，接口只收 `research_prior_awards`。
@@ -46,7 +46,7 @@ PR：（开 PR 后填）。任务书：`docs/QINGYAN_TREE_RESEARCH_TREE_TASKBRIE
   - `src/app/api/projects/[id]/research-tree/route.ts`：GET 传 `access.orgRole`，一行；POST 与动作清单不动。
   - `src/components/tender-intel/research-tree-card.tsx`：文字单独一份 `RECORDS_REQUEST_CARD_TEXT`；新增 `RecordsRequestDialog`、`RecordsRequestLine`、一行上的小字、`TreeActions.onRecordsRequest`、卡片里的对话框状态与提交；只读提示句有起草信息时才提起草（单独一份文字）。
   - 卡片测试。
-- **四件套**：`proposal.md`、`design.md`（Context、D1–D4、Risks 改写成实情）、`specs/tender/research-records-request/spec.md`（10 条 Requirement）、`tasks.md`（1–4、7 打勾）。
+- **四件套**：`proposal.md`、`design.md`（Context、D1–D4、Risks 改写成实情）、`specs/tender/research-records-request/spec.md`（9 条 Requirement）、`tasks.md`（1–4、7 打勾）。
 - **没动**：`src/lib/procurement-records/**`、`src/app/api/procurement/**`、`src/components/procurement-records/**`（只调用 `createRequestDraft`、`buildRequestContext`（测试里）、`isProcurementSchemaReady`、`requireProcurementOrg`、`normalizeInstrumentNumber`、`normalizeInstitutionKey`、`institutionDisplayName`、`JURISDICTIONS` / `JURISDICTION_LABELS`）；也没动 `prisma/**`、`vercel.json`、任务运行时、读网页层、`openspec/config.yaml`、`openspec/specs/**`。
 
 ## 3. 测试
