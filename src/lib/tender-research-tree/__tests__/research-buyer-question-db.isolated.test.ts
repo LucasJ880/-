@@ -114,6 +114,9 @@ async function main() {
   }
   const rowsOf = async (projectId: string) => ((await call("GET", READER, projectId)).body.branches ?? []) as Row[];
   const priorRow = async (projectId: string) => (await rowsOf(projectId)).find((r) => r.key === RESEARCH_STEP_IDS.priorAwards);
+  /** 不给这一条时往期同标那一行没有这个键（与没有本功能时逐字一致） */
+  const noKey = (r: Row | undefined) => r !== undefined && !("buyerQuestion" in r);
+  const hasQ = (r: Row | undefined) => r !== undefined && r.buyerQuestion !== undefined && r.buyerQuestion !== null;
 
   async function snapshot(): Promise<Record<string, string>> {
     const tables = await db.$queryRaw<Array<{ table_name: string }>>`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name <> '_prisma_migrations' ORDER BY table_name`;
@@ -162,8 +165,8 @@ async function main() {
   const TODAY = torontoDateStr(now);
   const YESTERDAY = torontoDateStr(yesterdayNoon);
 
-  const handoffOf = (stepKey: typeof RESEARCH_STEP_IDS.priorAwards | typeof RESEARCH_STEP_IDS.wave2Full, status: "none" | "found", records: unknown[]) => {
-    const h = staticHandoff(BRANCH_DEFS[stepKey], "unavailable", "x");
+  const handoffOf = (stepKey: string, status: "none" | "found", records: unknown[]) => {
+    const h = staticHandoff(BRANCH_DEFS[stepKey as keyof typeof BRANCH_DEFS], "unavailable", "x");
     return {
       researchHandoff: {
         ...h,
@@ -278,16 +281,23 @@ async function main() {
     ok(started.ok, "发起", started);
     const jobId = started.ok ? started.jobId : "";
 
-    /* ── 在查、没交回结果：不问 ── */
-    const pending = await priorRow(p.id);
-    ok(pending?.status === "pending" && pending.buyerQuestion === null, "往期同标还在查：这一条为空", pending);
+    /* ── 在查、没交回结果、核对在查：不问（往期同标那一行没有这个键，整个回应里也没有） ── */
+    const pendingRes = await call("GET", READER, p.id);
+    const pending = ((pendingRes.body.branches ?? []) as Row[]).find((r) => r.key === RESEARCH_STEP_IDS.priorAwards);
+    ok(pending?.status === "pending" && noKey(pending) && !pendingRes.text.includes("buyerQuestion"), "往期同标还在查：不给，回应里没有这个键", pending);
     await db.agentRun.update({ where: { id: jobId }, data: { status: "completed", completedAt: new Date() } });
     const stopped = await priorRow(p.id);
-    ok(stopped?.status === "stopped" && stopped.buyerQuestion === null, "树停了、往期同标没交回结果：这一条为空", stopped);
+    ok(stopped?.status === "stopped" && noKey(stopped), "树停了、往期同标没交回结果：不给", stopped);
 
     /* ── 验收 13 原样：往期同标只查到中标方、没有金额；补查（同类项目，别家的合同）有一条两者都有的 → 问 ── */
     await setStep(jobId, RESEARCH_STEP_IDS.priorAwards, handoffOf(RESEARCH_STEP_IDS.priorAwards, "found", [record("bq-winner-only", "prior_award", { winner: "Acme Bins Ltd" })]));
     await setStep(jobId, RESEARCH_STEP_IDS.wave2Full, handoffOf(RESEARCH_STEP_IDS.wave2Full, "found", [record("bq-similar-both", "comparable_award", { winner: "Other Buyer Supplier Inc", amount: "120000.00" })]));
+    // 树还在跑、核对一步还没做：核对视图是「在查」，记录都是未核对 → 不给
+    await db.agentRun.update({ where: { id: jobId }, data: { status: "running", completedAt: null } });
+    const verifying = await call("GET", READER, p.id);
+    const verifyingPrior = ((verifying.body.branches ?? []) as Row[]).find((r) => r.key === RESEARCH_STEP_IDS.priorAwards);
+    ok((verifying.body.verify as { state?: string }).state === "pending" && verifyingPrior?.status === "found" && noKey(verifyingPrior), "往期同标交回了、核对还在查：不给", verifying.body.verify);
+    await db.agentRun.update({ where: { id: jobId }, data: { status: "completed", completedAt: new Date() } });
     // 补查那一条过了核对（算查到了的状态）：仍不算往期同标查到了
     await setStep(jobId, RESEARCH_STEP_IDS.verify, verifyOutputOf([{ recordId: "bq-similar-both", winner: "Other Buyer Supplier Inc", amount: "120000.00", branchKey: RESEARCH_STEP_IDS.wave2Full }]));
 
@@ -322,14 +332,14 @@ async function main() {
     /* ── 验收 13：截止日用 UTC 零点存成昨天 → 读取与导出都没有；存成今天的 UTC 零点 → 有 ── */
     await db.project.update({ where: { id: p.id }, data: { questionCloseDate: new Date(`${YESTERDAY}T00:00:00.000Z`) } });
     const past = await priorRow(p.id);
-    ok(past !== undefined && past.buyerQuestion === null, `验收 13：截止日存成昨天（${YESTERDAY}）的 UTC 零点：读取不再给这一条`, past);
+    ok(noKey(past), `验收 13：截止日存成昨天（${YESTERDAY}）的 UTC 零点：读取不再给这一条（没有这个键）`, past);
     const ex2 = await exportRfi(p.id);
     ok(researchRows(ex2.html) === 0 && sameExport(ex2.html, base.html), "改到昨天后导出：没有那一行，与没有调研树时逐字一致（除生成时间）", ex2.html.slice(-800));
     await db.project.update({ where: { id: p.id }, data: { questionCloseDate: new Date(`${TODAY}T00:00:00.000Z`) } });
     const utcToday = (await priorRow(p.id))?.buyerQuestion ?? null;
     ok(utcToday !== null && utcToday.deadline.date === TODAY && utcToday.deadline.source === "project", `截止日存成今天（${TODAY}）的 UTC 零点：仍给，截止日写今天`, utcToday?.deadline);
     await db.project.update({ where: { id: p.id }, data: { questionCloseDate: yesterdayNoon } });
-    ok((await priorRow(p.id))?.buyerQuestion === null, "截止日存成昨天中午：不给");
+    ok(noKey(await priorRow(p.id)), "截止日存成昨天中午：不给");
 
     /* ── 三种关法：读取 404，导出与「有分析与备忘录、没有那一行」逐字一致 ── */
     await db.project.update({ where: { id: p.id }, data: { questionCloseDate: tomorrowNoon } });
@@ -341,7 +351,7 @@ async function main() {
       ok(researchRows(exOff.html) === 0 && sameExport(exOff.html, base.html), `开关${label}（截止日还没过、本会触发）：导出与没有那一行时逐字一致（除生成时间）`, exOff.html.slice(-600));
     }
     on();
-    ok((await priorRow(p.id))?.buyerQuestion !== null, "开关再打开：又有这一条");
+    ok(hasQ(await priorRow(p.id)), "开关再打开：又有这一条");
 
     /* ── 满 20 条：备忘录 8 条 + 分析 15 条，备忘录与分析共 19 条，那一行仍在 ── */
     await db.bidIntelligenceRoom.update({ where: { projectId: p.id }, data: { summaryJson: { otherFeature: { keep: true }, bidStrategyMemo: memoOf(8) } as never } });
@@ -364,8 +374,8 @@ async function main() {
     await db.project.update({ where: { id: p.id }, data: { solicitationNumber: null } });
     ok(((await priorRow(p.id))?.buyerQuestion ?? null)?.emailSubject === "Clarification request – RFT-9999-01", "项目字段没填：取分析那句话里第一个像编号的片段");
     await setRun({ question_deadline: { status: "KNOWN", text: `提问截止 ${YESTERDAY} 下午 2 点` }, tender_number: { status: "KNOWN", text: "见标书封面" } });
-    ok((await priorRow(p.id))?.buyerQuestion === null, "分析那句话里的日期已过：不给");
-    await setRun({ question_deadline: { status: "KNOWN", text: "November 30 at 2:00 PM" }, tender_number: { status: "KNOWN", text: "见标书封面" } });
+    ok(noKey(await priorRow(p.id)), "分析那句话里的日期已过：不给");
+    await setRun({ question_deadline: { status: "KNOWN", text: "November 30 at 2:00 PM" }, tender_number: { status: "KNOWN", text: "提问编号 No. 3，发布于 2026-11-20" } });
     const unknownDeadline = (await priorRow(p.id))?.buyerQuestion ?? null;
     ok(unknownDeadline !== null && unknownDeadline.deadline.date === null && unknownDeadline.tenderNumber === null && unknownDeadline.emailSubject === "Clarification request", "认不出截止日与招标编号：照常给，截止日与编号为空（卡片提示核对与补编号）", unknownDeadline);
     const exUnknown = await exportRfi(p.id);
@@ -376,15 +386,60 @@ async function main() {
     await setStep(jobId, RESEARCH_STEP_IDS.priorAwards, handoffOf(RESEARCH_STEP_IDS.priorAwards, "found", [record("bq-both", "prior_award", { winner: "Acme Bins Ltd", amount: "230000.00" })]));
     const notChecked = await call("GET", READER, p.id);
     const ncRec = ((notChecked.body.verify as { records?: Array<{ recordId: string; status: string }> }).records ?? []).find((r) => r.recordId === "bq-both");
-    ok(ncRec?.status === "not_checked" && ((notChecked.body.branches as Row[]).find((r) => r.key === RESEARCH_STEP_IDS.priorAwards)?.buyerQuestion ?? null) !== null, "两者都有、但核对没做（未核对）：当没查到，照样给", ncRec);
+    ok(ncRec?.status === "not_checked" && hasQ((notChecked.body.branches as Row[]).find((r) => r.key === RESEARCH_STEP_IDS.priorAwards)), "两者都有、但核对没做（未核对）：当没查到，照样给", ncRec);
     await setStep(jobId, RESEARCH_STEP_IDS.verify, verifyOutputOf([{ recordId: "bq-both", winner: "Acme Bins Ltd", amount: "230000.00" }]));
     const checked = await call("GET", READER, p.id);
     const ckRec = ((checked.body.verify as { records?: Array<{ recordId: string; status: string }> }).records ?? []).find((r) => r.recordId === "bq-both");
-    ok(ckRec !== undefined && COUNTED_VERIFY_STATUSES.has(ckRec.status) && ((checked.body.branches as Row[]).find((r) => r.key === RESEARCH_STEP_IDS.priorAwards)?.buyerQuestion ?? null) === null, "两者都有、过了核对：不给", ckRec);
+    ok(ckRec !== undefined && COUNTED_VERIFY_STATUSES.has(ckRec.status) && noKey((checked.body.branches as Row[]).find((r) => r.key === RESEARCH_STEP_IDS.priorAwards)) && !checked.text.includes("buyerQuestion"), "两者都有、过了核对：不给（回应里没有这个键）", ckRec);
     ok(researchRows((await exportRfi(p.id)).html) === 0, "这时导出里也没有");
     const ex = await call("POST", WRITER, p.id, { action: "exclude_record", jobId, recordId: "bq-both", reason: "不是同一份合同" });
     ok(ex.status === 200 && ex.body.excluded === true, "把那一条标成「不对」", ex.body);
-    ok((await priorRow(p.id))?.buyerQuestion !== null, "剔除后即刻重算：又给这一条");
+    ok(hasQ(await priorRow(p.id)), "剔除后即刻重算：又给这一条");
+
+    /* ── 核对视图读不出来（读取接口兜底）：记录是空的，不能据此判「没查到」→ 不给 ── */
+    await setStep(jobId, RESEARCH_STEP_IDS.verify, { researchHandoff: { ...verifyOutputOf([]).researchHandoff, verify: { ...verifyOutputOf([]).researchHandoff.verify, items: [null], checks: [] } } });
+    const unreadable = await call("GET", READER, p.id);
+    const uv = unreadable.body.verify as { state?: string; messageZh?: string; records?: unknown[] };
+    ok(uv.state === "stopped" && uv.messageZh === "核对结果暂时读不出来，请稍后再试" && (uv.records ?? []).length === 0, "（夹具：核对结果形状坏了，读取接口走兜底）", uv);
+    ok(noKey(((unreadable.body.branches ?? []) as Row[]).find((r) => r.key === RESEARCH_STEP_IDS.priorAwards)), "核对读不出来：不给这一条");
+    await setStep(jobId, RESEARCH_STEP_IDS.verify, verifyOutputOf([{ recordId: "bq-both", winner: "Acme Bins Ltd", amount: "230000.00" }]));
+    ok(hasQ(await priorRow(p.id)), "核对恢复（那条仍是剔除的）：又给");
+
+    /* ── 重新查同类支以后：同一条记录两支都交回，核对项归到同类支 → 按往期同标那一行的记录号认，不给 ── */
+    const p2 = await db.project.create({
+      data: { name: "Waste Bins Rerun", orgId: ORG, ownerId: WRITER.id, workDomain: "tender", intakeStatus: "dispatched", solicitationNumber: "RR-2026-01", questionCloseDate: tomorrowNoon },
+      select: { id: true },
+    });
+    projectIds.push(p2.id);
+    await db.projectMember.create({ data: { projectId: p2.id, userId: READER.id, role: "viewer", status: "active" } }).catch(() => undefined);
+    await db.bidIntelligenceRoom.create({ data: { orgId: ORG, projectId: p2.id, summaryJson: {} } });
+    const base2 = await startResearchTree({ orgId: ORG, projectId: p2.id, userId: WRITER.id, role: WRITER.role, trigger: "human_start" });
+    const baseJob = base2.ok ? base2.jobId : "";
+    const shared = record("bq-shared", "prior_award", { winner: "Acme Bins Ltd", amount: "230000.00" });
+    await setStep(baseJob, RESEARCH_STEP_IDS.clauses, { researchHandoff: staticHandoff(BRANCH_DEFS[RESEARCH_STEP_IDS.clauses], "unavailable", "x") });
+    await setStep(baseJob, RESEARCH_STEP_IDS.priorAwards, handoffOf(RESEARCH_STEP_IDS.priorAwards, "found", [shared]));
+    await setStep(baseJob, RESEARCH_STEP_IDS.similar, handoffOf(RESEARCH_STEP_IDS.similar, "none", []));
+    await setStep(baseJob, RESEARCH_STEP_IDS.wave2Full, { researchHandoff: staticHandoff(BRANCH_DEFS[RESEARCH_STEP_IDS.wave2Full], "not_needed", "往期同标查到了") });
+    await setStep(baseJob, RESEARCH_STEP_IDS.wave2Relaxed, { researchHandoff: staticHandoff(BRANCH_DEFS[RESEARCH_STEP_IDS.wave2Relaxed], "not_needed", "不需要") });
+    await setStep(baseJob, RESEARCH_STEP_IDS.verify, verifyOutputOf([{ recordId: "bq-shared", winner: "Acme Bins Ltd", amount: "230000.00" }]));
+    await db.agentRun.update({ where: { id: baseJob }, data: { status: "completed", completedAt: new Date() } });
+    ok(noKey(await priorRow(p2.id)), "重查前：往期同标交回一条两者都有、过了核对 → 不给");
+    const rerun = await startResearchTree({ orgId: ORG, projectId: p2.id, userId: WRITER.id, role: WRITER.role, trigger: "human_rerun", rerun: { baseJobId: baseJob, branchKey: RESEARCH_STEP_IDS.similar } });
+    ok(rerun.ok && rerun.jobId !== baseJob, "重新查同类项目（初查）一支：建了一棵重查树", rerun);
+    const rerunJob = rerun.ok ? rerun.jobId : "";
+    // 重查的同类支也交回了同一条（同一个网址、同一组）；核对按先到先得把它记在同类支名下
+    await setStep(rerunJob, RESEARCH_STEP_IDS.similar, handoffOf(RESEARCH_STEP_IDS.similar, "found", [shared]));
+    await setStep(rerunJob, RESEARCH_STEP_IDS.wave2Relaxed, { researchHandoff: staticHandoff(BRANCH_DEFS[RESEARCH_STEP_IDS.wave2Relaxed], "not_needed", "不需要") });
+    await setStep(rerunJob, RESEARCH_STEP_IDS.verify, verifyOutputOf([{ recordId: "bq-shared", winner: "Acme Bins Ltd", amount: "230000.00", branchKey: RESEARCH_STEP_IDS.similar }]));
+    // 树干一步也做完（重查树计划里的步骤都完成，读取接口才显示这一棵自己的结果，不退回上一次）
+    await setStep(rerunJob, RESEARCH_STEP_IDS.trunk, {});
+    await db.agentRun.update({ where: { id: rerunJob }, data: { status: "completed", completedAt: new Date() } });
+    const afterRerun = await call("GET", READER, p2.id);
+    const rr = afterRerun.body as { job?: { id: string; rerun: unknown }; branches?: Row[]; verify?: { records?: Array<{ recordId: string; branchKey: string; status: string }> } };
+    const rrPrior = (rr.branches ?? []).find((r) => r.key === RESEARCH_STEP_IDS.priorAwards) as (Row & { recordIds?: string[]; inherited?: boolean }) | undefined;
+    const rrRec = (rr.verify?.records ?? []).find((r) => r.recordId === "bq-shared");
+    ok(rr.job?.id === rerunJob && rrPrior?.inherited === true && (rrPrior.recordIds ?? []).includes("bq-shared") && rrRec?.branchKey === RESEARCH_STEP_IDS.similar && COUNTED_VERIFY_STATUSES.has(rrRec.status), "（夹具：重查树里往期同标沿用上一次、那条记录的核对项归到同类支）", { rrPrior, rrRec });
+    ok(noKey(rrPrior), "重查同类支以后：仍按往期同标那一行的记录号认，不给", rrPrior);
 
     /* ── 整库没有出站 ── */
     const countsAtEnd = await outboundCounts();

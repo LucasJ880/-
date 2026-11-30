@@ -23,6 +23,7 @@ import {
   firstYmdIn,
   hasChinese,
   idLikeOf,
+  isTenderNumberFragment,
   plainLineOf,
   questionDeadlineOf,
   questionDeadlinePassed,
@@ -47,7 +48,9 @@ function ok(cond: boolean, name: string, detail?: unknown) {
 
 const PRIOR = RESEARCH_STEP_IDS.priorAwards;
 const FULL = RESEARCH_STEP_IDS.wave2Full;
+let recSeq = 0;
 const rec = (over: Partial<BuyerQuestionRecordInput> = {}): BuyerQuestionRecordInput => ({
+  recordId: `r${++recSeq}`,
   branchKey: PRIOR,
   winner: "Acme Bins Ltd",
   amount: "230000.00",
@@ -55,9 +58,10 @@ const rec = (over: Partial<BuyerQuestionRecordInput> = {}): BuyerQuestionRecordI
   status: "verified",
   ...over,
 });
-const row = (key: string, status: string) => ({ key, status });
-const trig = (records: BuyerQuestionRecordInput[], priorStatus: string | null = "none") =>
-  buyerQuestionTriggered({ prior: priorStatus === null ? null : row(PRIOR, priorStatus), records });
+const row = (key: string, status: string, recordIds: string[] = []) => ({ key, status, recordIds });
+/** 往期同标那一行交回的记录号默认就是 branchKey 写往期同标的那几条（与读取接口的正常情形一样） */
+const trig = (records: BuyerQuestionRecordInput[], priorStatus: string | null = "none", priorIds?: string[]) =>
+  buyerQuestionTriggered({ prior: priorStatus === null ? null : row(PRIOR, priorStatus, priorIds ?? records.filter((r) => r.branchKey === PRIOR).map((r) => r.recordId)), records });
 
 async function main() {
   /* ── 触发真值表（D1） ── */
@@ -70,16 +74,26 @@ async function main() {
   ok(trig([rec({ excluded: true, status: "excluded" })]) === true && trig([rec({ excluded: true, status: "verified" })]) === true, "两者都有但被人工剔除（核对状态写的什么都一样）：问");
   ok(trig([rec({ status: "rejected" })]) === true, "两者都有但核对被拒：问");
   ok(trig([rec({ status: "rejected" }), rec({ excluded: true })]) === true, "被拒的与被剔除的都不算");
-  for (const s of ["verified", "single_source", "name_pending", "basis_unclear", "contradicted"]) {
+  for (const s of ["verified", "single_source", "name_pending", "basis_unclear"]) {
     ok(trig([rec({ status: s })]) === false, `两者都有、核对是「${s}」：算查到了，不问`);
   }
+  ok(trig([rec({ status: "contradicted" })]) === true, "两者都有但核对是「矛盾」（合同额两处对不上）：当没查到，问（待 Evan 确认）");
   for (const s of ["unverifiable", "not_checked", "rejected", "excluded", "weird_status"]) {
     ok(trig([rec({ status: s })]) === true, `两者都有、核对是「${s}」：没过核对，当没查到，问（宁可多问）`);
   }
   ok(
-    JSON.stringify([...COUNTED_VERIFY_STATUSES].sort()) === JSON.stringify(["basis_unclear", "contradicted", "name_pending", "single_source", "verified"]),
-    "算查到了的核对状态只有这五种",
+    JSON.stringify([...COUNTED_VERIFY_STATUSES].sort()) === JSON.stringify(["basis_unclear", "name_pending", "single_source", "verified"]),
+    "算查到了的核对状态只有这四种（口径不明算，矛盾不算）",
   );
+  // 重新查同类支以后：同一条记录两支都交回，核对项按先到先得归到同类支（branchKey 写的是同类支）
+  {
+    const shared = rec({ recordId: "shared-1", branchKey: RESEARCH_STEP_IDS.similar });
+    ok(trig([shared], "found", ["shared-1"]) === false, "重查同类支后：往期同标交回的那条两者都有、核对项却归到同类支 → 按往期同标那一行的记录号认，不问");
+    ok(trig([rec({ recordId: "not-prior" })], "found", []) === true, "核对项写往期同标、但往期同标那一行没交回这条：不算，问");
+    ok(buyerQuestionTriggered({ prior: { key: PRIOR, status: "found" }, records: [shared] }) === true, "那一行没给记录号：当它什么都没交回，问");
+  }
+  ok(trig([], "none") === true && buyerQuestionTriggered({ prior: row(PRIOR, "none"), records: [], verifyInProgress: true }) === false, "核对还在查（记录都是未核对）：不问");
+  ok(buyerQuestionTriggered({ prior: row(PRIOR, "none"), records: [], verifyInProgress: false }) === true, "核对不在查：照常判");
   ok(trig([rec({ status: "not_checked" }), rec({ status: "single_source", amount: null })]) === true, "一条没过核对（两者都有）、一条过了但没有金额：问");
   ok(trig([rec({ amount: null }), rec({ branchKey: FULL })]) === true, "往期同标没有两者都有的、补查一支有一条两者都有：仍然问（补查找的是别家的同类合同）");
   ok(trig([rec({ branchKey: RESEARCH_STEP_IDS.similar }), rec({ branchKey: RESEARCH_STEP_IDS.wave2Relaxed }), rec({ branchKey: FULL })]) === true, "同类项目三支（初查 / 补查 / 放宽）里都有：都不算，问");
@@ -161,7 +175,18 @@ async function main() {
   ok(tenderNumberOf("见标书封面", "编号见附件") === null && tenderNumberOf(null, null) === null, "两个来源都不合格：不写编号");
   ok(idLikeOf("RFT 2026 01") === "RFT 2026 01" && idLikeOf("24062-27-057") === "24062-27-057" && idLikeOf("A.B_C/D#1-2") === "A.B_C/D#1-2", "像编号：字母数字空格与 .-_/#，含数字");
   ok(idLikeOf("RFT-ABC") === null && idLikeOf("24062:27") === null && idLikeOf("２４０６２") === null && idLikeOf("2".repeat(65)) === null && idLikeOf("2".repeat(64)) === "2".repeat(64), "不像编号：没有数字、有别的符号、全角数字、超过 64 字");
-  ok(firstIdFragmentIn("ref: (2026)") === "2026" && firstIdFragmentIn("没有编号") === null && firstIdFragmentIn(null) === null, "片段按别的符号切开");
+  ok(firstIdFragmentIn("ref: (RFT-2026)") === "RFT-2026" && firstIdFragmentIn("没有编号") === null && firstIdFragmentIn(null) === null, "片段按别的符号切开");
+  ok(
+    firstIdFragmentIn("No. 3") === null && firstIdFragmentIn("第 2 期") === null && firstIdFragmentIn("Issued 2026-11-20") === null && firstIdFragmentIn("Ref 24062") === null,
+    "分析那句话从严：单个数字、期数、日期、只有数字的都不当编号",
+  );
+  ok(firstIdFragmentIn("Issued 2026-11-20, RFQ 24062-27-057") === "24062-27-057" && firstIdFragmentIn("Closing 20.11.2026; ref AB12") === "AB12", "跳过日期，取后面第一个像编号的");
+  ok(
+    !isTenderNumberFragment("2026/11/20") && !isTenderNumberFragment("20-11-2026") && !isTenderNumberFragment("2026-11") && !isTenderNumberFragment("A1") && !isTenderNumberFragment("ABCD") && isTenderNumberFragment("2026-0395") && isTenderNumberFragment("HRM-2026-0395") && isTenderNumberFragment("RFT2026"),
+    "片段规则：≥4 字、含字母或 - / .、不是日期写法、要有数字",
+  );
+  ok(tenderNumberOf(null, "第 2 期") === null && tenderNumberOf(null, "Issued 2026-11-20") === null, "分析那句话不合格、项目字段没填：不写编号（卡片写「没认出招标编号」）");
+  ok(tenderNumberOf("24062", "Issued 2026-11-20") === "24062", "从严只对分析那句话：项目字段整串像编号就用（人填的）");
   ok(buyerEmailDraftOf({ tenderNumber: "Solicitation <24062>", projectName: null }).subject === "Clarification request", "编号里有别的符号：邮件里不写编号");
   ok(hasChinese("招标") && hasChinese("（。") && hasChinese("Bins（2026）") && hasChinese("ＲＦＴ") && !hasChinese("Bins (2026)") && !hasChinese("Café Ünïcode"), "含中文的判断：汉字、中文标点与全角字符");
   ok(!buyerEmailDraftOf({ tenderNumber: "X-1", projectName: "Bins（2026）" }).body.includes("Bins"), "项目名含全角括号：正文不带项目名");

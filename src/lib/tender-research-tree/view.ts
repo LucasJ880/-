@@ -159,8 +159,8 @@ export type ResearchTrunkSummaryView = {
 
 /** 每支一行；TREE-7 加起草资料申请的信息（往期同标一支、采购记录申请已启用、有触发记录或本项目已建过一张时才有，否则不带这个键） */
 export type ResearchBranchView = BranchRowView & { recordsRequest?: ResearchRecordsRequestView };
-/** TREE-8：往期同标一支多一个「直接问采购方」（不触发或过了提问截止日为 null；别的支没有这个键） */
-export type ResearchBranchRowView = ResearchBranchView & { buyerQuestion?: ResearchBuyerQuestionView | null };
+/** TREE-8：往期同标一支多一个「直接问采购方」（只在有这一条时带这个键；不触发、过了截止日、别的支都没有这个键） */
+export type ResearchBranchRowView = ResearchBranchView & { buyerQuestion?: ResearchBuyerQuestionView };
 
 export type ResearchTreeView = {
   job: {
@@ -777,16 +777,16 @@ export async function loadResearchTreeView(orgId: string, projectId: string, opt
     { orgId, projectId, branchOutputs, verdicts: new Map(verify.records.map((r) => [r.recordId, { status: r.status, excluded: r.excluded }])), orgRole: opts.orgRole },
     { strict: opts.strict },
   );
-  // TREE-8 直接问采购方：往期同标一行加 buyerQuestion（不触发 / 过了提问截止日为 null）。核对读不出来时不给（记录是空的，
-  // 会误判成「没查到」）；取数出错也只是这一条不显示，不连累别的部分
+  // TREE-8 直接问采购方：有这一条时往期同标一行才加 buyerQuestion 键（不触发 / 过了提问截止日不加，读取与没有本功能时逐字
+  // 一致）。核对读不出来时不给（记录是空的，会误判成「没查到」）；核对在查时不给；取数出错也只是这一条不显示
   if (verifyRead && branches.length > 0) {
     let buyerQuestion: ResearchBuyerQuestionView | null = null;
     try {
-      buyerQuestion = await loadBuyerQuestionView({ orgId, projectId, rows: branches, records: verify.records, now });
+      buyerQuestion = await loadBuyerQuestionView({ orgId, projectId, rows: branches, records: verify.records, verifyInProgress: verify.state === "pending", now });
     } catch {
       buyerQuestion = null;
     }
-    branches = branches.map((r) => (r.key === RESEARCH_STEP_IDS.priorAwards ? { ...r, buyerQuestion } : r));
+    if (buyerQuestion) branches = branches.map((r) => (r.key === RESEARCH_STEP_IDS.priorAwards ? { ...r, buyerQuestion } : r));
   }
   return {
     job: {

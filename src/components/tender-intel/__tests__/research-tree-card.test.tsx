@@ -431,7 +431,8 @@ console.log("直接问采购方（TREE-8）");
   };
   const withQ = (bq: ResearchBuyerQuestionView | null): ResearchTreeView => ({
     ...doneView,
-    branches: doneView.branches.map((r) => (r.key === "research_prior_awards" ? { ...r, buyerQuestion: bq } : r)),
+    // 读取接口只在有这一条时带这个键（不触发时没有这个键）
+    branches: doneView.branches.map((r) => (r.key === "research_prior_awards" && bq ? { ...r, buyerQuestion: bq } : r)),
   });
   const m = html(withQ(q), true);
   const t = text(m);
@@ -469,7 +470,10 @@ console.log("直接问采购方（TREE-8）");
   const ro = html(withQ(q), false);
   const roButtons = ro.match(/<button[^>]*>[^<]*<\/button>/g) ?? [];
   okc(roButtons.length === 2 && roButtons.some((b) => b.includes(BUYER_QUESTION_TEXT.copyQuestion)) && roButtons.some((b) => b.includes(BUYER_QUESTION_TEXT.copy)), "只能看的人也能复制（只有两个复制按钮）", roButtons);
-  okc(!html(withQ(null), true).includes('data-testid="research-buyer-question"') && !html(doneView, true).includes('data-testid="research-buyer-question"') && !text(html(withQ(null), true)).includes(BUYER_QUESTION_TEXT.rowTag), "接口给的是空（不触发 / 过了截止日）或没有这个键：不显示，也不写「可问采购方」");
+  const noKey = withQ(null);
+  okc(noKey.branches.every((r) => !("buyerQuestion" in r)), "（夹具：不触发时往期同标那一行没有这个键）");
+  okc(!html(noKey, true).includes('data-testid="research-buyer-question"') && !html(doneView, true).includes('data-testid="research-buyer-question"') && !text(html(noKey, true)).includes(BUYER_QUESTION_TEXT.rowTag), "没有这个键（不触发 / 过了截止日）：不显示，也不写「可问采购方」");
+  okc(html(noKey, true) === html(doneView, true) && html(noKey, false) === html(doneView, false), "没有这个键时卡片与没有本功能时逐字一致");
   const all = [m, ro, html(withQ({ ...q, deadline: { date: null, source: null }, tenderNumber: null }), true)].map(text).join("\n");
   okc(!/research_|recordId|branchKey|buyerQuestion|emailSubject|tenderNumber|TREE-|模型|Job|null|undefined|project|analysis/.test(all), "不出现英文代码、字段名或内部说法", all.match(/research_|recordId|branchKey|buyerQuestion|emailSubject|tenderNumber|TREE-|模型|Job|null|undefined|project|analysis/g));
 }

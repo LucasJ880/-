@@ -33,13 +33,17 @@ function slotText(summaryJson: unknown, type: string): string | null {
 export async function loadBuyerQuestionView(input: {
   orgId: string;
   projectId: string;
-  rows: ReadonlyArray<{ key: string; status: string }>;
+  /** 每支一行（往期同标那一行带它自己交回的记录号） */
+  rows: ReadonlyArray<{ key: string; status: string; recordIds?: ReadonlyArray<string> }>;
   records: ReadonlyArray<BuyerQuestionRecordInput>;
+  /** 核对视图还在查 */
+  verifyInProgress: boolean;
   now: Date;
 }): Promise<ResearchBuyerQuestionView | null> {
   const triggered = buyerQuestionTriggered({
     prior: input.rows.find((r) => r.key === BUYER_QUESTION_BRANCH_KEYS.priorAwards) ?? null,
     records: input.records,
+    verifyInProgress: input.verifyInProgress,
   });
   if (!triggered) return null;
   const project = await db.project.findFirst({

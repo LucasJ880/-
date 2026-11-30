@@ -1,8 +1,8 @@
 /**
  * 直接问采购方（TREE-8；纯函数，不读库、不调模型、不发任何东西）。设计见 openspec/changes/research-buyer-question/design.md。
  *
- * 往期同标一支交回了结果、而它查到了的记录（核对是已核实 / 单一来源 / 公司名待确认 / 口径不明 / 矛盾）里没有一条既有中标方
- * 又有合同额 → 往 RFI 问题清单里加一条待确认的问题，并给一段可以复制的英文邮件草稿（收件人留空，由人按标书规定的提问方式发出）。
+ * 往期同标一支交回了结果、核对不在查，而这一支自己交回的记录（按记录号认）里查到了的（核对是已核实 / 单一来源 /
+ * 公司名待确认 / 口径不明）没有一条既有中标方又有合同额 → 往 RFI 问题清单里加一条待确认的问题，并给一段可以复制的英文邮件草稿（收件人留空，由人按标书规定的提问方式发出）。
  * 同类项目各支（初查、补查、放宽条件）找的是别家的合同，不参与判断。
  * 过了提问截止日（多伦多日期，今天晚于截止日）不再出现；认不出截止日照常出现并提示核对。
  * 这一条不存（现算）：同一份调研结果、同一天，算出来的一定一样。问题与邮件都是固定模板。
@@ -36,11 +36,15 @@ export const BUYER_QUESTION_BRANCH_KEYS = Object.freeze({ priorAwards: "research
 
 /* ───────────────────────────── 触发（D1） ───────────────────────────── */
 
-/** 一支一行的状态（trunk-view.ts 的 BranchRowStatus） */
-export type BuyerQuestionRowInput = { key: string; status: string } | null | undefined;
+/** 一支一行的状态与这一支交回的记录号（trunk-view.ts 的 BranchRowView） */
+export type BuyerQuestionRowInput = { key: string; status: string; recordIds?: ReadonlyArray<string> } | null | undefined;
 
-/** 一条记录在核对视图里的样子里用得到的几项（view.ts 的 ResearchRecordView） */
+/**
+ * 一条记录在核对视图里的样子里用得到的几项（view.ts 的 ResearchRecordView）。归哪一支按往期同标那一行的记录号认，
+ * 不看这里的 branchKey：同一条记录两支都交回时，核对项按先到先得归到别的支（重新查同类支后常见）
+ */
 export type BuyerQuestionRecordInput = {
+  recordId: string;
   branchKey: string;
   winner: string | null;
   amount: string | null;
@@ -54,22 +58,31 @@ export type BuyerQuestionRecordInput = {
  */
 export const PRIOR_ANSWERED_ROW_STATUSES: ReadonlySet<string> = new Set(["found", "none", "blocked", "limit", "unavailable"]);
 
-/** 算「查到了」的核对状态；未能核对、未核对、被拒、人工剔除都当没查到（宁可多问） */
-export const COUNTED_VERIFY_STATUSES: ReadonlySet<string> = new Set(["verified", "single_source", "name_pending", "basis_unclear", "contradicted"]);
+/**
+ * 算「查到了」的核对状态：已核实 / 单一来源 / 公司名待确认 / 口径不明（口径不明算查到，待 Evan 确认）。矛盾（合同额或数量
+ * 两处对不上，正是该问的，待 Evan 确认）、未能核对、未核对、被拒、人工剔除都当没查到（宁可多问）
+ */
+export const COUNTED_VERIFY_STATUSES: ReadonlySet<string> = new Set(["verified", "single_source", "name_pending", "basis_unclear"]);
 
 const filled = (v: unknown) => typeof v === "string" && v.trim().length > 0;
 
 /**
- * 触发吗（design D1）：往期同标一支没有交回结果（没有这一行、在查、没跑完就停下）、未开启 → 不触发；它的记录里有一条
- * 算查到了的（没被剔除、核对是已核实 / 单一来源 / 公司名待确认 / 口径不明 / 矛盾）、既有中标方又有合同额 → 不触发；
- * 其余触发（没查到、被挡、到上限、未接通、只有中标方或只有金额、没过核对，都问）。别的支的记录不看。
+ * 触发吗（design D1）：往期同标一支没有交回结果（没有这一行、在查、没跑完就停下）、未开启 → 不触发；核对还在查 → 不触发
+ * （那时记录都是「未核对」）；这一支自己交回的记录（按那一行的记录号认）里有一条算查到了的（没被剔除、核对是已核实 /
+ * 单一来源 / 公司名待确认 / 口径不明）、既有中标方又有合同额 → 不触发；其余触发（没查到、被挡、到上限、未接通、只有中标方
+ * 或只有金额、矛盾、没过核对，都问）。别的支交回的记录不看。
  */
-export function buyerQuestionTriggered(input: { prior: BuyerQuestionRowInput; records: ReadonlyArray<BuyerQuestionRecordInput> }): boolean {
+export function buyerQuestionTriggered(input: {
+  prior: BuyerQuestionRowInput;
+  records: ReadonlyArray<BuyerQuestionRecordInput>;
+  /** 核对视图还在查（读取接口的 verify.state === "pending"） */
+  verifyInProgress?: boolean;
+}): boolean {
   const prior = input.prior;
   if (!prior || !PRIOR_ANSWERED_ROW_STATUSES.has(prior.status)) return false;
-  const answered = input.records.some(
-    (r) => r.branchKey === BUYER_QUESTION_BRANCH_KEYS.priorAwards && !r.excluded && COUNTED_VERIFY_STATUSES.has(r.status) && filled(r.winner) && filled(r.amount),
-  );
+  if (input.verifyInProgress) return false;
+  const priorIds = new Set(prior.recordIds ?? []);
+  const answered = input.records.some((r) => priorIds.has(r.recordId) && !r.excluded && COUNTED_VERIFY_STATUSES.has(r.status) && filled(r.winner) && filled(r.amount));
   return !answered;
 }
 
@@ -147,16 +160,30 @@ export function idLikeOf(v: unknown): string | null {
   return s;
 }
 
+/** 日期的写法（2026-11-20、2026/11/20、20.11.2026、2026-11）：不当招标编号 */
+const DATE_SHAPES: readonly RegExp[] = [/^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}$/, /^\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}$/, /^\d{4}[-/.](0?[1-9]|1[0-2])$/];
+
 /**
- * 分析那句话里第一个像编号的片段：按空白与不在 .-_/# 里的符号切开，每段去掉首尾的 . - _ /（句号常贴在编号后面），
- * 第一段含数字、≤64 字的就是
+ * 分析那句话里的片段像不像招标编号（从严）：先过 idLikeOf，再要 ≥4 字、含字母或分隔符（- / .）、不是日期的写法。
+ * 「No. 3」「第 2 期」「Issued 2026-11-20」「24062」都不算
+ */
+export function isTenderNumberFragment(fragment: string): boolean {
+  const id = idLikeOf(fragment);
+  if (!id || id.length < 4) return false;
+  if (!/[A-Za-z]/.test(id) && !/[-/.]/.test(id)) return false;
+  return !DATE_SHAPES.some((re) => re.test(id));
+}
+
+/**
+ * 分析那句话里第一个像招标编号的片段：按空白与不在 .-_/# 里的符号切开，每段去掉首尾的 . - _ /（句号常贴在编号后面），
+ * 第一段过 isTenderNumberFragment 的就是；都不过 → null（卡片写「没认出招标编号」）
  */
 export function firstIdFragmentIn(text: unknown): string | null {
   const s = plainLineOf(text, 2000);
   if (!s) return null;
   for (const m of s.matchAll(/[A-Za-z0-9._/#-]+/g)) {
-    const id = idLikeOf(m[0].replace(/^[._/-]+|[._/-]+$/g, ""));
-    if (id) return id;
+    const frag = m[0].replace(/^[._/-]+|[._/-]+$/g, "");
+    if (isTenderNumberFragment(frag)) return idLikeOf(frag);
   }
   return null;
 }
