@@ -52,7 +52,7 @@ GATE：design「留给 GATE」六条已定（按推荐，Lucas 2026-11-22 授权
 ### Modified Capabilities
 
 - `tender/analysis-failure-surfacing`：「项目卡片显示原因」里的「按钮 SHALL 仍为「重新分析」」，改为只对能用卡片发起的人成立。
-- `tender/analysis-package-coverage`（FIX-13）：「分析面板提醒还没纳入的能读文件」改为能用卡片发起的人在卡片上看到这句，面板不重复。
+- `tender/analysis-package-coverage`（FIX-13）：「分析面板提醒还没纳入的能读文件」改为能用卡片发起的人在卡片上看到这句，面板不重复；「分析面板显示解析失败原文与下一步」正文不改，只给场景「分析完成之后文件重新解析成功」里面板那句加上「当前用户不能用卡片发起」的前提（开工前复核补）。
 
 ## Impact
 
@@ -70,9 +70,9 @@ GATE：design「留给 GATE」六条已定（按推荐，Lucas 2026-11-22 授权
 - 前端：
   - 新增 `src/lib/tender-workforce/agent-card-view.ts`（纯函数，客户端可用）；
   - `src/components/tender-analysis/agent-card.tsx`；
-  - `src/components/tender-analysis/analysis-panel.tsx`（行号按 main `13c7ed33`，即 FIX-13 合并后：卡片挂载 424、475 行，「分析投标文件」441–448 行，「还没纳入」那句 516–520 行，「重新分析当前投标文件包」558–567 行）。
+  - `src/components/tender-analysis/analysis-panel.tsx`（行号按 main `7153a7b1`，即 FIX-19 / FIX-20 / FIX-21 / FIX-15 合入后：卡片挂载 425、476 行，「分析投标文件」442–449 行，「还没纳入」那句 518–522 行，「重新分析当前投标文件包」561–570 行）。
 - 测试与注册：`scripts/test-all.sh`、`scripts/test-ci-unit.sh`。
-- 相邻改动与合并顺序：#548 FIX-17 → FIX-21 → FIX-19 → FIX-14 → FIX-20 → FIX-15 → FIX-18 → FIX-20b → FIX-22 → FIX-16，理由见 design「相邻改动与合并顺序」。FIX-15 合并后把 main 合入本分支，核对 FIX-19 / FIX-20 / FIX-21 合并后相邻文件的行号，再开工。FIX-13（#546）已合并，它的归档 #547 也已合并（main `01e444b9`），本次对 `tender/analysis-package-coverage` 写的 MODIFIED 有主规格可改，归档不用再等。
+- 相邻改动与合并顺序：#548 FIX-17 → FIX-21 → FIX-19 → FIX-14 → FIX-20 → FIX-15 → FIX-18 → FIX-20b → FIX-22 → FIX-16，理由见 design「相邻改动与合并顺序」。FIX-15（#614）合并后已把 main 合入本分支（头 `7153a7b1`），并按合入后的代码复核了 FIX-19 / FIX-20 / FIX-21 / FIX-15 相邻文件的行号与口径。FIX-13（#546）已合并，它的归档 #547 也已合并（main `01e444b9`），本次对 `tender/analysis-package-coverage` 写的 MODIFIED 有主规格可改，归档不用再等。
 - 不涉及 schema、新队列、新模型调用、新开关、`vercel.json`。**没有开关，合并即在生产生效**；合并后要人做的事（查开关值、通知一键分析组织、跑只读查询、定要不要重新分析）见 design「Migration Plan」。
 
 ## 受影响的 Muse 意图
@@ -88,15 +88,15 @@ GATE：design「留给 GATE」六条已定（按推荐，Lucas 2026-11-22 授权
   - 两个旧入口同时发起时改为先后执行（以前各走各的），等锁超过 10 秒的那个返回 409「正在启动」；
   - 面板首次加载完成之前，空态的「分析投标文件」不再先闪出来一下（以前加载期间就显示）。
 - 卡片发起按钮对没有项目写权限的人照旧显示，点了 403。旧按钮今天同样如此，不改；登记为后续任务（tasks 5.2 第 3 条）。
-- 卡片在「需要你处理」时没有「取消」按钮（`agent-card.tsx:222`，只在排队、分析中显示），不改；登记为后续任务（tasks 5.2 第 4 条）。
+- 卡片在「需要你处理」时没有「取消」按钮（`agent-card.tsx:239`，只在排队、分析中显示），不改；登记为后续任务（tasks 5.2 第 4 条）。
 - 组织开关关掉后卡片不显示，等人处理的作业没有界面能取消（作业中心只读）：本次让它不再挡旧入口，不给它加界面；登记为后续任务（tasks 5.2 第 5 条）。
 - FIX-20b 的「从失败的这一步继续」不在本次（它是另一个 change，已有四件套，不另登记）。
 - 一键分析完成后不替换更早的待审结果，多份待审记录并存，面板只显示最新一份：不改（FIX-22 处理两处读同一份）；并存本身登记为后续任务（tasks 5.2 第 6 条）。
 - 旧管线重新分析会把所有来源的待审结果标为已被替代（`enqueue-package.ts:487-500`），保留这个行为，理由见 design D8。
 - 「下一步」卡片的「去重新分析」（`src/lib/tender-next-step/web-next-step.ts:261`）只指到页面位置，不改。
 - 进度条 `src/components/tender-analysis/analysis-progress-banner.tsx` 只读旧管线记录，不改，也不读新加的 `agentCardEnabled`。
-- 全站另有 24 个文件引用了没定义的 `bg-primary`：本次只改卡片，其余另开任务（tasks 5.2 第 1 条登记）。
-- 启动失败原因里带内部码（`trigger-service.ts:219` 的「启动失败：<内部码>」）：不改；登记为后续任务（tasks 5.2 第 2 条）。
+- 全站另有 24 个文件引用了没定义的 `bg-primary`（另有一个测试 `quote-step.test.tsx` 只断言不用它）：本次只改卡片，其余另开任务（tasks 5.2 第 1 条登记）。
+- 启动失败原因里带内部码（`trigger-service.ts:223` 的「启动失败：<内部码>」）：不改；登记为后续任务（tasks 5.2 第 2 条）。
 - 一键分析发起时，取消旧单与建作业仍走各自的连接、不在持锁事务里（`cancelAgentRun`、`createWorkforceJob`，design Risks 第 2–4 条）：要改 workforce runtime，不在本次；登记为后续任务（tasks 5.2 第 7 条）。
 - 16:27 那两单到底是哪两个入口：本次不下结论，报告里写核实方法；合并后由人跑只读查询（design Migration Plan 第 3 步）。
 - 数据迁移：不做。已经并存的两单不回头处理；合并后由人查出名单、定要不要重新分析（design Migration Plan 第 3、4 步）。

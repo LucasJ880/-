@@ -3,14 +3,14 @@
 开工前提：
 
 - 合并顺序（2026-11-22 统一）：#548 FIX-17 → FIX-21 → FIX-19 → FIX-14 → FIX-20 → FIX-15 → FIX-18 → FIX-20b → FIX-22 → FIX-16。FIX-13（#546）已合并、已归档（#547，main `01e444b9`）。
-- **FIX-15 合并后把 main 合入本分支，并核对 FIX-19 / FIX-20 / FIX-21 合并后相邻文件的行号，再开工**（`git merge origin/main`）。要核的：
-  - FIX-19：`package.ts`、`package-ready.ts`、`package-coverage.ts`（来源口径）、`files/route.ts`（design Context 引了 `:178-191`）、`t1b-integration.test.ts` 的夹具；
+- **FIX-15 合并后把 main 合入本分支，并核对 FIX-19 / FIX-20 / FIX-21 合并后相邻文件的行号，再开工**（`git merge origin/main`）。已做：本分支头 `7153a7b1` 已含 FIX-15 #614、FIX-19 #610 / 归档 #618、FIX-20 #607 / 归档 #609、FIX-21 #554、FIX-14 #569；下面各项按合入后的代码核过，proposal / design / tasks 的行号与口径已在「开工前复核」那次提交里改好。要核的：
+  - FIX-19：`package.ts`、`package-ready.ts`、`package-coverage.ts`（来源口径）、`files/route.ts`（design Context 引的 `:178-191` 现为 `:180-193`）、`t1b-integration.test.ts` 的夹具；
   - FIX-20：`trigger-service.ts`（卡片接口加了三个字段）、`agent-card.tsx`（加了三句）、`job-failure-surfacing.test.ts`（加了卡片断言）；
   - FIX-21：本次要改的 `tender-analysis/agent/route.ts`、`runs/route.ts`、`runs/[runId]/reanalyze/route.ts`，与它的目录守卫测试 `src/lib/projects/__tests__/project-routes-guard.test.ts`；
-  - 顺带核 FIX-15 改过的 `src/lib/tender-workforce/tools.ts`（design Context 引了 `:501-509`），以及各 change 在 `scripts/test-all.sh`、`scripts/test-ci-unit.sh` 加的注册行；
+  - 顺带核 FIX-15 改过的 `src/lib/tender-workforce/tools.ts`（design Context 引的 `:501-509` 现为 `:561-569`），以及各 change 在 `scripts/test-all.sh`、`scripts/test-ci-unit.sh` 加的注册行（FIX-13 / 14 / 20 / 15 在 test-all 第 578–587 行，FIX-17 / 21 / 19 在第 611–616 行）；
   - 对不上的先改四件套、跑 `OPENSPEC_TELEMETRY=0 openspec validate tender-analysis-single-entry --strict`，再动代码；
-  - 同时记下 `grep -c "| 待定 |" docs/QINGYAN_MUSE_BRIDGE_TASKFLOW.md` 的条数（main `01e444b9` 上为 0；先合并的 change 登记过的，以合入后的条数为准），作为 5.2 的「原有」条数。
-- FIX-19 合并后招标文件包只认 `source = "upload"` 的文件：`single-entry-db.isolated.test.ts` 里当招标文件建的每一份 `ProjectDocument` 一律写 `source: "upload"`；本次 `src` 非测试代码里不写这个字面量。
+  - 同时记下 `grep -c "| 待定 |" docs/QINGYAN_MUSE_BRIDGE_TASKFLOW.md` 的条数（main `01e444b9` 上为 0；先合并的 change 登记过的，以合入后的条数为准），作为 5.2 的「原有」条数。已记：`7153a7b1` 上为 **72**。
+- FIX-19 合并后招标文件包只认招标文件包判定 `isTenderPackageDocument` 认的文件（来源为上传，外加来源为空或默认值 `external_link`、有存储内容、不在系统目录下的旧文件；主规格 `tender/analysis-package-inputs`）：`single-entry-db.isolated.test.ts` 里当招标文件建的每一份 `ProjectDocument` 一律写 `source: "upload"`，不靠旧数据兜底；本次 `src` 非测试代码里不写这个字面量。卡片的 `packageHint` 与面板「还没纳入」那句都经覆盖与就绪函数算，口径相同（design D13）。
 - FIX-21 合并后，`src/app/api/projects/[id]/` 下每个接口第一步不带条件地调用项目级守卫、紧接着检查结果（目录守卫测试，进 CI 子集）。本次改的三个接口保持这个写法：守卫与检查那两行不动，新加的取当前用户、读组织开关都放在检查之后；本次不新增这个目录下的接口。
 - design「留给 GATE」六条已定（按推荐，Lucas 2026-11-22 授权）：第 1 条 B、第 2 条 ①、第 3 条改 409 码值不变、第 4 条停掉重试、第 5 条照常显示、第 6 条 A。tasks 就按这些写，不留分支。
 
@@ -63,11 +63,11 @@
     - 每次读完把 `canStart` 回报给面板：`enabled=false` 的提前返回之前、非 2xx、抛异常时都回报 false；
     - 按钮与颜色按 D12 改；
     - 「查看执行详情」那一行不动。
-  - `job-failure-surfacing.test.ts:82-84` 的三条卡片断言（连同 FIX-20 加的卡片断言）改为对纯函数做用例，意思不变。
+  - `job-failure-surfacing.test.ts:122-125` 的三条卡片断言（连同 FIX-20 加的卡片断言 `:129-133`）改为对纯函数做用例，意思不变。
   - verify：`single-entry.test.ts` 的纯函数、颜色类、卡片接线部分通过；`job-failure-surfacing.test.ts`、`src/lib/navigation/__tests__/entry-visibility.test.ts` 通过。
 - [ ] 4.2 改面板 `analysis-panel.tsx`：收下列表带回的 `agentCardEnabled` 与卡片的回报。
-  - 两个旧按钮（441–448、558–567 行）、空态说明（:435-439）、覆盖清单里「还没纳入」那句（516–520 行）只按纯函数的结果渲染；「还没纳入」仍只算一次。
-  - 改写 FIX-13 `package-coverage.test.ts:272-278` 那条接线断言：只算一次、参数不颠倒、按纯函数的结果显示；其余断言不动。
+  - 两个旧按钮（442–449、561–570 行）、空态说明（:436-440）、覆盖清单里「还没纳入」那句（518–522 行）只按纯函数的结果渲染；「还没纳入」仍只算一次。
+  - 改写 FIX-13 `package-coverage.test.ts:272-277` 那条接线断言：只算一次、参数不颠倒、按纯函数的结果显示；其余断言不动。
   - 其余操作（批准、批量确认、编辑）与 `id="tender-analysis"` 不动。
   - verify：`single-entry.test.ts` 的面板接线部分通过；`npx tsx src/lib/tender-auto-analysis/__tests__/package-coverage.test.ts`、`src/components/project-detail/__tests__/tender-detail-ia.test.ts`、`src/lib/tender-next-step/__tests__/web-next-step.test.ts`、`src/lib/tender-submission-checklist/__tests__/checklist.test.ts`、`src/lib/tender-auto-analysis/__tests__/requirement-batch-confirm.test.ts` 通过；`NODE_OPTIONS=--max-old-space-size=8192 npm run typecheck` 退出码 0。
 
@@ -112,18 +112,18 @@
     2. 同一项目有两份及以上 REVIEW_REQUIRED 的 `TenderAnalysisRun`；
     3. 16:27 那个项目前后的 `TenderAnalysisRun` 与招投标作业（上面核实方法的前两条）。
   - `docs/QINGYAN_MUSE_BRIDGE_TASKFLOW.md`：FIX 序列里加 FIX-18 一行，状态 `[~]`。同时登记 7 条后续任务，各一行，编号写「待定」，状态 `[ ]`：
-    1. 全站另有 24 个文件引用主题里没定义的 `bg-primary` / `text-primary-foreground`，这些地方的底色与字色不生效（`git grep -l "bg-primary" -- src` 除卡片外的 24 个；主题映射 `src/app/globals.css:207-252` 里没有 `primary`）；
-    2. 一键分析启动失败时，卡片给用户看的原因是「启动失败：<内部码>」，带着内部错误码（`src/lib/tender-workforce/trigger-service.ts:219`）；
+    1. 全站另有 24 个文件引用主题里没定义的 `bg-primary` / `text-primary-foreground`，这些地方的底色与字色不生效（`git grep -l "bg-primary" -- src` 除卡片与只断言不用它的测试 `src/components/bid-page-v2/__tests__/quote-step.test.tsx` 外的 24 个；主题映射 `src/app/globals.css:207-256` 里没有 `primary`）；
+    2. 一键分析启动失败时，卡片给用户看的原因是「启动失败：<内部码>」，带着内部错误码（`src/lib/tender-workforce/trigger-service.ts:223`）；
     3. 卡片的「开始 AI 分析 / 重新分析」与面板的旧按钮对没有项目写权限的成员照样显示，点了才 403（发起接口要写权限：`tender-analysis/agent/route.ts:45`、`tender-analysis/package/route.ts:29`；`agent-card.tsx`、`analysis-panel.tsx` 不看写权限）；
-    4. 卡片在「需要你处理」时没有「取消」按钮，只在排队、分析中显示（`src/components/tender-analysis/agent-card.tsx:222`）；账号没开通的人遇到别人发起、正在等人处理的作业时因此没有出路（design Risks 第 1 条）；
-    5. 组织关掉一键分析开关后，等人处理、等审批的招投标作业没有任何界面能处理或取消：卡片不渲染（`agent-card.tsx:154`），作业中心只读（`src/app/api/workforce/jobs/[id]/route.ts:29` 只有 GET）；
+    4. 卡片在「需要你处理」时没有「取消」按钮，只在排队、分析中显示（`src/components/tender-analysis/agent-card.tsx:239`）；账号没开通的人遇到别人发起、正在等人处理的作业时因此没有出路（design Risks 第 1 条）；
+    5. 组织关掉一键分析开关后，等人处理、等审批的招投标作业没有任何界面能处理或取消：卡片不渲染（`agent-card.tsx:160`），作业中心只读（`src/app/api/workforce/jobs/[id]/route.ts:29` 只有 GET）；
     6. 一键分析完成后不把更早的待审结果标为已被替代，同一项目会并存多份「等待审核」，面板只读最新一份（FIX-22 之后矩阵也只读这一份），较早的那份一直待审、页面上看不到（只有旧管线重新分析做替换，`src/lib/tender-auto-analysis/enqueue-package.ts:487-500`）；
     7. 一键分析发起里取消旧单与建作业不走持锁事务的连接（`cancelAgentRun`，`src/lib/agent-runtime/run.ts:572-596`；`createWorkforceJob`，`src/lib/workforce-runtime/job.ts:223-313`）：事务超时后锁先释放、建作业随后才提交，这段窗口里旧管线入口可能另建一单；连接池紧时持锁事务与它里面的工作各占一条连接；取消已提交而建作业失败时不回滚（design Risks 第 2–4 条）。
   - verify：
     - 报告文件存在、含上面各节，其中有「没有开关，合并即在生产生效」与「合并后要人做的事」两节；
     - `docs/acceptance/fix-18/prod-check.sql` 存在，除 `BEGIN READ ONLY` / `ROLLBACK` 外只有 SELECT；
     - `grep -n "^| FIX-18 |" docs/QINGYAN_MUSE_BRIDGE_TASKFLOW.md` 有一行、状态为 `[~]`；FIX-12 那一行不动（由归档 PR #545 修）；
-    - `grep -c "| 待定 |" docs/QINGYAN_MUSE_BRIDGE_TASKFLOW.md` 不少于（开工前提记下的条数 + 7）。
+    - `grep -c "| 待定 |" docs/QINGYAN_MUSE_BRIDGE_TASKFLOW.md` 不少于（开工前提记下的条数 + 7）= 72 + 7 = 79。
 
 ## Workflow follow-up
 

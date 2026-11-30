@@ -2,42 +2,42 @@
 
 ## Context
 
-动机见 proposal 的 Why。下面只写决定做法要用到的现状，都对过代码。行号以 main `13c7ed33`（已含 FIX-12 #540、FIX-13 #546）为准；除 `analysis-panel.tsx`、`project-file-manager.tsx` 外，所引文件在 FIX-13 前后行号相同。排在本次之前合并的 FIX-19、FIX-20、FIX-21、FIX-15 会让其中一些行号移动，开工前按合入后的 main 复核（tasks 开工前提）。
+动机见 proposal 的 Why。下面只写决定做法要用到的现状，都对过代码。行号以 main `7153a7b1` 为准（本分支合入 main 后的头，已含 FIX-12 #540、FIX-13 #546、FIX-17 #548、FIX-21、FIX-19 #610、FIX-14、FIX-20 #607、FIX-15 #614）；写稿时按 `13c7ed33` 引的行号已在开工前复核时逐条改成合入后的位置（tasks 开工前提）。
 
 **谁算「开了一键分析」**
 
-- 卡片显示的 `enabled` 只看组织开关：`TENDER_WORKFORCE_ANALYSIS_ENABLED`，加上可选的组织名单（`src/lib/tender-workforce/flags.ts:29-47`，状态函数在 `trigger-service.ts:301` 调用）。只读环境变量，不查库。
+- 卡片显示的 `enabled` 只看组织开关：`TENDER_WORKFORCE_ANALYSIS_ENABLED`，加上可选的组织名单（`src/lib/tender-workforce/flags.ts:29-47`，状态函数在 `trigger-service.ts:356` 调用）。只读环境变量，不查库。
 - 真正建作业时还要过用户级开关 `isWorkforceRuntimeEnabled`（`src/lib/workforce-runtime/job.ts:150-159`）：
   - 它要求 `WORKFORCE_RUNTIME_ENABLED` 打开；组织、用户、角色三个名单里，**每个配了的名单都必须命中**，并且三个名单至少配了一个（`workforce-runtime/flags.ts:34-61`）。比如配了组织名单和用户名单，那么在组织名单里、但不在用户名单里的人也过不了。
   - 角色按岗位派生（`src/lib/rbac/effective-platform-role.ts:50-62`），派生要查库。
-  - 过不了的人点卡片会得到 403「Workforce Runtime 未开启，无法启动 AI 分析」（`trigger-service.ts:209-220`，`agent/route.ts:96-98`）。
-  - 这个判定发生在取消旧单之后（取消在 :160-168，建作业在 :182）：过不了的人点「重新分析」，会先把正在跑或等人处理的那单取消，再拿到 403。
+  - 过不了的人点卡片会得到 403「Workforce Runtime 未开启，无法启动 AI 分析」（`trigger-service.ts:213-224`，`agent/route.ts:96-98`）。
+  - 这个判定发生在取消旧单之后（取消在 :164-172，建作业在 :186）：过不了的人点「重新分析」，会先把正在跑或等人处理的那单取消，再拿到 403。
 - 卡片的发起接口和旧管线的发起接口都要求项目写权限（`agent/route.ts:45`，`package/route.ts:29`）；卡片读接口与分析记录列表接口只要求读权限（`agent/route.ts:31`，`runs/route.ts:20`）。
 
 **发起入口**
 
 创建旧管线记录的代码只有两处（`enqueue-package.ts:250` 入队、`:452` 重新分析），创建一键分析作业的只有 `startTenderWorkforceAnalysis` 一处。界面和接口上的入口都落到这三处：
 
-1. 卡片「开始 AI 分析 / 重新分析」（`agent-card.tsx:232-239`）→ `POST …/agent` → `startTenderWorkforceAnalysis`（`trigger-service.ts:107-231`）。执行顺序：
-   - 先查 requestId，不看状态（:130-141）；
-   - 再在事务里拿 `pg_advisory_xact_lock(hashtext('tender-workforce-start:<org>:<project>'))`（:143-149），事务超时 20 秒（:229），等锁没有上限；
-   - 查本项目正在进行的作业（:151，用的是全局连接，不是事务；集合在 :40-51，含 `needs_human`）；
-   - 如果是重新分析，先取消旧单（:160-168，`cancelAgentRun` 自己开事务，`run.ts:572-596`），再新建（:182-208，`createWorkforceJob` 用全局连接，`job.ts:223-313`）；
+1. 卡片「开始 AI 分析 / 重新分析」（`agent-card.tsx:249-256`）→ `POST …/agent` → `startTenderWorkforceAnalysis`（`trigger-service.ts:111-235`）。执行顺序：
+   - 先查 requestId，不看状态（:134-145）；
+   - 再在事务里拿 `pg_advisory_xact_lock(hashtext('tender-workforce-start:<org>:<project>'))`（:147-153），事务超时 20 秒（:233），等锁没有上限；
+   - 查本项目正在进行的作业（:155，用的是全局连接，不是事务；集合在 :44-55，含 `needs_human`）；
+   - 如果是重新分析，先取消旧单（:164-172，`cancelAgentRun` 自己开事务，`run.ts:572-596`），再新建（:186-212，`createWorkforceJob` 用全局连接，`job.ts:223-313`）；
    - 不看旧管线的任何记录。
-2. 面板「重新分析当前投标文件包」（`analysis-panel.tsx:558-567`）→ `POST …/package {action:"reanalyze"}` → `reanalyzeTenderPackage`（`enqueue-package.ts:354-539`）：
+2. 面板「重新分析当前投标文件包」（`analysis-panel.tsx:561-570`）→ `POST …/package {action:"reanalyze"}` → `reanalyzeTenderPackage`（`enqueue-package.ts:354-539`）：
    - 显示条件只有最新记录（不分来源，`runs/route.ts:27-31`）不是 SUPERSEDED；
    - 事务用 Prisma 默认值（`:406` 没传参数：等连接 2 秒、事务 5 秒）；锁的是 Project 行（:408-410）；
    - 只查旧管线的 PENDING / EXTRACTING / ANALYZING（:412-422），不查一键分析作业，也不查 `AGENT_ANALYZING`；
    - 建完后把所有来源的 REVIEW_REQUIRED 标为 SUPERSEDED（:487-500）。
    - 单条记录接口 `POST …/runs/:runId/reanalyze` 走同一个函数（`review.ts:216-255`）。它把 `active_run` 回成 400，码直接用内部码 `active_run`（`reanalyze/route.ts:28-35`），不走码表；`src/**/*.tsx` 里没有调用方。
-3. 面板空态「分析投标文件」（`analysis-panel.tsx:441-448`），和卡片的「开始 AI 分析」同时显示 → `POST …/package {action:"enqueue"}` → `enqueueTenderPackageAnalysis`（`package/route.ts:93-97`，`enqueue-package.ts:155-331`）：
+3. 面板空态「分析投标文件」（`analysis-panel.tsx:442-449`），和卡片的「开始 AI 分析」同时显示 → `POST …/package {action:"enqueue"}` → `enqueueTenderPackageAnalysis`（`package/route.ts:93-97`，`enqueue-package.ts:155-331`）：
    - 没有锁，没有事务；
    - 按文件包指纹复用 PENDING / EXTRACTING / ANALYZING / REVIEW_REQUIRED（:62-84, 226-243），不含 `AGENT_ANALYZING`；
    - 建记录撞唯一键时再查一次（:285-304）；
    - 路由对抛出的异常没有 try/catch。
 4. 上传后自动入队，分两条路，看 `TENDER_AUTO_PACKAGE_ANALYSIS_ENABLED`（`auto-flags.ts:37-48`；文件头注释 :7 写明默认关，「生产保持既有行为（上传路由内 per-file 入队）」）：
-   - 开关关：上传路由逐文件调 `enqueueTenderPackageAnalysis`（`files/route.ts:178-191` → `enqueue.ts:100-105`），完全不看一键分析。
-   - 开关开：上传时只写内容指纹（`enqueue.ts:47-52, 96-98`），文件处理完由 `process-next` 调 `enqueueTenderPackageIfReady`，每一次返回 done 都会调（`process-next/route.ts:164-167, 206, 225`）。
+   - 开关关：上传路由逐文件调 `enqueueTenderPackageAnalysis`（`files/route.ts:180-193` → `enqueue.ts:100-105`），完全不看一键分析。
+   - 开关开：上传时只写内容指纹（`enqueue.ts:47-52, 96-98`），文件处理完由 `process-next` 调 `enqueueTenderPackageIfReady`，每一次返回 done 都会调（`process-next/route.ts:170-173, 212, 231`）。
    - `enqueueTenderPackageIfReady` 在组织命中一键分析开关时改派一键分析（`enqueue-package.ts:587-621`），参数是固定的 `requestId: auto-enqueue:<projectId>` 和 `restart:false`。改派失败或抛异常时回落旧管线（:622-630, 652-656）。回落前只查 `AGENT_ANALYZING`（:634-650）。
 5. 没有界面调用方的接口：`POST …/package {action:"auto"}`（`package/route.ts:47-67`）走 `enqueueTenderPackageIfReady`；单条记录重新分析接口见第 2 条。
 
@@ -49,24 +49,24 @@
 **「在跑」的现有口径**
 
 - 一键分析：
-  - 作业状态在活跃阻断集里（`trigger-service.ts:40-51`）。等人处理、等审批的作业只能由人恢复（`workforce-runtime/resume.ts:45-48`），不会自己结束；作业中心只有读接口（`src/app/api/workforce/jobs/[id]/route.ts:29` 只有 GET），取消只能在项目卡片上点，而卡片在组织开关关掉时不渲染（`agent-card.tsx:154`）。
-  - 领域记录 `AGENT_ANALYZING` 要等第一步执行时才创建（`tools.ts:501-509` → `analysis-run-service.ts:96-233`，记录里写了文件包指纹）。作业进入 `needs_human` 或失败后，领域记录会被收尾成 `AGENT_FAILED`（`job-failure-surfacing.ts:61, 83-86`）；作业完成而收尾步骤没跑到时，领域记录会一直停在 `AGENT_ANALYZING`（历史上出现过，见 `plan-compile.ts:95-98` 的注释）。
+  - 作业状态在活跃阻断集里（`trigger-service.ts:44-55`）。等人处理、等审批的作业只能由人恢复（`workforce-runtime/resume.ts:45-48`），不会自己结束；作业中心只有读接口（`src/app/api/workforce/jobs/[id]/route.ts:29` 只有 GET），取消只能在项目卡片上点，而卡片在组织开关关掉时不渲染（`agent-card.tsx:160`）。
+  - 领域记录 `AGENT_ANALYZING` 要等第一步执行时才创建（`tools.ts:561-569` → `analysis-run-service.ts:96-233`，记录里写了文件包指纹）。作业进入 `needs_human` 或失败后，领域记录会被收尾成 `AGENT_FAILED`（`job-failure-surfacing.ts:79, 104-108`）；作业完成而收尾步骤没跑到时，领域记录会一直停在 `AGENT_ANALYZING`（历史上出现过，见 `src/lib/workforce-runtime/plan-compile.ts:95-98` 的注释）。
 - 旧管线：
   - PENDING / EXTRACTING / ANALYZING（`enqueue-helpers.ts:16-20`）。
   - FAILED 且尝试次数少于 5 次的记录会被定时任务再次认领（`worker.ts:44, 976-1001`），认领时按状态做条件更新（`worker.ts:259-282`），退避 15 / 60 / 180 / 600 秒（`worker.ts:79`）。
 
 **卡片现状**
 
-- 状态文案只看接口数据、不看 `busy`（`agent-card.tsx:160-182`）；`CANCELLED` 对应「上次 AI 分析已取消」（:176-178）。
-- 读接口失败时直接返回、不改状态（:84、:87-89）；发起请求失败时只显示错误、不重新读取（:130-135）。
-- 只在排队 / 分析中轮询（:54, 99-104）。
-- 发起按钮用 `bg-primary` / `text-primary-foreground`（:236），「取消」用 `hover:bg-muted`（:227），说明文字用 `text-muted-foreground`（:192-193, 205, 211, 216, 246）。
-- 用仓库的 Tailwind 4.2.2 编译 `src/app/globals.css` 实测：`bg-primary`、`text-primary-foreground`、`text-muted-foreground` 不生成任何样式；`hover:bg-muted` 生成 `background-color: var(--muted)`，即 `#6e7d76` 深灰。主题映射在 `globals.css:207-252`。
+- 状态文案只看接口数据、不看 `busy`（`agent-card.tsx:166-188`）；`CANCELLED` 对应「上次 AI 分析已取消」（:182-184）。
+- 读接口失败时直接返回、不改状态（:90、:93-95）；发起请求失败时只显示错误、不重新读取（:136-141）。
+- 只在排队 / 分析中轮询（:60, 105-110）。
+- 发起按钮用 `bg-primary` / `text-primary-foreground`（:253），「取消」用 `hover:bg-muted`（:244），说明文字用 `text-muted-foreground`（:198-199, 212, 222, 228, 233, 263；其中 :212 是 FIX-20 加的重试句）。FIX-20 还在卡片上加了受阻句（:216-220）与「综合汇总未生成」那句（:272-277），句子都由接口给。
+- 用仓库的 Tailwind 4.2.2 编译 `src/app/globals.css` 实测：`bg-primary`、`text-primary-foreground`、`text-muted-foreground` 不生成任何样式；`hover:bg-muted` 生成 `background-color: var(--muted)`，即 `#6e7d76` 深灰。主题映射在 `globals.css:207-256`。
 
 **面板现状（FIX-13 合并后）**
 
-- 首次加载前 `data` 为空，面板先渲染空态，「分析投标文件」按钮在加载期间就显示（`analysis-panel.tsx:409-450`）。
-- 「还没纳入」那句：`const notYetHint = data.coverage ? notYetAnalyzedHint(…)`（:454-456），在覆盖清单里显示（:516-520），只在投标包 AI 体验开着时显示（:487）。FIX-13 的接线断言读这一段源码（`package-coverage.test.ts:260-288`）。
+- 首次加载前 `data` 为空，面板先渲染空态，「分析投标文件」按钮在加载期间就显示（`analysis-panel.tsx:410-451`）。
+- 「还没纳入」那句：`const notYetHint = data.coverage ? notYetAnalyzedHint(…)`（:455-457），在覆盖清单里显示（:518-522），只在投标包 AI 体验开着时显示（:488）。FIX-13 的接线断言读这一段源码（`package-coverage.test.ts:260-286`）。
 - 分析记录列表接口 `?latest=1` 只返回 `{ run }`（`runs/route.ts:78-80`）；进度条每 4 秒轮询它（`analysis-progress-banner.tsx:68-72`）。
 
 **取消和建单不在一个数据库事务里**：所以「旧单已取消、新单还没建」这段时间对其它读取可见，建单失败时取消也不会回滚。
@@ -131,7 +131,7 @@
 | `agentCardEnabled=true` | `false`（含接口失败） | 显示 | 原句 |
 | 列表请求失败（拿不到开关） | 按卡片回报，未回报时不显示 | 同左 | 同左 |
 
-面板没挂卡片时（`showRunControls` 为假），旧入口按今天的条件；这个组合今天只在「提交」页签出现，它走 `quietEmpty` 安静空态、运行头部不渲染（`analysis-panel.tsx:410-416`、`:477`），不受影响。卡片在空态和有数据两种分支里挂在不同位置（:424、:475），切换时会重新挂载、重新回报；回报值存在面板里，切换期间旧入口不闪。
+面板没挂卡片时（`showRunControls` 为假），旧入口按今天的条件；这个组合今天只在「提交」页签出现，它走 `quietEmpty` 安静空态、运行头部不渲染（`analysis-panel.tsx:411-417`、`:478`），不受影响。卡片在空态和有数据两种分支里挂在不同位置（:425、:476），切换时会重新挂载、重新回报；回报值存在面板里，切换期间旧入口不闪。
 
 - 卡片接口失败时怎么办，有两种做法（GATE 第 5 条，已定照常显示）：
   - 照常显示旧按钮（推荐）：开了一键分析的组织里，卡片接口一失败，能用卡片发起的人会看到旧按钮，点了走旧管线（互斥照常挡）。
@@ -145,7 +145,7 @@
 
 ### D3 过不了用户级开关的人：卡片只显示状态，不显示发起按钮
 
-组织开了一键分析时，卡片照常渲染，这样别人发起的作业对这个人也可见，旧管线被挡住时的 409 文案也可以指向卡片。只是不显示「开始 AI 分析 / 重新分析」，改写一行「你的账号还没开通 AI 数字员工分析，请用本页下方的分析按钮」。「取消」按钮的显示条件不变（排队 / 分析中显示），因为取消接口不看开关（`trigger-service.ts:237-270`）。
+组织开了一键分析时，卡片照常渲染，这样别人发起的作业对这个人也可见，旧管线被挡住时的 409 文案也可以指向卡片。只是不显示「开始 AI 分析 / 重新分析」，改写一行「你的账号还没开通 AI 数字员工分析，请用本页下方的分析按钮」。「取消」按钮的显示条件不变（排队 / 分析中显示），因为取消接口不看开关（`trigger-service.ts:241-274`）。
 
 - 被否决：对这些人整张卡片不渲染。他们会看不到别人发起的作业，旧入口被 409 挡住时文案里说的卡片也找不到。
 
@@ -156,7 +156,7 @@
 **不变式**（FIX-20b 的「继续」同样遵守）：
 
 1. 这把锁是事务里的第一把锁：事务的第一条语句是 `SET LOCAL lock_timeout = '10s'`，第二条是拿锁，之后才读写任何表。
-2. 已经持有 Project 行、调查室行或分析记录行锁的事务，不再申请这把锁。今天锁 Project 行的路径有：项目删除（`projects/[id]/route.ts:350-359`）、提交记录（`tender-submission/service.ts:102`）、`lockProject` 及经它的调查室摘要写入（`quote-engine/tender-bid.ts:121-123`，11 个文件调用）；它们都不申请这把锁，也不在事务里调用本次的发起函数。
+2. 已经持有 Project 行、调查室行或分析记录行锁的事务，不再申请这把锁。今天锁 Project 行的路径有：项目删除（`projects/[id]/route.ts:365-375`）、提交记录（`tender-submission/service.ts:102`）、`lockProject` 及经它的调查室摘要写入（`quote-engine/tender-bid.ts:121-123`；`git grep -lE "patchRoomSummary(Tx)?\(|lockProject\(" -- src` 去掉测试与两处定义后 12 个文件调用，比写稿时多出 BIDPAGE 的 `bid-page-v2/quote-confirm/service.ts` 与 TREE 的 `tender-research-tree/deps.ts`）；它们都不申请这把锁，也不在事务里调用本次的发起函数。
 3. 拿这把锁的事务一律写明 `{ maxWait: 5_000, timeout: 20_000 }`：取连接最多等 5 秒，整个事务最多 20 秒，等锁最多 10 秒。
 4. 等锁超过 10 秒，数据库报 SQLSTATE 55P03，发起函数把它转成「正在启动」的 409（D7），不抛出。
 5. 旧管线持锁的那一段，所有读写都走这个事务的连接；一键分析这边，锁内新加的「查旧管线」「停旧管线重试」也走事务连接。`cancelAgentRun`、`createWorkforceJob` 仍走自己的连接（Non-Goals），这是今天就有的写法，风险写在 Risks。
@@ -164,7 +164,7 @@
 各入口的做法：
 
 - 旧管线重新分析：在现有事务里先拿这把锁，再锁 Project 行，再查一键分析在跑。
-- 旧管线入队：把「查对方 → 按指纹查本方 → 新建记录」包进一个持锁的短事务，取代原来无锁的那一段（`enqueue-package.ts:226-304`）。文件清单、指纹、页数这些（可能要读 Blob 回填指纹，`package.ts:183-198`）都在锁外先算好。持锁之后不会再有两个入队并发撞唯一键，原来撞键后再查的那段兜底（:285-304）删掉：在同一个事务里撞键后再查，会因事务已中止而报 25P02。建完之后的「替换飞行中的旧单」（:306-319）留在锁外，行为不变。
+- 旧管线入队：把「查对方 → 按指纹查本方 → 新建记录」包进一个持锁的短事务，取代原来无锁的那一段（`enqueue-package.ts:226-304`）。文件清单、指纹、页数这些（可能要读 Blob 回填指纹，`package.ts:209-224`）都在锁外先算好。持锁之后不会再有两个入队并发撞唯一键，原来撞键后再查的那段兜底（:285-304）删掉：在同一个事务里撞键后再查，会因事务已中止而报 25P02。建完之后的「替换飞行中的旧单」（:306-319）留在锁外，行为不变。
   - 撞唯一键还有一种与并发无关的情形：文件包指纹回到旧值，同指纹的旧记录已被替代或已批准，查重只看进行中的状态（:62-84）查不到它，新建时撞唯一键（FIX-19 登记的后续任务「指纹回到旧值时旧流程自动入队撞唯一键」）。今天的兜底也只查进行中状态，查不到就原样抛错；本次删掉兜底后照旧抛错，结果与今天相同。修查重不在本次，由那一条后续任务做（它写明排在本次之后）。
 - 一键分析发起：沿用现有事务，加上 `lock_timeout` 与 `maxWait`。建作业的写入不碰 Project 行（AgentRun 没有指向 Project 的外键）。
 
@@ -183,7 +183,7 @@
   - 「AI 数字员工分析中」的领域记录本身不再单独算；只有它对应的作业（按领域记录的幂等键 `tender-workforce:v1:<jobId>` 找到，`analysis-run-service.ts:57-59`）还在活跃阻断集里才算，这时已被上一条覆盖。作业已结束而领域记录停在「分析中」的，不挡旧入口。
 - 旧管线在跑（一键分析发起时查）：本项目有一条非一键分析版本的记录，状态是 PENDING / EXTRACTING / ANALYZING。旧管线「失败待重试」的那种按 D6 处理。
 - 判定写成纯函数，放在 `single-entry-rules.ts`，输入是查出来的行与组织开关，CI 单测直接用。
-- 被否决：等人处理（`needs_human` / `awaiting_approval`）在组织开着时也不算在跑。这样的作业被人处理后会接着跑，跟旧管线并行；一键分析自己也把它算作活跃，只有显式「重新分析」才会替换它（`trigger-service.ts:36-38`）。
+- 被否决：等人处理（`needs_human` / `awaiting_approval`）在组织开着时也不算在跑。这样的作业被人处理后会接着跑，跟旧管线并行；一键分析自己也把它算作活跃，只有显式「重新分析」才会替换它（`trigger-service.ts:39-43`）。
 - 被否决：组织开关关着时，让卡片在有阻断作业时照样显示状态和「取消」。组织关开关的意思就是不让这个组织看到卡片，为这种少见的情形改卡片的显示条件，收益不抵改动。
 - 被否决：沿用今天回落前的口径，只看领域记录 `AGENT_ANALYZING`。作业排队到第一步执行之前没有领域记录；等人处理的作业，领域记录已经是 `AGENT_FAILED`；停住的领域记录会永久挡住旧入口。
 
@@ -207,12 +207,12 @@
 | 旧管线自己已有一单在跑 | 单条记录重新分析 | 409（原 400） | `active_run` | 既有的「当前分析仍在进行中，请等待完成后再重新分析」 |
 
 - 卡片发起的路由已经把 `ACTIVE_JOB_EXISTS` 映射成 409（`agent/route.ts:99-100`），只是今天没有任何地方返回它；路由不改。
-- `…/package` 的重新分析走既有的 `active_run`，带上面的文案；规范化时优先用后端给的文案（`enqueue-outcome.ts:229-238`）。
+- `…/package` 的重新分析走既有的 `active_run`，带上面的文案；规范化时优先用后端给的文案（`enqueue-outcome.ts:236-249`；FIX-19 在这里给空文件包换了一句，本次不动它）。
 - `…/package` 的入队与自动入队用原因码：
   - `workforce_active`：今天不在码表里，会被归成 UNKNOWN / 400；补进码表，映射为 `ACTIVE_RUN_EXISTS` / 409。入队结果自带组织开着或关着的那句文案，规范化时失败结果优先用结果自带的文案（今天入队结果没有文案字段，既有原因的输出不变）；码表里的默认文案是组织开着那句。
   - `start_in_progress`：等锁超时，映射为 `ACTIVE_RUN_EXISTS` / 409 /「正在启动」那句。
 - 单条记录接口只把 `active_run` 的状态码改成 409，码值仍用内部码 `active_run`，不走码表（GATE 第 3 条，已定）。
-- 面板兜底提示表里已有 `ACTIVE_RUN_EXISTS`（`analysis-panel.tsx:83`）；面板优先显示后端文案（`:385-391`），不改。
+- 面板兜底提示表里已有 `ACTIVE_RUN_EXISTS`（`analysis-panel.tsx:84`）；面板优先显示后端文案（`:386-392`），不改。
 - 所有被挡的响应都不带对方记录的 id、发起人、内部错误原文。今天回落路径的 `workforce_active` 会带回一键分析领域记录的 id（`enqueue-package.ts:644-649`）；互斥挪进入队函数以后，上传路由也会拿到这个原因，而文件抽屉会把上传响应里的 runId 当成进度条的种子（`project-file-manager.tsx:299-313`），所以这次不再带 id。
 - 文案只在 `single-entry-rules.ts` 定义一次（纯文件，`enqueue-outcome.ts` 引用它后仍不连库）。
 - 被否决：新开码。前端兜底表和路由映射都已有现成的码，新码要两边都加，没有收益。
@@ -238,7 +238,7 @@
 - 上传逐文件那条路（自动开关关）也改派过来，并且要改成等文件包就绪再发起：逐文件触发会在文件还没传完、没解析完时就起一单，就绪门今天只在自动开关开的那条路上有。
 - 改派失败时不再回落旧管线，否则又成了两条流程。
 - 上传人过不了用户级开关时不发起，在卡片上提示。
-- 自动单记在上传人名下；元数据今天写死 `trigger:"user"`、`source:"tender_ui"`（`trigger-service.ts:190, 203`），要加一个参数才能和手动点的分开。
+- 自动单记在上传人名下；元数据今天写死 `trigger:"user"`、`source:"tender_ui"`（`trigger-service.ts:194, 207`），要加一个参数才能和手动点的分开。
 
 **做法 B：开了一键分析的组织不自动发起**
 
@@ -277,7 +277,7 @@
 - 客户端：点下去就进入「正在启动」，一直到请求失败，或者请求成功后重新读取到新的作业（作业号等于请求返回的作业号）为止。期间状态行是「正在启动…」，按钮不可点、文字是「正在启动…」。
 - 服务端：卡片接口用同一个键试拿锁，拿不到时 `starting=true`。卡片把它当成「正在启动…」，并且像排队 / 分析中那样每 8 秒轮询。旧管线新建时也持这把锁，这时报告「正在启动」也是实情：确实有一单正在建。
   - 试拿锁写成一条单独的语句 `SELECT pg_try_advisory_xact_lock(hashtext($key)) AS locked`，不包在交互事务里：这条语句自成一个事务，拿到的锁在语句结束时就释放，取连接与事务超时的失败也少一层。
-  - 用 `$queryRaw` 读回布尔值（现有拿锁写的是 `$executeRaw`，`trigger-service.ts:148-149`，因为那个函数不返回值）；键的写法与发起时完全相同（单个 bigint 形式）。
+  - 用 `$queryRaw` 读回布尔值（现有拿锁写的是 `$executeRaw`，`trigger-service.ts:152-153`，因为那个函数不返回值）；键的写法与发起时完全相同（单个 bigint 形式）。
   - 不用会话级的 `pg_try_advisory_lock`：连接池里的连接会带着锁被别的请求复用。
   - 两个人恰好同一瞬间读卡片时，一方可能读到对方试拿的那一下而误报「正在启动」，下一次轮询（8 秒）就恢复，不另处理。
   - 试拿出错时 `starting=false`，接口其余部分照常返回。
@@ -295,11 +295,12 @@
 - 输入：卡片接口数据（含 FIX-20 加的 `retrying`、`blockedReason`、`synthesisNotGenerated`；FIX-20 排在本次之前合并）、客户端是否正在启动、最近一次启动的错误；面板这一侧另有列表带回的 `agentCardEnabled`、卡片回报、是否挂了卡片。
 - 输出：状态行、语气、要显示的说明、是否显示发起 / 取消按钮、按钮文字、文件提示；面板旧入口是否显示、空态说明、「还没纳入」那句是否显示。
 - 卡片和面板都只调用它。FIX-20 加在 `agent-card.tsx` 里的重试句、受阻句与「综合汇总未生成」那句逐字搬进来，FIX-20 对卡片源码的断言改为对纯函数做用例，意思不变。
-- 被否决：逻辑留在组件里。卡片要等 `useEffect` 读完接口才渲染（`agent-card.tsx:153-154`），用服务端静态渲染测不到任何状态。
+- FIX-20 的两份主规格（`agents/workforce-step-retry-visibility`「项目卡片写明重试与受阻原因」、`tender/analysis-synthesis-degrade`「卡片上的说明」）里写着「渲染见 `job-failure-surfacing.test.ts`」：测试文件不变，只把其中的卡片源码断言换成对纯函数的用例；纯函数只按状态挑出接口给的整句，不自己拼原因文字（「卡片组件 SHALL NOT 自己拼原因文字」照旧成立），所以这两份规格不写 MODIFIED。
+- 被否决：逻辑留在组件里。卡片要等 `useEffect` 读完接口才渲染（`agent-card.tsx:159-160`），用服务端静态渲染测不到任何状态。
 
 ### D12 按钮和颜色
 
-- 发起按钮与「正在启动…」：主题色底、对比色字、悬停加深，与 `requirements-tab.tsx:53` 的「向业主提问」用同一组颜色与形状类（`rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-[color:var(--on-accent)] hover:bg-accent-hover`，另加 `disabled:opacity-50`；「向业主提问」多出的 `inline-flex items-center gap-1.5` 是给图标用的，卡片按钮没有图标，不加）。glass 主题下 `.bg-accent` 的字色会自动换成 `--on-accent`（`globals.css:187-190`）。
+- 发起按钮与「正在启动…」：主题色底、对比色字、悬停加深，与 `requirements-tab.tsx:57` 的「向业主提问」用同一组颜色与形状类（`rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-[color:var(--on-accent)] hover:bg-accent-hover`，另加 `disabled:opacity-50`；「向业主提问」多出的 `inline-flex items-center gap-1.5` 是给图标用的，卡片按钮没有图标，不加）。glass 主题下 `.bg-accent` 的字色会自动换成 `--on-accent`（`globals.css:187-190`）。
 - 「取消」：`rounded-lg border border-border px-3 py-1.5 text-xs hover:bg-foreground/[0.04] disabled:opacity-50`，悬停色和通用 Button 的 ghost 变体一样（`button.tsx:17`）。
 - 说明文字：`text-muted-foreground` 全部改成 `text-muted`（`--color-muted`，`globals.css:215`）。
 - 被否决：在 `globals.css` 里定义 `--color-primary`。另外 24 个文件也引用了 `bg-primary`，它们会一起变色，变成全站主题改动（这 24 个文件登记为后续任务第 1 条，tasks 5.2）。
@@ -308,11 +309,13 @@
 ### D13 文件提示：卡片接管「还没纳入」那句
 
 - 只对能用卡片发起的人，并且本项目没有一单在跑、也不在启动时计算：
-  - `{"kind":"not_yet_analyzed","count":N}`：与面板今天的判定完全相同——取面板显示的那份分析记录（最新一条，不分来源，`runs/route.ts:27-31`），用 FIX-13 的覆盖计数（`package-coverage.ts:180-218`，只查库）算出能读的比纳入的多 N 个，并且投标包 AI 体验开着（同面板 :487 的条件）。卡片显示 FIX-13 的同一句（`exclusion-text.ts:27-31`）。
+  - `{"kind":"not_yet_analyzed","count":N}`：与面板今天的判定完全相同——取面板显示的那份分析记录（最新一条，不分来源，`runs/route.ts:27-31`），用 FIX-13 的覆盖计数（`package-coverage.ts:194-237`，只查库）算出能读的比纳入的多 N 个，并且投标包 AI 体验开着（同面板 :488 的条件）。卡片显示 FIX-13 的同一句（`exclusion-text.ts:27-31`）。
   - `{"kind":"ready"}`：上面不成立，本项目从来没有一键分析作业，文件包已就绪（`package-ready.ts` 的就绪判定，只查库）。卡片显示「文件已就绪，点「开始 AI 分析」」。
+  - 口径：「能读的文件」「就绪」都按 FIX-19 的招标文件包判定（主规格 `tender/analysis-package-inputs`，`src/lib/files/document-source.ts` 的 `isTenderPackageDocument`：来源为上传，外加来源为空或库里默认值 `external_link`、有存储内容、不在系统目录下的旧文件）。覆盖计数与就绪判定在 FIX-19 之后已经用这个判定，卡片直接调这两个函数、面板的覆盖清单也来自同一个覆盖函数（`runs/[runId]/route.ts:130`），所以卡片的 N 与面板那句一致，本次不另写口径。
   - 其余为 `null`。
-- 面板那句随旧入口一起显示或隐藏（D2 的表）：能用卡片发起的人只在卡片上看到它，其他人照旧在面板上看到。FIX-13 的接线断言（`package-coverage.test.ts:272-278`）改写为「只算一次、参数不颠倒、按纯函数的结果显示」，意思不变。
-- 不调 `getTenderPackageDocuments`：它会读 Blob 并回写指纹（`package.ts:183-198`），读接口不做写入。
+- 面板那句随旧入口一起显示或隐藏（D2 的表）：能用卡片发起的人只在卡片上看到它，其他人照旧在面板上看到。FIX-13 的接线断言（`package-coverage.test.ts:272-277`）改写为「只算一次、参数不颠倒、按纯函数的结果显示」，意思不变。
+- FIX-13 的主规格里还有一处写到面板这句：「分析面板显示解析失败原文与下一步」的场景「分析完成之后文件重新解析成功」，THEN 里写「面板清单下面写「有 2 个能读的文件还没纳入这次分析…」」。本次之后它只对不能用卡片发起的人成立，所以对这条要求也写 MODIFIED：正文一字不改（482 字），只给这个场景加上「当前用户不能用卡片发起」的前提，并写明能用卡片发起时这句在卡片上（开工前复核补）。
+- 不调 `getTenderPackageDocuments`：它会读 Blob 并回写指纹（`package.ts:209-224`），读接口不做写入。
 - 出错时 `packageHint=null`，接口其余部分照常返回。
 - 被否决：卡片和面板各显示一遍。同一页上出现两句一样的话。
 - 被否决：卡片按「最近一次一键分析」算数。面板显示的可能是另一份记录（过不了用户级开关的同事刚用旧管线分析过），两处的 N 会不一样；按同一份记录算，挪过去前后数字不变。
@@ -338,7 +341,7 @@
      - 卡片接口路由不直接连数据库；
      - 四句文案只在 `single-entry-rules.ts` 定义一次，`single-entry-rules.ts` 与 `agent-card-view.ts` 不引用 `@/lib/db`；
      - 本次新增的 `src` 非测试代码里没有 `source: "upload"` 字面量（FIX-19 的守卫要求）。
-2. `src/lib/tender-workforce/__tests__/single-entry-db.isolated.test.ts`：隔离库，进 `scripts/test-all.sh`，没有隔离库时跳过。写法照 `job-failure-surfacing-db.isolated.test.ts`，夹具用 `seedWorkforceFixture`；夹具里当招标文件建的每一份 `ProjectDocument` 一律写 `source: "upload"`（FIX-19 合并后招标文件包、就绪与覆盖只认 `source = "upload"` 的文件；没写来源的落成默认 `external_link`，不进文件包，「旧管线照常新建」「文件提示」等用例会失败）。用例分组：
+2. `src/lib/tender-workforce/__tests__/single-entry-db.isolated.test.ts`：隔离库，进 `scripts/test-all.sh`，没有隔离库时跳过。写法照 `job-failure-surfacing-db.isolated.test.ts`，夹具用 `seedWorkforceFixture`；夹具里当招标文件建的每一份 `ProjectDocument` 一律写 `source: "upload"`（FIX-19 合并后招标文件包、就绪与覆盖只认招标文件包判定 `isTenderPackageDocument` 认的文件：来源为上传，或来源为空 / 默认值 `external_link` 且有存储内容、不在系统目录下的旧文件。夹具写明上传，不靠旧数据兜底，免得兜底口径以后收紧时「旧管线照常新建」「文件提示」等用例跟着变）。用例分组：
    1. 旧管线 PENDING 时，一键分析开始和重新分析都返回 409、码与文案正确；作业数不变，已有的一键分析作业没被取消，旧记录仍是 PENDING。
    2. 旧管线 FAILED、尝试 2 次时，发起成功，那一单变成 SUPERSEDED；尝试 5 次的不动；先把它改成 EXTRACTING 再发起，返回 409。
    3. 一键分析作业在排队、等人处理时（组织开着），`…/package` 的重新分析与入队返回 409、码 `ACTIVE_RUN_EXISTS`；单条记录接口返回 409、码 `active_run`；文案都是组织开着那句；不新建记录，响应里没有作业号和 `runId`。旧管线自己有一单 PENDING 时，单条记录接口返回 409、码 `active_run`、既有文案。
@@ -358,28 +361,28 @@
     - P3-04 改为「旧管线不退役」：没开一键分析的组织照常调用入队函数（原断言要求源码里有「回落 legacy」，这几个字只在要删除那段代码的日志里，`enqueue-package.ts:623, 628`）；
     - P3-05 改为「源码里没有固定 requestId」。
   - `enqueue-outcome.test.ts`：补 `workforce_active`、`start_in_progress`、`agent_card_manual` 三条，以及「失败结果自带文案时优先用它」。
-  - `job-failure-surfacing.test.ts:82-84` 的三条卡片断言（连同 FIX-20 加的卡片断言）改为对纯函数做用例，意思不变。
-  - FIX-13 `package-coverage.test.ts:272-278` 那条面板接线断言改写（D13），其余不动。
+  - `job-failure-surfacing.test.ts:122-125` 的三条卡片断言（连同 FIX-20 加的卡片断言 `:129-133`）改为对纯函数做用例，意思不变；`:127`、`:134` 两条读服务端源码的断言不动。
+  - FIX-13 `package-coverage.test.ts:272-277` 那条面板接线断言改写（D13），其余不动。
   - 状态函数多一个可选的当前用户参数，不传时 `canStart=false`、`packageHint=null`；`t1b-integration.test.ts`、`job-failure-surfacing-db.isolated.test.ts` 的调用处不用改。`t1b-integration.test.ts` 的 T1B-14 不改，继续守「开关关时旧入口照常」。
 - 被否决：只写源码断言。证明不了锁真的互斥，也证明不了被挡时数据库没被改。
-- 被否决：「没开一键分析的组织行为不变」只靠隔离库测试守。CI（`.github/workflows/ci.yml:99`）只跑 `test:ci`，隔离库测试不在里面；面板显示条件、卡片回报、短路条件这些写漏一处就会让所有没开一键分析的组织失去旧按钮或自动入队，必须在 CI 里有断言。
+- 被否决：「没开一键分析的组织行为不变」只靠隔离库测试守。CI（`.github/workflows/ci.yml:114`）只跑 `test:ci`，隔离库测试不在里面；面板显示条件、卡片回报、短路条件这些写漏一处就会让所有没开一键分析的组织失去旧按钮或自动入队，必须在 CI 里有断言。
 
 ## 相邻改动与合并顺序
 
-定的顺序（2026-11-22 统一）：**#548 FIX-17 → FIX-21 → FIX-19 → FIX-14 → FIX-20 → FIX-15 → FIX-18 → FIX-20b → FIX-22 → FIX-16**。FIX-13（#546）已合并，它的归档 #547 也已合并（main `01e444b9`）。本次排在 FIX-15 之后：FIX-15 合并后把 main 合入本分支，并核对 FIX-19 / FIX-20 / FIX-21 合并后相邻文件的行号，再开工（tasks 开工前提）。
+定的顺序（2026-11-22 统一）：**#548 FIX-17 → FIX-21 → FIX-19 → FIX-14 → FIX-20 → FIX-15 → FIX-18 → FIX-20b → FIX-22 → FIX-16**。FIX-13（#546）已合并，它的归档 #547 也已合并（main `01e444b9`）。本次排在 FIX-15 之后：FIX-15（#614）合并后已把 main 合入本分支（头 `7153a7b1`），并按合入后的代码复核了 FIX-19 / FIX-20 / FIX-21 / FIX-15 相邻文件的行号与口径，本文与 tasks 的行号都已改成合入后的位置（tasks 开工前提）。下表「先合并」的几项都已合并：FIX-17 #548、FIX-21 #554、FIX-19 #610（归档 #618，主规格 `tender/analysis-package-inputs`）、FIX-14 #569、FIX-20 #607（归档 #609，改过 `tender/analysis-failure-surfacing`，本次的 MODIFIED 按归档后的主规格原文写）、FIX-15 #614（归档还没合并，规格增量在 `openspec/changes/workforce-invocation-deadline/`）。同期合并的 TREE-3 / 4 / 5 / 6、BIDPAGE-2 / 4 / 5 / 6 不碰本次要改的文件（TREE-3 只在 `requirements-tab.tsx` 面板上方加了一张只读的调研条款卡）。
 
 | change | 它改什么 | 与本次的交集 | 怎么协调 |
 |---|---|---|---|
-| FIX-13 `document-parse-nul-and-reason`（#546 已合并，main `13c7ed33`；归档 #547 已合并，main `01e444b9`） | 面板覆盖清单与「还没纳入」那句（`analysis-panel.tsx:487-535`）、`exclusion-text.ts`、`package-coverage.ts` | 本次让「还没纳入」那句按纯函数结果显示，并对它的能力 `tender/analysis-package-coverage` 写 MODIFIED；改写它的一条接线断言 | 本次按它合并后的行号写。它的主规格 `tender/analysis-package-coverage` 已随 #547 进 main，本次的 MODIFIED 有主规格可改，归档不用再等 |
+| FIX-13 `document-parse-nul-and-reason`（#546 已合并，main `13c7ed33`；归档 #547 已合并，main `01e444b9`） | 面板覆盖清单与「还没纳入」那句（`analysis-panel.tsx:488-537`，写稿时为 `:487-535`）、`exclusion-text.ts`、`package-coverage.ts` | 本次让「还没纳入」那句按纯函数结果显示，并对它的能力 `tender/analysis-package-coverage` 写 MODIFIED；改写它的一条接线断言 | 本次按它合并后的行号写。它的主规格 `tender/analysis-package-coverage` 已随 #547 进 main，本次的 MODIFIED 有主规格可改，归档不用再等 |
 | FIX-17 `project-files-access-guard`（PR #548） | `files/[fileId]/route.ts`、`files/process-next/route.ts` 加项目读权限检查 | 无共同代码文件；都在 `scripts/test-all.sh`、`scripts/test-ci-unit.sh` 加注册行 | 第一个合并。它之后，有读权限的人经 process-next 也会触发自动入队；本次在开了一键分析的组织里去掉了这条自动发起，没开的组织不变 |
-| FIX-21 `project-intel-bidpackage-access` | 情报与一键投标方案的六个接口补项目权限守卫；新增目录守卫测试 `src/lib/projects/__tests__/project-routes-guard.test.ts`（进 CI 子集），查 `src/app/api/projects/[id]/` 下每个处理函数第一步不带条件地调用项目级守卫、紧接着检查结果 | 本次改的三个接口 `tender-analysis/agent/route.ts`、`tender-analysis/runs/route.ts`、`tender-analysis/runs/[runId]/reanalyze/route.ts` 都在这个目录里；无共同代码文件；都在两个注册脚本加行 | 先合并。**本次改或加 `src/app/api/projects/[id]/` 下的接口，写法照它的目录守卫测试：每个处理函数第一步不带条件地调用项目级守卫（这三个接口用 `requireTenderAnalysisRead` / `requireTenderAnalysisWrite`，它们转调 `requireProjectReadAccess` / `requireProjectWriteAccess`），下一条语句就用 `isAccessError` 检查结果并返回。** 新加的取当前用户（`access.user`）、算 `agentCardEnabled` 都放在这条检查之后。三个接口今天就是这个写法（main `13c7ed33`），本次不动守卫那两行，也不新增接口；`npm run test:ci` 会跑这个测试（tasks 5.1） |
-| FIX-19 `tender-package-exclude-generated` | 招标文件包、就绪、覆盖只认 `source = "upload"` 的文件（`package.ts`、`package-ready.ts`、`package-coverage.ts`）；守卫测试要求 `src` 非测试代码里没有 `source: "upload"` 字面量；`t1b-integration.test.ts` 夹具补来源 | 本次的文件提示调用就绪与覆盖函数；本次隔离库夹具的文件要写来源；它登记的后续任务「指纹回到旧值时旧流程自动入队撞唯一键」落在本次改的 `enqueue-package.ts` | 先合并。本次隔离库夹具里当招标文件建的每一份 `ProjectDocument` 一律写 `source: "upload"`；本次的 `src` 代码只调用它的函数，不写字面量；T1B-14 本次不改。撞唯一键那一条本次不修（D4），它写明排在本次之后 |
+| FIX-21 `project-intel-bidpackage-access` | 情报与一键投标方案的六个接口补项目权限守卫；新增目录守卫测试 `src/lib/projects/__tests__/project-routes-guard.test.ts`（进 CI 子集），查 `src/app/api/projects/[id]/` 下每个处理函数第一步不带条件地调用项目级守卫、紧接着检查结果 | 本次改的三个接口 `tender-analysis/agent/route.ts`、`tender-analysis/runs/route.ts`、`tender-analysis/runs/[runId]/reanalyze/route.ts` 都在这个目录里；无共同代码文件；都在两个注册脚本加行 | 先合并。**本次改或加 `src/app/api/projects/[id]/` 下的接口，写法照它的目录守卫测试：每个处理函数第一步不带条件地调用项目级守卫（这三个接口用 `requireTenderAnalysisRead` / `requireTenderAnalysisWrite`，它们转调 `requireProjectReadAccess` / `requireProjectWriteAccess`），下一条语句就用 `isAccessError` 检查结果并返回。** 新加的取当前用户（`access.user`）、算 `agentCardEnabled` 都放在这条检查之后。三个接口今天就是这个写法（main `7153a7b1` 复核过），本次不动守卫那两行，也不新增接口；`npm run test:ci` 会跑这个测试（tasks 5.1） |
+| FIX-19 `tender-package-exclude-generated` | 招标文件包、就绪、覆盖只认招标文件包判定 `isTenderPackageDocument` 认的文件（来源为上传，外加来源为空或默认值 `external_link`、有存储内容、不在系统目录下的旧文件；`package.ts`、`package-ready.ts`、`package-coverage.ts`，主规格 `tender/analysis-package-inputs`）；守卫测试要求 `src` 非测试代码里没有 `source: "upload"` 字面量；`t1b-integration.test.ts` 夹具补来源 | 本次的文件提示调用就绪与覆盖函数；本次隔离库夹具的文件要写来源；它登记的后续任务「指纹回到旧值时旧流程自动入队撞唯一键」落在本次改的 `enqueue-package.ts` | 先合并。本次隔离库夹具里当招标文件建的每一份 `ProjectDocument` 一律写 `source: "upload"`；本次的 `src` 代码只调用它的函数，不写字面量；T1B-14 本次不改。撞唯一键那一条本次不修（D4），它写明排在本次之后。卡片的 `packageHint` 与面板「还没纳入」那句都经覆盖与就绪函数算，口径就是它的招标文件包判定（D13）。它的主规格「旧流程自动入队对受影响项目只多建一份」的前提写作「组织没有把自动入队改派到一键 AI 分析」，本次删掉改派以后等同「组织没开一键分析」，场景照旧成立，不写 MODIFIED |
 | FIX-14 `extracted-text-nul-other-paths` | 询价回信、采购附件、AI 对话附件与标题、产品资料、成本表导入写库前清理 U+0000 | 无共同代码文件；都在两个注册脚本与 TASKFLOW 加行 | 先合并。合入后按新的注册行位置加本次的两条 |
 | FIX-20 `tender-job-synthesis-degrade` | 卡片接口加 `retrying`、`blockedReason`、`synthesisNotGenerated`，卡片上加重试句、受阻句、「综合汇总未生成」那句（写在 `agent-card.tsx`）；`job-failure-surfacing.test.ts` 加卡片断言 | 同一个卡片组件、同一个状态函数、同一个测试文件 | 先合并。本次抽纯函数时把它的三句逐字搬进 `agent-card-view.ts`，它的卡片源码断言改为对纯函数做用例，报告里写明这次迁移。本次对卡片接口响应只做「不含某些内容」的断言，不断言键的全集，它加的字段不受影响 |
-| FIX-15 `workforce-invocation-deadline` | workforce 运行时的调用截止：`workforce-runtime/processor.ts`、`agent-runtime-v2/` 的规划与核验、`src/lib/tender-workforce/tools.ts`、`api/cron/agent-runs/route.ts`、`self-trigger.ts` | 无共同代码文件；本文 Context 引了 `tools.ts:501-509`；它不加新的作业状态，D5 的活跃阻断集不受影响；都在两个注册脚本加行 | 先合并，是本次开工前最后一个。合入后核对 `tools.ts` 的行号。它登记的后续任务里「旧管线 FINALIZE 没有时限」「旧管线认领门槛还是 45 秒」两条写着「FIX-18 若下线旧管线入口就不再需要」：本次不下线旧管线（Out of scope），这两条照旧需要 |
+| FIX-15 `workforce-invocation-deadline` | workforce 运行时的调用截止：`workforce-runtime/processor.ts`、`agent-runtime-v2/` 的规划与核验、`src/lib/tender-workforce/tools.ts`、`api/cron/agent-runs/route.ts`、`self-trigger.ts` | 无共同代码文件；本文 Context 引了 `tools.ts:561-569`（写稿时为 `:501-509`）；它不加新的作业状态，D5 的活跃阻断集不受影响；都在两个注册脚本加行 | 先合并，是本次开工前最后一个，已合入并核对 `tools.ts` 的行号。它的规格 `agents/workforce-invocation-budget`（归档前在 change 目录里）管的是数字员工队列在一次调用里的认领与开轮门槛：剩余不足 80 秒不认领、不足 60 秒不开新一轮、被截止中止的交还队列。这些作业停留或回到的状态仍是排队等活跃阻断集里的状态，D5 照样算「在跑」、挡住旧入口，下一次调用接着跑；本次的锁只在发起时拿、不进入队列处理，「在跑」判定只读作业状态，与它的门槛互不改动对方。它登记的后续任务里「旧管线 FINALIZE 没有时限」「旧管线认领门槛还是 45 秒」两条写着「FIX-18 若下线旧管线入口就不再需要」：本次不下线旧管线（Out of scope），这两条照旧需要 |
 | FIX-20b `tender-job-continue-from-failed` | 卡片接口加 `continuable`，POST 加 `continue`，在同一把锁里复查，复用 `canStart` 与卡片纯函数 | 同一把锁、同一个接口、同一个纯函数 | 后合并。它拿锁时遵守 D4 的不变式（第一条语句设等锁上限、锁是第一把锁、写明事务参数、等锁超时回「正在启动」）；它的「在跑」复查用 D5 的口径；它对「项目卡片显示原因」的 MODIFIED 在本次的版本上改 |
 | FIX-22 `tender-requirements-tab-converge` | 面板去掉要求列表、「批准分析」移到矩阵顶部，面板只留进度部分 | 同一个面板文件、同一个按钮栏 | 后合并。它保留本次的两个旧按钮、卡片回报、列表带回的 `agentCardEnabled` 与「还没纳入」那句的显示条件；它说的「覆盖清单一字不改」指本次之后的版本。本次 `single-entry.test.ts` 的面板断言按「由纯函数结果决定」写，不绑行号与位置，它重排后不改断言即通过 |
-| FIX-16 `tender-analysis-incomplete-notes` | 面板运行头部下面加「这次分析有几处没做完」 | 它引用覆盖清单下面的两句提示（FIX-13 后 `:511-520`） | 最后合并。本次之后，「还没纳入」那句对能用卡片发起的人改在卡片上显示；它 rebase 时按这个改引用，它自己的那一块不受影响 |
+| FIX-16 `tender-analysis-incomplete-notes` | 面板运行头部下面加「这次分析有几处没做完」 | 它引用覆盖清单下面的两句提示（FIX-13 后 `:511-520`，合入 FIX-19 后为 `:513-522`） | 最后合并。本次之后，「还没纳入」那句对能用卡片发起的人改在卡片上显示；它 rebase 时按这个改引用，它自己的那一块不受影响 |
 
 ## 与八条硬纪律的关系
 
@@ -387,7 +390,7 @@
 2. 出站动作先审批：不涉及，系统不对外发送任何东西。合并后通知已开一键分析的组织，由人用既有渠道去说，不由系统发邮件。
 3. 禁止第三套队列：遵守。
    - 不新增队列、调度、租约、worker 名单；两条流程仍由既有的 `/api/cron/agent-runs` 和 `/api/cron/tender-auto-analysis` 消费。
-   - 用的锁是事务级互斥，事务结束就释放，不是租约，同一把锁已经在 `trigger-service.ts:149` 用着。
+   - 用的锁是事务级互斥，事务结束就释放，不是租约，同一把锁已经在 `trigger-service.ts:153` 用着。
    - 新文件名 `single-entry.ts`、`single-entry-rules.ts`、`agent-card-view.ts` 不含架构守卫禁止的词（`runtime-architecture/guards.ts:96-105`）；`tender-auto-analysis` 和 `tender-workforce` 之间的引用不在禁止方向表里（`guards.ts:137-176`）。
 4. 脱敏：不涉及 Muse 通道。与它同方向的一条：409 响应、卡片接口与列表接口不带对方记录的 id、开关名单、岗位、锁的键（规格里有 SHALL NOT）。
 5. 不爬登录页：不涉及。
