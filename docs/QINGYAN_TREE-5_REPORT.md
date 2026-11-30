@@ -1,6 +1,6 @@
 # TREE-5 报告 — 树干结论与页面（`research-trunk-view`）
 
-PR：（开 PR 后填）。任务书：`docs/QINGYAN_TREE_RESEARCH_TREE_TASKBRIEF.md`「TREE-5」与判断点 2（Evan 2026-11-22）。四件套：`openspec/changes/research-trunk-view/`（新能力 `tender/research-view` 7 条 Requirement；`tender/research-tree` 改 5 条、加 3 条；`tender/research-branches` 改 1 条；`tender/research-verify` 改 2 条、加 1 条）。开关 `TENDER_RESEARCH_TREE_ENABLED` 默认关，**开关关时情报页签、批准分析、发起接口与今天一样**。
+PR：[LucasJ880/-#615](https://github.com/LucasJ880/-/pull/615)。任务书：`docs/QINGYAN_TREE_RESEARCH_TREE_TASKBRIEF.md`「TREE-5」与判断点 2（Evan 2026-11-22）。四件套：`openspec/changes/research-trunk-view/`（新能力 `tender/research-view` 7 条 Requirement；`tender/research-tree` 改 5 条、加 3 条；`tender/research-branches` 改 1 条；`tender/research-verify` 改 2 条、加 1 条）。开关 `TENDER_RESEARCH_TREE_ENABLED` 默认关，**开关关时情报页签、批准分析、发起接口与今天一样**。
 
 ## 1. 做了什么
 
