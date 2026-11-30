@@ -43,7 +43,7 @@
 - 中文问题：「上一期同类合同的中标方、合同额与合同期是否可以提供？」；卡片开头句：「往期同标还缺能用的中标方或合同额（缺一项、或没过核对的都算）」；RFI 问题清单「为什么问」一栏用中性句「往期同类合同的中标方与合同额没有查到公开记录」（不出现「调研树」）。
 - 英文问题：「Could you please advise the name of the successful supplier, the total contract value and the contract period of the previous contract for the same or a similar requirement?」
 - 邮件草稿：收件人留空；主题「Clarification request – 〈招标编号〉」（没有像编号的编号就是「Clarification request」）；正文以「Dear Contracting Authority,」开头，「With reference to solicitation 〈编号〉（〈项目名〉）, could you please provide the following information regarding the previous contract for the same or a similar requirement:」，列出三问（一问一行），以「Thank you.」与「Kind regards,」结尾（落款由人补）。
-- 招标编号的取法：项目的招标编号优先，其次分析的关键事实 `tender_number`；两个来源都只收**像编号的短串**——≤64 字、含数字、只由字母数字空格与 `.-_/#` 组成。项目字段整串合格才用（人填的，不再加严）；分析那句话按空白与别的符号切开，每段去掉首尾的 `.-_/`，取第一段**从严**合格的：还须 ≥4 字、含字母或 `-/.`、不是日期写法（`2026-11-20`、`20/11/2026`、`2026-11` 这类）——「No. 3」「第 2 期」「Issued 2026-11-20」「Ref 24062」都不取。都不合格 → 不写编号，卡片提示「没认出招标编号，发出前请在主题与正文里补上」。规则写在本 change 里，不引 TREE-7 未合并的代码（写法与它对齐）。
+- 招标编号的取法：项目的招标编号优先，其次分析的关键事实 `tender_number`；两个来源都只收**像编号的短串**——≤64 字、含数字、只由字母数字空格与 `.-_/#` 组成。项目字段整串合格才用（人填的，不再加严）；分析那句话按空白与别的符号切开，每段去掉首尾的 `.-_/`，取第一段**从严**合格的：还须 ≥4 字、含字母或 `-/.`、不是日期写法（`2026-11-20`、`20/11/2026`、`2026-11` 这类）、不以标签开头（lot / phase / part / section / sec / page / p / pp / no / fy 直接或隔一个分隔符跟数字，或 q1–q4 开头，不分大小写）、不是只有数字和点的章节号（`3.2.1`）——「No. 3」「第 2 期」「Issued 2026-11-20」「Ref 24062」「RFP No.3」「Lot-2」「p.12」「Phase-2」「Section 3.2.1」都不取，「24062-27-057」「W8486-21ABCD/001」「RFP-2024-117」照取。都不合格 → 不写编号，卡片提示「没认出招标编号，发出前请在主题与正文里补上」。规则写在本 change 里，不引 TREE-7 未合并的代码（写法与它对齐）。
 - 项目名只在不含中文时带：「含中文」= 汉字、中文标点（U+3000–303F）或全角字符（U+FF00–FFEF）。项目名去掉换行、控制字符与格式字符，≤200 字。
 - 不调模型（TREE-2 交接：英文邮件草稿用模板，否则要补登记例外二）。
 - 否决「交给 RFI 导出的翻译模型译英文」：那样每次导出都把这一条送去翻译，英文还会变；模板英文固定、可测。

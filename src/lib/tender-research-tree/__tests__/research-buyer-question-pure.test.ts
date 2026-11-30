@@ -186,6 +186,27 @@ async function main() {
     "片段规则：≥4 字、含字母或 - / .、不是日期写法、要有数字",
   );
   ok(tenderNumberOf(null, "第 2 期") === null && tenderNumberOf(null, "Issued 2026-11-20") === null, "分析那句话不合格、项目字段没填：不写编号（卡片写「没认出招标编号」）");
+  // 标签开头（批次 / 阶段 / 部分 / 章节 / 页码 / 序号 / 季度 / 财年）与只有数字和点的章节号：不当编号
+  for (const [text, label] of [
+    ["RFP No.3", "RFP No.3"],
+    ["Lot-2", "Lot-2"],
+    ["see p.12", "p.12"],
+    ["Phase-2", "Phase-2"],
+    ["Section 3.2.1", "Section 3.2.1"],
+  ] as const) {
+    ok(firstIdFragmentIn(text) === null, `「${label}」不当招标编号`, firstIdFragmentIn(text));
+  }
+  const labelled = ["Lot2", "LOT_12", "lot.3", "Phase2", "PART-4", "part12", "Section-5", "sec.4", "SEC12", "page-12", "pages12", "p12", "P.12", "pp.34", "PP34", "No.3", "no-12", "NO12", "Q1", "q3-2026", "Q4FY26", "q2.2026", "FY2026", "fy-26", "Fy.2026"];
+  const wronglyKept = labelled.filter((f) => isTenderNumberFragment(f));
+  ok(wronglyKept.length === 0, "lot / phase / part / section / sec / page / p / pp / no / q1–q4 / fy 开头（不分大小写，带不带分隔符）都不当编号", wronglyKept);
+  const dotted = ["3.2.1", "12.4", "2024.117", "1.2.3.4"];
+  ok(dotted.every((f) => !isTenderNumberFragment(f)), "只有数字和点的章节号不当编号", dotted.filter((f) => isTenderNumberFragment(f)));
+  const kept = ["24062-27-057", "W8486-21ABCD/001", "RFP-2024-117", "HRM-2026-0395", "RFT2026", "PO-2024-117", "NOV-2026-01", "Pro-2026-01", "Secure-2026", "2026-0395"];
+  ok(kept.every((f) => isTenderNumberFragment(f)), "真正的编号照收（24062-27-057、W8486-21ABCD/001、RFP-2024-117 这类；PO / NOV / Pro / Secure 开头不算标签）", kept.filter((f) => !isTenderNumberFragment(f)));
+  ok(
+    firstIdFragmentIn("Lot-2 of RFP-2024-117") === "RFP-2024-117" && firstIdFragmentIn("Section 3.2.1 of solicitation W8486-21ABCD/001") === "W8486-21ABCD/001" && firstIdFragmentIn("RFP No.3, ref 24062-27-057") === "24062-27-057",
+    "跳过标签与章节号，取后面真正的编号",
+  );
   ok(tenderNumberOf("24062", "Issued 2026-11-20") === "24062", "从严只对分析那句话：项目字段整串像编号就用（人填的）");
   ok(buyerEmailDraftOf({ tenderNumber: "Solicitation <24062>", projectName: null }).subject === "Clarification request", "编号里有别的符号：邮件里不写编号");
   ok(hasChinese("招标") && hasChinese("（。") && hasChinese("Bins（2026）") && hasChinese("ＲＦＴ") && !hasChinese("Bins (2026)") && !hasChinese("Café Ünïcode"), "含中文的判断：汉字、中文标点与全角字符");

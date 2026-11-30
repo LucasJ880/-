@@ -164,13 +164,23 @@ export function idLikeOf(v: unknown): string | null {
 const DATE_SHAPES: readonly RegExp[] = [/^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}$/, /^\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}$/, /^\d{4}[-/.](0?[1-9]|1[0-2])$/];
 
 /**
- * 分析那句话里的片段像不像招标编号（从严）：先过 idLikeOf，再要 ≥4 字、含字母或分隔符（- / .）、不是日期的写法。
- * 「No. 3」「第 2 期」「Issued 2026-11-20」「24062」都不算
+ * 标签开头的片段（批次、阶段、部分、章节、页码、序号、季度、财年）：lot / phase / part / section / sec / page / p / pp / no / fy
+ * 后面直接或隔一个分隔符跟数字，或 q1–q4 开头；不分大小写。「Lot-2」「p.12」「No.3」「Phase-2」「FY2026」「Q3-2026」都不当编号
+ */
+const LABEL_PREFIXES: readonly RegExp[] = [/^(?:lot|phase|part|section|sec|pages?|pp?|no|fy)[-_./#]?\d/i, /^q[1-4](?:$|[-_./#]|\d|fy)/i];
+/** 只有数字和点的章节号（3.2.1） */
+const DOTTED_SECTION = /^\d+(?:\.\d+)+$/;
+
+/**
+ * 分析那句话里的片段像不像招标编号（从严）：先过 idLikeOf，再要 ≥4 字、含字母或分隔符（- / .）、不是日期的写法、
+ * 不是标签开头（批次 / 阶段 / 章节 / 页码 / 序号 / 季度 / 财年）、不是只有数字和点的章节号。
+ * 「No. 3」「第 2 期」「Issued 2026-11-20」「24062」「Lot-2」「p.12」「Section 3.2.1」都不算
  */
 export function isTenderNumberFragment(fragment: string): boolean {
   const id = idLikeOf(fragment);
   if (!id || id.length < 4) return false;
   if (!/[A-Za-z]/.test(id) && !/[-/.]/.test(id)) return false;
+  if (LABEL_PREFIXES.some((re) => re.test(id)) || DOTTED_SECTION.test(id)) return false;
   return !DATE_SHAPES.some((re) => re.test(id));
 }
 
