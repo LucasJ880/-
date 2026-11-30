@@ -54,15 +54,15 @@ PR：（开 PR 后填）。任务书：`docs/QINGYAN_TREE_RESEARCH_TREE_TASKBRIE
 | 文件 | 内容 | 条数 |
 |---|---|---|
 | `research-records-request-pure.test.ts` | 两种触发（含只有标名）；只有已核实的金额算有（未核对、未能核对、单一来源、矛盾、口径不明、公司名待确认、人工提供未复读七种都仍触发，已核实不触发）；剔除、被拒、什么都没有不触发；同类项目三支、条款、核对不触发；记录 → 候选；网页上的往期标名 / 编号 23 个（含对抗检查复现的 `ALL-RECORDS-1990-2026`、`evil1.example/pay` 与原来白名单收的 `RFT-2021-07` 等）当往期标名或合同编号都不进编号、只进缺口句（未核实）；联邦数据照收、同号写法不同只留一个；编号上限与先后；只有标题仍触发；采购方只用项目或联邦数据、两个都有取项目的（对抗：邮箱、扩大请求、`[INSTITUTION]`、`<img>` 都不进正文、换全角）；年份只按联邦数据（近 10 年、今年夹到今天、范围外写缺口、按今天算；网页年份 2017 / 2026 不填起止日期、只进缺口句）；标题、用途、缺口句全角、去反引号、「；」不能冒充一句；辖区推断表 39 行（联邦数据、机关、网页联邦域名、六省九个域名、各种冲突、所在地写法、认不出）与说明句；网页采购方不拿来认辖区；市级机关表（10 个像、5 个不像）与提醒；建草稿时用人选的辖区；规格「预填」与「网页上的编号与年份不进正文」两例；没有我方报价；确定性；去重键；纯函数只引四个模块 | 176 |
-| `research-records-request-db.isolated.test.ts` | 在查时的起草信息（三条触发、没核实的金额、标题、市级机关）与 `canDraft`；PROC-1 没就绪 409、读取全为 null、建草稿函数自己也拒绝；调研树开关关 / 不设 / 名单外 404；只读 403；组织观察者 `canDraft` 为假、403 换句子；不在组织 403 原样转（都整库不变）；坏请求体、缺 jobId、同类项目 / 补查、辖区不是枚举 400；别的树 404；核对过的金额 409、被拒 409、未能核对仍触发；错误只有固定中文句；组织里第一张草稿：整库只多默认规则（条数等于 PROC-1 默认规则数）与三行一条审计，草稿字段（标题「往期合同资料」、去重键按项目、用途与缺口句、市级机关提醒），正文保留 `[PROJECT TITLE]`、就绪闸有 `BODY_PLACEHOLDER`；事件一条、审计一条；每个项目一张：再点、重查树、重查往期同标停在中途、整棵重查之后都是同一张，旧树 404，新树没触发也显示已建；剔除后 409；网页采购方 + 「Phase 2」+ 认不出辖区：没选 400，选了安省 201，正文保留 `[INSTITUTION]` / `[CONTRACT NUMBER]`、网页原文一个字没进正文，缺口句全角，就绪闸有 `RECIPIENT_MISSING`；联邦模板：标题与日期留方括号、往期标名是标题仍触发、并发两次一张、之后的草稿只多三行一条审计、就绪闸 `DATE_RANGE_MISSING`；读起草信息出错时读取按 null、strict 抛出 | 79 |
+| `research-records-request-db.isolated.test.ts` | 在查时的起草信息（三条触发、没核实的金额、网页上的编号与年份只进缺口句、标题、市级机关）与 `canDraft` / `canView`；没有起草信息的支不带这个键；PROC-1 没就绪 409、读取接口里没有这个键、建草稿函数自己也拒绝；调研树开关关 / 不设 / 名单外 404；只读 403；组织观察者 `canDraft` 为假、`canView` 为真、403 换句子；不在组织的负责人两个都为假、403 原样转（都整库不变）；坏请求体、缺 jobId、同类项目 / 补查、辖区不是枚举 400；别的树 404；已核实的金额 409（读取接口不带这个键）、被拒 409、未能核对与非官方网页 1.00 单一来源仍触发；错误只有固定中文句；组织里第一张草稿：整库只多默认规则（条数等于 PROC-1 默认规则数）与三行一条审计，草稿字段（标题「往期合同资料」、去重键按项目、用途与缺口句、市级机关提醒），正文有项目的采购方，网页上的编号、年份不进正文（编号、日期、标题都留方括号），就绪闸有 `BODY_PLACEHOLDER` / `DATE_RANGE_MISSING` / `INSTRUMENTS_EMPTY`；事件一条、审计一条；每个项目一张：再点、重查树、重查往期同标停在中途、整棵重查之后都是同一张，旧树 404，新树没触发也显示已建；剔除后 409；网页采购方（带「；」与反引号）+ 「Phase 2」+ 认不出辖区：没选 400，选了安省 201，正文保留 `[INSTITUTION]` / `[CONTRACT NUMBER]`、网页原文一个字没进正文，缺口句全角、没有反引号、「；」冒充不了一句，就绪闸有 `RECIPIENT_MISSING`；对抗检查复现（`ALL-RECORDS-1990-2026`、`evil1.example/pay`、2017 / 2026）：不进正文、编号与日期留方括号、只在缺口句（未核实）、就绪闸拦着；联邦模板：联邦数据的编号与年份进正文、网页上的标名与年份不进、并发两次一张、之后的草稿只多三行一条审计；读起草信息出错时读取不带这个键、strict 抛出 | 84 |
 | `research-tree-card.test.tsx`（既有，TREE-7 加 35 条） | 按钮只在往期同标、能改项目且能起草；一行上的「· 可申请公开」「· 已起草申请」；只读、观察者、没给、旧结果没有按钮；建过的链接始终在（没触发也在）；只读的人能打开申请卡时看得到链接与小字、打不开时不显示；只读提示没有起草信息时与原来一字不差；地址不对按号拼；忙时「正在起草…」；对话框列出标题、采购方、编号、起止日期、要问的，说明句，外来文字纯文本，辖区下拉默认推断值，认不出时不选不能点、明确选「其他」可以点，统一「其他」，市级机关提醒的条件与文字与服务端一致，点了以后不能改辖区，没有的写「留空」；跳转只认本站；只读提示；没有内部说法 | 106（原 71） |
 
 既有测试照旧全过（本轮跑过）：
-- `research-trunk-view-pure` 70、`research-trunk-view-db` 69、`research-verify-db` 33；
-- `research-branches-pure` 220、`research-branches-db` 15、`research-tree-start-db` 25、`research-tree-pure` 161；
+- `research-trunk-view-pure` 86、`tree5-research-trunk-view-db`（TREE-5 挪到 `web-reader/__tests__`）93、`research-verify-db` 33（本轮在新建的隔离库上、gate.lock 里跑）；
+- `research-branches-pure` 220（`research-branches-db` 15、`research-tree-start-db` 25、`research-tree-pure` 161 是上一轮的数）；
 - `tree4-research-verify` 68、`research-clauses-card` 25、`project-routes-guard` 98。
 
-`web-reader-pure` 有 1 条失败，点名的是 TREE-5 的 `start.ts` 与 `research-trunk-view-db.isolated.test.ts`，本次都没动。协调方已在 `tree5-fix` 的 `e4b7bc2a` 修了。本次新加的文件都没引 web-reader。
+`web-reader-pure` 168 条全过（变基到 TREE-5 最终提交后，原来那条 TREE-5 的失败已经没了）；本次新加的文件都没引 web-reader。
 
 ## 4. 门禁
 
@@ -70,7 +70,7 @@ PR：（开 PR 后填）。任务书：`docs/QINGYAN_TREE_RESEARCH_TREE_TASKBRIE
 
 本次实现者跑过：
 - `npm run typecheck` 通过（flock 里）；
-- 改动文件 `npx eslint` 无错；
+- 改动文件 `npx eslint` 无错；`npm run lint:baseline` 通过（没有新增 error）；
 - `bash scripts/check-test-registry.sh` 通过（732）；
 - `bash scripts/test-runtime-architecture.sh` 通过；
 - `openspec validate research-records-request-draft --strict` 通过。
@@ -108,6 +108,18 @@ PR：（开 PR 后填）。任务书：`docs/QINGYAN_TREE_RESEARCH_TREE_TASKBRIE
 | D2d | 观察者也有按钮 | 卡片红 |
 | D3 | 建草稿函数自己不过闸 | DB 红 |
 | E1 | 一行上不写小字 | 卡片红 |
+
+挑错交叉验证之后又加了一轮（第 1、2、3、5 条，另加第 4 条）：
+
+| # | 改坏什么 | 结果 |
+|---|---|---|
+| F1a | 网页上的往期标名 / 编号进编号 | 纯函数红（`ALL-RECORDS-1990-2026` 进了编号） |
+| F1b | 网页记录的年份进起止日期 | 纯函数红（2017-01-01 ～ 今天） |
+| F2 | 单一来源等金额也算有 | 纯函数红 |
+| F3a | 没有起草信息的行也带 `recordsRequest: null` | DB 红（没有起草信息的支带了这个键） |
+| F3b | 只读提示总提起草 | 卡片红（TREE-5 原来那条只读断言也红） |
+| F4 | 只读的人不显示已起草链接 | 卡片红 |
+| F5a / F5b | 缺口句不去反引号 / 不换「；」 | 纯函数红 |
 
 ## 5. 多维审查
 
