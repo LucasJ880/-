@@ -46,6 +46,8 @@ async function main() {
   const returnRoute = await import("@/app/api/projects/[id]/bid-page/quotes/[quoteId]/return/route");
   const reviseRoute = await import("@/app/api/projects/[id]/bid-page/quotes/[quoteId]/revise/route");
   const statusRoute = await import("@/app/api/projects/[id]/quote-engine/[quoteId]/status/route");
+  const proQuoteRoute = await import("@/app/api/projects/[id]/quote-engine/[quoteId]/route");
+  const { quoteDisplayName } = await import("@/lib/bid-page-v2/quote-line/contract");
   type LumpView = import("@/lib/bid-page-v2/lump-sum/contract").LumpView;
   type LumpState = import("@/lib/bid-page-v2/lump-sum/contract").LumpState;
   type ListView = import("@/lib/bid-page-v2/quote-line/contract").QuoteListView;
@@ -490,7 +492,7 @@ async function main() {
       ok(rs.every((r) => r.status === 409 && r.body.code === "PRO_MODE_QUOTE" && String(r.body.error).includes("专业模式")) && (await snapshot(P8b)) === beforePro, "专业模式做的报价：一次定价、提交、另起新版都 409 写明去专业模式，库里不变", rs.map((r) => [r.status, r.body.code]));
     }
 
-    // —— 11c. 我方报价一行的名称不显示内部标题（BIDPAGE-8b，openspec change bid-page-acceptance-fixes） ——
+    // —— 11c. 我方报价一行与列表的名称不显示内部标题（BIDPAGE-8b，openspec change bid-page-acceptance-fixes） ——
     {
       const { createEngineQuote } = await import("@/lib/quote-engine/service");
       const P8c = await mkProject();
@@ -500,13 +502,26 @@ async function main() {
       await transitionQuote({ quoteId: unnamed.id, projectId: P8c, userId: OWNER, orgId: ORG, to: "approved" });
       const lvU = (await list(P8c)).body as unknown as ListView;
       const nameU = lvU.ourBid.status === "AUTHORITATIVE" ? lvU.ourBid.name : null;
-      ok(row?.name == null && row?.title === "PROJECT_SUPPLY_INSTALL v1" && lvU.ourBid.status === "AUTHORITATIVE" && lvU.ourBid.quoteId === unnamed.id && nameU === `供货加安装报价 · ${row?.quoteNumber}` && !String(nameU).includes("PROJECT_SUPPLY_INSTALL"), "专业模式建的、没起名字的报价成为我方报价：一行写「供货加安装报价 · 编号」，不显示内部标题", [row, lvU.ourBid]);
+      ok(row?.name == null && row?.title === "PROJECT_SUPPLY_INSTALL v1" && lvU.ourBid.status === "AUTHORITATIVE" && lvU.ourBid.quoteId === unnamed.id && nameU === `供货加安装报价 · ${row?.quoteNumber}` && !String(nameU).includes("PROJECT_SUPPLY_INSTALL") && lvU.ourBid.sellingPrice === 307388.58 && lvU.ourBid.currency === "CAD" && lvU.ourBid.entryMode === null, "专业模式建的、没起名字的报价成为我方报价：一行写「供货加安装报价 · 编号」，不显示内部标题；金额、币种、做法照旧", [row, lvU.ourBid]);
+      // 生产上的真实路径：专业模式读接口把标题当名称给页面，专业模式页保存时原样写回 → 库里的名称就是内部标题
+      const P8d = await mkProject();
+      const saved = await createEngineQuote({ projectId: P8d, orgId: ORG, userId: OWNER, quoteType: "PROJECT_SUPPLY_INSTALL", demo: "A" });
+      const got = await json(await proQuoteRoute.GET(await req(`/api/projects/${P8d}/quote-engine/${saved.id}`, OWNER), pq(P8d, saved.id)));
+      const gq = got.body.quote as { name: string | null; pricingMethod: string; pricingRate: number | null };
+      const put = await json(await proQuoteRoute.PUT(await req(`/api/projects/${P8d}/quote-engine/${saved.id}`, OWNER, { method: "PUT", body: { header: { name: gq.name || null, pricingMethod: gq.pricingMethod, pricingRate: gq.pricingRate } } }), pq(P8d, saved.id)));
+      const rowS = await db.projectQuote.findUnique({ where: { id: saved.id }, select: { name: true, quoteNumber: true } });
+      await transitionQuote({ quoteId: saved.id, projectId: P8d, userId: OWNER, orgId: ORG, to: "review" });
+      await transitionQuote({ quoteId: saved.id, projectId: P8d, userId: OWNER, orgId: ORG, to: "approved" });
+      const lvS = (await list(P8d)).body as unknown as ListView;
+      const expectS = `供货加安装报价 · ${rowS?.quoteNumber}`;
+      const listed = lvS.quotes.find((x) => x.id === saved.id);
+      ok(put.status === 200 && rowS?.name === "PROJECT_SUPPLY_INSTALL v1" && lvS.ourBid.status === "AUTHORITATIVE" && lvS.ourBid.name === expectS && !!listed && quoteDisplayName(listed) === expectS, "专业模式页保存过一次（名称被写成内部标题）：我方报价一行与列表都写「供货加安装报价 · 编号」", [put.status, rowS, lvS.ourBid, listed?.name]);
       const named = await createEngineQuote({ projectId: P8c, orgId: ORG, userId: OWNER, quoteType: "PROJECT_SUPPLY_INSTALL", demo: "A", name: "合成命名报价" });
       await transitionQuote({ quoteId: named.id, projectId: P8c, userId: OWNER, orgId: ORG, to: "review" });
       await transitionQuote({ quoteId: named.id, projectId: P8c, userId: OWNER, orgId: ORG, to: "approved" });
       await selectQuoteAsTenderBid({ projectId: P8c, quoteId: named.id, orgId: ORG, userId: OWNER });
       const lvN = (await list(P8c)).body as unknown as ListView;
-      ok(lvN.ourBid.status === "AUTHORITATIVE" && lvN.ourBid.quoteId === named.id && lvN.ourBid.name === "合成命名报价", "起了名字的报价成为我方报价：一行写它自己的名字", lvN.ourBid);
+      ok(lvN.ourBid.status === "AUTHORITATIVE" && lvN.ourBid.quoteId === named.id && lvN.ourBid.name === "合成命名报价", "起了名字的报价在专业模式里选为我方报价：一行写它自己的名字", lvN.ourBid);
     }
 
     // —— 12. 谁定的：取选定记录 ——
