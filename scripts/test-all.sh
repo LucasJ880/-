@@ -749,6 +749,8 @@ run_test "一键送页 纯函数：网址清洗、三种方式的校验与文件
 run_test "一键送页 分支与核对：补页当刚读到的页交给模型（不占读页、不调读网页层、不进缓存、续跑不重复、来源 manual）、核对员在补页正文里逐字回查、不重读补页网址（假网络 / 假模型 / 真读页层，TREE-6）" "npx tsx src/lib/web-reader/__tests__/tree6-research-intake.test.ts"
 run_test "一键送页 DB：粘贴 / 截图 / PDF 三种方式、审计无正文、建重查树或整棵树（human_page_intake）、有在查的树 409 不存、撤回与重算、上限、守卫与开关关 404、出错不带正文、整库只多审计行与 Job（隔离库执行，否则跳过，TREE-6）" "NODE_ENV=test npx tsx src/lib/web-reader/__tests__/tree6-research-intake-db.isolated.test.ts"
 run_test "调研树卡片「我来补一页」与补页框、补页页面渲染：四支有入口条款没有、三种方式、截图与抄录并排、补页列表、证据表的出处、只读没有入口、外来文字转义、10 秒没收到的提示（TREE-6）" "npx tsx src/components/tender-intel/__tests__/research-intake-dialog.test.tsx"
+run_test "调研树起草资料申请 纯函数：两种触发（只看往期同标；没核实的金额不算有）、剔除与被拒与同类项目不触发、编号白名单（网页来的严格、联邦数据照收）、采购方只用可信来源、近 10 年与不晚于今天、标题「往期合同资料」、缺口句全角、辖区推断与冲突、市级机关提醒、去重键（TREE-7）" "npx tsx src/lib/tender-research-tree/__tests__/research-records-request-pure.test.ts"
+run_test "调研树起草资料申请 DB：读取接口的起草信息与 canDraft、建草稿接口（没启用 409、开关关 / 不设 / 名单外 404、只读 403、观察者与不在组织 403、请求体与辖区 400、不是最新的树 404、没有触发 / 被拒 / 剔除 409）、每个项目一张（重复点、并发、重查树、停在中途、整棵重查）、网页原文不进正文方括号与就绪闸、辖区要人选、整库只多建草稿服务自己写的（隔离库执行，否则跳过，TREE-7）" "NODE_ENV=test npx tsx src/lib/tender-research-tree/__tests__/research-records-request-db.isolated.test.ts"
 run_test "招标要求页「标书条款（调研树）」卡片渲染：各状态文字、只读、404 与读取中不显示（TREE-3）" "npx tsx src/components/tender-analysis/__tests__/research-clauses-card.test.tsx"
 run_test "询价追踪页（T-2）" "npx tsx src/lib/tender-rfq/__tests__/tracker-pure.test.tsx"
 run_test "询价追踪页 DB（隔离库执行，否则跳过，T-2）" "NODE_ENV=test npx tsx src/lib/tender-rfq/__tests__/tracker-db.isolated.test.ts"
