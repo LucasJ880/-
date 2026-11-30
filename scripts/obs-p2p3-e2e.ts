@@ -1,9 +1,12 @@
 /**
  * 观察期包2+包3 — 真实 E2E（隔离实库，零模型 / 零 blob / 零 cron tick）
  *
- * P3：① flags 命中 → auto-enqueue 改派 workforce（真实创建 Job，零 legacy run）
- *     ② 重放幂等（at-most-one Job）
- *     ③ flag 关闭但存在活跃 workforce run → 兜底拒起 legacy
+ * P3（FIX-18 改写，openspec change tender-analysis-single-entry）：
+ *     ① flags 命中（组织开了一键分析）→ 自动入队不发起任何分析（agent_card_manual：零 Job、零 legacy run）
+ *     ② 再触发一次仍是 agent_card_manual（零新建）
+ *     ③ flag 关闭、本项目有一张排队中的招投标作业 → 旧管线入队被共享判定挡住（workforce_active，不带对方记录号）；
+ *        领域记录「分析中」只看它的作业（design D5）
+ *     改写前的 ①②（改派 workforce、固定 requestId 重放）随 FIX-18 删掉
  * P2：④ 终态化 REVIEW_REQUIRED → 恰 N 条完成通知（N=收件人数）；重复终态化/
  *        重放通知均不增量（sourceKey 幂等）
  *     ⑤ 失败 → 恰 N 条失败通知；cancelled → 0 条
@@ -16,6 +19,7 @@
 import { randomUUID } from "node:crypto";
 import { db } from "@/lib/db";
 import { enqueueTenderPackageIfReady } from "@/lib/tender-auto-analysis/enqueue-package";
+import { createWorkforceJob } from "@/lib/workforce-runtime/job";
 import { getTenderPackageReadiness } from "@/lib/tender-auto-analysis/package-ready";
 import {
   finalizeWorkforceTenderCanonicalV2Run,
@@ -79,7 +83,7 @@ async function main() {
   const orgId = target.orgId;
   const t0 = new Date();
 
-  // ── ① P3 改派 ──
+  // ── ① P3（FIX-18）：组织开了一键分析 → 自动入队不发起 ──
   setWorkforceFlags(orgId, true);
   const r1 = await enqueueTenderPackageIfReady({
     projectId: target.id,
@@ -94,13 +98,14 @@ async function main() {
       createdAt: { gte: t0 },
     },
   });
+  const jobsAfter = await db.agentRun.count({ where: { runType: "workforce_job", createdAt: { gte: t0 } } });
   ok(
-    r1.enqueued && r1.pipeline === "workforce" && !!r1.runId && legacyAfter === 0,
-    `E2E-01: flags 命中 → 改派 workforce（job=${r1.runId?.slice(0, 8)}…，零 legacy run）`,
+    !r1.enqueued && r1.reason === "agent_card_manual" && legacyAfter === 0 && jobsAfter === 0,
+    `E2E-01: 组织开了一键分析 → 自动入队不发起（reason=${r1.reason}，零 Job、零 legacy run）`,
     r1,
   );
 
-  // ── ② 重放幂等（两次调用之间零新建 Job） ──
+  // ── ② 再触发一次仍不发起 ──
   const tMid = new Date();
   const r2 = await enqueueTenderPackageIfReady({
     projectId: target.id,
@@ -112,12 +117,21 @@ async function main() {
     where: { runType: "workforce_job", createdAt: { gte: tMid } },
   });
   ok(
-    r2.pipeline === "workforce" && r2.runId === r1.runId && newJobs === 0,
-    `E2E-02: 重放幂等（同一 Job，零新建；reason=${r2.reason}）`,
+    !r2.enqueued && r2.reason === "agent_card_manual" && newJobs === 0,
+    `E2E-02: 再触发仍不发起（reason=${r2.reason}，零新建）`,
     r2,
   );
 
-  // ── ③ flag 关闭 + 活跃 workforce run → 兜底拒起 legacy ──
+  // ── ③ flag 关闭 + 本项目有一张排队中的招投标作业 → 旧管线入队被挡（design D5） ──
+  const queued = await createWorkforceJob({
+    orgId,
+    userId: target.ownerId,
+    goal: "观察期 E2E：排队中的招投标作业",
+    channel: "workforce",
+    projectId: target.id,
+    workDomain: "tender",
+  } as Parameters<typeof createWorkforceJob>[0]);
+  if (!queued.ok) throw new Error(`createWorkforceJob 失败：${queued.error}`);
   setWorkforceFlags(orgId, false);
   const fixtureRun = await db.tenderAnalysisRun.create({
     data: {
@@ -126,7 +140,7 @@ async function main() {
       createdById: target.ownerId,
       analysisVersion: TENDER_WORKFORCE_ANALYSIS_VERSION,
       status: TENDER_AGENT_RUN_STATUS.running,
-      idempotencyKey: `p2p3e2e:${randomUUID()}`,
+      idempotencyKey: `tender-workforce:v1:${queued.jobId}`,
       sourceHashFingerprint: `p2p3e2e-fp-${randomUUID().slice(0, 8)}`,
     },
     select: { id: true },
@@ -138,10 +152,11 @@ async function main() {
     trigger: "process_next_done",
   });
   ok(
-    !r3.enqueued && r3.reason === "workforce_active",
-    `E2E-03: flag 关闭但 workforce 活跃 → 兜底拒起 legacy（reason=${r3.reason}）`,
+    !r3.enqueued && r3.reason === "workforce_active" && !r3.runId,
+    `E2E-03: flag 关闭但本项目有排队中的招投标作业 → 旧管线入队被挡（reason=${r3.reason}，不带对方记录号）`,
     r3,
   );
+  await db.agentRun.update({ where: { id: queued.jobId }, data: { status: "cancelled" } });
 
   // ── ④ P2 完成通知（恰 N 条 + 双重幂等） ──
   const okPrefix = `tender-run-succeeded:${fixtureRun.id}`;
