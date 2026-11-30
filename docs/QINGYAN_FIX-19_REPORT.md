@@ -12,11 +12,11 @@
 
 | 项 | 值 |
 |---|---|
-| change | `tender-package-exclude-generated`（新能力 `tender/analysis-package-inputs`，9 条要求、25 个场景） |
+| change | `tender-package-exclude-generated`（新能力 `tender/analysis-package-inputs`，9 条要求、27 个场景） |
 | TASKFLOW | FIX-19（「Phase F（续）— 情报串联」表末尾新增一行，状态 `[~]`），另登记 11 条「编号待定」后续任务（多维审查后加了 3 条） |
 | 来源 | 2026-11-22 生产实测，项目「12-3」：生成的「China Supplier Sourcing Brief v1」被当成招标文件包的「主文件」纳入分析 |
 | GATE | 1（判定口径）= **白名单 + 旧数据兜底**（协调会话 2026-11-29 按推荐定，Lucas 授权「按照你的推荐来做」；取代 2026-11-22 定的纯白名单）；2（生产只读核对）= **不再是合并前提，改为合并后跑一次**（同上）；3 = A 人逐个点「重新分析」；4 = A 报价导入不进包；5 = A 外部链接不进包（3–5 为 Lucas 2026-11-22 授权按推荐定） |
-| 分支 | `claude/zen-turing-azudvx-fix19`。四件套在 `58ff6dac`；开工时合入 main `6caa3a99`（合并提交 `83995a83`，没有冲突）；写完后 main 前进到 `a0b13e53`（FIX-20、CHAIN-2e、TREE-4），再合入一次（`c955f9c6`，没有冲突），相关测试与门禁在它上面重跑（§5.5）；多维审查修订前又合入 `75445b29`（FIX-26 主体 #588 与几个归档，`3d2c3449`，没有冲突），修订后的门禁与全量在它上面跑（§5.6）；挑错复核前协调会话又合入 `8566742c`（BIDPAGE-2 归档 #613，`04c5a44b`，复核快照），第二轮修订与门禁在它上面做（§5.7） |
+| 分支 | `claude/zen-turing-azudvx-fix19`。四件套在 `58ff6dac`；开工时合入 main `6caa3a99`（合并提交 `83995a83`，没有冲突）；写完后 main 前进到 `a0b13e53`（FIX-20、CHAIN-2e、TREE-4），再合入一次（`c955f9c6`，没有冲突），相关测试与门禁在它上面重跑（§5.5）；多维审查修订前又合入 `75445b29`（FIX-26 主体 #588 与几个归档，`3d2c3449`，没有冲突），修订后的门禁与全量在它上面跑（§5.6）；挑错复核前协调会话又合入 `8566742c`（BIDPAGE-2 归档 #613，`04c5a44b`，复核快照），第二轮修订与门禁在它上面做（§5.7）；合并前协调会话第五次合入 main `5c9fc938`（TREE-5 #615 及其归档 #616，`519e6de5`，没有冲突），门禁与全量在它上面重跑（§5.8） |
 | PR | #610（由协调会话推送与开；本会话只提交到本地分支） |
 
 ## 1. 开工前复核
@@ -318,6 +318,21 @@
 | `npm test`（重建的 `qy_full_fix19`，只跑一次） | **776/786 通过、10 失败**，与基线逐条相同：来信观察 DB（MAIL-2）、Sunny 工艺单 DB、Phase3A-3 Approvals Smoke、Phase3A-4 Governance Smoke、Phase3A-4 Acceptance、Autopilot A2-P0 Isolated E2E、Phase3A-5 Overview Acceptance、T4 授标情报真实 Postgres 矩阵、客户报价 PDF 分页布局（Chromium）、招标询价自动起草 DB（RFQ-AUTO-2）；偶发的五项都过了。全量里 `document-source` 61、`FIX-19 package source DB` 52、`enqueue-outcome` 44、`招标输入完整性门` 18，全 0 失败（总数比上一轮多 3 项，是合入 main 带进来的新测试） |
 
 本轮提交：`78aabccf`（先补测试）、`0e58ac09`（两句提示与 `prod-check.sql`）、`9019942d`（规格、design、proposal、报告、TASKFLOW），以及填这一节结果的最后一个提交。
+
+### 5.8 第五次合入 main（`5c9fc938`，TREE-5）后重跑（协调会话）
+
+TREE-5（#615）也改了 `src/lib/tender-research-tree/deps.ts`；本 change 没有改这个文件（条款页经 `buildTenderPackage` 自动跟着文件包的判定走），合并后该文件与 main 相同。TREE-5 带进来的非测试代码里，`projectDocument`、`contentText`、`aiSummaryJson`、`DocumentPage`、`buildTenderPackage`、`loadTenderPackageInventory`、`getProjectDeepContext`、`loadTenderPages` 在新增行里出现 0 次——没有新的绕过判定的读取方。
+
+| 门禁 | 结果 |
+|---|---|
+| `npm run typecheck` | 退出码 0 |
+| `openspec validate tender-package-exclude-generated --strict` / `--specs --strict` | valid / 173 过 0 失败 |
+| 归档演练（副本） | `+ 9`，之后 174 过 0 失败；新主规格 9 条要求、27 个场景 |
+| `check-test-registry.sh` | OK（已注册 748） |
+| `package-source-db`（隔离库） | 52 / 0 |
+| TREE-5 的调研树隔离库测试 `tree5-research-trunk-view-db` / `research-tree-start-db` | 93 / 0、25 / 0 |
+| CI 子集 | `CI unit subset PASS`，0 个 ✗ |
+| `npm test`（新建的 `qy_full_fix19m`） | **779/789 通过、10 失败**，与基线逐条相同（同 §5.7 那十项）；总数比 §5.7 多 3，是 TREE-5 带进来的新测试 |
 
 ## 6. 没验证到的
 
