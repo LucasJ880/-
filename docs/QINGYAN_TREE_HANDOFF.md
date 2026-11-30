@@ -22,13 +22,13 @@
 | TREE-5 | `research-trunk-view` | 已合并（2026-11-30，合并提交 `41eaebc7`，PR 头 `800e1466`）；已归档进 `openspec/specs/tender/research-view/spec.md`（新，7 条）与 `research-tree`（改 5、加 3）、`research-branches`（改 1）、`research-verify`（改 2、加 1） | PR [LucasJ880/-#615](https://github.com/LucasJ880/-/pull/615)；归档 [LucasJ880/-#616](https://github.com/LucasJ880/-/pull/616)（`5c9fc938`） |
 | TREE-6 | `research-page-intake` | 已合并（2026-11-30，合并提交 `385da89c`，PR 头 `b14bf736`）；已归档进 `openspec/specs/tender/research-intake/spec.md`（新，15 条）与 `research-tree`（改 2、加 1）、`research-verify`（改 1、加 2）、`research-view`（加 3）、`navigation/route-gate`（加 1） | PR [LucasJ880/-#617](https://github.com/LucasJ880/-/pull/617)；归档 [LucasJ880/-#620](https://github.com/LucasJ880/-/pull/620)（`cb5f912b`） |
 | TREE-7 | `research-records-request-draft` | 已合并（2026-11-30，合并提交 `25dc14e8`，PR 头 `406ffd21`）；已归档进 `openspec/specs/tender/research-records-request/spec.md`（新，9 条） | PR [LucasJ880/-#625](https://github.com/LucasJ880/-/pull/625)；归档 [LucasJ880/-#626](https://github.com/LucasJ880/-/pull/626)（`2db5d0f4`） |
-| TREE-8 | `research-buyer-question` | 已合并（2026-11-30，合并提交 `e3070641`，PR 头 `5fe25d61`）；已归档进 `openspec/specs/tender/research-buyer-question/spec.md`（新，6 条） | PR [LucasJ880/-#628](https://github.com/LucasJ880/-/pull/628)；归档小 PR 见 TASKFLOW |
+| TREE-8 | `research-buyer-question` | 已合并（2026-11-30，合并提交 `e3070641`，PR 头 `5fe25d61`）；已归档进 `openspec/specs/tender/research-buyer-question/spec.md`（新，6 条） | PR [LucasJ880/-#628](https://github.com/LucasJ880/-/pull/628)；归档 [LucasJ880/-#630](https://github.com/LucasJ880/-/pull/630) |
 
 ## 2. 正在做的与下一步
 
 - **TREE-8 已合并**：[LucasJ880/-#628](https://github.com/LucasJ880/-/pull/628)（`e3070641`，2026-11-30）。合并前：全量 `f9751541`（main `25dc14e8`）794/804，10 项失败与 main 逐条相同（逐个在 main 上单独跑：9 项也失败、Autopilot A2-P0 单独跑能过）；main 到 `2db5d0f4`（TREE-7 归档，只动文档与规格）→ 变基、按 D-26 快检查（代码与 `f9751541` 逐字相同，openspec 178/178、归档演练 179/179、注册、架构、typecheck、纯函数与卡片测试都过）；CI `validate-lint-typecheck-test-build` 在 `5fe25d61` 上 success（2026-11-30 15:31 UTC），PR 没有人工评论或审查意见（只有 Vercel 预览），合并时 main 仍是 `2db5d0f4`。
 - **生产部署**（2026-11-30 15:32 UTC `release-drift`，[运行 127](https://github.com/LucasJ880/-/actions/runs/46451410594)）：线上 `2db5d0f`——**包含 TREE-1 ～ TREE-7**（运行 126 时线上是 `9b7ad50`，之间有人手动部署过），**不含 TREE-8**（`e3070641`）。工作流照例报「生产部署落后于 main，需要手动 `vercel --prod`」。开关默认关，生产行为不变；开关的生产值实现者不读，**未核实**。TREE-8 的入口都在开关后面（读取接口 404 → 卡片不渲染；RFI 问题清单导出开关关时与今天逐字一致），情报页签不变。
-- **TREE-8 归档核对**：见本次归档 PR 正文（一个子 agent 逐块核对主规格与 delta、归档目录与原件）。
+- **TREE-8 归档**：[LucasJ880/-#630](https://github.com/LucasJ880/-/pull/630)。一个子 agent 逐块核对：research-buyer-question 6 条 ADDED（11 个场景）与 delta 逐字节相同、主规格没有别的内容；`openspec/specs/` 下只多这一个文件；归档目录 5 个文件与原件逐字节相同（sha256）；正文最长 417 字；`openspec validate --specs --strict` 179/179。
 
 - **TREE-7 归档已合并**：[LucasJ880/-#626](https://github.com/LucasJ880/-/pull/626)（`2db5d0f4`）。
 - **TREE-8 变基**：先在本地叠到 TREE-7 的分支头 `fcd16b80` 上解冲突（`loadResearchTreeView` 的 `now` 并进 TREE-7 的选项对象、卡片三块并排、注册脚本、TASKFLOW；`manual_unverified` 算没查到；没有新的审计写入），TREE-7 合并后用 `git rebase --onto origin/main fcd16b80` 只重放 TREE-8 的提交，改动逐行相同。
@@ -54,7 +54,7 @@
 - **生产部署**（2026-11-29 17:20 UTC `release-drift` 手动触发，[运行 115](https://github.com/LucasJ880/-/actions/runs/46289034815)）：线上 `deployedCommit` = `96113ce`——**包含 TREE-1、TREE-2**（`58508ecc` 是它的祖先），**不含 TREE-3**（`077b5c17`）。工作流照例报「生产部署落后于 main，合并后需要手动 `vercel --prod`」：生产部署由 Lucas / Evan 手动做，实现者不做。开关默认关，生产行为不变；开关的生产值实现者不读，**未核实**。TREE-3 的卡片只在招标要求页（开关关 → 读取接口 404 → 不渲染），情报页签不变。
 - **TREE-3 归档核对**：`openspec archive research-branches-awards --yes` 后，一个子 agent 逐块核对：research-branches 14 条 ADDED、research-tree 10 条 MODIFIED 与 delta 逐字相同，REMOVED 的「条款一支本批不查」已去掉，其余 10 条与归档前逐字相同；归档目录与原件逐字相同；`openspec validate --specs --strict` 164/164。
 - **TREE-2 已合并**：[LucasJ880/-#575](https://github.com/LucasJ880/-/pull/575)（`58508ecc`，2026-11-23），归档 #583（`e77e2c72`）。上一次部署核对（运行 106）时线上是 `9ff1b29`、不含 TREE-2；运行 115 时已含。
-- **下一步**：TREE-8 归档 PR 合并 → 八个都完：新起一组子 agent 做整体交叉验证、写预验收报告、告诉用户预发要配的环境变量与验收步骤、在 `docs/QINGYAN_TENDER_FLOW_HANDOFF.md` 加一行索引。
+- **下一步**：TREE-8 归档 #630 合并 → 八个都完：新起一组子 agent 做整体交叉验证、写预验收报告、告诉用户预发要配的环境变量与验收步骤、在 `docs/QINGYAN_TENDER_FLOW_HANDOFF.md` 加一行索引。
 - **门禁锁**：本机内存有限，同一时间只跑一个 `npm test`；实现者与挑错子 agent 都用 `flock <scratchpad>/gate.lock` 包起来。
 
 ## 3. 开工核对（2026-11-23）
