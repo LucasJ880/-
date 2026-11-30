@@ -75,7 +75,7 @@
 
   verify：截图文件在该目录，报告 §3 列出每张对应哪一步。
 
-- [ ] 7. 写 `docs/QINGYAN_BIDPAGE-7_REPORT.md` + 更新 TASKFLOW 状态列（BIDPAGE-7 → `[~]`）+ 更新 `docs/QINGYAN_BIDPAGE_HANDOFF.md`（BIDPAGE-2 归档 #613、BIDPAGE-7 进度、出入 5 列给 Lucas）。
+- [x] 7. 写 `docs/QINGYAN_BIDPAGE-7_REPORT.md` + 更新 TASKFLOW 状态列（BIDPAGE-7 → `[~]`）+ 更新 `docs/QINGYAN_BIDPAGE_HANDOFF.md`（BIDPAGE-2 归档 #613、BIDPAGE-7 进度、出入 5 列给 Lucas）。
 
   verify：`git diff --stat` 含这三个文件；报告写明出入、审查意见去向与没验证到的地方。
 

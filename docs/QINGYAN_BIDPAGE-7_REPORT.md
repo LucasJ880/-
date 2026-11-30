@@ -47,7 +47,7 @@
 | 隔离库 `src/lib/bid-page-v2/__tests__/documents-db.isolated.test.ts`（新接口经真实路由） | 24 / 0 |
 | 改过的既有测试：`next-step.test.ts`、`bid-page-summary-db.isolated.test.ts`、`bid-page-v2.test.tsx`、`quote-step.test.tsx`、`quote-actions.test.tsx`、`quote-line.test.ts` | 154 / 62 / 112 / 69 / 46 / 96，全过 |
 | 其余读到改动文件的既有测试（lump-sum-editor、margin-advice、sourcing-step、quote-confirm、sourcing、web-next-step、web-progress） | 全过 |
-| 全量门禁 `npm test`（隔离库，单独的工作区） | 审查修改后 `5d69bf17`：786 / 796；交叉验证自己在 `1a63b2b3` 上跑：786 / 796；最终 `9cddc203`（合入 FIX-15 与交叉验证的处理之后）：（待填）。每次 10 项失败都与 main 基线逐项相同；`test:ci`、`lint:baseline`、注册校验都过 |
+| 全量门禁 `npm test`（隔离库，单独的工作区） | 审查修改后 `5d69bf17`：786 / 796；交叉验证自己在 `1a63b2b3` 上跑：786 / 796；最终 `9cddc203`（合入 FIX-15 与交叉验证的处理之后）：**790 / 800**（注册 757）。之后 main 只进了 FIX-15 归档（#621，文档与规格），合入后 `docs/` `openspec/` 以外与 `9cddc203` 无差异，主规格 strict 176 / 176。每次 10 项失败都与 main 基线逐项相同；`test:ci`、`lint:baseline`、注册校验都过 |
 | 第一次全量门禁（`6ba92057`） | 作废：跑的时候在同一目录改文件，测到改到一半的状态；它顺带暴露了 `quote-actions.test.tsx` 里一条没跟上的源码断言（已改） |
 | `npm run typecheck`、ESLint（改动与新增的文件）、`openspec validate bid-page-documents-step --strict` | 通过 |
 | `next build --webpack` | 通过（在 `5d69bf17` 上；新接口 `ƒ /api/projects/[id]/bid-page/documents` 在路由表里；警告只有既有的 Sentry / OpenTelemetry 依赖告警）。第一次构建与审查 ④ 的开发服务器同时跑，被容器的内存上限停掉，单独重跑通过 |
