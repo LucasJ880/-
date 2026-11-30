@@ -312,7 +312,7 @@ async function main() {
       // 交错（挑错复核 F1）：定时任务在锁内第一次查之后、标记之前认领了那一单。定时任务认领不拿这把锁，
       // 这里用测试注入口在标记前一刻、从另一条连接（全局 db，不在发起的事务里）做与 worker.ts claimRun 相同的条件更新并提交。
       // 标记时 findMany 已找不到它（claimedByWorker 为 false），只有「标记后无条件重查」才挡得住
-      for (const action of ["start", "restart"] as const) {
+      for (const action of typeof setTenderStartBeforeSupersedeHookForTests === "function" ? (["start", "restart"] as const) : []) {
         const p3 = await mkProject(fxA.orgId, ownerA.id, `g2c-${action}`);
         const prior = action === "restart" ? await mkJob(fxA.orgId, ownerA.id, p3, "needs_human") : null;
         const fr = await mkLegacyRun(fxA.orgId, p3, "FAILED", { attemptCount: 2 });
@@ -343,6 +343,7 @@ async function main() {
         ok(lr3.status === "EXTRACTING" && lr3.attemptCount === 3, `2：交错（${action}）——旧管线那一单照旧由定时任务跑（EXTRACTING，没被标成已被替代）`, lr3);
         await resetProject(fxA.orgId, p3);
       }
+      if (typeof setTenderStartBeforeSupersedeHookForTests !== "function") ok(false, "2：single-entry.ts 导出 D6 测试注入口（改动前没有，交错用例不运行）");
     }
 
     /* ══════════ 3. 一键分析在跑（组织开着）：旧管线三个入口 409 ══════════ */
