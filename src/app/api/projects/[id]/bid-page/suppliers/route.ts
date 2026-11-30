@@ -9,7 +9,7 @@
  */
 import { NextResponse, type NextRequest } from "next/server";
 import { isBidPageV2EnabledForOrg } from "@/lib/bid-page-v2/flags";
-import { canEditSourcing, canViewSourcingAmounts, isActiveOrgMemberOrSuper } from "@/lib/bid-page-v2/sourcing/amounts-gate";
+import { canEditSourcing, canViewSourcingAmounts, isActiveOrgMemberOrSuper, isRealActiveOrgMember } from "@/lib/bid-page-v2/sourcing/amounts-gate";
 import { SOURCING_TEXT, parseAddSupplierRequest } from "@/lib/bid-page-v2/sourcing/contract";
 import { SourcingError, addSupplierToProject, loadSourcingView } from "@/lib/bid-page-v2/sourcing/service";
 import { requireProjectReadAccess, requireProjectWriteAccess } from "@/lib/projects/access";
@@ -25,8 +25,8 @@ export async function GET(request: NextRequest, { params }: Ctx) {
   if (access instanceof NextResponse) return access;
   const orgId = access.project.orgId;
   if (!orgId || access.project.workDomain !== "tender" || !isBidPageV2EnabledForOrg(orgId)) return notEnabled();
-  const canViewAmounts = await canViewSourcingAmounts(access, orgId);
-  const view = await loadSourcingView({ orgId, projectId, canEdit: canEditSourcing(access), canViewAmounts, activeMember: isActiveOrgMemberOrSuper(access) });
+  const [canViewAmounts, realMember] = await Promise.all([canViewSourcingAmounts(access, orgId), isRealActiveOrgMember(access, orgId)]);
+  const view = await loadSourcingView({ orgId, projectId, canEdit: canEditSourcing(access), canViewAmounts, activeMember: isActiveOrgMemberOrSuper(access), realMember });
   return NextResponse.json(view, { headers: noStore });
 }
 

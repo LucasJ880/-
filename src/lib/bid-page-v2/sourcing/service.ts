@@ -55,6 +55,8 @@ export async function loadSourcingView(input: {
   canViewAmounts: boolean;
   /** 组织在职成员或超级管理员（寻源建议入口与寻源建议卡同一组条件） */
   activeMember: boolean;
+  /** 真的是本组织在职成员（超级管理员也要是成员）：「让系统去找」调的接口不给平台旁路 */
+  realMember: boolean;
 }): Promise<SourcingView> {
   const { orgId, projectId, canViewAmounts } = input;
   const [links, items, cards] = await Promise.all([
@@ -148,7 +150,7 @@ export async function loadSourcingView(input: {
     rows: sorted,
     canEdit: input.canEdit,
     canViewAmounts,
-    supplierSearch: intelOn && input.canEdit ? { enabled: true } : null,
+    supplierSearch: intelOn && input.canEdit && input.realMember ? { enabled: true } : null,
     sourcingSummary,
     workspaceHref: workspaceHrefOf(projectId),
   };

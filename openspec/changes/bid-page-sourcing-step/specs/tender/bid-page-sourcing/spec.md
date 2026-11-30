@@ -85,7 +85,7 @@ SHALL 在一次事务里建供应商（新建时）、建关联卡或把「不�
 - **THEN** 第一张卡依次是未入选（原因「交期太长」）、候选（无原因）；第二家多了一张未入选的卡；并发两次只有一张卡、没有 500；每次写库各一条审计（`NODE_ENV=test DATABASE_ENVIRONMENT=isolated npx tsx src/lib/bid-page-v2/__tests__/sourcing-db.isolated.test.ts`）
 
 ### Requirement: 让系统去找
-供应商情报对本组织开通、看的人能编辑项目且是组织在职成员（或超级管理员）时，表上方 SHALL 有「让系统去找」：点了触发既有的供应商情报搜索，SHALL NOT 调用模型。写法：
+供应商情报对本组织开通、看的人能编辑项目且是本组织在职成员（超级管理员也要是本组织成员，既有的供应商情报接口不给平台旁路）时，表上方 SHALL 有「让系统去找」：点了触发既有的供应商情报搜索，SHALL NOT 调用模型。写法：
 - 请求中写「正在找…（可能要一两分钟）」并不可再点；
 - 搜完写「找到 N 家候选（未筛选），去采购工作台查看」，有外部线索时在「（未筛选）」后补「，另有 M 条外部线索」；
 - 搜索失败写「这次没找成，请稍后再试」；
@@ -94,7 +94,7 @@ SHALL 在一次事务里建供应商（新建时）、建关联卡或把「不�
 不满足条件时按钮 SHALL NOT 出现，也 SHALL NOT 报错；搜到的候选 SHALL NOT 自动加进本项目。
 
 #### Scenario: 按钮出现与否
-- **WHEN** 供应商情报开通、能编辑的在职成员打开；没开通时打开；开通但只读的人打开；开通、能编辑但已不是组织在职成员的项目负责人打开
+- **WHEN** 供应商情报开通、能编辑的在职成员打开；没开通时打开；开通但只读的人打开；开通、能编辑但已不是组织在职成员的项目负责人打开；开通、不是本组织成员的超级管理员打开
 - **THEN** 只有第一种有「让系统去找」（读表接口 `NODE_ENV=test DATABASE_ENVIRONMENT=isolated npx tsx src/lib/bid-page-v2/__tests__/sourcing-db.isolated.test.ts`；页面 `npx tsx src/components/bid-page-v2/__tests__/sourcing-step.test.tsx`）
 
 #### Scenario: 不调用模型与搜完的写法

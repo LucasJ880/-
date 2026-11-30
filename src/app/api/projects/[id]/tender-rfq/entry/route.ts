@@ -11,6 +11,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { isBidPageV2EnabledForOrg } from "@/lib/bid-page-v2/flags";
+import { isActiveOrgMemberOrSuper } from "@/lib/bid-page-v2/sourcing/amounts-gate";
 import { requirementsTabCopyV2 } from "@/lib/bid-page-v2/sourcing/copy";
 import { requireProjectReadAccess } from "@/lib/projects/access";
 import { loadRfqWebEntry } from "@/lib/tender-rfq/web-entry";
@@ -27,7 +28,8 @@ export async function GET(request: NextRequest, { params }: Params) {
   if (!orgId) return NextResponse.json({ available: false, reason: "not_tender" });
 
   const bidPageV2 = isBidPageV2EnabledForOrg(orgId);
-  const entry = await loadRfqWebEntry({ projectId, orgId, userId: access.user.id, ...(bidPageV2 ? { includeProjectSuppliers: true } : {}) });
+  // 并进本项目的供应商只给组织在职成员（或超级管理员）：已离开组织、项目成员记录还在的人不多看到这些供应商的邮箱
+  const entry = await loadRfqWebEntry({ projectId, orgId, userId: access.user.id, ...(bidPageV2 && isActiveOrgMemberOrSuper(access) ? { includeProjectSuppliers: true } : {}) });
   if (!entry.available) return NextResponse.json(entry);
 
   // 发送卡与催单卡（T-1）一起补：能否原地批 + 每封正文

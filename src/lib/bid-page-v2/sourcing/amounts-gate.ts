@@ -8,6 +8,7 @@
  * 编辑权：与写接口同一组条件（超级管理员 / 项目负责人 / 组织管理员 / 项目管理员），另要求组织在职成员（超级管理员除外）——
  * 项目写权限对负责人与项目管理员不看在职（交接 §0.5k 第 7 条），已离开组织的人不能经本页往组织库里写东西。
  */
+import { getOrgMembership } from "@/lib/auth";
 import type { ProjectAccessContext } from "@/lib/projects/access";
 import { resolveFinancePrivilege } from "@/lib/project-finance/access";
 import { resolveQuoteCapabilities } from "@/lib/quote-engine/access";
@@ -16,6 +17,16 @@ import { canViewBidAmounts } from "../next-step";
 
 /** 组织在职成员（或超级管理员）：项目访问上下文里的组织角色只在成员关系是 active 时才有值 */
 export const isActiveOrgMemberOrSuper = (access: Pick<ProjectAccessContext, "user" | "orgRole">) => isSuperAdmin(access.user.role) || !!access.orgRole;
+
+/**
+ * 真的是本组织在职成员（超级管理员也要查成员关系）：「让系统去找」调的供应商情报接口走租户上下文，
+ * 不给平台旁路（`requireSupplierIntelAccess` → `requireTenantContext`），不是成员的超级管理员点了一定 403，按钮就不该出现
+ */
+export async function isRealActiveOrgMember(access: Pick<ProjectAccessContext, "user" | "orgRole">, orgId: string): Promise<boolean> {
+  if (!isSuperAdmin(access.user.role)) return !!access.orgRole;
+  const om = await getOrgMembership(access.user.id, orgId);
+  return om?.status === "active";
+}
 
 /** 项目写权限的那组条件 ∧ 组织在职成员 */
 export function canEditSourcing(access: ProjectAccessContext): boolean {

@@ -87,7 +87,9 @@ async function main() {
   const stamp = Date.now().toString(36);
   const OWNER = `bp2owner_${stamp}`, PADMIN = `bp2padmin_${stamp}`, VIEWER = `bp2viewer_${stamp}`, FINVIEW = `bp2fin_${stamp}`;
   const EXOWNER = `bp2ex_${stamp}`, ORGMATE = `bp2mate_${stamp}`, OUTSIDER = `bp2out_${stamp}`;
-  const USERS = [OWNER, PADMIN, VIEWER, FINVIEW, EXOWNER, ORGMATE, OUTSIDER];
+  /** 平台超级管理员，不是任何组织的成员 */
+  const SUPER = `bp2super_${stamp}`;
+  const USERS = [OWNER, PADMIN, VIEWER, FINVIEW, EXOWNER, ORGMATE, OUTSIDER, SUPER];
   const ORG = `bp2org_${stamp}`, ORG_B = `bp2orgb_${stamp}`, ORG_C = `bp2orgc_${stamp}`;
   const ORGS = [ORG, ORG_B, ORG_C];
   const email = (id: string) => `${id}@fixture.test`;
@@ -285,7 +287,7 @@ async function main() {
 
   try {
     // —— fixture：用户、组织、成员 ——
-    for (const id of USERS) await db.user.create({ data: { id, email: email(id), name: `Fixture ${id}`, role: "user" } });
+    for (const id of USERS) await db.user.create({ data: { id, email: email(id), name: `Fixture ${id}`, role: id === SUPER ? "super_admin" : "user" } });
     await db.organization.create({ data: { id: ORG, name: "Fixture Bidder Inc.", code: `bp2-${stamp}`, ownerId: OWNER, industryPackId: "window_covering_services_v1" } });
     await db.organization.create({ data: { id: ORG_B, name: "Fixture Other Org", code: `bp2b-${stamp}`, ownerId: OUTSIDER } });
     await db.organization.create({ data: { id: ORG_C, name: "Fixture Pool Org", code: `bp2c-${stamp}`, ownerId: OWNER } });
@@ -664,6 +666,8 @@ async function main() {
     ok(JSON.stringify(s8padmin.supplierSearch) === '{"enabled":true}' && s8padmin.canEdit === true, "供应商情报开通、能编辑的在职项目管理员（看不到金额）：也有", s8padmin.supplierSearch);
     ok(s8viewer.supplierSearch === null && s8viewer.canEdit === false && s8fin.supplierSearch === null && s8fin.canEdit === false, "开通但只读的人（只读成员、操作员）：null、不能编辑", [s8viewer.supplierSearch, s8fin.supplierSearch]);
     ok(s8ex.supplierSearch === null && s8ex.canEdit === false, "开通、能编辑但已不是组织在职成员的项目负责人：null、不能编辑", { supplierSearch: s8ex.supplierSearch, canEdit: s8ex.canEdit });
+    const s8super = await view(P1, SUPER);
+    ok(s8super.supplierSearch === null && s8super.canEdit === true, "开通、不是本组织成员的超级管理员：能编辑，但没有「让系统去找」（供应商情报接口不给平台旁路，点了一定 403）", { supplierSearch: s8super.supplierSearch, canEdit: s8super.canEdit });
     process.env.SUPPLIER_INTEL_ORG_ALLOWLIST = ORG_B;
     ok((await view(P1, OWNER)).supplierSearch === null, "供应商情报只对别的组织开通：null");
     delete process.env.SUPPLIER_INTEL_ORG_ALLOWLIST;
@@ -925,6 +929,11 @@ async function main() {
     ok(onIds.includes(sOld) && onIds.includes(sOldInq) && bigOn.suppliers.find((s) => s.id === sOld)?.ready === true, "开关开着：本项目关联的、只在询价里的、排在最近 100 家之外的供应商都在名单里（可勾）", { has: [onIds.includes(sOld), onIds.includes(sOldInq)] });
     ok(!onIds.includes(sOldRej) && !onIds.includes(sOldInact) && !onIds.includes(sOldCanc), "开关开着：不用了的、已停用的、只在已取消轮次里的不并进来", { rej: onIds.includes(sOldRej), inact: onIds.includes(sOldInact), canc: onIds.includes(sOldCanc) });
     ok(new Set(onIds).size === onIds.length && onIds.length === bigOff.suppliers.length + 2 && JSON.stringify(bigOn.bidPage) === '{"hasCloseDate":true}', "开关开着：去重、不截断（100 + 2 家），并带 bidPage.hasCloseDate", { n: onIds.length });
+    // 已离开组织、项目成员记录还在的只读成员：开关开着也不多看到本项目那几家（入口只要项目读权限）
+    await db.projectMember.create({ data: { projectId: PBIG, userId: EXOWNER, role: "viewer", status: "active" } });
+    const exReader = await getEntry(PBIG, EXOWNER);
+    const exIds = ((exReader.body as unknown as EntryBody).suppliers ?? []).map((s) => s.id);
+    ok(exReader.status === 200 && JSON.stringify([...exIds].sort()) === JSON.stringify(bigOff.suppliers.map((s) => s.id).sort()) && !exIds.includes(sOld) && !exIds.includes(sOldInq), "开关开着、已离开组织的项目只读成员：可选名单与开关关着时相同，不多出本项目那几家", { status: exReader.status, n: exIds.length, hasOld: exIds.includes(sOld) });
 
     /* ============================ 出网 ============================ */
     ok(netCalls === 0 && sends.length === 0, "整份测试：出网 0 次、发信 0 次（不检索、不调模型、不发邮件）", { netCalls, netUrls: netUrls.slice(0, 5), sends: sends.length });
