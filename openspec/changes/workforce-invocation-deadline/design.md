@@ -239,7 +239,7 @@ G3 不等数据（协调会话 2026-11-29 按推荐定，Lucas「按照你的推
 
 合并后（只读，由有生产库只读权限的人跑——Lucas 或 Evan；本会话没有生产库权限；结果贴回协调会话，由协调会话补进 FIX-15 报告 §1）：
 
-1. 部署前的历史分布（部署时刻之前的 120 天）：`docs/acceptance/fix-15/prod-check.sql` 的 B 段照原样跑一次，看 t8、风险旧分支、规划改动前的成功耗时分布（`p95_s`、`p99_s`、`max_s`）。这一次的 `p99_s` 是第 3 条调值时的新值来源，结果要留进报告。部署前没来得及跑的，部署后补跑时在每处「-- :since」那一行后面加一句 `AND e."createdAt" < TIMESTAMP '<部署时刻 UTC>'`，只看部署之前。
+1. 部署前的历史分布（部署时刻之前的 120 天）：`docs/acceptance/fix-15/prod-check.sql` 的 B 段照原样跑一次，看 t8、风险旧分支、规划改动前的成功耗时分布（`p95_s`、`p99_s`、`max_s`）。这一次的 `p99_s` 是第 3 条调值时的新值来源，结果要留进报告。部署前没来得及跑的，部署后补跑时在 B 段四处「-- :since」那一行后面各加一句 `AND e."createdAt" < TIMESTAMP '<部署时刻 UTC>'`，只看部署之前。
 2. 一周后那一次（G3 的复核，只判断要不要调）：把 B、C 段的时间窗从 `now() - INTERVAL '120 days'` 换成「部署时刻（UTC）之后」（文件里每处都标了「-- :since」），看这几样：
    - B1 里 `t8_synthesis | failed` 与 `t5_legacy_or_unknown | failed` 两行的 `over_180s`：被 180 秒上限截掉、按失败计的次数；
    - B1 里 `t8_synthesis | yielded` 与 `t5_legacy_or_unknown | yielded` 两行的 `n`：被整次调用截止打断（`deadline_cut` / `deadline_skip`）的次数，只作观察；

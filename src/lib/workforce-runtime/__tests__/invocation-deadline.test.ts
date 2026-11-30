@@ -89,6 +89,7 @@ async function main() {
       { deadlineAt: NOW + 5 * S, tickBudgetMs: 0 },
       { deadlineAt: NOW + 5 * S, tickBudgetMs: -1 },
       { deadlineAt: NOW + 5 * S, tickBudgetMs: Number.POSITIVE_INFINITY },
+      { deadlineAt: NOW + 5 * S, tickBudgetMs: Number.NEGATIVE_INFINITY },
       { deadlineAt: Number.POSITIVE_INFINITY, tickBudgetMs: 240 * S },
       { deadlineAt: Number.NEGATIVE_INFINITY, tickBudgetMs: 240 * S },
     ];
@@ -126,6 +127,7 @@ async function main() {
         { deadlineAt: NOW + 5 * S, tickBudgetMs: 0 },
         { deadlineAt: NOW + 5 * S, tickBudgetMs: -1 },
         { deadlineAt: NOW + 5 * S, tickBudgetMs: Number.POSITIVE_INFINITY },
+        { deadlineAt: NOW + 5 * S, tickBudgetMs: Number.NEGATIVE_INFINITY },
         { deadlineAt: Number.POSITIVE_INFINITY, tickBudgetMs: 240 * S },
         { deadlineAt: Number.NEGATIVE_INFINITY, tickBudgetMs: 240 * S },
       ];
