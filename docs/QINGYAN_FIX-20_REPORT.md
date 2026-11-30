@@ -7,7 +7,7 @@
 | 来源 | Evan 2026-11-22 生产实测「12-3 Indoor Canadian Flag」一键分析：第 8 步综合汇总因 AI 账户余额不足失败，第 9 步没开始，分析停在「分析中」，16:44:29 `[tender-alert] … code=blocked_graph`，通知写「前置步骤没有完成」；Lucas 提供的同日 Vercel 生产日志：OpenAI 429「no credits remaining」（多伦多时间 16:40:31 起） |
 | 拍板 | Evan 2026-11-22：「GATE 按你的推荐来」——design「留给 GATE」G1–G8 都按推荐；G7 于 2026-11-23 多维审查后由协调会话复议为 B（完成通知也写明，见 design G7）。G1 的生产 SQL 还没跑（见 §1） |
 | 分支 | `claude/zen-turing-azudvx-fix20`（协调会话先合入 main `07c02358`：含 FIX-12 / FIX-13 / FIX-17、CHAIN-4c；交叉验证后又合入最新 main `595fb896`（#551、FIX-17 归档、CHAIN-2b / CHAIN-3b、RFQ-PDF 等），合并提交 `d9233e41`）；Lucas 2026-11-29 同意推送，已推到远端（头 `ab7ac48b`）；之后再合入 main `6caa3a99`（FIX-14 / FIX-21 / FIX-23 / FIX-24 / FIX-25 / FIX-26a、CHAIN-3d / 3e / 4d、BIDPAGE-1 / 3–6、TREE-1–3 等），合并提交 `909e9e55`，核对见 §14；同一工作树里的 FIX-20b `tender-job-continue-from-failed` **本次没有实施** |
-| PR | #607（2026-11-30 合并，合并提交 `a0b13e53`）；archive `2026-11-30-tender-job-synthesis-degrade`（归档小 PR 见 TASKFLOW FIX-20 行） |
+| PR | #607（2026-11-30 合并，合并提交 `a0b13e53`）；archive `2026-11-30-tender-job-synthesis-degrade`（归档小 PR #609）；合并前又合入 main `ce5cb3bb`（CHAIN-2e，合并提交 `5077a165`）后 typecheck 0、主规格 168 / 168、测试注册 739，归档后 170 / 170 |
 | 性质 | 改处理器、执行器（只剩错误码回调与让出分支）、读模型、收尾、完成通知一句与两处界面。零 schema、零新模型调用入口、没有新出站、运行时架构基线一行不改，执行器从 workforce-runtime 取的名字没有增加。**没有开关——合并即生效** |
 
 ## 0. 一句话
