@@ -31,6 +31,7 @@ import {
   type BuyerQuestionRecordInput,
 } from "../buyer-question";
 import { RESEARCH_STEP_IDS } from "../fork-rules";
+import { VERIFY_STATUSES } from "../verify";
 import { buildRfiItems, renderRfiHtml, translateRfiToEn } from "@/lib/projects/generate/rfi-export";
 import type { LlmInvoker } from "@/lib/tender-understanding/llm";
 
@@ -78,6 +79,11 @@ async function main() {
     ok(trig([rec({ status: s })]) === false, `两者都有、核对是「${s}」：算查到了，不问`);
   }
   ok(trig([rec({ status: "contradicted" })]) === true, "两者都有但核对是「矛盾」（合同额两处对不上）：当没查到，问（待 Evan 确认）");
+  ok(trig([rec({ status: "manual_unverified" })]) === true, "两者都有但核对是「人工提供，未复读」（TREE-6 补页）：当没查到，问");
+  {
+    const counted = VERIFY_STATUSES.filter((st) => trig([rec({ status: st })]) === false);
+    ok(JSON.stringify([...counted].sort()) === JSON.stringify(["basis_unclear", "name_pending", "single_source", "verified"]), `verify.ts 的 ${VERIFY_STATUSES.length} 种核对状态逐个过：只有四种算查到`, counted);
+  }
   for (const s of ["unverifiable", "not_checked", "rejected", "excluded", "weird_status"]) {
     ok(trig([rec({ status: s })]) === true, `两者都有、核对是「${s}」：没过核对，当没查到，问（宁可多问）`);
   }

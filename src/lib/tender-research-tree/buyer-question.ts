@@ -60,7 +60,8 @@ export const PRIOR_ANSWERED_ROW_STATUSES: ReadonlySet<string> = new Set(["found"
 
 /**
  * 算「查到了」的核对状态：已核实 / 单一来源 / 公司名待确认 / 口径不明（口径不明算查到，待 Evan 确认）。矛盾（合同额或数量
- * 两处对不上，正是该问的，待 Evan 确认）、未能核对、未核对、被拒、人工剔除都当没查到（宁可多问）
+ * 两处对不上，正是该问的，待 Evan 确认）、人工提供未复读（TREE-6 补页，人贴的，没经系统复读）、未能核对、未核对、被拒、
+ * 人工剔除都当没查到（宁可多问）
  */
 export const COUNTED_VERIFY_STATUSES: ReadonlySet<string> = new Set(["verified", "single_source", "name_pending", "basis_unclear"]);
 
