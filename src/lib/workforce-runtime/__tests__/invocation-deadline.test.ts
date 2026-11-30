@@ -84,6 +84,15 @@ async function main() {
     ok(round(budget(50, 45)), "开轮：预算本身只有 50 秒、还剩 45 秒 → 门槛退为 10 秒");
     ok(round(undefined), "开轮：不带时间预算 → 不受门槛影响");
     ok(claim({ deadlineAt: Number.NaN, tickBudgetMs: 240 * S }) && round({ deadlineAt: NOW, tickBudgetMs: Number.NaN }), "预算字段不是有限数 → 当作不带预算（行为与以前相同）");
+    // Y7：预算本身不是正的有限数（0、负数、±Infinity）同样当作不带预算
+    const odd: Budget[] = [
+      { deadlineAt: NOW + 5 * S, tickBudgetMs: 0 },
+      { deadlineAt: NOW + 5 * S, tickBudgetMs: -1 },
+      { deadlineAt: NOW + 5 * S, tickBudgetMs: Number.POSITIVE_INFINITY },
+      { deadlineAt: Number.POSITIVE_INFINITY, tickBudgetMs: 240 * S },
+      { deadlineAt: Number.NEGATIVE_INFINITY, tickBudgetMs: 240 * S },
+    ];
+    ok(odd.every((b) => claim(b) && round(b)), "预算本身为 0 / 负数 / ±Infinity → 认领与开轮都不受门槛影响（当作不带预算）", odd.map((b) => [claim(b), round(b)]));
   }
   if (planInvocationModelCall) {
     const plan = (kind: string, b: Budget | undefined) => planInvocationModelCall(kind, b, NOW);
@@ -112,6 +121,17 @@ async function main() {
     ok(sent(plan("verifier", budget(240, 100)), 60, false), "核验：剩 100 秒 → 超时 60 秒，截止不起作用");
     ok(plan("verifier", budget(30, 20)).send === false, "核验：预算本身只有 30 秒、剩 20 秒（可用 5 秒 < 10 秒）→ 不发");
     ok(plan("synthesis", { deadlineAt: Number.NaN, tickBudgetMs: 240 * S }).send === true && (plan("synthesis", { deadlineAt: Number.NaN, tickBudgetMs: 240 * S }) as { timeoutMs?: number }).timeoutMs === undefined, "预算字段不是有限数 → 当作不带预算");
+    {
+      const odd: Budget[] = [
+        { deadlineAt: NOW + 5 * S, tickBudgetMs: 0 },
+        { deadlineAt: NOW + 5 * S, tickBudgetMs: -1 },
+        { deadlineAt: NOW + 5 * S, tickBudgetMs: Number.POSITIVE_INFINITY },
+        { deadlineAt: Number.POSITIVE_INFINITY, tickBudgetMs: 240 * S },
+        { deadlineAt: Number.NEGATIVE_INFINITY, tickBudgetMs: 240 * S },
+      ];
+      const plans = odd.map((b) => plan("synthesis", b));
+      ok(plans.every((p) => p.send === true && p.timeoutMs === undefined && p.deadlineBound === false), "预算本身为 0 / 负数 / ±Infinity → 照常发出、不带超时（当作不带预算）", plans);
+    }
   }
   ok(
     F.INVOCATION_SAFETY_MARGIN_MS === 15 * S &&
@@ -179,9 +199,9 @@ async function main() {
     ok(cut("x").cuts === 1 && cut(-2).cuts === 1, "已有次数不是非负整数 → 按 0 起算");
   }
   const repeated = F.INVOCATION_DEADLINE_REPEATED_ERROR as string | undefined;
-  ok(repeated === "INVOCATION_DEADLINE_REPEATED: 此前已 3 次因整次调用剩余时间不够被中断，这次再被中断，按失败计一次尝试", "步骤转为失败时的错误信息（U7 措辞）", repeated);
+  ok(repeated === "INVOCATION_DEADLINE_REPEATED: 此前已至少 3 次因整次调用剩余时间不够被中断，这次再被中断，按失败计一次尝试", "步骤转为失败时的错误信息（U7 措辞；第 5 次及以后也成立，Y8）", repeated);
   const repeatedPlanner = F.INVOCATION_DEADLINE_REPEATED_PLANNER_ERROR as string | undefined;
-  ok(typeof repeatedPlanner === "string" && repeatedPlanner.startsWith("INVOCATION_DEADLINE_REPEATED: ") && repeatedPlanner.includes("规划") && !repeatedPlanner.includes("这一步"), "规划满 3 次后的错误单独一句（说规划、不说「这一步」）", repeatedPlanner);
+  ok(repeatedPlanner === "INVOCATION_DEADLINE_REPEATED: 规划此前已至少 3 次因整次调用剩余时间不够被中断，这次再被中断，按失败走任务级重试", "规划满 3 次后的错误单独一句（说规划、不说「这一步」；「至少」）", repeatedPlanner);
 
   // ═══════════ 停止原因白话（U8） ═══════════
   section("停止原因白话");
@@ -191,6 +211,10 @@ async function main() {
     const reason = (msg: string) => tenderJobStopReason({ steps: [step(msg)], jobStatus: "needs_human", jobErrorCode: "blocked_graph", jobErrorMessage: null })?.reasonZh;
     ok(reason(String(repeated ?? "INVOCATION_DEADLINE_REPEATED: x")) === "单次调用超时", "招投标停止原因：INVOCATION_DEADLINE_REPEATED → 「单次调用超时」（与 SDK 超时同一句）", reason(String(repeated)));
     ok(reason("MODEL_FAILED: 风险分析模型调用失败（ETIMEDOUT）") === "单次调用超时", "既有：ETIMEDOUT 仍是「单次调用超时」");
+    // Y6：分析记录的停止原因（项目卡片「AI 分析未完成」那句与失败通知都用它）
+    const { tenderJobStopMessageZh } = await import("@/lib/tender-workforce/job-failure-surfacing");
+    const sentence = tenderJobStopMessageZh({ steps: [step(String(repeated))], jobStatus: "needs_human", jobErrorCode: "blocked_graph", jobErrorMessage: null });
+    ok(sentence.includes("单次调用超时") && !sentence.includes("INVOCATION_DEADLINE_REPEATED"), "停下时写进分析记录的那句（卡片与失败通知用）说「单次调用超时」、不带错误原文", sentence);
     ok(reason("MODEL_FAILED: 风险分析模型调用失败（400 Invalid）") !== "单次调用超时", "不带标记的失败不说成超时");
   }
 

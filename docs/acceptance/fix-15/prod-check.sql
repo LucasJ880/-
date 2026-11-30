@@ -1,19 +1,28 @@
 -- FIX-15「一次调用的截止时间」生产只读核对
 -- 全部是 SELECT，不写任何数据。时间列是不带时区的 TIMESTAMP(3)，存的是 UTC（多伦多 = UTC − 5）。
 -- 由有生产只读权限的人（Lucas 或 Evan）跑，各段结果原样贴回协调会话，由协调会话补进 docs/QINGYAN_FIX-15_REPORT.md §1。
+--   全文件不出错误原文：错误信息只出错误码、开头的大写代码（error_prefix，形如 SYNTHESIS_MODEL_FAILED）与几个布尔列：
+--     *_synthesis_model_failed = 以 SYNTHESIS_MODEL_FAILED 开头；*_quota_or_rate_limit = 含 429 / no credits / quota / rate limit；
+--     *_aborted_or_timeout = 含 abort / timeout / timed out；*_deadline_repeated = 以 INVOCATION_DEADLINE_REPEATED 开头。
 --   A 段 → 确认 2026-11-22「12-3」的 t8 失败原因（FIX-20 报告 §11 也看这一段，同一次跑完）
---          A1 输出：job_id, job_status, job_error_code, job_error_message(300), job_attempts, updatedAt, t8_status, attemptCount,
---               maxAttempts, t8_error_code, t8_error_message(800), startedAt, completedAt, t9_status, t9_error_code,
---               analysis_status, analysis_error_code
---          A2 输出：sequence, createdAt, eventType, step_key, attempt, tool_call_id, error_code, error_800
---          A3 输出：createdAt, runId, step_key, error_code, looks_like_quota_or_rate_limit（不出错误原文）
+--          A1 输出：job_id, job_status, job_error_code, job_error_prefix, job_quota_or_rate_limit, job_aborted_or_timeout,
+--               job_attempts, updatedAt, t8_status, attemptCount, maxAttempts, t8_error_code, t8_error_prefix,
+--               t8_synthesis_model_failed, t8_quota_or_rate_limit, t8_aborted_or_timeout, t8_deadline_repeated,
+--               startedAt, completedAt, t9_status, t9_error_code, analysis_status, analysis_error_code
+--          A2 输出：sequence, createdAt, eventType, step_key, attempt, tool_call_id, error_code, error_prefix,
+--               synthesis_model_failed, quota_or_rate_limit, aborted_or_timeout
+--          A3 输出：createdAt, runId, step_key, error_code, error_prefix, looks_like_quota_or_rate_limit, aborted_or_timeout
 --   B 段 → t8、风险分析旧分支、规划三类模型调用的耗时分布
 --          B1 输出：kind, outcome, n, min_s, p50_s, p90_s, p95_s, p99_s, max_s, over_60s, over_120s, over_180s, over_240s
---          B2 输出：runId, step_key, started_at, end_type, secs；B3 输出：domain, n, p50_s, p90_s, p99_s, max_s, over_40s, over_90s, sample_job_ids
---          B4 输出：domain, jobs, requeues
+--          B2 输出：runId, step_key, started_at, end_type, secs
+--          B3 输出：domain, n, p50_s, p90_s, p99_s, max_s, over_40s, over_90s, sample_job_ids
+--          B4 输出：domain, jobs, requeues, deadline_requeues（规划阶段：任务级重试的 Job 数与次数 / 因截止交还的次数）
 --   C 段 → 合并部署后的观察（FIX-15 报告 §11）
---          C1 输出：runId, step_key, error_at（错误以 INVOCATION_DEADLINE_REPEATED 开头的 tool.failed / job.queued）
---          C2 输出：started_at, late_claims（一次 agent-runs 调用里 t+160 秒之后的 job.claimed 个数，应为 0）
+--          C1 输出：runId, step_key, error_at, source（4 列）。两支：tool.failed 事件的 payload.error 以 INVOCATION_DEADLINE_REPEATED
+--               开头（source = tool.failed，时间取事件 createdAt）；AgentRun.errorMessage 以它开头（规划满 3 次后走任务级重试时写入，
+--               source = job.errorMessage，step_key 为空，时间取 AgentRun.updatedAt）
+--          C2 输出：started_at, late_claims, sample_job_ids（一次 agent-runs 调用自己候选名单里的任务在 t+160 秒之后被认领的个数，应为 0 行；
+--               认领怎么归到这一次调用、还剩哪种会误报，见该段注释）
 --          C3 输出：runId, step_key, consecutive_deadline_skip（同一步连续 deadline_skip 超过 2 次的）
 --          C4 输出：startedAt, trigger, depth, skipped_for_budget, deadline_continuations, yielded_continuations, continuation_scheduled
 --
@@ -36,9 +45,17 @@ WITH job AS (
     AND r."createdAt" <  TIMESTAMP '2026-11-22 21:45:00'
 )
 SELECT j."id" AS job_id, j."status" AS job_status, j."errorCode" AS job_error_code,
-       LEFT(j."errorMessage", 300) AS job_error_message, j."attempts" AS job_attempts, j."updatedAt",
+       substring(j."errorMessage" from '^([A-Z][A-Z0-9_]{2,63}):') AS job_error_prefix,
+       j."errorMessage" ~* '429|no credits|quota|rate.?limit' AS job_quota_or_rate_limit,
+       j."errorMessage" ~* 'abort|timeout|timed out' AS job_aborted_or_timeout,
+       j."attempts" AS job_attempts, j."updatedAt",
        s."status" AS t8_status, s."attemptCount", s."maxAttempts", s."errorCode" AS t8_error_code,
-       LEFT(s."errorMessage", 800) AS t8_error_message, s."startedAt", s."completedAt",
+       substring(s."errorMessage" from '^([A-Z][A-Z0-9_]{2,63}):') AS t8_error_prefix,
+       s."errorMessage" LIKE 'SYNTHESIS_MODEL_FAILED%' AS t8_synthesis_model_failed,
+       s."errorMessage" ~* '429|no credits|quota|rate.?limit' AS t8_quota_or_rate_limit,
+       s."errorMessage" ~* 'abort|timeout|timed out' AS t8_aborted_or_timeout,
+       s."errorMessage" LIKE 'INVOCATION_DEADLINE_REPEATED%' AS t8_deadline_repeated,
+       s."startedAt", s."completedAt",
        t9."status" AS t9_status, t9."errorCode" AS t9_error_code,
        tar."status" AS analysis_status, tar."errorCode" AS analysis_error_code
 FROM job j
@@ -47,8 +64,8 @@ LEFT JOIN "AgentRunStep" t9 ON t9."runId" = j."id" AND t9."stepKey" = 't9_finali
 LEFT JOIN "TenderAnalysisRun" tar ON tar."idempotencyKey" = 'tender-workforce:v1:' || j."id"
 ORDER BY j."createdAt";
 
--- ── A2. 同一个 Job 里 t8 的每次尝试（开始、结束、错误原文），按时间排 ──────────
---    每次失败的 tool.failed 都带 error；看第几次、几点、是不是 429 / no credits。
+-- ── A2. 同一个 Job 里 t8 的每次尝试（开始、结束、错误码与布尔列），按时间排 ──────────
+--    每次失败的 tool.failed 都带 error；看第几次、几点、是不是 SYNTHESIS_MODEL_FAILED、像不像 429 / no credits、是不是被中止 / 超时。
 WITH job AS (
   SELECT r."id" FROM "AgentRun" r
   JOIN "Project" p ON p."id" = r."metadata"->>'projectId' AND p."orgId" = r."orgId"
@@ -59,16 +76,21 @@ WITH job AS (
 SELECT e."sequence", e."createdAt", e."eventType",
        e."payload"->>'stepKey' AS step_key, e."payload"->>'attempt' AS attempt,
        e."payload"->>'toolCallId' AS tool_call_id, e."payload"->>'errorCode' AS error_code,
-       LEFT(e."payload"->>'error', 800) AS error_800
+       substring(e."payload"->>'error' from '^([A-Z][A-Z0-9_]{2,63}):') AS error_prefix,
+       (e."payload"->>'error') LIKE 'SYNTHESIS_MODEL_FAILED%' AS synthesis_model_failed,
+       (e."payload"->>'error') ~* '429|no credits|quota|rate.?limit' AS quota_or_rate_limit,
+       (e."payload"->>'error') ~* 'abort|timeout|timed out' AS aborted_or_timeout
 FROM job j JOIN "AgentRunEvent" e ON e."runId" = j."id"
 WHERE (e."payload"->>'stepKey' = 't8_synthesis')
    OR e."eventType" IN ('job.claimed','job.queued','job.failed','job.waiting_human','run.needs_human','job.completed')
 ORDER BY e."sequence";
 
 -- ── A3. 同一时段数字员工任务的工具失败里，有没有 429 / no credits / quota（看 16:40:31 多伦多 = 21:40:31 UTC 前后）──
---    只看 workforce_job；不出错误原文，只出错误码与「像不像余额不足 / 限流」的布尔列。
+--    只看 workforce_job；不出错误原文，只出错误码、开头的大写代码与「像不像余额不足 / 限流」「是不是被中止 / 超时」两个布尔列。
 SELECT e."createdAt", e."runId", e."payload"->>'stepKey' AS step_key, e."payload"->>'errorCode' AS error_code,
-       (e."payload"->>'error') ~* '429|no credits|quota' AS looks_like_quota_or_rate_limit
+       substring(e."payload"->>'error' from '^([A-Z][A-Z0-9_]{2,63}):') AS error_prefix,
+       (e."payload"->>'error') ~* '429|no credits|quota|rate.?limit' AS looks_like_quota_or_rate_limit,
+       (e."payload"->>'error') ~* 'abort|timeout|timed out' AS aborted_or_timeout
 FROM "AgentRunEvent" e
 JOIN "AgentRun" r ON r."id" = e."runId"
 WHERE e."eventType" = 'tool.failed'
@@ -187,18 +209,26 @@ FROM d
 GROUP BY domain
 ORDER BY n DESC;
 
--- ── B4. 规划失败后走任务级重试的 Job 数（job.queued 且带重试原因的；用来看 90 秒上限会多造成多少次重试）──
-SELECT r."metadata"->>'workDomain' AS domain, count(DISTINCT e."runId") AS jobs, count(*) AS requeues
+-- ── B4. 规划阶段（还没有步骤）的交还：任务级重试的 Job 数与次数、因整次调用截止交还的次数 ──
+--    用来看 90 秒上限会多造成多少次重试。只数两种 job.queued：payload.retry = true（任务级重试，processor.ts 失败重试排队）
+--    与 payload.invocationDeadline = true（因截止交还，FIX-15）；建任务时那条 job.queued（只带 correlation）两边都不算。
+SELECT r."metadata"->>'workDomain' AS domain,
+       count(DISTINCT e."runId") FILTER (WHERE e."payload"->>'retry' = 'true') AS jobs,
+       count(*) FILTER (WHERE e."payload"->>'retry' = 'true') AS requeues,
+       count(*) FILTER (WHERE e."payload"->>'invocationDeadline' = 'true') AS deadline_requeues
 FROM "AgentRunEvent" e
 JOIN "AgentRun" r ON r."id" = e."runId"
 WHERE e."eventType" = 'job.queued' AND r."runType" = 'workforce_job'
+  AND (e."payload"->>'retry' = 'true' OR e."payload"->>'invocationDeadline' = 'true')
   AND e."createdAt" >= now() - INTERVAL '120 days' -- :since
   AND NOT EXISTS (SELECT 1 FROM "AgentRunStep" s WHERE s."runId" = e."runId" AND s."createdAt" <= e."createdAt")
 GROUP BY 1
-ORDER BY 2 DESC;
+ORDER BY 3 DESC, 4 DESC;
 
--- ── C1. 被截断满 3 次后再被截止、按失败计的（步骤：tool.failed；规划：job.queued 的任务级重试）──
-SELECT e."runId", e."payload"->>'stepKey' AS step_key, e."createdAt" AS error_at, e."eventType"
+-- ── C1. 被截断满 3 次后再被截止、按失败计的 ──
+--    步骤：tool.failed 事件的 payload.error 以 INVOCATION_DEADLINE_REPEATED 开头（时间取事件 createdAt）；
+--    规划：AgentRun.errorMessage 以它开头（任务级重试 / 重试用尽时写入；时间取 AgentRun.updatedAt，标 job.errorMessage）。
+SELECT e."runId", e."payload"->>'stepKey' AS step_key, e."createdAt" AS error_at, e."eventType" AS source
 FROM "AgentRunEvent" e
 JOIN "AgentRun" r ON r."id" = e."runId"
 WHERE r."runType" = 'workforce_job'
@@ -213,19 +243,42 @@ WHERE r."runType" = 'workforce_job'
   AND r."updatedAt" >= now() - INTERVAL '120 days' -- :since
 ORDER BY 3;
 
--- ── C2. 一次 agent-runs 调用里 t+160 秒之后还有没有新的认领（应为 0 行）──
---    以 AutomationRun 的开始时间为调用起点；同一调用里 job.claimed 落在 [startedAt + 160s, completedAt] 的个数。
-SELECT a."startedAt" AS started_at, count(e."id") AS late_claims
-FROM "AutomationRun" a
-JOIN "AgentRunEvent" e ON e."eventType" = 'job.claimed'
-  AND e."createdAt" >= a."startedAt" + INTERVAL '160 seconds'
-  AND e."createdAt" <= coalesce(a."completedAt", a."startedAt" + INTERVAL '300 seconds')
-JOIN "AgentRun" r ON r."id" = e."runId" AND r."runType" = 'workforce_job'
-WHERE a."automationKey" = 'agent-runs'
-  AND a."startedAt" >= now() - INTERVAL '120 days' -- :since
-GROUP BY a."startedAt"
-HAVING count(e."id") > 0
-ORDER BY a."startedAt";
+-- ── C2. 一次 agent-runs 调用里 t+160 秒之后还有没有它自己的认领（应为 0 行）──
+--    以 AutomationRun 的开始时间为调用起点，数 job.claimed 落在 [startedAt + 160s, completedAt] 的个数，只数归到这一次调用的：
+--    ① 任务在这一次的候选名单里（元数据 workforceRunIds，route.ts 写入，按认领顺序），且不是名单末尾因时间不够没认领的
+--       workforceSkippedForBudget 个；② 没有更晚开始、也把它当候选的另一次 agent-runs 调用（下一次 cron 与本次重叠时归给那一次）。
+--    元数据里没有 workforceRunIds 的老记录不出行。还会误报的一种：即时推进（新建任务或审批通过后响应里推一个时间片，
+--    不写 AutomationRun）恰好在窗口里认领了本次名单里的任务。判读时按 sample_job_ids 看该任务那一刻前后有没有新建 / 恢复事件，
+--    有就排除，例如：
+--      SELECT "sequence", "createdAt", "eventType" FROM "AgentRunEvent"
+--      WHERE "runId" = '<sample_job_id>' AND "eventType" IN ('job.queued','job.resumed','job.claimed') ORDER BY "sequence";
+WITH inv AS (
+  SELECT a."id", a."startedAt", a."completedAt", a."metadataJson" AS m
+  FROM "AutomationRun" a
+  WHERE a."automationKey" = 'agent-runs'
+    AND a."startedAt" >= now() - INTERVAL '120 days' -- :since
+    AND jsonb_typeof(a."metadataJson"->'workforceRunIds') = 'array'
+),
+attempted AS (
+  SELECT i."id" AS inv_id, i."startedAt", x.run_id
+  FROM inv i
+  CROSS JOIN LATERAL jsonb_array_elements_text(i.m->'workforceRunIds') WITH ORDINALITY AS x(run_id, ord)
+  WHERE x.ord <= jsonb_array_length(i.m->'workforceRunIds') - coalesce((i.m->>'workforceSkippedForBudget')::int, 0)
+)
+SELECT i."startedAt" AS started_at, count(e."id") AS late_claims,
+       (array_agg(e."runId" ORDER BY e."createdAt"))[1:5] AS sample_job_ids
+FROM inv i
+JOIN attempted t ON t.inv_id = i."id"
+JOIN "AgentRunEvent" e ON e."runId" = t.run_id AND e."eventType" = 'job.claimed'
+  AND e."createdAt" >= i."startedAt" + INTERVAL '160 seconds'
+  AND e."createdAt" <= coalesce(i."completedAt", i."startedAt" + INTERVAL '300 seconds')
+WHERE NOT EXISTS (
+  SELECT 1 FROM attempted t2
+  WHERE t2.run_id = e."runId" AND t2.inv_id <> i."id"
+    AND t2."startedAt" > i."startedAt" AND t2."startedAt" <= e."createdAt"
+)
+GROUP BY i."id", i."startedAt"
+ORDER BY i."startedAt";
 
 -- ── C3. 同一步连续 deadline_skip 超过 2 次的（design Risks「没发出的请求不计次数」：超过 2 次才算异常）──
 --    只看每次执行的结果事件（completed / failed / yielded）；两次 deadline_skip 之间没有别的结果就算连续。

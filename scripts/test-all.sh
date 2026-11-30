@@ -584,6 +584,7 @@ run_test "综合汇总没做出来不扣住招标分析结果 DB 端到端（余
 run_test "数字员工一次调用守住整次调用的截止时间：门槛 / 超时 / 被中止 / 累计次数 / 接线（FIX-15）" "NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline.test.ts"
 run_test "数字员工一次调用的截止时间：真实模型请求链路（本机假模型服务，只连 127.0.0.1；FIX-15）" "NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline-real-sdk.test.ts"
 run_test "数字员工一次调用的截止时间 DB 端到端（认领与开轮门槛 / t8 截止交还与接续 / 累计次数 / 规划截止 / 核验，FIX-15；隔离库执行，否则跳过）" "NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline-db.isolated.test.ts"
+run_test "数字员工一次调用的截止时间 FIX-15 只读核查 SQL 隔离库回归（夹具逐段对行 / B4 只数重试与截止交还 / C2 认领归到本次调用 / 不出错误原文；隔离库执行，否则跳过）" "NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/prod-check-fix15-db.isolated.test.ts"
 run_test "观察期包4 页数上限 400（解析/包分析/t2 口径）" "npx tsx src/lib/tender-auto-analysis/__tests__/obs-p4-page-limit.test.ts"
 run_test "招标自动分析来源核验" "npx tsx src/lib/tender-auto-analysis/__tests__/source-verify.test.ts"
 run_test "观察期包5 外部情报自动化闭环" "npx tsx src/lib/tender-intel/__tests__/obs-p5-intel-loop.test.ts"

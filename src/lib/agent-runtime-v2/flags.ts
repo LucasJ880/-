@@ -116,9 +116,9 @@ export const INVOCATION_DEADLINE_PHASE_CUT = "deadline_cut";
 /** 可用时间不足开工门槛，没有发出请求 */
 export const INVOCATION_DEADLINE_PHASE_SKIP = "deadline_skip";
 /** 步骤累计满上限后再被截止：按失败计一次尝试时的错误信息（写进步骤 errorMessage，读模型不透出原文） */
-export const INVOCATION_DEADLINE_REPEATED_ERROR = `INVOCATION_DEADLINE_REPEATED: 此前已 ${INVOCATION_DEADLINE_CUT_LIMIT} 次因整次调用剩余时间不够被中断，这次再被中断，按失败计一次尝试`;
+export const INVOCATION_DEADLINE_REPEATED_ERROR = `INVOCATION_DEADLINE_REPEATED: 此前已至少 ${INVOCATION_DEADLINE_CUT_LIMIT} 次因整次调用剩余时间不够被中断，这次再被中断，按失败计一次尝试`;
 /** 规划累计满上限后再被截止：走任务级重试时的错误信息（写进任务 errorMessage，错误码 model_failed） */
-export const INVOCATION_DEADLINE_REPEATED_PLANNER_ERROR = `INVOCATION_DEADLINE_REPEATED: 规划此前已 ${INVOCATION_DEADLINE_CUT_LIMIT} 次因整次调用剩余时间不够被中断，这次再被中断，按失败走任务级重试`;
+export const INVOCATION_DEADLINE_REPEATED_PLANNER_ERROR = `INVOCATION_DEADLINE_REPEATED: 规划此前已至少 ${INVOCATION_DEADLINE_CUT_LIMIT} 次因整次调用剩余时间不够被中断，这次再被中断，按失败走任务级重试`;
 
 type InvocationBudgetLike = { deadlineAt: number; tickBudgetMs: number };
 
