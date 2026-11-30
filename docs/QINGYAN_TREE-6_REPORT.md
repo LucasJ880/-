@@ -53,6 +53,8 @@ PR：[LucasJ880/-#617](https://github.com/LucasJ880/-/pull/617)。任务书：`d
 | 全量 | `473ebe41` | `5c9fc938`（TREE-5 归档 #616） | 781/791 | 10（与 TREE-5 合并前最后一遍全量 `9326cd25` 的 10 项逐条相同） | `test:ci`、typecheck、`lint:baseline`、测试注册、运行时架构、openspec 与主规格严格全过 |
 | 快门禁（D-29） | `5f9df3d1` | `51da1df7`（FIX-19 #610：只在测试注册脚本上与本 change 重叠，另改了 `tender-workforce` 下一个测试） | — | — | `test:ci`、typecheck、`lint:baseline`、测试注册（751 / 66）、运行时架构、openspec 与主规格严格全过；调研树全部测试与 FIX-19 新增 / 改过的 7 个测试共 32 个全过；本 change 的改动与变基前逐行相同；对 main 归档演练 174/174 |
 
+之后 main 到 `25b98d7d`（FIX-19 归档 #618，只动文档与规格）→ 变基，按交接 D-26 跑快检查：代码与快门禁过的 `5f9df3d1` 逐字相同；openspec 本 change 与主规格严格 174/174、对 main 归档演练 175/175、测试注册 751 / 66、运行时架构、typecheck 全过；本 change 四个测试 170 / 40 / 67 / 118 全过。
+
 「同一 main」：把这 10 项在 main `5c9fc938` 上逐个单独跑一遍：9 项单独跑也失败；Autopilot A2-P0 单独跑能过、只在整遍里失败（与先后顺序有关，main `a0b13e53` 与 TREE-5 分支上单独跑也是这样，见 TREE-5 报告 §4）。10 项都是 main 上原有的（Autopilot A2-P0、Phase3A-3、Phase3A-4 ×2、Phase3A-5、报价 PDF 分页、Sunny 工艺单 DB、T4 授标矩阵、RFQ-AUTO-2、MAIL-2），与本 change 无关。
 
 ## 5. 多维审查
