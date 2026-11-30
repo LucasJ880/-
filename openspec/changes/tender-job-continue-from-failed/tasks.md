@@ -46,6 +46,13 @@
 - [x] 4.4 四件套与文档 C1–C12：规格（含 FIX-15 两条主规格的 RENAMED / MODIFIED）、design、proposal、报告、TASKFLOW 五条待定。verify：`openspec validate tender-job-continue-from-failed --strict` valid；归档演练后 `openspec validate --specs --strict` 全过。
 - [x] 4.5 收尾：门禁全跑一遍（全量 `npm test` 用新库，失败与基线逐条相同）；重拍可继续时的卡片（含两个按钮下的说明）与 390 宽的一张；报告新增「第一轮修订」一节，「多维审查」一节仍留空；只在本地提交。
 
+## 5. 第二轮修订（2026-11-30，挑错复核后，修订清单 Y1–Y6）
+
+- [x] 5.1 `git fetch origin main`：main 仍是 `2cf42e17`（协调会话已合入，合并提交 `eaf2b3bc`）。
+- [x] 5.2 Y1 收尾窗口有上限、Y2 迟到收尾走真实入口的测试、Y3 被拒原因绕回原值不再出现（design「第二轮修订」）。verify：两个新测试、`job-failure-surfacing` 全过；`single-entry.test.ts` 只放宽一条接线正则后全过。
+- [x] 5.3 Y4 文字改正与 Risks、Y5 测试缺口（X3 / X4 / X6，X11 判等价）、Y6 文字与余量。verify：X1、X2、X3、X4、X6 与 Y1、Y3 的变异都被抓住，表写进报告；`openspec validate tender-job-continue-from-failed --strict` valid，规格最长一条 ≤ 480 字。
+- [x] 5.4 收尾：门禁全跑一遍（全量用新库，失败与基线逐条相同）；报告新增「第二轮修订」一节，「多维审查」一节仍留空；只在本地提交。
+
 ## Workflow follow-up
 
 - 开 PR 前按 `openspec/config.yaml`「多维审查」并行派子 agent，维度：正确性与回归、安全 / 隐私与八条硬纪律、规格—代码—测试一致性、使用流畅与文案，外加「权限」（继续与重新分析同口径、`canStart`、跨项目 Job、以谁的身份执行）与「并发」（两个继续、继续与重新分析、继续与定时认领、继续与旧管线、继续与旧管线失败待重试被认领）。逐条核实后修，重跑测试；PR 正文写「多维审查」一节。

@@ -23,8 +23,8 @@
 - **THEN** 审计 `tender.workforce.failed_surfaced` 共两条，发起人共收到两条失败通知（`NODE_ENV=test npx tsx src/lib/tender-workforce/__tests__/continue-from-failed-db.isolated.test.ts`）
 
 #### Scenario: 迟到的上一轮收尾
-- **WHEN** 第 0 轮的收尾走到改分析记录那一步时，这个 Job 已被继续（在排队，记录回到分析中）
-- **THEN** 收尾不改这条记录，它仍是「AI 数字员工分析中」（同一测试）
+- **WHEN** 第 0 轮的收尾（经收尾的真实入口）算完轮次之后才有人点了继续，或者收尾已在事务里确认 Job 停着、还没改分析记录时有人点了继续
+- **THEN** 前一种收尾不改这条记录；后一种继续等收尾提交之后才生效。两种情况最后记录都是「AI 数字员工分析中」、Job 在排队，不多写收尾审计（`NODE_ENV=test npx tsx src/lib/tender-workforce/__tests__/continue-from-failed-db.isolated.test.ts` 第 14b 组，用收尾的测试注入口在这两个时刻插入继续）
 
 ### Requirement: 项目卡片显示原因
 项目页「AI 数字员工 · 投标分析」卡片在最近一次分析为「AI 分析未完成」且记有原因时 SHALL 显示该原因（用户主动取消的不显示；卡片「正在启动…」期间除外，见 `tender/analysis-single-entry`），此时 SHALL NOT 再另外显示「需要你处理」的说明；对能用卡片发起的人（组织开了一键分析且过了用户级开关），这次分析可继续时 SHALL 显示主按钮「从失败的这一步继续」与次按钮「重新分析」（见 `tender/analysis-continue-from-failed`），不可继续时按钮 SHALL 仍为「重新分析」（既有的重新发起），对过不了用户级开关的人 SHALL NOT 显示发起按钮，也 SHALL NOT 显示「从失败的这一步继续」（见 `tender/analysis-single-entry`）。项目卡片接口的最近分析 SHALL 带这个原因字段，且 SHALL NOT 带原始错误文本以外的内部字段。

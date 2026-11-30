@@ -11,11 +11,11 @@
 
 | 项 | 值 |
 |---|---|
-| change | `tender-job-continue-from-failed`（新能力 `tender/analysis-continue-from-failed` 17 条要求；改 `tender/analysis-failure-surfacing` 2 条（其一 RENAMED 后 MODIFIED）、`tender/analysis-single-entry` 3 条、`agents/workforce-invocation-budget` 1 条） |
+| change | `tender-job-continue-from-failed`（新能力 `tender/analysis-continue-from-failed` 18 条要求；改 `tender/analysis-failure-surfacing` 2 条（其一 RENAMED 后 MODIFIED）、`tender/analysis-single-entry` 3 条、`agents/workforce-invocation-budget` 1 条） |
 | TASKFLOW | FIX-20b（FIX-20 那一组后面新增一行，`[~]`）；第一轮修订登记了五条「待定」（§12.6） |
 | 来源 | Evan 2026-11-22 对「12-3 Indoor Canadian Flag」的生产实测（与 FIX-20 同源），FIX-20 拆出的后半 |
-| GATE | design「留给 GATE」G1–G6 按推荐（Evan 2026-11-22）；开工复核时协调会话另定两条（2026-11-30，Lucas 授权「按推荐」）：执行次数条件严格小于上限（A）、继续时停掉旧管线失败待重试（B），见 §1；五个维度审查后协调会话定了第一轮修订清单，见 §12 |
-| 分支 | `claude/zen-turing-azudvx-fix20b`。实施基于 main `6696e21b`（含 FIX-20 #607、FIX-15 #614、FIX-19 #610、FIX-18 #629 及各自的归档、TREE-7、TREE-8）；协调会话随后把 main `989b703c`（BIDPAGE-8 及其归档 #634）合入本分支（合并提交 `a3b83a47`，已由协调会话推送）。第一轮修订基于 `a3b83a47`，开工时 `git fetch origin main` 核对 main 仍是 `989b703c`；修订提交只在本地，没有推送 |
+| GATE | design「留给 GATE」G1–G6 按推荐（Evan 2026-11-22）；开工复核时协调会话另定两条（2026-11-30，Lucas 授权「按推荐」）：执行次数条件严格小于上限（A）、继续时停掉旧管线失败待重试（B），见 §1；五个维度审查后协调会话定了第一轮修订清单，见 §12；挑错复核后定了第二轮修订清单，见 §14 |
+| 分支 | `claude/zen-turing-azudvx-fix20b`。实施基于 main `6696e21b`（含 FIX-20 #607、FIX-15 #614、FIX-19 #610、FIX-18 #629 及各自的归档、TREE-7、TREE-8）；协调会话随后把 main `989b703c`（BIDPAGE-8 及其归档 #634）合入本分支（合并提交 `a3b83a47`，已由协调会话推送）。第一轮修订基于 `a3b83a47`，开工时 `git fetch origin main` 核对 main 仍是 `989b703c`。协调会话之后又把 main `2cf42e17`（BIDPAGE-8b 及其归档 #636，与本 change 没有重叠的代码文件）合入（合并提交 `eaf2b3bc`，已推送）；第二轮修订基于 `eaf2b3bc`，开工时 main 仍是 `2cf42e17`。修订提交只在本地，没有推送 |
 | 合并顺序 | FIX-20 → FIX-18 → 本 change（前两个都已合并） |
 | 提交 | §9 |
 
@@ -71,15 +71,17 @@
 |---|---|
 | `src/lib/tender-workforce/continue-eligibility.ts`（新） | 判定纯函数、十一句原因（旧管线 / 正在启动两句引 `SINGLE_ENTRY_TEXT`）、文件包判定 `workforcePackageUnchanged`、审计动作名、上限 2 |
 | `src/lib/workforce-runtime/resume.ts` | 新增 `continueFailedWorkforceStepsInTx`（在调用方事务里：Job `needs_human` → `queued`、尝试 0、立即可认领、清错误；失败步骤 → `pending`、尝试 0、清错误 / 完成时间 / 产出 / 执行记录；调域回调；写用户可见的 `job.resumed`，固定字段写在调用方 payload 之后；停下的错误码在运行时侧限定为 `blocked_graph` / `verification_failed`）与 `WorkforceContinueConflictError`；`resumeWorkforceJob` 一行不改（diff 只有 import 行）。运行时基线不改 |
-| `src/lib/tender-workforce/trigger-service.ts` | `readTenderJobContinueEligibility`（读数据 + 判定；文件包只读分析记录、记录文件、项目文件三张表）、`countTenderJobContinued`、`isActiveOrgMember`、`continueTenderWorkforceAnalysis`（组织开关 → 组织有效成员 → `canUserStartFromCard` → 归属 → 锁外判定 → 持锁：查旧管线 → 复查最新与次数 → 注入口 + 停掉失败待重试 → 再查 → 重置；域回调把分析记录改回「分析中」（`workerCursor` 不动）、事务内写审计；任何拒绝都抛出让事务回滚）；卡片接口加 `continuable`（判定成立、`canStart`、组织有效成员） |
+| `src/lib/tender-workforce/trigger-service.ts` | 卡片接口的作业多一个只读字段 `wrapUpWindow`（第二轮修订 Y1）；`readTenderJobContinueEligibility`（读数据 + 判定；文件包只读分析记录、记录文件、项目文件三张表）、`countTenderJobContinued`、`isActiveOrgMember`、`continueTenderWorkforceAnalysis`（组织开关 → 组织有效成员 → `canUserStartFromCard` → 归属 → 锁外判定 → 持锁：查旧管线 → 复查最新与次数 → 注入口 + 停掉失败待重试 → 再查 → 重置；域回调把分析记录改回「分析中」（`workerCursor` 不动）、事务内写审计；任何拒绝都抛出让事务回滚）；卡片接口加 `continuable`（判定成立、`canStart`、组织有效成员） |
 | `src/app/api/projects/[id]/tender-analysis/agent/route.ts` | POST `action: "continue"`（缺 jobId、`jobId` 不是字符串、请求体不是对象 400，`cancel` 同样判；403 三种；404；409 两种带码、其余只有 error；意外出错 500） |
-| `src/lib/tender-workforce/agent-card-view.ts` / `src/components/tender-analysis/agent-card.tsx` | `continueButton`、`startButton.secondary`；可继续时主按钮「从失败的这一步继续」（发起按钮那组类）、「重新分析」用「取消」那组类；点继续走同一个 `start`（请求体 `{action:"continue", jobId}`）与 `reduceCardStart`；两个按钮下的说明 `buttonHint`；窄屏换行；被拒原因挂作业号与作业状态；收尾窗口继续轮询；`reduceTerminalNotify`（清记号时刷新面板） |
-| `src/lib/tender-workforce/job-failure-surfacing.ts` | 收尾先数轮次、按「即将收尾」判可继续，再改记录（同一事务里先锁 Job 行、确认仍停着且轮次没变）；把轮次、可继续与按收件人的判定交给通知；审计 `failed_surfaced` 的 afterData 多记 round / continuable |
+| `src/lib/tender-workforce/agent-card-view.ts` / `src/components/tender-analysis/agent-card.tsx` | `continueButton`、`startButton.secondary`；可继续时主按钮「从失败的这一步继续」（发起按钮那组类）、「重新分析」用「取消」那组类；点继续走同一个 `start`（请求体 `{action:"continue", jobId}`）与 `reduceCardStart`；两个按钮下的说明 `buttonHint`；窄屏换行；被拒原因挂作业号与作业状态，`load_ok` 带上读到的作业、作业一变就清掉（第二轮修订 Y3）；收尾窗口（停下 2 分钟以内，`tenderJobInWrapUpWindow`）继续轮询；`reduceTerminalNotify`（清记号时刷新面板） |
+| `src/lib/tender-workforce/job-failure-surfacing.ts` | 收尾先数轮次、按「即将收尾」判可继续，再改记录（同一事务里先锁 Job 行、确认仍停着且轮次没变）；把轮次、可继续与按收件人的判定交给通知；审计 `failed_surfaced` 的 afterData 多记 round / continuable；两处测试注入口调用（第二轮修订 Y2，注入口本身在新文件 `surface-test-hook.ts`，生产不设即空操作） |
 | `src/lib/tender-workforce/analysis-run-service.ts` | `failWorkforceTenderAnalysisRun` 加可选 `notification` 与同事务条件 `guard` |
 | `src/lib/tender-auto-analysis/alerts.ts` | 失败通知末句按可继续、收件人、原因与轮次换句，第 1 轮起正文写「（继续后再次停止）」；`tenderFailureSourceKey(runId, round)` 第 n 轮带 `r{n}`；只动失败通知那几个函数 |
 | 测试 | 新增 `continue-eligibility.test.ts`（初版 71 项、第一轮修订后 91 项，进 CI 子集）、`continue-from-failed-db.isolated.test.ts`（90 → 123 项）；`job-failure-surfacing.test.ts` 加 24 项、第一轮修订再加 16 项（63 → 87 → 103）；`job-failure-surfacing-db.isolated.test.ts` 加 1 项（第 0 轮去重键不变） |
 
-没动：`prisma/**`、`vercel.json`、运行时架构基线、`src/lib/agent-runtime-v2/**`、`processor.ts`、`single-entry.ts`、`single-entry-rules.ts`、`src/lib/tender-auto-analysis/package.ts`（第一轮修订后回到 main）、`src/lib/muse-bridge/**`、`openspec/specs/**`、`openspec/config.yaml`、`package.json`（第一轮修订后以合入的 main `989b703c` 为底：`git diff 989b703c HEAD -- …` 为空）。
+第二轮修订另放宽了 FIX-18 `single-entry.test.ts` 的一条接线正则（`load_ok` 允许带上 `job: body.agent.job`），其余断言不动。
+
+没动：`prisma/**`、`vercel.json`、运行时架构基线、`src/lib/agent-runtime-v2/**`、`processor.ts`、`single-entry.ts`、`single-entry-rules.ts`、`src/lib/tender-auto-analysis/package.ts`（第一轮修订后回到 main）、`src/lib/muse-bridge/**`、`openspec/specs/**`、`openspec/config.yaml`、`package.json`（第二轮修订后以合入的 main `2cf42e17` 为底：`git diff 2cf42e17 HEAD -- …` 为空）。
 
 ## 4. 怎么验证的
 
@@ -141,7 +143,7 @@
 - 生产上的「12-3」：按日志推断它停在需要人工处理 / `blocked_graph`、第 8 步 `synthesis_failed` 或余额不足。第一轮修订之后文件包判定对照记录里记下的文件，FIX-19 之前发起、当时含系统生成文件的 Job 不会再因此判为变了。上线后点继续的结果待生产实测补。
 - 隔离库里第 3 步没有跑完（模型请求回 400）；第 3 步完整跑完再接到第 9 步，靠「第 5 步继续后跑完」那一组与 FIX-20 / T5 的既有测试间接覆盖。
 - （初版的这一条已由第一轮修订 B4 补上：隔离库用 `PRODUCT_CONTENT_LOCAL_STORE` 与 `putPrivateBlob` 放真文件，断言卡片读接口与继续都不读存储、不回写指纹；把第 6 条换回按选包规则重算的变异会被它抓住，§12.4。）
-- 「卡片 `continuable` 在算不出来时为 false」没有专门的用例（要在判定里注入异常）；组织没开一键分析时为 false 有用例（B8）。
+- 「卡片 `continuable` 在算不出来时为 false」没有专门的用例（要在判定里注入异常）；收尾窗口的 2 分钟边界在纯函数里测（119.999 秒算、120 秒不算），隔离库只测刚停下与 3 分钟前停下两点；组织没开一键分析时为 false 有用例（B8）。
 - 卡片的显示只测了纯函数与源码接线；浏览器截图见 §6。
 
 ## 6. 截图（本机隔离库的演示数据，生产构建 `next build --webpack` + `next start`）
@@ -189,7 +191,10 @@
 | `5521db59` | 3.1 / 3.2：报告、三张截图、TASKFLOW 产物列、tasks 勾选 |
 | `a3b83a47` | （协调会话）合入 main `989b703c` |
 | `bbcf06f7` | 第一轮修订：代码与测试（A1–A12、B1–B9） |
-| 本表所在提交 | 第一轮修订：四件套（C1–C6、C9–C11 与随 A 组改的规格 / design / proposal / tasks）、报告（C7、C8、§12）、TASKFLOW（C12）、两张新截图 |
+| `1afdf2a0` | 第一轮修订：四件套（C1–C6、C9–C11 与随 A 组改的规格 / design / proposal / tasks）、报告（C7、C8、§12）、TASKFLOW（C12）、两张新截图 |
+| `eaf2b3bc` | （协调会话）合入 main `2cf42e17` |
+| `2c0f399a` | 第二轮修订：代码与测试（Y1、Y2、Y3、Y5，`test-all.sh` 标签） |
+| 本表所在提交 | 第二轮修订：四件套（Y1 / Y3 规格、Y2 场景引用、Y4 / Y6 design 与规格精简）、报告 §14、TASKFLOW 一行 |
 
 ## 10. 合并后要人做的事
 
@@ -338,6 +343,71 @@ A1 的两条在改动前的判法下会失败：因为上面那次跑在 A9 处�
 4. 状态行「AI 分析需要处理：需要人工处理」重复，步骤名里有英文「Canonical」（ux F10）。
 5. 发起人被移出组织后，那一轮的原因写成「卡在第 5 步…需要人工处理」，真正原因是执行身份失效（sec 顺带发现）。
 
-## 13. 多维审查
+## 14. 第二轮修订（2026-11-30，挑错复核后）
+
+挑错复核的对象是 `eaf2b3bc`（协调会话已把 main `2cf42e17` 合入），没有阻断。修订清单 Y1–Y6：Y1–Y3 合并前改，Y4–Y6 一并做。开工时 `git fetch origin main`，main 仍是 `2cf42e17`，不用再合。
+
+### 14.1 逐条处理
+
+| 条目 | 处理 | 提交 |
+|---|---|---|
+| Y1 收尾窗口的轮询没有上限 | 只在作业停下 2 分钟以内算收尾窗口，等审批不算。停下时刻由服务端给：卡片接口的作业多一个只读字段 `wrapUpWindow`，由纯函数 `tenderJobInWrapUpWindow` 按作业原始状态（`needs_human` / `failed`）与作业行最后一次更新的时间（`AgentRun.updatedAt`，停下时处理器释放租约那次写入），用服务端时钟算，每次读取重算。卡片只在 `wrapUpWindow` 为 true、分析记录还在「分析中」时轮询并写「正在整理分析记录…」；过了窗口按普通的停下状态显示，`continuable` 照常由服务端判。纯函数补窗口内、窗口外（历史卡死）、等审批、还在跑、旧接口没有这个字段；隔离库第 15 组补接口的三种情况。规格新增一条「收尾窗口里卡片继续读取」（「项目卡片提示继续」去掉原来那句），design D5 同步 | `2c0f399a`；四件套本表所在提交 |
+| Y2 A7 在真实调用路径上没有测试 | 收尾模块在「算完轮次、开事务之前」与「事务里确认 Job 仍停着之后、改记录之前」各调一次测试注入口。注入口在新文件 `src/lib/tender-workforce/surface-test-hook.ts`，与 FIX-18 发起注入口同一写法：生产不设即空操作，只在 `NODE_ENV=test` 下读取，非测试环境设置时抛错。单独成文件，是因为 CHAIN-0c 有一条源码断言要求收尾模块不读环境变量。隔离库第 14b 组经 `surfaceTenderJobStopped` 照复核探针 P1 在这两个时刻插入继续：前一个时刻收尾放弃；后一个时刻继续等收尾提交后才生效（这一条要靠 `FOR UPDATE`）。源码断言钉住三点：guard 交给了 `failWorkforceTenderAnalysisRun`；guard 用的是开头算出的 round；锁 Job 行用 `FOR UPDATE` 并看 Job 状态。规格场景「迟到的上一轮收尾」的测试引用照实写 | 同上 |
+| Y3 被拒原因绕回原值又出现 | `load_ok` 事件带上这次读到的作业（`{ jobId, status }`），`reduceCardStart` 发现作业号或状态与被拒时记下的不同就清掉 `startError`；不带作业的 `load_ok`（FIX-18 的用法）不动它。卡片 `load()` 派发时带上 `body.agent.job`。纯函数照复核日志的三步补用例，另补读到别的作业 / 没有作业、不带作业两条；接线源码断言确认 `load_ok` 带上作业。FIX-18 `single-entry.test.ts` 那条接线正则随之放宽为允许带这个字段（只改正则，原意不变，195 / 0）。规格「点了继续之后的卡片」补「状态之后再回到原来的值也一样」 | 同上 |
+| Y4 「分析开始时间」 | design 改正：`TenderAnalysisRun.createdAt` 与 `ProjectDocument.createdAt` 都由 Prisma `@default(now())` 在写入时用应用进程的时钟生成，不是数据库时间。Risks 补两个窄窗口（探针 P3），本次不改判定、不加 schema：① 选包到建记录之间进来的文件；② 上传与建记录在不同实例上的时钟差。两个窗口都只有毫秒级，影响相同：这份文件不在这次分析里，继续之后也不在，与这次分析开始时一致；「还没纳入」提示照样会数到它，之后点「重新分析」会纳入 | 本表所在提交 |
+| Y5 测试缺口 | X3：第 12 组补「被移出组织、但仍在用户级名单里的发起人，失败通知用普通末句；能在卡片上继续的项目负责人仍提示继续」。X4：第 14b 组补「Job 被别的恢复路径放回排队、轮次没变，收尾不改记录」——P1 那两条抓不住它（第一条轮次已变，第二条 guard 时 Job 仍停着），所以单补。X6：纯函数补「正在启动时即使在收尾窗口里也不写「正在整理…」」。X11：判为等价，理由见 14.3 | `2c0f399a` |
+| Y6 文字与余量 | `scripts/test-all.sh` 标签改为「十一句」（`2c0f399a`）。design 的 `package.ts` 行号改成 main 上的 `:190`、`:194-199`。规格「继续只重跑失败的步骤及其后续」精简到 468 字（用 openspec 自己的计数函数量），意思不变。上一轮回报里说它「刚好 500 字」，是我自己数的；按 openspec 的计数当时是 497 字。报告正文里没有写过这个数 | 本表所在提交 |
+
+### 14.2 变异 → 现在被谁抓住
+
+在本分支副本里逐条改源码、跑对应测试，再用 `git checkout` 复原（脚本在本机暂存目录，不入库）。测试简称同 §12.4，JFSDB = `job-failure-surfacing-db.isolated.test.ts`。11 条全部符合预期：10 条被抓住，X11 判为等价、存活。
+
+| 变异 | 改了什么 | 现在被谁抓住 |
+|---|---|---|
+| X1 | 收尾不把 guard 交给 `failWorkforceTenderAnalysisRun` | CFF 第 14b 组三条（127 / 3）；JFS guard 源码断言（112 / 1）。JFSDB 仍 22 / 0（它不测迟到的收尾） |
+| X2 | 确认 Job 仍停着时不加 `FOR UPDATE` | CFF「迟到的收尾已确认 Job 停着、还没改记录时有人点继续…」（129 / 1）；JFS `FOR UPDATE` 源码断言（112 / 1） |
+| X3 | 按收件人选末句时不查组织有效成员 | CFF「被移出组织、但仍在用户级开关名单里的发起人：失败通知用普通末句…」（129 / 1） |
+| X4 | guard 不看 Job 状态、只看轮次 | CFF「Job 已被别的恢复路径放回排队、轮次没变：收尾不把记录改成未完成」（129 / 1）；JFS 源码断言（112 / 1） |
+| X6 | 正在启动时也算收尾窗口 | JFS「正在启动时：即使在收尾窗口里也不写「正在整理分析记录…」」（112 / 1） |
+| X11 | 继续时不清 `leaseExpiresAt` | 存活（CFF 130 / 0），判为等价，见 14.3 |
+| Y1-view | 卡片不看 `wrapUpWindow`（回到第一轮：停下且记录在分析中就一直轮询） | JFS「过了收尾窗口…不轮询」「旧接口没有 wrapUpWindow」（111 / 2）；CFF 第 15 组「3 分钟前停下…卡片不再轮询」（129 / 1） |
+| Y1-server | 收尾窗口不看停下时刻、不排除等审批 | JFS 收尾窗口纯函数（112 / 1）；CFF 第 15 组「3 分钟前停下」「等审批」（128 / 2） |
+| Y3 | `load_ok` 不清被拒原因 | JFS「作业状态变过一次就清掉…」「读到别的作业、或没有作业…」（111 / 2） |
+| Y3-wiring | 卡片派发 `load_ok` 时不带作业 | JFS 接线断言（112 / 1） |
+| Y2-round | guard 里重数轮次（不用开头算出的 round） | JFS guard 源码断言（112 / 1）。CFF 130 / 0：在这几种交错里，Job 状态那一关已经挡住，重数轮次在行为上看不出差别，只有源码断言能抓 |
+
+### 14.3 X11 为什么等价
+
+继续照写 `leaseExpiresAt = null`。即使不清，结果也一样，原因有两层：
+
+1. 处理器把 Job 停成「需要人工处理」时，都在同一次防栅栏写入里清掉租约（`processor.ts` 的 parked 分支：`leaseExpiresAt: null, nextAttemptAt: null, attempts: 0`）。
+2. 万一租约没清（停下之后进程死了），排队状态的认领条件只看 `nextAttemptAt`、不看 `leaseExpiresAt`，认领时直接写新的租约（`agent-runtime/lease.ts` 的 `claimRunLease`）。过期租约的清扫只扫执行中的状态（`WORKFORCE_ACTIVE_STATUSES` 不含 `queued`），并且继续把尝试次数清零，清扫的「尝试已耗尽」条件也匹配不到。卡片和接口都不读 `leaseExpiresAt`。
+
+### 14.4 隔离库与门禁数字
+
+| 测试 | 第二轮修订前（`eaf2b3bc`） | 第二轮修订后 |
+|---|---|---|
+| `continue-eligibility.test.ts` | 91 / 0 | 91 / 0 |
+| `job-failure-surfacing.test.ts` | 103 / 0 | 113 / 0 |
+| `continue-from-failed-db.isolated.test.ts` | 123 / 0 | 130 / 0 |
+
+多出的用例：CFF 加 X3 一条、第 14b 组三条、第 15 组三条；JFS 加 10 条。Y2、X3、X4、X6 补的是测试缺口，代码没变，这些用例在改动前的代码上同样通过，有效与否靠变异证明（14.2 的 X1–X6）。Y1、Y3 改了代码，第 15 组与 JFS 里收尾窗口、被拒原因、`load_ok` 接线的用例在改动前的代码上会失败——变异 Y1-view、Y1-server、Y3、Y3-wiring 就是把代码改回改动前的写法。
+
+**回归（隔离库，改动后）**：`job-failure-surfacing-db` 22 / 0、`single-entry-db` 95 / 0、`synthesis-degrade-db` 55 / 0、`invocation-deadline-db` 83 / 0、`package-source-db` 52 / 0、`prod-check-fix18-db` 12 / 0、`t1b-integration` 43 / 0、`phase2c1-pause-resume` 26 / 0、`t5-p11-resumability` 44 / 0、`alerts` 30 / 0、`t1b-pure` 36 / 0、`stop-reason` 37 / 0、`single-entry` 195 / 0。
+
+**门禁（第二轮修订后全部重跑；代码在 `2c0f399a`，之后的提交只改四件套、报告与 TASKFLOW）**
+
+| 门禁 | 命令 | 结果 |
+|---|---|---|
+| 全量 | 新建空库 `qy_full_fix20b`（DROP / CREATE 后 `npx prisma migrate deploy`），`npm test > /home/user/full-tender-job-continue-from-failed.log` | **803 / 813 通过、10 失败**，失败清单与前两次全量的 10 项逐条相同（来信观察 DB、Sunny 工艺单 DB、Phase3A-3 Approvals、Phase3A-4 Governance、Phase3A-4 Acceptance、Autopilot A2-P0、Phase3A-5 Overview、T4 授标情报 Postgres 矩阵、客户报价 PDF 分页布局、招标询价自动起草 DB）。合入的 `2cf42e17` 没有新增测试项。两个新测试在全量里 91 / 0、130 / 0，`job-failure-surfacing` 113 / 0。跑完库已删 |
+| CI 子集 | 同 §12.5 | 末行 `CI unit subset PASS`，退出码 0（`continue-eligibility.test.ts` 91 / 0） |
+| 类型 | `NODE_OPTIONS=--max-old-space-size=8192 npm run typecheck` | 退出码 0 |
+| lint 基线 | `npm run lint:baseline` | PASS（errors 38 / 基线 53，无新增 fingerprint） |
+| 测试注册 | `bash scripts/check-test-registry.sh` | OK，已注册 769 个，历史欠账 66 条（本轮没有新增测试文件；新加的 `surface-test-hook.ts` 不是测试文件） |
+| 运行时架构 | `bash scripts/test-runtime-architecture.sh` | `runtime-architecture guards PASS` |
+| OpenSpec | 本 change `--strict`；`--specs --strict`；临时副本里归档演练后再 `--specs --strict` | valid；181 / 181；`+ 18, ~ 6, - 0, → 1`，之后 182 / 182；规格最长一条按 openspec 计数 468 字 |
+| 不动的路径 | `git diff 2cf42e17 HEAD -- prisma/ vercel.json package.json package-lock.json .claude/launch.json openspec/specs/ openspec/config.yaml src/lib/runtime-architecture/runtime-architecture-baseline.json src/lib/agent-runtime-v2/ src/lib/workforce-runtime/processor.ts src/lib/tender-workforce/single-entry.ts src/lib/tender-workforce/single-entry-rules.ts src/lib/tender-auto-analysis/package.ts src/lib/muse-bridge/` | 空；`docs/` 下没有删除 |
+
+## 15. 多维审查
 
 （留空，由协调会话补）

@@ -108,16 +108,16 @@
 
 ### Requirement: 继续只重跑失败的步骤及其后续
 
-用户对可继续的 Job 执行「从失败的这一步继续」时，以下几项 SHALL 要么全部生效、要么都不生效：
+用户对可继续的 Job「从失败的这一步继续」时，以下几项 SHALL 全部生效或都不生效：
 
-- 每个失败步骤改回未执行（显示为「待开始」），尝试次数清零，清掉错误码、错误原文、完成时间、产出与上一次执行留下的执行记录（包括被截止时间截断的次数）；
+- 每个失败步骤改回「待开始」，尝试次数清零，清掉错误码、错误原文、完成时间、产出与上次的执行记录（含截断次数）；
 - Job 改为排队、尝试次数 0、立即可认领，清掉错误码、错误原文与完成时间；
 - 分析记录改回「AI 数字员工分析中」，清掉错误码、原因与失败时间，第 3 步的检查点原样保留；
 - 本项目旧管线里失败待重试的记录标为已被替代（见「继续时停掉旧管线失败后的自动重试」）；
 - 写一条用户可见的恢复事件（触发来源为「从失败的这一步继续」，带重置的步骤键、执行主体与点击的人）；
 - 写一条审计 `tender.workforce.continued`（目标为该 Job，记下点击的人）。
 
-判定之后、生效之前状态已被别人改了，系统 SHALL 一项都不生效，并返回「这次分析的状态刚刚有变化，请按卡片上的最新状态操作。」。
+判定之后、生效之前状态被别人改了，系统 SHALL 一项都不生效，返回「这次分析的状态刚刚有变化，请按卡片上的最新状态操作。」。
 
 继续 SHALL NOT 改动已完成步骤的状态、产出与尝试次数，SHALL NOT 新建 Job 或分析记录。
 
@@ -248,31 +248,43 @@
 
 项目卡片接口（`GET /api/projects/:id/tender-analysis/agent`）的 `agent` SHALL 带 `continuable`（布尔）：最近一次分析判为可继续、且当前用户能用卡片发起、是组织有效成员时为 `true`，否则为 `false`。组织没开一键分析、或算不出来时 SHALL 为 `false`，接口其余部分照常返回。
 
-可继续时，卡片 SHALL 显示主按钮「从失败的这一步继续」与次按钮「重新分析」，按钮下面 SHALL 有一行浅灰字「「从失败的这一步继续」保留已做完的步骤，只补做没做完的；「重新分析」从第一步重来，用时更长。」；不可继续时只显示既有的按钮。作业已停下、分析记录还在「分析中」时，卡片 SHALL 继续定时读取。
+可继续时，卡片 SHALL 显示主按钮「从失败的这一步继续」与次按钮「重新分析」，按钮下面 SHALL 有一行浅灰字「「从失败的这一步继续」保留已做完的步骤，只补做没做完的；「重新分析」从第一步重来，用时更长。」；不可继续时只显示既有的按钮。
 
 #### Scenario: 卡片按钮
 - **WHEN** 最近一次分析停在第 3 步、可继续，当前用户能用卡片发起
 - **THEN** 卡片接口 `continuable` 为 true，卡片有「从失败的这一步继续」与「重新分析」两个按钮和那行说明（`NODE_ENV=test npx tsx src/lib/tender-workforce/__tests__/continue-from-failed-db.isolated.test.ts` 读接口；卡片显示见 `npx tsx src/lib/tender-workforce/__tests__/job-failure-surfacing.test.ts` 对卡片显示纯函数的用例）
 
-#### Scenario: 收尾还没写完
-- **WHEN** 卡片读到作业已「需要你处理」，分析记录还在「分析中」
-- **THEN** 卡片显示「正在整理分析记录…」并继续每 8 秒读取，读到收尾之后才出现「从失败的这一步继续」（`job-failure-surfacing.test.ts`）
-
 #### Scenario: 过不了用户级开关的人
 - **WHEN** 同上，但当前用户过不了用户级开关
 - **THEN** 卡片接口 `continuable` 为 false（`continue-from-failed-db.isolated.test.ts`）
 
+### Requirement: 收尾窗口里卡片继续读取
+
+作业停下（需要人工处理或失败，不含等审批）不到 2 分钟、分析记录还在「分析中」时，卡片 SHALL 显示「正在整理分析记录…」并每 8 秒重新读取。停下时刻 SHALL 按服务端的时钟算：卡片接口的作业 SHALL 带 `wrapUpWindow`（布尔），说明是否还在这 2 分钟里。超过 2 分钟、或作业在等审批时，卡片 SHALL 按普通的停下状态显示，SHALL NOT 定时读取，SHALL NOT 显示「正在整理分析记录…」；`continuable` 照常由服务端判。
+
+#### Scenario: 收尾还没写完
+- **WHEN** 作业刚停下（不到 2 分钟），卡片读到作业已「需要你处理」，分析记录还在「分析中」
+- **THEN** 卡片接口 `wrapUpWindow` 为 true，卡片显示「正在整理分析记录…」并继续每 8 秒读取，读到收尾之后才出现「从失败的这一步继续」（`npx tsx src/lib/tender-workforce/__tests__/job-failure-surfacing.test.ts`；接口见 `NODE_ENV=test npx tsx src/lib/tender-workforce/__tests__/continue-from-failed-db.isolated.test.ts`）
+
+#### Scenario: 收尾一直没写完
+- **WHEN** 作业 3 分钟前停下，分析记录一直停在「分析中」（历史上卡住的记录，或收尾出错）
+- **THEN** 卡片接口 `wrapUpWindow` 为 false，卡片不再定时读取、不显示「正在整理分析记录…」，照常显示「重新分析」（同上两个测试）
+
+#### Scenario: 等审批
+- **WHEN** 作业在等审批（卡片同样显示「需要你处理」）
+- **THEN** 卡片接口 `wrapUpWindow` 为 false（`continue-from-failed-db.isolated.test.ts`）
+
 ### Requirement: 点了继续之后的卡片
 
-点下「从失败的这一步继续」到新状态出现之间，卡片 SHALL 显示「正在启动…」（见 `tender/analysis-single-entry`）。请求被拒绝时，卡片 SHALL 在重新读取之后把原因写在当前状态下面，按钮恢复可点；同一张作业的状态之后变了（别人点了继续、作业跑完），这句原因 SHALL NOT 再显示。继续成功后，卡片 SHALL 回到「AI 分析中」，并刷新一次下方的审阅面板；这次分析结束时，卡片 SHALL 照常通知面板刷新。
+点下「从失败的这一步继续」到新状态出现之间，卡片 SHALL 显示「正在启动…」（见 `tender/analysis-single-entry`）。请求被拒绝时，卡片 SHALL 在重新读取之后把原因写在当前状态下面，按钮恢复可点；同一张作业的状态之后变了（别人点了继续、作业跑完），这句原因 SHALL NOT 再显示，状态之后再回到原来的值也一样。继续成功后，卡片 SHALL 回到「AI 分析中」，并刷新一次下方的审阅面板；这次分析结束时，卡片 SHALL 照常通知面板刷新。
 
 #### Scenario: 继续后跑完，面板刷新
 - **WHEN** 卡片上点了继续，这次分析随后完成
 - **THEN** 回到分析中时刷新一次面板，跑完再调用一次「分析结束」回调（`npx tsx src/lib/tender-workforce/__tests__/job-failure-surfacing.test.ts`）
 
 #### Scenario: 被拒的原因不一直留着
-- **WHEN** 继续被拒、原因写在卡片上之后，别人点了继续或作业跑完
-- **THEN** 那句原因不再显示（同一测试）
+- **WHEN** 继续被拒、原因写在卡片上之后，别人点了继续或作业跑完；之后作业又停回原来的状态
+- **THEN** 那句原因不再显示，作业停回原来的状态时也不再出现（同一测试）
 
 ### Requirement: 失败通知写明可以继续
 
