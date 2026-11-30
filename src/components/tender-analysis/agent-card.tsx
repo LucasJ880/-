@@ -88,24 +88,31 @@ export function TenderAnalysisAgentCard({ projectId, onAnalysisFinished, onCanSt
   const requestIdRef = useRef<string>(newRequestId());
   const lastTerminalNotifiedRef = useRef<string | null>(null);
 
+  // 回报给面板的回调放进 ref：父组件传内联函数时 load 也不会每次渲染都变（不会反复读取）
+  const reportRef = useRef(onCanStartChange);
+  useEffect(() => {
+    reportRef.current = onCanStartChange;
+  }, [onCanStartChange]);
+  const reportCanStart = useCallback((canStart: boolean) => reportRef.current?.(canStart), []);
+
   const load = useCallback(async (): Promise<AgentCardPayload | null> => {
     try {
       const res = await apiFetch(`/api/projects/${projectId}/tender-analysis/agent`);
       if (!res.ok) {
-        onCanStartChange?.(false);
+        reportCanStart(false);
         return null;
       }
       const body = (await res.json()) as { agent: AgentCardPayload };
       // 回报在任何提前返回之前（enabled=false 时回报 false）
-      onCanStartChange?.(cardCanStartReport(body.agent));
+      reportCanStart(cardCanStartReport(body.agent));
       setData(body.agent);
       return body.agent;
     } catch {
-      onCanStartChange?.(false);
+      reportCanStart(false);
       /* 静默：状态轮询失败不打扰用户 */
       return null;
     }
-  }, [projectId, onCanStartChange]);
+  }, [projectId, reportCanStart]);
 
   useEffect(() => {
     void load();
@@ -145,6 +152,7 @@ export function TenderAnalysisAgentCard({ projectId, onAnalysisFinished, onCanSt
     setStartError(null);
     setActionError(null);
     let failure: string | null = null;
+    let createdJobId: string | null = null;
     try {
       const res = await apiFetch(`/api/projects/${projectId}/tender-analysis/agent`, {
         method: "POST",
@@ -155,6 +163,7 @@ export function TenderAnalysisAgentCard({ projectId, onAnalysisFinished, onCanSt
       if (!res.ok) {
         failure = body.error ?? "操作失败，请稍后重试";
       } else if (body.jobId) {
+        createdJobId = body.jobId;
         setExpectedJobId(body.jobId);
       } else {
         setClientStarting(false);
@@ -169,7 +178,13 @@ export function TenderAnalysisAgentCard({ projectId, onAnalysisFinished, onCanSt
       setStartError({ message: failure, jobId: latest?.job?.jobId ?? null });
       return;
     }
-    await load();
+    const latest = await load();
+    // 读到的已是别人更新的一单（不是这次请求返回的作业）时也结束「正在启动」，免得一直停在这里；
+    // 读失败时保持「正在启动」并按 8 秒轮询
+    if (createdJobId && latest?.job && latest.job.jobId !== createdJobId) {
+      setClientStarting(false);
+      setExpectedJobId(null);
+    }
   };
 
   const cancel = async () => {

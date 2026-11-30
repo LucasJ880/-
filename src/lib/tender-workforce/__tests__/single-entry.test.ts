@@ -342,10 +342,12 @@ async function main() {
   // 卡片：三处回报
   const loadBody = block(cardCode, cardCode.indexOf("const load = useCallback("));
   ok(
-    /if \(!res\.ok\) \{ onCanStartChange\?\.\(false\);/.test(loadBody) &&
-      /catch \{ onCanStartChange\?\.\(false\);/.test(loadBody) &&
-      loadBody.indexOf("onCanStartChange?.(cardCanStartReport(body.agent))") > -1 &&
-      loadBody.indexOf("onCanStartChange?.(cardCanStartReport(body.agent))") < loadBody.indexOf("setData(body.agent)"),
+    /if \(!res\.ok\) \{ reportCanStart\(false\);/.test(loadBody) &&
+      /catch \{ reportCanStart\(false\);/.test(loadBody) &&
+      loadBody.indexOf("reportCanStart(cardCanStartReport(body.agent))") > -1 &&
+      loadBody.indexOf("reportCanStart(cardCanStartReport(body.agent))") < loadBody.indexOf("setData(body.agent)") &&
+      /reportRef\.current\?\.\(canStart\)/.test(cardCode) &&
+      /reportRef\.current = onCanStartChange;/.test(cardCode),
     "卡片在 enabled=false 时也回报（读完先回报再存数据）；非 2xx、抛异常时回报 false",
     loadBody.slice(0, 400),
   );
@@ -353,6 +355,8 @@ async function main() {
   ok(/if \(failure !== null\) \{[^]{0,200}await load\(\)/.test(startBody), "卡片：发起请求失败后也重新读取");
   ok(/buildAgentCardView\(/.test(cardCode) && !cardCode.includes("上次 AI 分析已取消") && !cardCode.includes("AI 分析完成，结果已生成"), "卡片：状态文案只来自纯函数");
   ok(/setExpectedJobId\(body\.jobId\)/.test(startBody) && /data\?\.job\?\.jobId === expectedJobId/.test(cardCode), "卡片：读到作业号等于请求返回的作业号时结束「正在启动」");
+  ok(/if \(createdJobId && latest\?\.job && latest\.job\.jobId !== createdJobId\) \{ setClientStarting\(false\);/.test(startBody), "卡片：发起成功后读到的已是别人更新的一单时也结束「正在启动」（不会一直停住）");
+  ok(/\}, \[projectId, reportCanStart\]\);/.test(cardCode) && !/\[projectId, onCanStartChange\]/.test(cardCode), "卡片：回报回调放在 ref 里，读取函数不随父组件传的回调变化（不会反复读取）");
 
   // 一键分析发起
   const startFn = block(svc, svc.indexOf("Promise<StartTenderAnalysisResult> {", svc.indexOf("export async function startTenderWorkforceAnalysis")));
