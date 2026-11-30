@@ -160,6 +160,7 @@ export function RfqWebEntryDrawer({ open, onClose, projectId, entry, onChanged, 
         replyByText: entry.preview.replyBy ? `${monthDay(entry.preview.replyBy, entry.timeZone)}（截标日前留出余量）` : null,
         hasCloseDate: entry.bidPage?.hasCloseDate,
         stateEnabled: entry.state.enabled,
+        stateReason: entry.state.reason,
         stateMessage: entry.state.message,
       })
     : replyText;

@@ -218,6 +218,9 @@ const asyncChecks = (async () => {
   ok((await runSupplierSearch("org_fixture", "p_fixture", c.f)).kind === "error", "断网：归为没找成，不抛");
   const d = fake([{ status: 201, body: { run: { id: "run_2" } } }, { status: 409, body: { error: "running" } }]);
   ok((await runSupplierSearch("org_fixture", "p_fixture", d.f)).kind === "running", "执行回 409：这次搜索还在跑");
+  const c409 = fake([{ status: 409, body: { error: "该项目尚无可用的招标分析（REVIEW_REQUIRED/APPROVED）", code: "CANONICAL_REQUIREMENTS_UNAVAILABLE" } }]);
+  const o409 = await runSupplierSearch("org_fixture", "p_fixture", c409.f);
+  ok(c409.calls.length === 1 && o409.kind === "error" && o409.message === "项目还没有可用的招标分析，先到「招标要求」完成分析再来找", "建搜索那一步回 409（没有可用的招标分析）：不再执行，写没找成与中文原因，不写「还在跑」", o409);
   const e = fake([{ status: 201, body: {} }]);
   ok((await runSupplierSearch("org_fixture", "p_fixture", e.f)).kind === "error" && e.calls.length === 1, "建了但没拿到搜索号：不执行，归为没找成");
 
@@ -356,6 +359,7 @@ const asyncChecks = (async () => {
   const drawer = (o: Parameters<typeof entryFixture>[0]) => render(<RfqWebEntryDrawer open onClose={noop} projectId="p_fixture" entry={entryFixture(o)} onChanged={noop} onDecision={noop} v2Copy />);
   ok(drawer({ hasCloseDate: false }).includes(">请尽快（项目没有截标日）<"), "回复截止：没有截标日 → 请尽快（项目没有截标日）");
   ok(drawer({ hasCloseDate: true, state: { enabled: false, reason: "no_confirmed_requirements", message: "还没有已确认的要求，询价单会是空的。", action: null, warnings: [] } }).includes(">还算不出来：还没有已确认的要求，询价单会是空的。<"), "回复截止：有截标日、询价单没生成成功 → 还算不出来：原因");
+  ok(drawer({ hasCloseDate: true, state: { enabled: false, reason: "pending_approval", message: "第 1 轮还有一张待批准的发送卡，批准或驳回后才能开新一轮。", action: null, warnings: [] } }).includes(">请尽快<"), "回复截止：有截标日、因为轮次锁不可发 → 请尽快（锁的说明不是回复截止的原因）");
   ok(drawer({ hasCloseDate: true }).includes(">请尽快<"), "回复截止：有截标日、入口可发却没有日期 → 请尽快");
   ok(drawer({}).includes(">起草询价</h2>") || /<h2[^>]*>起草询价</.test(drawer({})), "新页面的抽屉标题叫「起草询价」（与表上的按钮同名）");
   ok(noticeOfDecision({ kind: "rejected", text: "已驳回，这一轮不会发出。需要的话重新「问供应商要价」。" }).text === "已驳回，这一轮不会发出。需要的话重新「起草询价」。" && noticeOfDecision({ kind: "sent", text: "已发出 2 封。" }).tone === "ok", "批准 / 驳回的结果放进表上方的提示，按钮名写成「起草询价」");
@@ -368,10 +372,12 @@ const asyncChecks = (async () => {
   const panelOld = render(<RfqApprovalPanel projectId="p_fixture" inquiryId="inq_fixture" roundNumber={1} approval={staleApproval} emails={staleEmails} onDone={noop} />);
   ok(panelV2.includes("「招标要求」") && !panelV2.includes("「需求」") && !panelV2.includes("问供应商要价") && panelV2.includes("「起草询价」"), "新页面的审批面板：附件命中身份的提前说明写「招标要求」与「起草询价」", panelV2.match(/data-testid="rfq-attachment-stale"[^<]*>([^<]*)/)?.[1]);
   ok(panelOld.includes("「需求」") && panelOld.includes("问供应商要价") && !panelOld.includes("「招标要求」"), "不传 v2Copy（改版前的页面、审批中心）：原样写「需求」与「问供应商要价」");
-  const expiredApproval = { ...staleApproval, status: "expired" } as never;
+  const expiredApproval = { ...staleApproval, status: "EXPIRED" } as never;
   const expV2 = render(<RfqApprovalPanel projectId="p_fixture" inquiryId="inq_fixture" roundNumber={1} approval={expiredApproval} emails={[]} onDone={noop} v2Copy />);
   const expOld = render(<RfqApprovalPanel projectId="p_fixture" inquiryId="inq_fixture" roundNumber={1} approval={expiredApproval} emails={[]} onDone={noop} />);
-  ok(!expV2.includes("问供应商要价") && (expOld.includes("问供应商要价") ? expV2.includes("起草询价") : true), "过期卡的状态说明：新页面写「起草询价」，改版前原样", { v2: expV2.includes("起草询价"), old: expOld.includes("问供应商要价") });
+  ok(expOld.includes("问供应商要价") && !expV2.includes("问供应商要价") && expV2.includes("「起草询价」"), "过期卡的状态说明：新页面写「起草询价」，改版前原样写「问供应商要价」", { v2: expV2.includes("起草询价"), old: expOld.includes("问供应商要价") });
+  const panelSrc = stripComments(read("src/components/inquiry/rfq-approval-panel.tsx"));
+  ok(/\{v2Copy \? askButtonCopyV2\(outcome\.text\) : outcome\.text\}/.test(panelSrc) && /v2Copy \? askButtonCopyV2\(statusNote\) : statusNote/.test(panelSrc), "审批面板的结果文字与状态说明在新页面上过一遍按钮名替换（改版前原样）");
 }
 
 // —— 11. 添加供应商的面板 ——
@@ -384,7 +390,7 @@ const asyncChecks = (async () => {
   ok(lib.includes("按名称搜") && lib.includes("正在读取…"), "从库里选：按名称搜");
   const src = stripComments(read("src/components/bid-page-v2/sourcing-step.tsx"));
   ok(/new URLSearchParams\(\{ orgId, status: "active", pageSize: "50" \}\)/.test(src) && /filter\(\(s\) => !existing\.has\(s\.id\)\)/.test(src), "库里只列在用的，排除已在表里的");
-  ok(/query\.trim\(\) \? SOURCING_TEXT\.libraryNoMatch : SOURCING_TEXT\.libraryEmpty/.test(src) && /libraryError \? \(/.test(src) && SOURCING_TEXT.libraryError === "供应商库没加载出来，请重试", "搜不到匹配、库是空的、没加载出来：三种写法");
+  ok(/query\.trim\(\) \? SOURCING_TEXT\.libraryNoMatch : library\.length > 0 \? SOURCING_TEXT\.libraryAllLinked : SOURCING_TEXT\.libraryEmpty/.test(src) && /libraryError \? \(/.test(src) && SOURCING_TEXT.libraryError === "供应商库没加载出来，请重试", "搜不到匹配、列出来的都已在本项目、库是空的、没加载出来：四种写法");
   ok(/noValidate/.test(src), "新建表单不让浏览器先弹它自己的提示（校验用同一份中文说明）");
   ok(!/\/api\/suppliers"?,\s*\{\s*method: "POST"/.test(src) && !/project-supplier-links|\/supplier-links/.test(src), "不调旧的建供应商、关联卡接口（只用本页的添加接口）");
 }

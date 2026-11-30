@@ -31,6 +31,7 @@ export const SOURCING_TEXT = {
   librarySearch: "按名称搜",
   libraryEmpty: "供应商库里没有可选的（已在本项目的不再列出）",
   libraryNoMatch: "没有找到匹配的供应商（已在本项目的不再列出）",
+  libraryAllLinked: "列出来的这些都已在本项目里，按名称搜可以找别的",
   libraryError: "供应商库没加载出来，请重试",
   loading: "正在读取…",
   retry: "重试",
@@ -293,15 +294,18 @@ export function parsePatchSupplierRequest(body: unknown): ParseResult<{ inUse: b
 
 /* ---------------------------- 回复截止与让系统去找 ---------------------------- */
 
+/** 入口不可发是因为询价单没生成成功的那几种原因（这时「回复截止」算不出来，原因就是入口那句） */
+export const BUILD_FAILURE_REASONS: ReadonlySet<string> = new Set(["no_confirmed_requirements", "sensitive_leak", "identity_leak"]);
+
 /**
  * 新页面抽屉的「回复截止」（spec `tender/rfq-web-entry`「新页面里的询价抽屉」）：
- * 有日期写日期；项目没有截标日 →「请尽快（项目没有截标日）」；有截标日、入口可发却没有日期（如离截标太近、算出的日子已过）→「请尽快」；
- * 有截标日、入口不可发（询价单没生成成功）→「还算不出来：」加入口的原因
+ * 有日期写日期；项目没有截标日 →「请尽快（项目没有截标日）」；有截标日、询价单没生成成功（入口原因是没有已确认的要求 / 含不能发的内容 /
+ * 含招标身份信息）→「还算不出来：」加入口的原因；其余没有日期的情形（入口可发却算不出日期，如离截标太近；或别的原因不可发）→「请尽快」
  */
-export function replyByTextV2(input: { replyByText: string | null; hasCloseDate: boolean | null | undefined; stateEnabled: boolean; stateMessage: string | null | undefined }): string {
+export function replyByTextV2(input: { replyByText: string | null; hasCloseDate: boolean | null | undefined; stateEnabled: boolean; stateReason?: string | null; stateMessage: string | null | undefined }): string {
   if (input.replyByText) return input.replyByText;
   if (input.hasCloseDate !== true) return SOURCING_TEXT.replyByNoClose;
-  if (input.stateEnabled) return SOURCING_TEXT.replyBySoon;
+  if (input.stateEnabled || !input.stateReason || !BUILD_FAILURE_REASONS.has(input.stateReason)) return SOURCING_TEXT.replyBySoon;
   return `还算不出来：${input.stateMessage?.trim() || "询价单没生成成功"}`;
 }
 

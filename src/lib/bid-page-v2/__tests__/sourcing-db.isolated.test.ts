@@ -574,6 +574,15 @@ async function main() {
     const dblAudits = (await linkAudits(P6)).length - audBeforeDouble;
     ok(dbl.every((r) => r.status === 200) && dblLinks === 1 && dblAudits === 1 && dbl.filter((r) => r.body.alreadyLinked === false).length === 1,
       "从库里选同一家并发三次：都 200、只有一张关联卡、一条审计（其余两次是已经在本项目里）", { statuses: dbl.map((r) => [r.status, r.body]), dblLinks, dblAudits });
+    // 并发：对一张「不用了」的卡同时从库里选三次（只有改卡、不会撞唯一键）——靠项目 + 供应商的锁：只改回一次、一条审计
+    const zRejDouble = await mkSupplier("不用了连点");
+    await mkLink(P6, zRejDouble, "rejected", { reason: "价格太高" });
+    const audBeforeRej = (await linkAudits(P6)).length;
+    const rejDbl = await Promise.all([addSupplier(P6, { supplierId: zRejDouble }), addSupplier(P6, { supplierId: zRejDouble }), addSupplier(P6, { supplierId: zRejDouble })]);
+    const rejLink = await db.projectSupplierLink.findFirst({ where: { projectId: P6, supplierId: zRejDouble } });
+    const rejAudits = (await linkAudits(P6)).length - audBeforeRej;
+    ok(rejDbl.every((r) => r.status === 200) && rejLink?.role === "candidate" && rejAudits === 1 && rejDbl.filter((r) => r.body.alreadyLinked === false).length === 1,
+      "对「不用了」的卡并发从库里选三次：都 200、改回在用一次、一条审计（其余两次是已经在本项目里）", { statuses: rejDbl.map((r) => [r.status, r.body]), role: rejLink?.role, rejAudits });
 
     /* ========================= 7. 改在用与不用了 ========================= */
     console.log("— 7. 改在用与不用了");

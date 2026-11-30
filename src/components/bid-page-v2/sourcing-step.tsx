@@ -814,7 +814,7 @@ export function AddSupplierPanel({
           ) : library === null ? (
             <p className="text-xs text-muted">{SOURCING_TEXT.loading}</p>
           ) : choices.length === 0 ? (
-            <p className="text-xs text-muted">{query.trim() ? SOURCING_TEXT.libraryNoMatch : SOURCING_TEXT.libraryEmpty}</p>
+            <p className="text-xs text-muted">{query.trim() ? SOURCING_TEXT.libraryNoMatch : library.length > 0 ? SOURCING_TEXT.libraryAllLinked : SOURCING_TEXT.libraryEmpty}</p>
           ) : (
             <ul className="max-h-56 divide-y divide-border/60 overflow-y-auto rounded-md border border-border">
               {choices.map((s) => (

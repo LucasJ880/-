@@ -192,8 +192,9 @@ const row = (supplierId: string, o: Partial<SourcingRow> = {}): SourcingRow => (
   ok(replyByTextV2({ replyByText: "12月20日（截标日前留出余量）", hasCloseDate: true, stateEnabled: true, stateMessage: "x" }) === "12月20日（截标日前留出余量）", "算得出 → 原来的写法");
   ok(replyByTextV2({ replyByText: null, hasCloseDate: false, stateEnabled: true, stateMessage: "x" }) === "请尽快（项目没有截标日）", "没有截标日 → 请尽快（项目没有截标日）");
   ok(replyByTextV2({ replyByText: null, hasCloseDate: undefined, stateEnabled: true, stateMessage: "x" }) === "请尽快（项目没有截标日）", "入口没给这一项 → 同上");
-  ok(replyByTextV2({ replyByText: null, hasCloseDate: true, stateEnabled: false, stateMessage: "还没有已确认的要求，询价单会是空的。" }) === "还算不出来：还没有已确认的要求，询价单会是空的。", "有截标日、入口不可发（询价单没生成成功）→ 还算不出来：入口的原因");
-  ok(replyByTextV2({ replyByText: null, hasCloseDate: true, stateEnabled: false, stateMessage: "  " }) === "还算不出来：询价单没生成成功", "原因是空的 → 询价单没生成成功");
+  ok(replyByTextV2({ replyByText: null, hasCloseDate: true, stateEnabled: false, stateReason: "no_confirmed_requirements", stateMessage: "还没有已确认的要求，询价单会是空的。" }) === "还算不出来：还没有已确认的要求，询价单会是空的。", "有截标日、询价单没生成成功（没有已确认的要求）→ 还算不出来：入口的原因");
+  ok(replyByTextV2({ replyByText: null, hasCloseDate: true, stateEnabled: false, stateReason: "identity_leak", stateMessage: "  " }) === "还算不出来：询价单没生成成功", "原因是空的 → 询价单没生成成功");
+  ok(replyByTextV2({ replyByText: null, hasCloseDate: true, stateEnabled: false, stateReason: "pending_approval", stateMessage: "第 1 轮还有一张待批准的发送卡，批准或驳回后才能开新一轮。" }) === "请尽快", "有截标日、因为别的原因不可发（如轮次锁）→ 请尽快，不把锁的说明当成回复截止的原因");
   ok(replyByTextV2({ replyByText: null, hasCloseDate: true, stateEnabled: true, stateMessage: "将从 rfq@fixture.test 发出 · 已确认要求 3 条 · 回复截止：请尽快" }) === "请尽快", "有截标日、入口可发却没有日期（如离截标太近）→ 请尽快，不把可发时的说明当成原因");
 }
 
@@ -257,6 +258,10 @@ const row = (supplierId: string, o: Partial<SourcingRow> = {}): SourcingRow => (
   ok(audits.length === 4 && slotsLiteral && audits.every((a) => /afterData:\s*\{/.test(a)), "新写的四处审计，两个槽位都是对象字面量（FIX-26 审计守卫）", audits.length);
   ok(!/unitPrice|totalPrice|price|amount/i.test(audits.join("\n")), "审计不记报价或金额");
   ok(!/notif|sendMail|gmail|createApproval|ApprovalRequest|llm|openai|anthropic/i.test(service), "服务不发通知、不建审批卡、不调用模型");
+  ok(/advisoryLock\(tx, `bid-page-supplier:\$\{orgId\}:\$\{createHash\("sha256"\)\.update\(emailKey\)\.digest\("hex"\)\}`\)/.test(service) && !/bid-page-supplier:\$\{orgId\}:\$\{emailKey\}/.test(service), "按邮箱取的锁用邮箱的 sha256，键里不带明文邮箱");
+  ok(/export async function addSupplierToProject[\s\S]*?e\.code === "P2002"\) return addSupplierOnce\(input\)/.test(service) && /export async function setSupplierInUse[\s\S]*?e\.code === "P2002"\) return setInUseOnce\(input\)/.test(service), "添加与改状态撞唯一键都重走一遍");
+  const routes = ["src/app/api/projects/[id]/bid-page/suppliers/route.ts", "src/app/api/projects/[id]/bid-page/suppliers/[supplierId]/route.ts"].map((f) => stripComments(read(f)));
+  ok(routes.every((r) => /console\.error\([^)]*logSafe\(e\)\)/.test(r) && !/console\.error\([^;]*e\.message/.test(r)) && /return `\$\{e\.name\} \$\{e\.code\}`/.test(service), "两个写接口的出错日志只记错误类型与库错误码（logSafe），不记 message");
 }
 
 console.log(`\n结果：${pass} 通过，${fail} 失败`);
