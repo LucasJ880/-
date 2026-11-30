@@ -4,8 +4,8 @@
 |---|---|
 | TASKFLOW | BIDPAGE-2（Phase F（续）：标书与报价页改版） |
 | 任务书 | `docs/QINGYAN_BIDPAGE_BID_QUOTE_REDESIGN_TASKBRIEF.md` 的「BIDPAGE-2」、验收 2 与 9、不确定处 3、附录 C 决定 A / C |
-| OpenSpec change | `openspec/changes/bid-page-sourcing-step/`：新能力 `tender/bid-page-sourcing`（22 条）；改 `tender/bid-page` 3 条、`tender/rfq-supplier-attachment` 3 条、`tender/supplier-identity-guard` 1 条；加 `tender/rfq-web-entry` 2 条 |
-| 合并 | #608（合并提交写在归档 PR 与交接里） |
+| OpenSpec change | `openspec/changes/archive/2026-11-30-bid-page-sourcing-step/`（已归档）：新能力 `tender/bid-page-sourcing`（22 条）；改 `tender/bid-page` 3 条、`tender/rfq-supplier-attachment` 3 条、`tender/supplier-identity-guard` 1 条；加 `tender/rfq-web-entry` 2 条 |
+| 合并 | #608，2026-11-30 02:45 UTC 合并（merge commit `959a6352`）；GitHub CI 在 PR 头 `4d56c6b7` 上通过 |
 | 基线 | 开工时 origin/main 是 `6caa3a99`（#604，BIDPAGE-5 归档合并后）。之后合入 main 三次（都用合并，不变基、不强推）：`32b745c8` 合入 `53d7fcb0`（TREE-4 #594 代码、#605 归档，研究树，与本 change 不交叉）；`92779811` 合入 `ce5cb3bb`（CHAIN-2e #556：`resolveQuoteCapabilities` 签名改成 `{ finance }`，本 change 的 `amounts-gate.ts` 随之改成与汇总接口同一写法）；`d8f3110e` 合入 `ddedf833`（FIX-26 #588、FIX-20 #607 与归档 #609；FIX-26 的全仓审计守卫 `audit-detail-redaction.test.ts` 对本 change 新加的四处审计 42/0 通过）。`d8f3110e` 之后 main 又进了 `75445b29`（#611，FIX-26 归档，只有文档与规格）：本地试合无冲突、`docs/` `openspec/` 以外无差异，主规格 strict 171/171，以 PR 头合并。 |
 | 开关 | `TENDER_BID_PAGE_V2_ENABLED` + `TENDER_BID_PAGE_V2_ORG_ALLOWLIST`，默认关，与 BIDPAGE-1 / 3 / 4 / 5 / 6 同一组 |
 
