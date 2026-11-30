@@ -8,6 +8,7 @@
 import { db } from "@/lib/db";
 import { createCompletionDetailed, type DetailedCompletionResult } from "@/lib/ai/client";
 import { getIntelligenceReportConfig } from "@/lib/ai/config";
+import { isTenderPackageDocument } from "./document-source";
 import {
   type IntelligenceResult,
   PROMPT_VERSION,
@@ -162,6 +163,19 @@ export async function generateProjectIntelligence(projectId: string): Promise<vo
 
   // ── 读取文档 ──────────────────────────────────────────────
 
+  // FIX-19：只把招标文件包认的文件交给模型（src/lib/files/document-source.ts），系统生成的文件、
+  // 客户报价、报价导入、投标准备清单都不读。先取候选的来源与存储地址按同一判定过滤，再取前 10 份的正文，
+  // 这样 10 个名额只给招标文件
+  const candidates = await db.projectDocument.findMany({
+    where: { projectId, parseStatus: "done" },
+    select: { id: true, source: true, blobUrl: true, url: true, contentHash: true },
+    orderBy: { createdAt: "asc" },
+  });
+  const documentIds = candidates
+    .filter(isTenderPackageDocument)
+    .slice(0, 10)
+    .map((d) => d.id);
+
   const project = await db.project.findUnique({
     where: { id: projectId },
     select: {
@@ -169,10 +183,7 @@ export async function generateProjectIntelligence(projectId: string): Promise<vo
       name: true,
       description: true,
       documents: {
-        where: {
-          parseStatus: "done",
-          source: { not: "ai_checklist" },
-        },
+        where: { id: { in: documentIds } },
         select: { title: true, contentText: true, aiSummaryJson: true },
         orderBy: { createdAt: "asc" },
         take: 10,

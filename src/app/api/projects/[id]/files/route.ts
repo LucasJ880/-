@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { isProxyUrl, putPrivateBlob, toProxyUrl } from "@/lib/files/blob-access";
 import { db } from "@/lib/db";
 import { canParseFileType } from "@/lib/files/parse-content";
+import { USER_UPLOAD_SOURCE } from "@/lib/files/document-source";
 import { validateUploadedFileAsync } from "@/lib/files/upload-guard";
 import { requireProjectReadAccess } from "@/lib/projects/access";
 import { notifyProjectFilesUploaded } from "@/lib/notifications/collab/files-notify";
@@ -169,7 +170,7 @@ export async function POST(
           blobUrl: blob.proxyUrl,
           fileType: ext,
           fileSize: file.size,
-          source: "upload",
+          source: USER_UPLOAD_SOURCE,
           uploadedById: user.id,
           parseStatus: parsable ? "pending" : "done",
         },

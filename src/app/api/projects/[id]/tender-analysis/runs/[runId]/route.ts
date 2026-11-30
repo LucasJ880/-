@@ -19,6 +19,7 @@ import {
 import { CHINESE_REPORT_CHAPTERS } from "@/lib/tender-auto-analysis/constants";
 import { isTenderPackageAiExperienceEnabled } from "@/lib/tender-auto-analysis/auto-flags";
 import { getPackageCoverage } from "@/lib/tender-auto-analysis/package-coverage";
+import { packageDocumentRoleLabel } from "@/lib/tender-auto-analysis/display-labels";
 import { readAnalystSynthesis } from "@/lib/tender-analyst/contract";
 
 /**
@@ -58,7 +59,8 @@ export async function GET(
         select: {
           documentId: true,
           role: true,
-          document: { select: { title: true, pageCount: true } },
+          // 来源、存储地址、链接、指纹只用来判角色标签（FIX-19），不进响应
+          document: { select: { title: true, pageCount: true, source: true, blobUrl: true, url: true, contentHash: true } },
         },
       },
     },
@@ -119,26 +121,6 @@ export async function GET(
   );
   const sourceOpts = { documentTitleById };
 
-  const roleLabelOf = (role: string) => {
-    switch (role) {
-      case "ADDENDUM":
-        return "补遗";
-      case "ATTACHMENT":
-      case "SUPPLEMENT":
-        return "附件";
-      case "PRICING":
-        return "报价";
-      case "FORM":
-        return "表格";
-      case "DRAWING":
-        return "图纸";
-      case "UNKNOWN":
-        return "未分类";
-      default:
-        return "主文件";
-    }
-  };
-
   // Analyst 层（EXPERIENCE flag ON 且 run 带 synthesis 时才进入新 UX；
   // 旧 run / flag OFF → analystSynthesis:null，前端安全 fallback legacy 视图）
   const experienceEnabled = isTenderPackageAiExperienceEnabled({ orgId });
@@ -182,7 +164,7 @@ export async function GET(
     documents: run.documents.map((d) => ({
       documentId: d.documentId,
       role: d.role,
-      roleLabel: roleLabelOf(d.role),
+      roleLabel: packageDocumentRoleLabel(d.role, d.document),
       title: d.document.title,
       pageCount: d.document.pageCount,
     })),

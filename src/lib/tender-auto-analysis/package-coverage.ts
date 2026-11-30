@@ -8,6 +8,7 @@
  */
 
 import { db } from "@/lib/db";
+import { USER_UPLOAD_SOURCE, isTenderPackageDocument } from "@/lib/files/document-source";
 import { isAnalyzableFileType } from "./enqueue-helpers";
 import { PACKAGE_ANALYSIS_MAX_PDF_PAGES } from "./page-parse";
 import type { AnalystCoverage } from "@/lib/tender-analyst/contract";
@@ -19,8 +20,16 @@ export type CoverageRow = {
   parseStatus: string;
   /** 是否进入最新分析 run 的文档集 */
   analyzed: boolean;
-  /** 文档来源；非用户上传（如 ai_checklist 系统生成物）不计入 uploaded/excluded */
+  /**
+   * 文档来源；不属于招标文件包的（系统生成的文件、报价导入、投标准备清单、没有内容的外部链接）
+   * 不计入 uploaded/excluded（FIX-19，与选包同一判定，见 src/lib/files/document-source.ts）。
+   * 纯函数调用没给（或为 null）时按上传算；库里这一列非空，取数一定带上。
+   */
   source?: string | null;
+  /** 存储地址、文件链接、内容指纹：旧数据兜底（来源为 external_link 的旧上传）要用 */
+  blobUrl?: string | null;
+  url?: string | null;
+  contentHash?: string | null;
   title?: string | null;
   contentHashReady?: boolean;
   pageCount?: number | null;
@@ -72,9 +81,14 @@ const REASON_LABEL: Record<string, string> = {
 export function summarizePackageCoverage(
   rows: ReadonlyArray<CoverageRow>,
 ): PackageCoverage {
-  // 系统生成物（ai_checklist 等）不是用户上传的源文件，不计入覆盖分母
-  const userRows = rows.filter(
-    (r) => r.source == null || r.source === "upload",
+  // 不属于招标文件包的文件（系统生成物、报价导入等）不是用户上传的源文件，不计入覆盖分母（FIX-19）
+  const userRows = rows.filter((r) =>
+    isTenderPackageDocument({
+      source: r.source ?? USER_UPLOAD_SOURCE,
+      blobUrl: r.blobUrl,
+      url: r.url,
+      contentHash: r.contentHash,
+    }),
   );
   const uploaded = userRows.length;
   const excludedReasons: Record<string, number> = {};
@@ -191,6 +205,8 @@ export async function getPackageCoverage(
         parseStatus: true,
         parseError: true,
         source: true,
+        blobUrl: true,
+        url: true,
         contentHash: true,
         pageCount: true,
       },
@@ -210,6 +226,9 @@ export async function getPackageCoverage(
       parseStatus: r.parseStatus,
       parseError: r.parseError,
       source: r.source,
+      blobUrl: r.blobUrl,
+      url: r.url,
+      contentHash: r.contentHash,
       contentHashReady: Boolean(r.contentHash),
       pageCount: r.pageCount,
       analyzed: analyzedIds.has(r.id),
