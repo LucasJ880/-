@@ -46,7 +46,13 @@ PR：（开 PR 后填）。任务书：`docs/QINGYAN_TREE_RESEARCH_TREE_TASKBRIE
 
 ## 4. 门禁
 
-（全量门禁由主会话在新库上跑，结果补在这里。）
+在干净 worktree、新建空库上跑（`prisma migrate deploy` → `npm test` → 去掉库变量的 `npm run test:ci` → typecheck → `lint:baseline` → 测试注册 → 运行时架构 → openspec 两项）。比法按交接 D-27。
+
+| 一遍 | 提交 | 基于 main | `npm test` | 失败项 | 其余各项 |
+|---|---|---|---|---|---|
+| 全量 | `473ebe41` | `5c9fc938`（TREE-5 归档 #616） | 781/791 | 10（与 TREE-5 合并前最后一遍全量 `9326cd25` 的 10 项逐条相同） | `test:ci`、typecheck、`lint:baseline`、测试注册、运行时架构、openspec 与主规格严格全过 |
+
+「同一 main」：把这 10 项在 main `5c9fc938` 上逐个单独跑一遍：9 项单独跑也失败；Autopilot A2-P0 单独跑能过、只在整遍里失败（与先后顺序有关，main `a0b13e53` 与 TREE-5 分支上单独跑也是这样，见 TREE-5 报告 §4）。10 项都是 main 上原有的（Autopilot A2-P0、Phase3A-3、Phase3A-4 ×2、Phase3A-5、报价 PDF 分页、Sunny 工艺单 DB、T4 授标矩阵、RFQ-AUTO-2、MAIL-2），与本 change 无关。
 
 ## 5. 多维审查
 
@@ -122,4 +128,4 @@ PR：（开 PR 后填）。任务书：`docs/QINGYAN_TREE_RESEARCH_TREE_TASKBRIE
 
 ## 9. 回退办法
 
-revert 本 PR（无迁移）：接口、页面、卡片入口、分支读补页、核对的新状态一起去掉；已写的审计行与私有文件存储里的补页文件留着无害（没有代码再读它们），需要时按 `projects/<项目>/research-intake/` 前缀删。若某环境已打开开关，先关开关再 revert。
+revert 本 PR（无迁移）：接口、页面、卡片入口、分支读补页、核对的新状态一起去掉；已写的审计行与私有文件存储里的补页文件留着无害（没有代码再读它们），需要时按 `research-intake-text/<项目>/`（正文）与 `projects/<项目>/research-intake/`（截图与 PDF 原文件）两个前缀删。若某环境已打开开关，先关开关再 revert。
