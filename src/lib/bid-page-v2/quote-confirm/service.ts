@@ -348,7 +348,7 @@ export async function buildOurBidLine(projectId: string, bid: TenderBidResolutio
         orderBy: { createdAt: "desc" },
         select: { userId: true, createdAt: true },
       }),
-      db.projectQuote.findFirst({ where: { id: q.id, projectId }, select: { approvedById: true, approvedAt: true, engineJson: true, quoteType: true } }),
+      db.projectQuote.findFirst({ where: { id: q.id, projectId }, select: { approvedById: true, approvedAt: true, engineJson: true, quoteType: true, name: true } }),
     ]);
     const whoId = audit?.userId ?? row?.approvedById ?? null;
     const when = audit?.createdAt ?? row?.approvedAt ?? null;
@@ -356,7 +356,8 @@ export async function buildOurBidLine(projectId: string, bid: TenderBidResolutio
     return {
       status: "AUTHORITATIVE",
       quoteId: q.id,
-      name: quoteDisplayName({ name: q.name, quoteNumber: q.quoteNumber, quoteType: q.quoteType }),
+      // 用库里这份报价自己的名称：`q.name` 在名称为空时是内部标题（如「PROJECT_SUPPLY_INSTALL v1」），不能上页面（BIDPAGE-8b）
+      name: quoteDisplayName({ name: row?.name ?? null, quoteNumber: q.quoteNumber, quoteType: q.quoteType }),
       version: q.version,
       quoteStatus: q.status,
       sellingPrice: q.sellingPrice,

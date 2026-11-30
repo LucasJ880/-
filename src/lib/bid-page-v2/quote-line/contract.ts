@@ -409,9 +409,16 @@ export const createQuoteRequestSchema = z.object({
 /** 报价类型 → 中文（列表、编辑器里报价没起名字时用） */
 export const QUOTE_TYPE_ZH: Record<string, string> = { SUPPLY_ONLY: "只供货", PROJECT_SUPPLY_INSTALL: "供货加安装", STANDING_OFFER: "长期供货协议" };
 
-/** 报价显示名：有名字用名字；没有就用「业务类型 + 报价 · 报价编号」（不显示内部标题，那里可能是英文类型码） */
+/**
+ * 名称是不是系统拼的标题（`${quoteType} v1` 这类英文类型码 + 版本）。专业模式读接口在名称为空时把标题当名称给页面，
+ * 专业模式页保存时又原样写回，所以库里的名称也可能是它（BIDPAGE-8b）。
+ */
+export const isAutoQuoteTitle = (title: string | null | undefined, quoteType: string): boolean => !!title && new RegExp(`^${quoteType} v\\d+$`).test(title);
+
+/** 报价显示名：有名字用名字；没有、或名字就是系统拼的标题时，用「业务类型 + 报价 · 报价编号」（不显示内部标题，那里是英文类型码） */
 export function quoteDisplayName(q: { name: string | null; quoteNumber: string | null; quoteType: string }): string {
-  if (q.name?.trim()) return q.name.trim();
+  const name = q.name?.trim();
+  if (name && !isAutoQuoteTitle(name, q.quoteType)) return name;
   const kind = `${QUOTE_TYPE_ZH[q.quoteType] ?? ""}报价`;
   return q.quoteNumber ? `${kind} · ${q.quoteNumber}` : kind;
 }
