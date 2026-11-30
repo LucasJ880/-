@@ -19,7 +19,7 @@
 - [x] 1.1 记基线，再写两个测试，在改动前的代码上各跑一遍。
   - 基线：跑一遍要触碰的模块已注册的测试，记下各自的通过数。范围是 `scripts/test-all.sh` 里 `src/lib/tender-workforce/`、`src/lib/tender-auto-analysis/`（含 FIX-13 的 `package-coverage.test.ts`、`requirement-batch-confirm.test.ts`）、`src/lib/navigation/__tests__/entry-visibility.test.ts`、`src/components/project-detail/__tests__/tender-detail-ia.test.ts`、`src/lib/tender-next-step/__tests__/web-next-step.test.ts`、`src/lib/tender-submission-checklist/__tests__/checklist.test.ts`、`src/lib/projects/__tests__/project-routes-guard.test.ts`（FIX-21）的条目。
   - 写 `src/lib/tender-workforce/__tests__/single-entry.test.ts`（纯函数、颜色类、接线断言，按 design D14 第 1 层），注册进 `scripts/test-all.sh` 和 `scripts/test-ci-unit.sh`。
-  - 写 `src/lib/tender-workforce/__tests__/single-entry-db.isolated.test.ts`（D14 第 2 层的 11 组用例；当招标文件建的每一份 `ProjectDocument` 都写 `source: "upload"`），注册进 `scripts/test-all.sh`：隔离库执行，没有隔离库时跳过。新模块用动态 import，改动前以「找不到模块 / 字段」的失败报出，不整个崩掉。
+  - 写 `src/lib/tender-workforce/__tests__/single-entry-db.isolated.test.ts`（D14 第 2 层的 12 组用例；当招标文件建的每一份 `ProjectDocument` 都写 `source: "upload"`），注册进 `scripts/test-all.sh`：隔离库执行，没有隔离库时跳过。新模块用动态 import，改动前以「找不到模块 / 字段」的失败报出，不整个崩掉。
   - verify：
     - 改动前 `npx tsx src/lib/tender-workforce/__tests__/single-entry.test.ts` 退出码非 0，输出里报出 `primary`、`auto-enqueue:`、发起时没有查旧管线、没有 `lock_timeout`、卡片在 `enabled=false` 时不回报；
     - 隔离库上互斥、等锁超时、自动入队、`starting`、关了开关的用例失败；
@@ -57,10 +57,9 @@
   - 纯函数覆盖：状态行、说明、按钮、文件提示、「正在启动…」、「上一次分析已取消，新的分析没能启动」、过不了用户级开关时的那一行（有一次分析在跑时换一句）；面板这一侧的 D2 表（旧入口、空态说明、「还没纳入」那句）；FIX-20 已加的重试句、受阻句、「综合汇总未生成」那句逐字搬进来。
   - 卡片改动：
     - 只调用这个纯函数；
-    - 点下去即进入正在启动，读到作业号等于请求返回的作业号时结束；
-    - 请求失败后也重新读取；
+    - 点下去即进入正在启动，请求成功之后开始的任何一次读取成功时结束（第一轮修订 A2）；请求失败时先重新读取，读完才同时写入失败原因、结束正在启动（第二轮修订 X3）；这段状态转移在纯函数 `reduceCardStart`，组件只留接线（第二轮修订 X2）；
     - `starting` 为真时每 8 秒轮询；
-    - 每次读完把 `canStart` 回报给面板：`enabled=false` 的提前返回之前、非 2xx、抛异常时都回报 false；
+    - 每次读完把 `canStart` 回报给面板：`enabled=false` 的提前返回之前回报 false；非 2xx、抛异常时只有还没读到过数据才回报 false，读到过就保留上一次的回报（`cardReportOnLoadFailure`，第二轮修订 X4）；
     - 按钮与颜色按 D12 改；
     - 「查看执行详情」那一行不动。
   - `job-failure-surfacing.test.ts:122-125` 的三条卡片断言（连同 FIX-20 加的卡片断言 `:129-133`）改为对纯函数做用例，意思不变。
@@ -107,8 +106,9 @@
     - 查该项目 16:27 前后的 TenderAnalysisRun：`analysisVersion`、`status`、`createdById`、`createdAt`、`supersedesRunId`；
     - 查招投标作业 AgentRun：`metadata.requestId` 是 UUID 的是卡片发起的，以 `auto-enqueue:` 开头的是自动入队；再看 `createdAt`、`metadata.initiatedByUserId`；
     - 查 Vercel 日志：16:27 前后的 `POST /api/projects/<id>/tender-analysis/package`（看 action）、`POST …/tender-analysis/agent`、`POST …/files`，以及 `[tender-auto-analysis] auto-enqueue outcome` 日志行。
-  - `docs/acceptance/fix-18/prod-check.sql`：`BEGIN READ ONLY` 开头、`ROLLBACK` 结尾，中间只有 SELECT，按 design「Migration Plan」第 3 步写三条：
+  - `docs/acceptance/fix-18/prod-check.sql`：`BEGIN READ ONLY` 开头、`ROLLBACK` 结尾，中间只有 SELECT，按 design「Migration Plan」第 3 步写三条（第二轮修订加第 1b 条）：
     1. 部署时同一项目两条流程都有进行中的单（只输出项目号，不输出项目名；非一键分析版本、PENDING / EXTRACTING / ANALYZING 的 `TenderAnalysisRun`，与同一项目处于活跃阻断集的招投标作业 `AgentRun`）；
+    1b. 部署时同一项目旧管线有一单失败待重试（非一键分析版本、FAILED、尝试次数 < 5），招投标作业又在活跃阻断集里（只出项目号与状态；定时任务部署后照样会重试那一单，查到了交 Lucas 定取消哪一单）；
     2. 同一项目有两份及以上 REVIEW_REQUIRED 的 `TenderAnalysisRun`；
     3. 16:27 那个项目前后的 `TenderAnalysisRun` 与招投标作业（上面核实方法的前两条）。
   - `docs/QINGYAN_MUSE_BRIDGE_TASKFLOW.md`：FIX 序列里加 FIX-18 一行，状态 `[~]`。同时登记 7 条后续任务，各一行，编号写「待定」，状态 `[ ]`：
@@ -124,6 +124,15 @@
     - `docs/acceptance/fix-18/prod-check.sql` 存在，除 `BEGIN READ ONLY` / `ROLLBACK` 外只有 SELECT；
     - `grep -n "^| FIX-18 |" docs/QINGYAN_MUSE_BRIDGE_TASKFLOW.md` 有一行、状态为 `[~]`；FIX-12 那一行不动（由归档 PR #545 修）；
     - `grep -c "| 待定 |" docs/QINGYAN_MUSE_BRIDGE_TASKFLOW.md` 不少于（开工前提记下的条数 + 7）= 72 + 7 = 79。
+
+- [x] 5.3 第二轮修订（挑错复核后，协调会话清单 `fix18-fixlist2.md` X1–X9）。
+  - X1：`trigger-service.ts` 停掉失败待重试之后无条件再查一次旧管线在不在跑（design D6）；加测试注入口 `runTenderStartBeforeSupersedeHookForTests` / `setTenderStartBeforeSupersedeHookForTests`（只在 `NODE_ENV=test` 生效）；隔离库第 2 组补交错用例（「开始」「重新分析」各一次）。
+  - X2 / X3 / X4：`agent-card-view.ts` 加 `reduceCardStart` 与 `cardReportOnLoadFailure`，卡片改用 `useReducer` 接线（design D2 / D10 / D11）。
+  - X5：卡片接口算文件提示时「有一次分析在跑」改为旧管线在跑或作业排队 / 分析中（`TENDER_JOB_RUNNING_STATUSES`、`hasWorkforceJobRunning`，design D13）。
+  - X6：单测与隔离库各补能抓住复核存活变异的用例（design D14）。
+  - X7：`prod-check.sql` 加第 1b 段；新增 `src/lib/tender-workforce/__tests__/prod-check-fix18-db.isolated.test.ts` 并注册。
+  - X8 / X9：报告、design、proposal、TASKFLOW 的陈旧文案与组数；面板接线断言不再要求两句相邻。
+  - verify：`single-entry.test.ts`、隔离库 `single-entry-db.isolated.test.ts` 与 `prod-check-fix18-db.isolated.test.ts` 通过，交错用例在改动前的写法上失败；5.1 的门禁全部重跑；复核存活的变异在副本里复跑都被抓住（报告 §20）。
 
 ## Workflow follow-up
 
