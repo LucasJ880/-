@@ -95,7 +95,9 @@ async function main() {
       ok(!rules.isWorkforceJobBlocking(s, true) && !rules.isWorkforceJobBlocking(s, false), `D5：作业 ${String(s)} 不算在跑`);
     }
     // 挑错复核 F8：卡片接口算文件提示时的「作业在跑」= 卡片显示「已排队 / 分析中」、没有发起按钮的那几种状态
-    {
+    if (!Array.isArray(rules.TENDER_JOB_RUNNING_STATUSES)) {
+      ok(false, "single-entry-rules.ts 导出 TENDER_JOB_RUNNING_STATUSES（改动前没有）");
+    } else {
       const { projectJobStatus } = await import("@/lib/workforce-runtime/read-model/projection");
       const running = [...rules.TENDER_JOB_RUNNING_STATUSES];
       ok(
@@ -211,7 +213,9 @@ async function main() {
       updateArgs[0],
     );
     // X1 的测试注入口：生产（NODE_ENV 不是 test）调用是空操作，设置函数直接抛错
-    {
+    if (typeof S.setTenderStartBeforeSupersedeHookForTests !== "function" || typeof S.runTenderStartBeforeSupersedeHookForTests !== "function") {
+      ok(false, "single-entry.ts 导出 D6 测试注入口（改动前没有）");
+    } else {
       const prevEnv = process.env.NODE_ENV;
       let hookCalls = 0;
       const env = process.env as Record<string, string | undefined>;
@@ -318,7 +322,9 @@ async function main() {
     );
 
     // 「正在启动 / 启动失败」状态转移（纯函数 reduceCardStart，挑错复核 F2 / F4）
-    {
+    if (typeof V.reduceCardStart !== "function") {
+      ok(false, "agent-card-view.ts 导出 reduceCardStart（改动前没有）");
+    } else {
       const R = V.reduceCardStart;
       const err = { message: "启动 AI 分析失败，请稍后重试", jobId: "job_0" };
       const afterClick = R({ starting: false, endAfterSeq: null, startError: err }, { type: "click" });
@@ -458,20 +464,24 @@ async function main() {
       !V.cardCanStartReport(null) && !V.cardCanStartReport(payload({ enabled: false, canStart: true })) && !V.cardCanStartReport(payload({ canStart: false })) && V.cardCanStartReport(payload({ canStart: true })),
       "卡片回报：接口失败 / enabled=false / canStart=false 都回报 false",
     );
-    ok(V.cardReportOnLoadFailure(false) === false, "卡片读取失败、还没读到过数据：回报 false（面板显示旧按钮）");
-    ok(V.cardReportOnLoadFailure(true) === null, "卡片读取失败、已经读到过数据：不回报，保留上一次（卡片还有按钮时面板不多出一套旧按钮，挑错复核 F5）");
-    {
-      // 按面板纯函数走一遍：能用卡片发起的人读到过数据后，一次读取失败不让旧按钮冒出来
-      let report: boolean | null = null;
-      report = V.cardCanStartReport(payload({ canStart: true }));
-      const failReport = V.cardReportOnLoadFailure(true);
-      if (failReport !== null) report = failReport;
-      const entryAfterFail = V.buildPanelEntryView({ listState: "loaded", agentCardEnabled: true, cardReport: report, hasCard: true });
-      let firstReport: boolean | null = null;
-      const firstFail = V.cardReportOnLoadFailure(false);
-      if (firstFail !== null) firstReport = firstFail;
-      const entryFirstFail = V.buildPanelEntryView({ listState: "loaded", agentCardEnabled: true, cardReport: firstReport, hasCard: true });
-      ok(!entryAfterFail.showLegacyEntry && entryFirstFail.showLegacyEntry, "读到过数据后读取失败：面板仍不显示旧按钮；第一次就读取失败：面板显示旧按钮", { entryAfterFail, entryFirstFail });
+    if (typeof V.cardReportOnLoadFailure !== "function") {
+      ok(false, "agent-card-view.ts 导出 cardReportOnLoadFailure（改动前没有）");
+    } else {
+      ok(V.cardReportOnLoadFailure(false) === false, "卡片读取失败、还没读到过数据：回报 false（面板显示旧按钮）");
+      ok(V.cardReportOnLoadFailure(true) === null, "卡片读取失败、已经读到过数据：不回报，保留上一次（卡片还有按钮时面板不多出一套旧按钮，挑错复核 F5）");
+      {
+        // 按面板纯函数走一遍：能用卡片发起的人读到过数据后，一次读取失败不让旧按钮冒出来
+        let report: boolean | null = null;
+        report = V.cardCanStartReport(payload({ canStart: true }));
+        const failReport = V.cardReportOnLoadFailure(true);
+        if (failReport !== null) report = failReport;
+        const entryAfterFail = V.buildPanelEntryView({ listState: "loaded", agentCardEnabled: true, cardReport: report, hasCard: true });
+        let firstReport: boolean | null = null;
+        const firstFail = V.cardReportOnLoadFailure(false);
+        if (firstFail !== null) firstReport = firstFail;
+        const entryFirstFail = V.buildPanelEntryView({ listState: "loaded", agentCardEnabled: true, cardReport: firstReport, hasCard: true });
+        ok(!entryAfterFail.showLegacyEntry && entryFirstFail.showLegacyEntry, "读到过数据后读取失败：面板仍不显示旧按钮；第一次就读取失败：面板显示旧按钮", { entryAfterFail, entryFirstFail });
+      }
     }
 
     // 面板 D2 表
