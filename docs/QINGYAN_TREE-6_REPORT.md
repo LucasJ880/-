@@ -1,6 +1,6 @@
 # TREE-6 报告 — 一键送页（`research-page-intake`）
 
-PR：[LucasJ880/-#617](https://github.com/LucasJ880/-/pull/617)。任务书：`docs/QINGYAN_TREE_RESEARCH_TREE_TASKBRIEF.md`「TREE-6」、判断点 7（书签小工具加粘贴框，插件以后再说）、「不确定处」第 11 条与验收第 11 条。四件套：`openspec/changes/research-page-intake/`（新能力 `tender/research-intake` 15 条 Requirement；`tender/research-tree` 改 2 条、加 1 条；`tender/research-verify` 改 1 条、加 2 条；`tender/research-view` 加 3 条；`navigation/route-gate` 加 1 条）。开关 `TENDER_RESEARCH_TREE_ENABLED` 默认关，**开关关时卡片不出现、补页接口 404、补页页面找不到**。
+PR：[LucasJ880/-#617](https://github.com/LucasJ880/-/pull/617)，2026-11-30 合并（合并提交 `385da89c`，PR 头 `b14bf736`）；四件套已归档到 `openspec/changes/archive/2026-11-30-research-page-intake/`，规格进 `openspec/specs/tender/research-intake/spec.md`（新）与 `research-tree`、`research-verify`、`research-view`、`navigation/route-gate`。任务书：`docs/QINGYAN_TREE_RESEARCH_TREE_TASKBRIEF.md`「TREE-6」、判断点 7（书签小工具加粘贴框，插件以后再说）、「不确定处」第 11 条与验收第 11 条。四件套：`openspec/changes/research-page-intake/`（新能力 `tender/research-intake` 15 条 Requirement；`tender/research-tree` 改 2 条、加 1 条；`tender/research-verify` 改 1 条、加 2 条；`tender/research-view` 加 3 条；`navigation/route-gate` 加 1 条）。开关 `TENDER_RESEARCH_TREE_ENABLED` 默认关，**开关关时卡片不出现、补页接口 404、补页页面找不到**。
 
 ## 1. 做了什么
 
