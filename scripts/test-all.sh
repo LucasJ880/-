@@ -605,6 +605,8 @@ run_test "FIX-17 项目文件目录下每个接口先过项目权限检查（守
 run_test "FIX-17 项目文件删除与逐步处理的项目权限 DB+HTTP（401 / 403 / 404 / 被拒不改数据不删原文件；隔离库执行，否则跳过）" "NODE_ENV=test npx tsx src/lib/projects/__tests__/files-access-db.isolated.test.ts"
 run_test "FIX-21 项目地址下每个接口先过项目级权限检查（整个 projects/[id] 目录守卫，按语法树判断）" "npx tsx src/lib/projects/__tests__/project-routes-guard.test.ts"
 run_test "FIX-21 项目情报与一键投标方案六个接口的项目权限 DB+HTTP（401 / 403 / 404 / 被拒不改数据不调模型不发通知 / 非平台管理员只拿安全视图；隔离库执行，否则跳过）" "NODE_ENV=test npx tsx src/lib/projects/__tests__/intel-bidpackage-access-db.isolated.test.ts"
+run_test "FIX-19 文件来源判定：招标文件包只认上传（含旧数据兜底），系统生成的文件不进（纯函数与写入 / 读取接线）" "npx tsx src/lib/files/__tests__/document-source.test.ts"
+run_test "FIX-19 系统生成的文件不进招标文件包 DB+HTTP（选包 / 就绪 / 指纹 / 覆盖 / agent 技能 / 入队 / 执行摘要 / 旧分析标签 / 旧数据兜底；隔离库执行，否则跳过）" "NODE_ENV=test npx tsx src/lib/tender-auto-analysis/__tests__/package-source-db.isolated.test.ts"
 run_test "RFI 问题清单导出" "npx tsx src/lib/projects/generate/__tests__/rfi-export.test.ts"
 run_test "投标文件起草" "npx tsx src/lib/tender-bid-draft/__tests__/bid-draft.test.ts"
 run_test "两道闸：No-Go 提醒与未批准分析起草的标注（FLOW-H5）" "npx tsx src/lib/tender-decision-gates/__tests__/decision-gates.test.tsx"

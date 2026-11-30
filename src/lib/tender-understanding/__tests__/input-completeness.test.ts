@@ -17,6 +17,7 @@ import {
   classifyTenderPackageRole,
   INCOMPLETE_COMPLIANCE_NOTICE,
   paginateUntilComplete,
+  TENDER_PACKAGE_COMPLETE,
   pagesFromPlainText,
   TENDER_PACKAGE_INCOMPLETE,
   toAnalyzerInput,
@@ -479,6 +480,153 @@ async function run(): Promise<void> {
       content.length,
     );
     assert.ok(last.contentText.length > 0);
+  });
+
+  // ── FIX-19：agent「标书分析」技能的清单与完整性判定只认招标文件包的文件 ──
+  const UP_BLOB = "/api/files/projects/p1/1764000000000_RFP.pdf";
+  const rfp = () =>
+    inv({
+      documentId: "up",
+      title: "RFP Window Coverings.pdf",
+      blobUrl: UP_BLOB,
+      url: UP_BLOB,
+      pages: [
+        {
+          pageNumber: 1,
+          contentText:
+            "REQUEST FOR PROPOSAL - Window Coverings. Bidders must submit a bid bond. The closing date is 1 September 2026.",
+        },
+      ],
+    });
+  const generatedBrief = (content: string) =>
+    inv({
+      documentId: "gen",
+      title: "China Supplier Sourcing Brief v1",
+      source: "generated",
+      blobUrl: "/api/files/projects/p1/generated/china_supplier_brief-v1-1764000000000.pdf",
+      url: "/api/files/projects/p1/generated/china_supplier_brief-v1-1764000000000.pdf",
+      contentHash: "hash_gen",
+      pages: [{ pageNumber: 1, contentText: content }],
+    });
+  const quoteImport = () =>
+    inv({
+      documentId: "qi",
+      title: "供应商报价表.xlsx",
+      fileType: "xlsx",
+      source: "quote_import",
+      blobUrl: "/api/files/projects/p1/quote-imports/q1/1764000000000_quote.xlsx",
+      url: "/api/files/projects/p1/quote-imports/q1/1764000000000_quote.xlsx",
+      contentHash: "hash_qi",
+      pages: [{ pageNumber: 1, contentText: "Item,Qty,Unit Price\nRoller blind,10,120\nZebra blind,4,98" }],
+    });
+  const checklist = () =>
+    inv({
+      documentId: "ck",
+      title: "投标准备清单",
+      fileType: "json",
+      source: "ai_checklist",
+      url: "internal://bid-checklist",
+      contentText: "",
+    });
+
+  await ok("FIX-19：上传 RFP + 被解析过的生成简报 + 报价导入表 + 投标准备清单 → 完整，相关文档 1、纳入 1", () => {
+    const pkg = buildTenderPackage({
+      projectId: "p1",
+      inventory: [
+        rfp(),
+        generatedBrief("China supplier sourcing brief for the RFP. Suppliers must quote FOB Ningbo. Tender closing 1 September 2026."),
+        quoteImport(),
+        checklist(),
+      ],
+    });
+    const c = pkg.completeness;
+    assert.equal(c.status, TENDER_PACKAGE_COMPLETE, JSON.stringify(c));
+    assert.equal(c.counts.TENDER_RELEVANT_DOCUMENTS, 1);
+    assert.equal(c.counts.DOCUMENTS_ANALYZED, 1);
+    assert.equal(c.counts.TOTAL_DOCUMENTS, 4);
+    assert.equal(c.counts.DOCUMENTS_EXCLUDED, 3);
+    assert.equal(c.packageCoverage, 1);
+    assert.equal(c.reasons.some((r) => r.startsWith("相关文档")), false, JSON.stringify(c.reasons));
+    assert.deepEqual(pkg.includedDocuments.map((d) => d.documentId), ["up"]);
+  });
+
+  await ok("FIX-19：生成文件、报价导入、投标准备清单、没有内容的外部链接在清单里标排除（SYSTEM_GENERATED），上传照旧纳入", () => {
+    const pkg = buildTenderPackage({
+      projectId: "p1",
+      inventory: [
+        rfp(),
+        generatedBrief("China supplier sourcing brief. Suppliers must quote."),
+        quoteImport(),
+        checklist(),
+        inv({
+          documentId: "ext",
+          title: "Tender Notice.pdf",
+          source: "external_link",
+          parseStatus: "pending",
+          url: "https://bidtogo.example/notice.pdf",
+        }),
+      ],
+    });
+    const by = new Map(pkg.manifest.map((m) => [m.documentId, m] as const));
+    for (const id of ["gen", "qi", "ck", "ext"]) {
+      assert.equal(by.get(id)!.includedForAnalysis, false, id);
+      assert.equal(by.get(id)!.exclusionReason, "SYSTEM_GENERATED", id);
+      assert.equal(by.get(id)!.analysisStatus, "EXCLUDED", id);
+    }
+    assert.equal(by.get("up")!.includedForAnalysis, true);
+    assert.equal(by.get("up")!.exclusionReason, null);
+    assert.equal(pkg.manifest.length, 5);
+  });
+
+  await ok("FIX-19 兜底：external_link + 有存储内容 + 不在系统目录 → 照上传纳入；在 /generated/ 下 → 排除", () => {
+    const pkg = buildTenderPackage({
+      projectId: "p1",
+      inventory: [
+        inv({
+          documentId: "legacy",
+          title: "Old RFP.pdf",
+          source: "external_link",
+          blobUrl: UP_BLOB,
+          url: UP_BLOB,
+          contentHash: "hash_legacy",
+          pages: [{ pageNumber: 1, contentText: "REQUEST FOR PROPOSAL. Bidders must comply with all terms." }],
+        }),
+        inv({
+          documentId: "legacyGen",
+          title: "Old memo.pdf",
+          source: "external_link",
+          blobUrl: "/api/files/projects/p1/generated/analyst_memo-v1-1.pdf",
+          url: "/api/files/projects/p1/generated/analyst_memo-v1-1.pdf",
+          pages: [{ pageNumber: 1, contentText: "Tender memo. Bidders must." }],
+        }),
+      ],
+    });
+    const by = new Map(pkg.manifest.map((m) => [m.documentId, m] as const));
+    assert.equal(by.get("legacy")!.includedForAnalysis, true);
+    assert.equal(by.get("legacyGen")!.exclusionReason, "SYSTEM_GENERATED");
+    assert.equal(pkg.completeness.status, TENDER_PACKAGE_COMPLETE);
+    assert.equal(pkg.completeness.counts.TENDER_RELEVANT_DOCUMENTS, 1);
+  });
+
+  await ok("FIX-19：正文像补遗的生成文件不算补遗（补遗数 0）；只有系统文件 → 完整、纳入 0", () => {
+    const withAddendumLike = buildTenderPackage({
+      projectId: "p1",
+      inventory: [rfp(), generatedBrief("Addendum No. 1 revises the closing date. Suppliers must re-quote.")],
+    });
+    assert.equal(withAddendumLike.manifest.find((m) => m.documentId === "gen")!.exclusionReason, "SYSTEM_GENERATED");
+    assert.equal(withAddendumLike.completeness.addendumCoverage, 1);
+    assert.equal(withAddendumLike.completeness.reasons.some((r) => r.includes("补遗")), false, JSON.stringify(withAddendumLike.completeness.reasons));
+    assert.equal(withAddendumLike.completeness.status, TENDER_PACKAGE_COMPLETE);
+
+    const onlySystem = buildTenderPackage({
+      projectId: "p1",
+      inventory: [generatedBrief("Tender brief. Bidders must."), checklist()],
+    });
+    assert.equal(onlySystem.completeness.status, TENDER_PACKAGE_COMPLETE, JSON.stringify(onlySystem.completeness));
+    assert.equal(onlySystem.includedDocuments.length, 0);
+    assert.equal(onlySystem.completeness.counts.TENDER_RELEVANT_DOCUMENTS, 0);
+    assert.equal(onlySystem.completeness.counts.TOTAL_DOCUMENTS, 2);
+    assert.equal(onlySystem.completeness.reasons.length, 0);
   });
 
   await ok("skill 不再用 take:8 / 100k / 前 2000 字关键词作为证据门", () => {

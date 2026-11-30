@@ -25,7 +25,9 @@ const pdf = (over: Partial<ReadinessRow>): ReadinessRow => ({
   fileType: "pdf",
   parseStatus: "done",
   contentHash: "h",
-  hasBlob: true,
+  source: "upload",
+  blobUrl: "/api/files/projects/p1/1764000000000_RFP.pdf",
+  url: "/api/files/projects/p1/1764000000000_RFP.pdf",
   addendumOnly: false,
   ...over,
 });
@@ -73,7 +75,7 @@ console.log("tender-auto-analysis package-ready");
 // CASE 4 语义：缺 contentHash 且无 blob 可回填 → MISSING_CONTENT_HASH（不静默忽略）
 {
   const r = assessPackageReadiness([
-    pdf({ contentHash: null, hasBlob: false }),
+    pdf({ contentHash: null, blobUrl: null }),
   ]);
   ok(
     !r.ready && r.code === "MISSING_CONTENT_HASH",
@@ -82,7 +84,7 @@ console.log("tender-auto-analysis package-ready");
 }
 {
   // 缺 hash 但有 blob 可回填 → 视为可就绪
-  const r = assessPackageReadiness([pdf({ contentHash: "", hasBlob: true })]);
+  const r = assessPackageReadiness([pdf({ contentHash: "" })]);
   ok(r.ready, "缺 hash 但可回填 → 就绪");
 }
 
@@ -110,6 +112,44 @@ console.log("tender-auto-analysis package-ready");
 {
   const r = assessPackageReadiness([pdf({})]);
   ok(r.ready && r.documentCount === 1, "单 PDF 就绪 → READY");
+}
+
+// FIX-19：就绪只看招标文件包认的文件（白名单 + 旧数据兜底，src/lib/files/document-source.ts）
+{
+  // 外部系统建项带来的可分析类型外部链接：没有存储内容、永远待解析
+  const externalLink = pdf({ source: "external_link", parseStatus: "pending", contentHash: null, blobUrl: null, url: "https://bidtogo.example/notice.pdf" });
+  const r = assessPackageReadiness([pdf({}), externalLink]);
+  ok(r.ready && r.documentCount === 1, "FIX-19：待解析的外部链接 PDF 不挡就绪、不计数（上传 1 份 → 已就绪，文件数 1）");
+}
+{
+  const rows = [
+    pdf({}),
+    pdf({ source: "generated", contentHash: null, blobUrl: "/api/files/projects/p1/generated/analyst_memo-v1-1.pdf" }),
+    pdf({ source: "generated_customer_quotation", parseStatus: "pending", contentHash: null, blobUrl: "/api/files/projects/p1/generated/customer-quotation-q-v1-1.pdf" }),
+    pdf({ source: "quote_import", fileType: "xlsx", parseStatus: "parsing", blobUrl: "/api/files/projects/p1/quote-imports/q/1_quote.xlsx" }),
+    pdf({ source: "ai_checklist", fileType: "json", contentHash: null, blobUrl: null, url: "internal://bid-checklist" }),
+  ];
+  const r = assessPackageReadiness(rows);
+  ok(r.ready && r.documentCount === 1, "FIX-19：生成文件、客户报价、报价导入（含仍在解析的）、投标准备清单不挡就绪、不计数");
+}
+{
+  const r = assessPackageReadiness([
+    pdf({ source: "generated", blobUrl: "/api/files/projects/p1/generated/internal_analysis-v1-1.pdf" }),
+    pdf({ source: "quote_import", fileType: "xlsx", blobUrl: "/api/files/projects/p1/quote-imports/q/1_quote.xlsx" }),
+  ]);
+  ok(!r.ready && r.code === "NO_PACKAGE_DOCUMENTS" && r.documentCount === 0, "FIX-19：只有系统文件 → NO_PACKAGE_DOCUMENTS（不是已就绪）");
+}
+{
+  // 2026-08-25 之前的真上传可能落成 external_link：有存储内容、不在系统目录下 → 兜底纳入，照常参与就绪
+  const legacy = pdf({ source: "external_link", parseStatus: "pending" });
+  const r = assessPackageReadiness([pdf({}), legacy]);
+  ok(!r.ready && r.code === "DOCUMENT_PROCESSING" && r.documentCount === 2 && r.pendingCount === 1, "FIX-19 兜底：external_link + 有存储地址 + 不在系统目录 → 计入候选（仍在解析就挡就绪）");
+  const legacyHashOnly = pdf({ source: "external_link", blobUrl: null, url: "https://blob.test/p1/rfp.pdf" });
+  const r2 = assessPackageReadiness([legacyHashOnly]);
+  ok(r2.ready && r2.documentCount === 1, "FIX-19 兜底：external_link + 只有指纹 → 计入候选");
+  const legacyGenerated = pdf({ source: "external_link", parseStatus: "pending", contentHash: null, blobUrl: "/api/files/projects/p1/generated/x-v1-1.pdf" });
+  const r3 = assessPackageReadiness([pdf({}), legacyGenerated]);
+  ok(r3.ready && r3.documentCount === 1, "FIX-19 兜底：external_link 存储在 /generated/ 下 → 不计入、不挡就绪");
 }
 
 // reason 映射
