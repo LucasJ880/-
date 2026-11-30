@@ -1,6 +1,6 @@
 # TREE-4 报告 — 交叉验证（`research-cross-verify`）
 
-PR：[LucasJ880/-#594](https://github.com/LucasJ880/-/pull/594)。任务书：`docs/QINGYAN_TREE_RESEARCH_TREE_TASKBRIEF.md`「TREE-4」（Evan 2026-11-22）。四件套：`openspec/changes/research-cross-verify/`（新能力 `tender/research-verify` 13 条 Requirement；改 `tender/research-tree` 5 条、`tender/research-branches` 1 条）。交接：`docs/QINGYAN_TREE_HANDOFF.md`。
+PR：[LucasJ880/-#594](https://github.com/LucasJ880/-/pull/594)，2026-11-30 合并（合并提交 `00b5b7a0`，PR 头 `70943885`）；四件套已归档到 `openspec/changes/archive/2026-11-30-research-cross-verify/`，规格进 `openspec/specs/tender/research-verify/spec.md`（新）、`research-tree/spec.md` 与 `research-branches/spec.md`。任务书：`docs/QINGYAN_TREE_RESEARCH_TREE_TASKBRIEF.md`「TREE-4」（Evan 2026-11-22）。四件套：`openspec/changes/research-cross-verify/`（新能力 `tender/research-verify` 12 条 Requirement；改 `tender/research-tree` 7 条、`tender/research-branches` 1 条）。交接：`docs/QINGYAN_TREE_HANDOFF.md`。
 
 ## 1. 做了什么
 
