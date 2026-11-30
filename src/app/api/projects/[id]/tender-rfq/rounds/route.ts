@@ -15,6 +15,7 @@ import { db } from "@/lib/db";
 import { followUpCardView } from "@/lib/tender-rfq/followup-coverage";
 import { prepareRfqRound } from "@/lib/tender-rfq/service";
 import { rfqErrorToUserMessage, type RfqEntryErrorCode } from "@/lib/tender-rfq/web-entry-pure";
+import { userMessageForOrg } from "@/lib/bid-page-v2/sourcing/copy-server";
 import { loadRfqApprovalInfo, loadRfqSendEmails } from "@/lib/tender-rfq/web-entry-approval";
 
 type Params = { params: Promise<{ id: string }> };
@@ -84,7 +85,8 @@ export async function POST(request: NextRequest, { params }: Params) {
   ];
   const hit = freeTextFields.find(([, text]) => !!text && containsSensitiveSupplierBriefText(text));
   if (hit) {
-    const userMessage = rfqErrorToUserMessage("FREE_TEXT_SENSITIVE", { projectId, now: new Date(), timeZone: await loadTimeZone(), field: hit[0] });
+    // BIDPAGE-2：新页面开关开着时「「需求」」写成「「招标要求」」，关着时原样
+    const userMessage = userMessageForOrg(orgId, rfqErrorToUserMessage("FREE_TEXT_SENSITIVE", { projectId, now: new Date(), timeZone: await loadTimeZone(), field: hit[0] }));
     return NextResponse.json({ ok: false, errorCode: "FREE_TEXT_SENSITIVE", userMessage }, { status: STATUS_OF.FREE_TEXT_SENSITIVE });
   }
 
@@ -103,14 +105,17 @@ export async function POST(request: NextRequest, { params }: Params) {
   });
 
   if (!result.ok) {
-    const userMessage = rfqErrorToUserMessage(result.errorCode, {
-      projectId,
-      now: new Date(),
-      timeZone: await loadTimeZone(),
-      blockedSuppliers: result.blockedSuppliers,
-      identityHits: result.identityHits,
-      attachmentReason: result.attachmentReason,
-    });
+    const userMessage = userMessageForOrg(
+      orgId,
+      rfqErrorToUserMessage(result.errorCode, {
+        projectId,
+        now: new Date(),
+        timeZone: await loadTimeZone(),
+        blockedSuppliers: result.blockedSuppliers,
+        identityHits: result.identityHits,
+        attachmentReason: result.attachmentReason,
+      }),
+    );
     return NextResponse.json(
       { ok: false, errorCode: result.errorCode, userMessage, candidates: result.candidates ?? [] },
       { status: STATUS_OF[result.errorCode] ?? 400 },

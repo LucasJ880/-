@@ -72,7 +72,8 @@ export function sectionForAnchor(hash: string | null | undefined): BidPageSectio
   }
   id = id.trim();
   if (!id) return null;
-  if (id === "rfq-section" || id.startsWith("rfq-round-") || id === "bid-page-sourcing") return "sourcing";
+  // #project-suppliers：本项目的供应商表（BIDPAGE-2；采购工作台等处跳过来）
+  if (id === "rfq-section" || id.startsWith("rfq-round-") || id === "project-suppliers" || id === "bid-page-sourcing") return "sourcing";
   // #bid-quote-{报价 id}：负责人从「报价等你批准」通知点进来（BIDPAGE-6）
   if (id === "bid-quote-area" || id.startsWith("bid-quote-") || id === "bid-workspace" || id === "bid-page-quote") return "quote";
   if (id === "bid-page-documents") return "documents";

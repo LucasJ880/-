@@ -62,6 +62,8 @@ export type RfqEntryView =
       autoDraftFollowUp?: { state: "off" | "on" | "lapsed"; available: boolean };
       /** RFQ-AUTO-5：本人的供应商分组与这个项目对上了哪一组；功能关闭时没有这个字段 */
       supplierGroups?: SupplierGroupsEntry;
+      /** BIDPAGE-2：新页面开关开着时才有：项目有没有截标日（抽屉「回复截止」分两种原因写） */
+      bidPage?: { hasCloseDate: boolean };
     };
 
 export type RfqRoundCreated = {

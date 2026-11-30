@@ -8,9 +8,9 @@
 |---|---|
 | TASKFLOW | FIX-26 主体（原「待定」FIX-21 后续 8 的报价单部分；CHAIN-2e 报告 §5 两行「编号待定」；FIX-25 安全审查 S1 审计日志详情） |
 | GATE | 协调会话 2026-11-23 定（Lucas 2026-11-22 授权按推荐；① 例外，移出为 FIX-26b），见 §7 |
-| OpenSpec change | `openspec/changes/legacy-quote-finance-gate/`（新能力 `projects/legacy-quote-finance-view`，17 条 Requirement、23 个场景） |
+| OpenSpec change | `openspec/changes/archive/2026-11-30-legacy-quote-finance-gate/`（归档前在 `openspec/changes/legacy-quote-finance-gate/`；新能力 `projects/legacy-quote-finance-view`，17 条 Requirement、23 个场景） |
 | 基线 | 四件套写于 main `9ff1b29e` / 核对 `c376be86`；实现基线 = CHAIN-2e 分支合入 main `c339cb40` 后的 `534049a3` + 四件套 `7445a6f8`；多维审查快照 `97f357aa`；修订前合入 CHAIN-2e 分支最新 `7333e95c`（已含 main `8a866cd8` 的 BIDPAGE-6 #587）；挑错交叉验证对 `4a36d284`（协调会话在 `0c63d847` 之上合入 CHAIN-2e `1b8ea807`，带进 main `5f3570c9`：TREE-3、CHAIN-4d），本轮按 X1–X12 在它之上改 |
-| 分支 / PR | `claude/zen-turing-azudvx-fix26-impl`；Draft PR #588（base 为 CHAIN-2e 分支 `claude/inspiring-johnson-o54xbt-chain-2e`，CHAIN-2e 合并后再合） |
+| 分支 / PR | `claude/zen-turing-azudvx-fix26-impl`；PR #588（先叠在 CHAIN-2e 上，CHAIN-2e #556 合并后 base 改为 main；2026-11-30 合并，合并提交 `ddedf833`）；archive `2026-11-30-legacy-quote-finance-gate`（归档小 PR 见 TASKFLOW FIX-26 行） |
 | 开关 | 没有；合并即生效 |
 
 ## 1. 合并后谁会发现什么变了
@@ -322,9 +322,9 @@ M 14 个全部抓住；G 12 个抓住 9 个，没抓住的 3 个是预期行为�
 
   > 今天起，旧报价单（「报价管理」里的报价单）和报价页一样：内部成本、成本价和利润率只给项目负责人和有全企业「查看项目结算」权限的人看；新建、修改、确认、删除报价单和用 AI 起草，只有项目负责人（或有财务权限且项目角色能改成本的人）能做，其他人打开是只读的，顶部会写为什么、找谁。要做报价，请项目负责人或组织管理员在项目成员里把你设为主负责人。一键投标方案里你看不到成本时，「报价草稿」那步会写「跳过」，后面的步骤照常做。新版报价不再出现在旧报价单列表里，到报价区看。导出给客户用「导出客户报价单（PDF）」；有财务权限的人导出的 Excel 是内部成本表，不要发给客户。
 
-- CHAIN-2e 合并后：本分支变基 / 合入 main，重跑 §5、§6。
-- 通知 BIDPAGE 会话：BIDPAGE-8 改 `src/components/quote/project-quote-section.tsx` 时保留 `ProjectQuoteSectionView` 里「不能编辑（或还不知道能力）时不出新建报价、写那句话、读取失败写原因」的判断；本 change 在 `src/lib/quote-engine/service.ts` 只动了 `reviseQuote` 末尾那条审计（与一行注释），已合入 BIDPAGE-6 的 `transitionQuote`。
-- FIX-26b：等 Lucas 答 GATE ①。
+- ~~CHAIN-2e 合并后：本分支变基 / 合入 main，重跑 §5、§6。~~ 已做（CHAIN-2e #556 2026-11-30 合并后合入 main、base 改为 main，门禁见 §6「合并前最后一轮」）。
+- 通知 BIDPAGE 会话（已于 2026-11-30 合并后发出）：BIDPAGE-8 改 `src/components/quote/project-quote-section.tsx` 时保留 `ProjectQuoteSectionView` 里「不能编辑（或还不知道能力）时不出新建报价、写那句话、读取失败写原因」的判断；本 change 在 `src/lib/quote-engine/service.ts` 只动了 `reviseQuote` 末尾那条审计（与一行注释），已合入 BIDPAGE-6 的 `transitionQuote`。
+- FIX-26b：Lucas 2026-11-29 答 GATE ①「保持现状」——不做（TASKFLOW FIX-26b 行 `[x] 不做`）。
 
 ## 12. 与四件套的出入
 

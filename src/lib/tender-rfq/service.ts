@@ -37,6 +37,7 @@ import { isRfqAttachmentEnabledForOrg } from "./attachment-flags";
 import { rfqAttachmentDraftedOn, rfqAttachmentFailedMessageZh, rfqAttachmentFilename, type RfqPayloadAttachment } from "./attachment";
 import { draftRfqAttachment } from "./attachment-service";
 import { identityLeakMessageZh, scanIdentity, scanOutboundRfqEmail, type IdentityHit } from "@/lib/bid-workflow/project-identity-deny";
+import { copyForOrg } from "@/lib/bid-page-v2/sourcing/copy-server";
 
 const RFQ_FACT_TYPES = ["quantity", "delivery", "location", "warranty", "scope"] as const;
 
@@ -233,7 +234,8 @@ export async function prepareRfqRound(input: PrepareRfqInput): Promise<PrepareRf
     });
     if (!drafted.ok) {
       if (drafted.reason === "identity") return { ok: false, errorCode: "IDENTITY_LEAK", message: identityLeakMessageZh(drafted.hits), identityHits: drafted.hits };
-      return { ok: false, errorCode: "ATTACHMENT_FAILED", message: rfqAttachmentFailedMessageZh(drafted.reason), attachmentReason: drafted.reason };
+      // BIDPAGE-2：网页与 Muse rfq 都拿这一句；新页面开关开着时「「需求」」写成「「招标要求」」，关着时原样
+      return { ok: false, errorCode: "ATTACHMENT_FAILED", message: copyForOrg(input.orgId, rfqAttachmentFailedMessageZh(drafted.reason)), attachmentReason: drafted.reason };
     }
     attachment = drafted.attachment;
     // 生成 PDF 要几秒：这段时间里同一项目可能已有人建了轮次 / 待批卡（双击、网页与 Muse 同时），建轮次前再看一次轮次锁

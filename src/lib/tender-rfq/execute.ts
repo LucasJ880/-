@@ -22,6 +22,7 @@ import { describeIdentityHits, scanOutboundRfqEmail } from "@/lib/bid-workflow/p
 import { logAudit } from "@/lib/audit/logger";
 import { RFQ_ATTACHMENT_EXEC_FAILED_ZH, countPdfPages, readPayloadAttachment, sha256Hex } from "./attachment";
 import { rebuildFailureForExec, rebuildRfqAttachment, renderRfqAttachmentPdf } from "./attachment-service";
+import { copyForOrg } from "@/lib/bid-page-v2/sourcing/copy-server";
 
 /** CHAIN-4a：带附件的卡发出至少一封后写的审计 */
 export const RFQ_ATTACHMENT_SENT_AUDIT_ACTION = "tender.rfq_attachment_sent" as const;
@@ -89,7 +90,8 @@ export async function execTenderSendRfq(
       const rebuilt = await rebuildRfqAttachment(payload, attachment);
       if (!rebuilt.ok) {
         const f = rebuildFailureForExec(rebuilt);
-        return { ok: false, error: f.message, errorCode: f.errorCode };
+        // BIDPAGE-2：网页、审批中心与 Muse approve 都拿这一句；新页面开关开着时「「需求」」写成「「招标要求」」
+        return { ok: false, error: copyForOrg(project.orgId, f.message), errorCode: f.errorCode };
       }
       const rendered = await renderRfqAttachmentPdf(rebuilt.html);
       if (!rendered.ok) return { ok: false, error: RFQ_ATTACHMENT_EXEC_FAILED_ZH, errorCode: "RFQ_ATTACHMENT_FAILED" };
