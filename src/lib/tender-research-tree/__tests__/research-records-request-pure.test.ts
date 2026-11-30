@@ -273,6 +273,21 @@ console.log("\n[标题、用途、缺口句]");
   ok(p.purposeZh === "核对本采购方上一期合同的中标金额（来自调研树「往期同标」）", "用途句");
   ok(p.gapItemsZh[0] === "2021 年中标方 Acme ［Bins］ ＜Ltd＞：没查到金额", "缺口句「2021 年中标方 〈…〉：没查到金额」，外来文字的 [ ] < > 换全角", p.gapItemsZh);
   ok(p.gapItemsZh[1] === "中标方 Beta：金额没核实", "有金额但没核实：写「金额没核实」", p.gapItemsZh);
+  const wording: Array<[string, string]> = [
+    ["basis_unclear", "金额口径不明"],
+    ["name_pending", "中标方名字待确认"],
+    ["single_source", "金额只有一个来源"],
+    ["contradicted", "金额前后对不上"],
+    ["manual_unverified", "金额是人工提供、没复读"],
+    ["not_checked", "金额没核实"],
+    ["unverifiable", "金额没核实"],
+    ["some_future_status", "金额没核实"],
+  ];
+  for (const [status, phrase] of wording) {
+    const g = pre(project(), [trig(cand({ recordId: `w-${status}`, winner: "Gamma", amount: "100.00", status }))]).gapItemsZh[0];
+    ok(g === `中标方 Gamma：${phrase}`, `有金额、核对状态「${status}」：缺口句写「${phrase}」`, g);
+  }
+  ok(pre(project(), [trig(cand({ recordId: "w-none", winner: "Gamma", status: "single_source" }))]).gapItemsZh[0] === "中标方 Gamma：没查到金额", "没有金额：不管核对状态都写「没查到金额」");
   ok(p.gapItemsZh.includes("网页上的年份：2021（未核实），没算进起止日期") && p.startDate === null, "网页记录的年份：只进缺口句", p);
   ok(gapText("[a](http://x) <b>") === "［a］(http://x) ＜b＞", "全角替换");
   ok(gapText("a`code`b；伪造的一句") === "acodeb，伪造的一句", "反引号去掉、「；」换成「，」");

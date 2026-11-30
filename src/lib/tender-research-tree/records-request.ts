@@ -49,6 +49,14 @@ export const RECORDS_REQUEST_TEXT_ZH = Object.freeze({
   purpose: "核对本采购方上一期合同的中标金额（来自调研树「往期同标」）",
   noAmount: "没查到金额",
   amountUnverified: "金额没核实",
+  /** 有金额、没核实时按核对状态说清楚是哪里没核实（其余状态——未核对、未能核对等——写「金额没核实」） */
+  amountByStatus: Object.freeze({
+    basis_unclear: "金额口径不明",
+    name_pending: "中标方名字待确认",
+    single_source: "金额只有一个来源",
+    contradicted: "金额前后对不上",
+    manual_unverified: "金额是人工提供、没复读",
+  }) as Readonly<Record<string, string>>,
   knownPriorNoResult: "知道有上一期合同、没查到结果",
   priorTitle: "往期招标：",
   unverifiedSuffix: "（未核实）",
@@ -394,7 +402,7 @@ export function gapLinesOf(t: RecordsRequestTrigger): string[] {
   const c = t.candidate;
   const titles = titlesOfCandidate(c).map((x) => `${T.priorTitle}${gapText(x)}${T.unverifiedSuffix}`);
   if (t.kind === "winner_no_amount") {
-    const what = c.amount ? T.amountUnverified : T.noAmount;
+    const what = c.amount ? (T.amountByStatus[c.status] ?? T.amountUnverified) : T.noAmount;
     return [`${c.year ? `${c.year} 年` : ""}中标方 ${gapText(c.winner ?? "")}：${what}`, ...titles];
   }
   const nums = [...new Set(numbersOfCandidate(c))];

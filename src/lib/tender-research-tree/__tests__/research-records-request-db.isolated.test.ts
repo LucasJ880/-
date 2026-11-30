@@ -377,7 +377,7 @@ async function main() {
     );
     const uu = rrOf(await viewOf(pu.id), PRIOR);
     ok(
-      uu?.eligible === true && (uu.prefill?.gapItemsZh ?? []).includes("2021 年中标方 Delta Ltd：金额没核实") && (uu.prefill?.gapItemsZh ?? []).includes("2022 年中标方 Gamma Ltd：金额没核实"),
+      uu?.eligible === true && (uu.prefill?.gapItemsZh ?? []).includes("2021 年中标方 Delta Ltd：金额没核实") && (uu.prefill?.gapItemsZh ?? []).includes("2022 年中标方 Gamma Ltd：金额只有一个来源"),
       "金额未能核对、单一来源：都不算有，仍触发",
       uu,
     );
