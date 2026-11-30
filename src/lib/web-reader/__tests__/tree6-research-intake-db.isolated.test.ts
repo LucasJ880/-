@@ -287,6 +287,7 @@ async function main() {
   const pRace = await mkProject();
   const pGov = await mkProject();
   const pGov2 = await mkProject();
+  const pPlain = await mkProject();
   await db.bidIntelligenceRoom.create({ data: { orgId: ORG, projectId: p1, summaryJson: { otherFeature: { keep: true } } } });
   const roomPrior = async () =>
     (((await db.bidIntelligenceRoom.findUniqueOrThrow({ where: { projectId: p1 }, select: { summaryJson: true } })).summaryJson as Record<string, unknown>).researchTree as
@@ -778,6 +779,47 @@ async function main() {
     );
     const withdrawnSet = await productionStore.loadWithdrawnIntakeIds!(ORG, pGov2);
     ok(withdrawnSet.has(govIds2[1]!) && !withdrawnSet.has(govIds2[0]!), "研究库给第二波分叉的撤回名单里有这一页（来自它的记录不算查到了）");
+
+    // 补页的审计索引读不出来（撤回了哪几页不知道）：显示的结果里有补页记录 → 整个核对视图兜底，不把撤回了的那条冒充成已核实
+    const plainStart = await startResearchTree({ orgId: ORG, projectId: pPlain, userId: WRITER.id, role: WRITER.role, trigger: "human_start" });
+    ok(plainStart.ok && (await runToEnd(plainStart.ok ? plainStart.jobId : "")) === "completed", "准备：一个没有补页的项目跑完一棵树");
+    const auditDelegate = db.auditLog as unknown as { findMany: (args: { where?: { action?: { in?: unknown[] } } }) => Promise<unknown> };
+    const realAuditFindMany = auditDelegate.findMany.bind(auditDelegate);
+    let indexReads = 0;
+    auditDelegate.findMany = async (args) => {
+      if (args?.where?.action?.in?.includes(INTAKE_AUDIT_ACTION)) {
+        indexReads += 1;
+        throw new Error("audit index unavailable (injected)");
+      }
+      return realAuditFindMany(args);
+    };
+    let vBroken: Call;
+    let vPlainBroken: Call;
+    try {
+      vBroken = track(await view(WRITER, pGov));
+      vPlainBroken = track(await view(WRITER, pPlain));
+    } finally {
+      auditDelegate.findMany = realAuditFindMany;
+    }
+    const brokenVerify = vBroken.body.verify as { state: string; messageZh?: string; records: GovRec[] };
+    ok(
+      vBroken.status === 200 &&
+        indexReads >= 1 &&
+        brokenVerify.state === "stopped" &&
+        brokenVerify.messageZh === "核对结果暂时读不出来，请稍后再试" &&
+        brokenVerify.records.length === 0 &&
+        rangesOfView(vBroken).length === 0 &&
+        !vBroken.text.includes("21.00–25.00"),
+      "补页的审计索引读不出来、显示的结果里有补页记录：核对视图整个兜底成「核对结果暂时读不出来」，不出区间（不把撤回了的那条当成已核实）",
+      { state: brokenVerify.state, n: brokenVerify.records.length, ranges: rangesOfView(vBroken) },
+    );
+    ok(
+      ((vBroken.body.branches as Array<Record<string, unknown>>).find((b) => b.key === "research_prior_awards")?.intakes as unknown[] | undefined)?.length === 0 &&
+        (vBroken.body.branches as unknown[]).length > 0,
+      "补页列表读不出来就是空的，每支一行照样显示",
+    );
+    const plainVerify = vPlainBroken.body.verify as { state: string };
+    ok(vPlainBroken.status === 200 && plainVerify.state !== "stopped", "没有补页记录的项目：索引读不出来也不连累核对视图", plainVerify.state);
 
     /* ── 补页页面的项目列表 ── */
     console.log("\n[补页页面的项目列表]");
