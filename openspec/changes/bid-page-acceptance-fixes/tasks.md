@@ -13,9 +13,9 @@
 
 ## 3. 验证
 
-- [ ] 3.1 跑 design「验证方式」列的测试与 `openspec validate bid-page-acceptance-fixes --strict`。verify：全过。
-- [ ] 3.2 全量门禁、`npm run typecheck`、`npm run lint:baseline`、`bash scripts/check-test-registry.sh`。verify：失败名单与 main 基线逐项相同，其余全过。
+- [x] 3.1 跑 design「验证方式」列的测试与 `openspec validate bid-page-acceptance-fixes --strict`。verify：全过。
+- [x] 3.2 全量门禁、`npm run typecheck`、`npm run lint:baseline`、`bash scripts/check-test-registry.sh`。verify：失败名单与 main 基线逐项相同，其余全过。
 
 ## 4. 收尾
 
-- [ ] 4.1 写 `docs/QINGYAN_BIDPAGE-8b_REPORT.md` + 更新 TASKFLOW 状态列（BIDPAGE-8b）。verify：报告写清改了什么、怎么验证、多维审查意见去向、合并由谁拍板；TASKFLOW 引用的文件都存在。
+- [x] 4.1 写 `docs/QINGYAN_BIDPAGE-8b_REPORT.md` + 更新 TASKFLOW 状态列（BIDPAGE-8b）。verify：报告写清改了什么、怎么验证、多维审查意见去向、合并由谁拍板；TASKFLOW 引用的文件都存在。

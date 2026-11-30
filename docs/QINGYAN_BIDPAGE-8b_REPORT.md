@@ -24,7 +24,7 @@
 | `pro-mode-zh.test.tsx` | 49 / 0（含建议卡中文标题、建议接口不把开关或中文标记传给 `adviseMargin`、建议器不引开关与 zh-copy；五个组件的关投影指纹不变） |
 | `quote-confirm.test.ts` / `quote-actions.test.tsx` / `quote-step.test.tsx` / `margin-advice.test.ts` / `zh-copy.test.ts` / `zh-guard.test.ts` | 66 / 46 / 69 / 159 / 80 / 16，全过 |
 | `npm run typecheck`、`openspec validate bid-page-acceptance-fixes --strict` | 通过 |
-| 全量门禁 | 进行中（结果写回这里） |
+| 全量门禁（隔离库，单独的工作区） | `1519e128`：801 / 811，10 项失败与 main 基线逐项相同；`test:ci`、`lint:baseline`、注册校验（767）都过。PR 头 `2fa17744` 的 CI 通过 |
 | 交叉验证 | 进行中（结果写回这里） |
 
 ## 3. 多维审查（六个子代理各管一维，不看实现者自述；意见去向逐条）
