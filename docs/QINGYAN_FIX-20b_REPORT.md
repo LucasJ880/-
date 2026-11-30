@@ -16,7 +16,7 @@
 | 来源 | Evan 2026-11-22 对「12-3 Indoor Canadian Flag」的生产实测（与 FIX-20 同源），FIX-20 拆出的后半 |
 | GATE | design「留给 GATE」G1–G6 按推荐（Evan 2026-11-22）；开工复核时协调会话另定两条（2026-11-30，Lucas 授权「按推荐」）：执行次数条件严格小于上限（A）、继续时停掉旧管线失败待重试（B），见 §1；五个维度审查后协调会话定了第一轮修订清单，见 §12；挑错复核后定了第二轮修订清单，见 §14 |
 | 分支 | `claude/zen-turing-azudvx-fix20b`。实施基于 main `6696e21b`（含 FIX-20 #607、FIX-15 #614、FIX-19 #610、FIX-18 #629 及各自的归档、TREE-7、TREE-8）；协调会话随后把 main `989b703c`（BIDPAGE-8 及其归档 #634）合入本分支（合并提交 `a3b83a47`，已由协调会话推送）。第一轮修订基于 `a3b83a47`，开工时 `git fetch origin main` 核对 main 仍是 `989b703c`。协调会话之后又把 main `2cf42e17`（BIDPAGE-8b 及其归档 #636，与本 change 没有重叠的代码文件）合入（合并提交 `eaf2b3bc`，已推送）；第二轮修订基于 `eaf2b3bc`，开工时 main 仍是 `2cf42e17`；两轮修订提交都由协调会话推送 |
-| PR | LucasJ880/-#638（协调会话 2026-11-30 开，同日合并，合并提交 `59fad0e6`）；归档 PR #ARCH（archive `2026-11-30-tender-job-continue-from-failed`） |
+| PR | LucasJ880/-#638（协调会话 2026-11-30 开，同日合并，合并提交 `59fad0e6`）；归档 PR #639（archive `2026-11-30-tender-job-continue-from-failed`） |
 | 合并顺序 | FIX-20 → FIX-18 → 本 change（前两个都已合并） |
 | 提交 | §9 |
 
