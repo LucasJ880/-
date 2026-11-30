@@ -16,7 +16,7 @@
 
 ## 1. 测试先行（不改业务代码）
 
-- [ ] 1.1 记基线，再写两个测试，在改动前的代码上各跑一遍。
+- [x] 1.1 记基线，再写两个测试，在改动前的代码上各跑一遍。
   - 基线：跑一遍要触碰的模块已注册的测试，记下各自的通过数。范围是 `scripts/test-all.sh` 里 `src/lib/tender-workforce/`、`src/lib/tender-auto-analysis/`（含 FIX-13 的 `package-coverage.test.ts`、`requirement-batch-confirm.test.ts`）、`src/lib/navigation/__tests__/entry-visibility.test.ts`、`src/components/project-detail/__tests__/tender-detail-ia.test.ts`、`src/lib/tender-next-step/__tests__/web-next-step.test.ts`、`src/lib/tender-submission-checklist/__tests__/checklist.test.ts`、`src/lib/projects/__tests__/project-routes-guard.test.ts`（FIX-21）的条目。
   - 写 `src/lib/tender-workforce/__tests__/single-entry.test.ts`（纯函数、颜色类、接线断言，按 design D14 第 1 层），注册进 `scripts/test-all.sh` 和 `scripts/test-ci-unit.sh`。
   - 写 `src/lib/tender-workforce/__tests__/single-entry-db.isolated.test.ts`（D14 第 2 层的 11 组用例；当招标文件建的每一份 `ProjectDocument` 都写 `source: "upload"`），注册进 `scripts/test-all.sh`：隔离库执行，没有隔离库时跳过。新模块用动态 import，改动前以「找不到模块 / 字段」的失败报出，不整个崩掉。
