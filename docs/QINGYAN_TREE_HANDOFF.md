@@ -5,8 +5,8 @@
 
 | 项 | 值 |
 |---|---|
-| 最后更新 | 2026-11-30（第 13 次：TREE-6 #617 已合并并归档；TREE-7 已变基到 TREE-6，下一个开 PR；TREE-8 等 TREE-7） |
-| 当前 main | `385da89c`（#617 TREE-6，2026-11-30；其前 #618 FIX-19 归档 `25b98d7d`、#610 FIX-19、#616 TREE-5 归档 `5c9fc938`、#615 TREE-5 `41eaebc7`、#613 / #608 BIDPAGE-2、#611 / #588 FIX-26、#609 / #607 FIX-20、#606 / #556 CHAIN-2e、#605 / #594 TREE-4）；TREE-6 归档小 PR 见 TASKFLOW；TREE-3 合并提交 `077b5c17`；TREE-2 合并提交 `58508ecc`、归档 #583 `e77e2c72`。TREE-1 合并提交 `99bd7e18`、归档 #567 `86a85724` |
+| 最后更新 | 2026-11-30（第 14 次：TREE-6 归档 #620 已合并；TREE-7 开 PR；TREE-8 等 TREE-7） |
+| 当前 main | `cb5f912b`（#620 TREE-6 归档，2026-11-30；其前 #619 交接文档、#617 TREE-6 `385da89c`、#618 / #610 FIX-19、#616 / #615 TREE-5、#613 / #608 BIDPAGE-2、#611 / #588 FIX-26、#609 / #607 FIX-20、#606 / #556 CHAIN-2e、#605 / #594 TREE-4）；TREE-3 合并提交 `077b5c17`；TREE-2 合并提交 `58508ecc`、归档 #583 `e77e2c72`。TREE-1 合并提交 `99bd7e18`、归档 #567 `86a85724` |
 | 工作分支 | `claude/awesome-maxwell-9wh9m6`（会话指定的唯一可推送分支；八个 PR 依次从它开：上一个合并后把它重置到最新 main 再做下一个） |
 | 授权 | Evan 2026-11-22 20:08：TREE-0 ～ TREE-8 全权交给实现者，PR 自行合并，条件是至少七维度子 agent 独立审查 + 一个挑错子 agent 亲自重跑验证 + 每条意见有去向 + 基于最新 main 重跑门禁。**不在授权内**：改预发 / 生产环境变量与开关、买付费数据、对外发送、改数据库结构、改任务运行时、绕过访问限制 |
 
@@ -20,12 +20,14 @@
 | TREE-3 | `research-branches-awards` | 已合并（2026-11-29，合并提交 `077b5c17`，PR 头 `abde5d4e`）；已归档进 `openspec/specs/tender/research-branches/spec.md`（新）与 `research-tree/spec.md`（改 10 条、删 1 条） | PR [LucasJ880/-#584](https://github.com/LucasJ880/-/pull/584)；归档小 PR 见 TASKFLOW |
 | TREE-4 | `research-cross-verify` | 已合并（2026-11-30，合并提交 `00b5b7a0`，PR 头 `70943885`）；已归档进 `openspec/specs/tender/research-verify/spec.md`（新，12 条）与 `research-tree/spec.md`（改 7 条）、`research-branches/spec.md`（改 1 条） | PR [LucasJ880/-#594](https://github.com/LucasJ880/-/pull/594)；归档 [LucasJ880/-#605](https://github.com/LucasJ880/-/pull/605)（`53d7fcb0`） |
 | TREE-5 | `research-trunk-view` | 已合并（2026-11-30，合并提交 `41eaebc7`，PR 头 `800e1466`）；已归档进 `openspec/specs/tender/research-view/spec.md`（新，7 条）与 `research-tree`（改 5、加 3）、`research-branches`（改 1）、`research-verify`（改 2、加 1） | PR [LucasJ880/-#615](https://github.com/LucasJ880/-/pull/615)；归档 [LucasJ880/-#616](https://github.com/LucasJ880/-/pull/616)（`5c9fc938`） |
-| TREE-6 | `research-page-intake` | 已合并（2026-11-30，合并提交 `385da89c`，PR 头 `b14bf736`）；已归档进 `openspec/specs/tender/research-intake/spec.md`（新，15 条）与 `research-tree`（改 2、加 1）、`research-verify`（改 1、加 2）、`research-view`（加 3）、`navigation/route-gate`（加 1） | PR [LucasJ880/-#617](https://github.com/LucasJ880/-/pull/617)；归档小 PR 见 TASKFLOW |
-| TREE-7 | `research-records-request-draft` | 四件套 + 实现 + 七维度审查已改；挑错「改完再合」→ 改 → 复核「可以合」→ 缺口句按状态写准；已变基到 TREE-6 的 PR 头（`e584fd34`，与 TREE-6 的冲突已解：卡片、读取视图、注册脚本、TASKFLOW；没有新的审计写入）；下一步变基到 main（TREE-6 归档后）、对齐规格、全量、开 PR | 本地分支 `tree7-wip`（worktree `/home/user/qy-tree7`，未推送） |
+| TREE-6 | `research-page-intake` | 已合并（2026-11-30，合并提交 `385da89c`，PR 头 `b14bf736`）；已归档进 `openspec/specs/tender/research-intake/spec.md`（新，15 条）与 `research-tree`（改 2、加 1）、`research-verify`（改 1、加 2）、`research-view`（加 3）、`navigation/route-gate`（加 1） | PR [LucasJ880/-#617](https://github.com/LucasJ880/-/pull/617)；归档 [LucasJ880/-#620](https://github.com/LucasJ880/-/pull/620)（`cb5f912b`） |
+| TREE-7 | `research-records-request-draft` | PR 审查中：四件套 + 实现 + 七维度审查已改；挑错「改完再合」→ 改 → 复核「可以合」→ 缺口句按状态写准；变基到 main `cb5f912b`，全量 785/795（报告 §4）；规格只有新能力的 ADDED，归档演练 176/176 | 工作分支 `claude/awesome-maxwell-9wh9m6`，PR 见报告头部 |
 | TREE-8 | `research-buyer-question` | 四件套 + 实现 + 七维度审查已改；挑错「改完再合」→ 改 → 复核：代码「可以合」→ 招标编号再排除 lot / phase / section / p / no / fy / q1–4 与 3.2.1 一类（`1a6edc75`；代价：`FY26-RFP-001` 这种也不认，只在项目没填编号时兜底）；等 TREE-7 合并后变基 | 本地分支 `tree8-wip`（worktree `/home/user/qy-tree8`，未推送；叠在 `3d6cb1fb` 上） |
 
 ## 2. 正在做的与下一步
 
+- **TREE-6 归档已合并**：[LucasJ880/-#620](https://github.com/LucasJ880/-/pull/620)（`cb5f912b`）。合并时 main 多了一个别的轨道的交接文档提交（#619，只改 `docs/QINGYAN_TENDER_FLOW_HANDOFF.md`，与归档 PR 不重叠），没有再变基。
+- **TREE-7 变基**：先在 TREE-6 的 PR 头 `abca8cb8` 上解冲突（卡片、读取视图、注册脚本、TASKFLOW），TREE-6 合并后用 `git rebase --onto origin/main abca8cb8` 只重放 TREE-7 的提交，改动与之前逐行相同。
 - **TREE-6 已合并**：[LucasJ880/-#617](https://github.com/LucasJ880/-/pull/617)（`385da89c`，2026-11-30）。合并前：全量 `473ebe41`（main `5c9fc938`）781/791，10 项失败与 main 相同（逐个在 main 上单独跑也相同）；main 再到 `51da1df7`（FIX-19）→ D-29 快门禁 `5f9df3d1` 32/32；再到 `25b98d7d`（FIX-19 归档，只动文档）→ D-26 快检查（代码与 `5f9df3d1` 相同，四个测试 170 / 40 / 67 / 118）；CI 在 `b14bf736` 上 success（07:15 UTC），合并时 main 仍是 `25b98d7d`。中途容器重启过一次（本机 Postgres 停了，`service postgresql start` 后恢复），没有影响结果。
 - **生产部署**（2026-11-30 07:17 UTC `release-drift`，[运行 123](https://github.com/LucasJ880/-/actions/runs/46372601484)）：线上 `25b98d7`——**包含 TREE-1 ～ TREE-5**，**不含 TREE-6**（`385da89c`）。开关默认关，生产行为不变；开关的生产值**未核实**。TREE-6 的入口都在开关后面（卡片 404 不渲染、补页接口 404、补页页面 404），情报页签不变。
 - **TREE-6 归档核对**：一个子 agent 逐块核对：research-intake 15 条 ADDED（35 个场景）与 delta 逐字相同、主规格没有别的内容；route-gate 17 → 18、research-tree 23 → 24（改 2，原有场景都在）、research-verify 13 → 15（改 1）、research-view 7 → 10，没动的条目与归档前 `385da89c` 相同；归档目录 9 个文件逐字节相同；五份主规格 82 条正文都不超过 500 字（最长的「交接单 research-handoff/v1」498 字，再改这条要注意）；`openspec validate --specs --strict` 175/175。
@@ -42,7 +44,7 @@
 - **生产部署**（2026-11-29 17:20 UTC `release-drift` 手动触发，[运行 115](https://github.com/LucasJ880/-/actions/runs/46289034815)）：线上 `deployedCommit` = `96113ce`——**包含 TREE-1、TREE-2**（`58508ecc` 是它的祖先），**不含 TREE-3**（`077b5c17`）。工作流照例报「生产部署落后于 main，合并后需要手动 `vercel --prod`」：生产部署由 Lucas / Evan 手动做，实现者不做。开关默认关，生产行为不变；开关的生产值实现者不读，**未核实**。TREE-3 的卡片只在招标要求页（开关关 → 读取接口 404 → 不渲染），情报页签不变。
 - **TREE-3 归档核对**：`openspec archive research-branches-awards --yes` 后，一个子 agent 逐块核对：research-branches 14 条 ADDED、research-tree 10 条 MODIFIED 与 delta 逐字相同，REMOVED 的「条款一支本批不查」已去掉，其余 10 条与归档前逐字相同；归档目录与原件逐字相同；`openspec validate --specs --strict` 164/164。
 - **TREE-2 已合并**：[LucasJ880/-#575](https://github.com/LucasJ880/-/pull/575)（`58508ecc`，2026-11-23），归档 #583（`e77e2c72`）。上一次部署核对（运行 106）时线上是 `9ff1b29`、不含 TREE-2；运行 115 时已含。
-- **下一步**：TREE-6 归档小 PR 合并 → TREE-7（`e584fd34` 变基到 main：TREE-6 的提交会被认成已合入而跳过；MODIFIED 对齐 TREE-6 归档后的主规格并做归档演练；全量；开 PR）→ TREE-8（变基到 TREE-7 合并后的 main：`loadResearchTreeView` 的 `now` 并进 TREE-7 的选项对象；FIX-26 守卫；全量）→ 八个都完后整体交叉验证、预验收报告。
+- **下一步**：TREE-7 PR 合并 → 归档 → TREE-8（`1a6edc75` 变基到 TREE-7 合并后的 main：`view.ts` / 卡片 / 注册脚本 / TASKFLOW 冲突；`loadResearchTreeView` 的 `now` 并进 TREE-7 的选项对象；FIX-26 审计守卫；规格对齐；全量）→ 八个都完后整体交叉验证、预验收报告。
 - **门禁锁**：本机内存有限，同一时间只跑一个 `npm test`；实现者与挑错子 agent 都用 `flock <scratchpad>/gate.lock` 包起来。
 
 ## 3. 开工核对（2026-11-23）
