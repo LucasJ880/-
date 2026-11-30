@@ -17,7 +17,7 @@ PR：（开 PR 后填）。任务书：`docs/QINGYAN_TREE_RESEARCH_TREE_TASKBRIE
 
 - 新增：`src/lib/tender-research-tree/{trunk-view,rerun,job-query,auto-start}.ts`（`rerun.ts` 有沿用表的纯函数）、`src/components/tender-intel/research-tree-card.tsx`；测试 `src/lib/tender-research-tree/__tests__/research-trunk-view-pure.test.ts`、`src/lib/web-reader/__tests__/tree5-research-trunk-view-db.isolated.test.ts`、`src/components/tender-intel/__tests__/research-tree-card.test.tsx`（都已注册进 `scripts/test-all.sh` 与 `scripts/test-ci-unit.sh`）。
 - 修改：`src/lib/tender-research-tree/{graph,start,branch-run,verify-run,trunk,view,deps,exclusions,fork-rules,verify}.ts`（fork-rules 只改一句「未接通：AI 暂时不可用」；verify 只把比对名字的归一 `normName` 导出给剔除的内容指纹用）、`src/components/tender-analysis/research-clauses-card.tsx`（放在情报页签时草稿的去处写「招标要求」页签）、`src/app/api/projects/[id]/research-tree/route.ts`、`src/app/api/projects/[id]/tender-analysis/runs/[runId]/approve/route.ts`（一行钩子）、`src/components/project-detail/tabs/intel-tab.tsx`（一张卡）。
-- 修改的既有测试：`research-tree-pure.test.ts`（「只有发起接口与发起服务引用 `startResearchTree`」的写死名单加 `auto-start.ts`；另加「自动起一次只被批准接口引用」）、`research-tree-start-db.isolated.test.ts`（「不认识的 action」原来用的是 `cancel`，现在 `cancel` 是真的动作，换成 `explode`；断言不变）、`research-verify-pure.test.ts`（剔除的两个函数加了「判哪几条记录」的参数，三处调用补上、按记录号认，断言不变）。
+- 修改的既有测试：`research-tree-pure.test.ts`（「只有发起接口与发起服务引用 `startResearchTree`」的写死名单加 `auto-start.ts`；另加「自动起一次只被批准接口引用」）、`research-tree-start-db.isolated.test.ts`（「不认识的 action」原来用的是 `cancel`，现在 `cancel` 是真的动作，换成 `explode`；断言不变）、`research-verify-pure.test.ts`（剔除的两个函数加了「判哪几条记录」的参数，三处调用补上、按记录号认，断言不变）。变基到含 FIX-26 的 main 后：`src/lib/audit/__tests__/audit-detail-redaction.test.ts`（FIX-26 扫全仓审计写入的守卫名单）里 `exclusions.ts afterData 展开` 1 → 2——剔除行多展开一个 `{ fingerprint }`（哈希，不带成本与毛利），名单旁写了注释。
 - 没动：`prisma/**`、`vercel.json`、任务运行时源码（重查树用既有的建 Job 入口、停止用既有的取消函数）、一键分析的 9 节点图与卡片、TREE-1 读页层、模型策略、`openspec/config.yaml`。
 
 ## 3. 测试
@@ -32,7 +32,17 @@ TREE-2 / TREE-3 / TREE-4 的测试与 `project-routes-guard`、`web-entry-pure`�
 
 ## 4. 门禁
 
-（变基到 TREE-4 合并后的 main 后跑，结果补在这里。）
+每一遍都在干净 worktree、新建空库上跑。比法按交接 D-27：分支的失败项逐条都在同一 main 的失败项里。
+
+| 一遍 | 提交 | 基于 main | `npm test` | 失败项 | 其余各项 |
+|---|---|---|---|---|---|
+| 全量 | `0dee0964` | `00b5b7a0`（TREE-4 合并） | 768/778 | 10（与 main 基线逐条相同） | `test:ci`、typecheck、`lint:baseline`、测试注册、运行时架构、openspec 全过 |
+| 全量 | `9326cd25` | `a0b13e53`（FIX-20 / CHAIN-2e：动了任务运行时、`tender-workforce/tools.ts`、`job-failure-surfacing.ts`） | 771/781 | 10（同上） | 全过；主规格严格 168 |
+| 快门禁（D-29） | `QG_COMMIT` | `400c7187`（FIX-26、BIDPAGE-2：只在测试注册脚本上与本 change 重叠） | — | — | QG_LINE |
+
+main 基线：`00b5b7a0` 的代码与 TREE-4 合并前最后一遍全量（`7af6194a`，765/775）相同，10 项失败。`a0b13e53` 上没有整遍重跑，而是把分支那 10 项失败逐个在 `a0b13e53` 与分支 `9326cd25` 上各单独跑一遍：FC_LINE
+
+10 项失败都是 main 上原有的（Autopilot A2-P0、Phase3A-3、Phase3A-4 ×2、Phase3A-5、报价 PDF 分页、Sunny 工艺单 DB、T4 授标矩阵、RFQ-AUTO-2、MAIL-2），与本 change 无关。
 
 ## 5. 多维审查
 
