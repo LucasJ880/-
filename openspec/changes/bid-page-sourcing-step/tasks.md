@@ -84,7 +84,7 @@
     - `decision-gates.test.tsx`、`rfq-timing-settings.test.tsx`、`quote-actions.test.tsx`、`quote-step.test.tsx`；
   - 注册进两个脚本。
 
-- [ ] 5. 门禁、开关关对比、浏览器抽检：
+- [x] 5. 门禁、开关关对比、浏览器抽检：
   - 全量门禁；
   - 开关关时，分支与 main 的标书页签 HTML 与截图对比；
   - 本地合成数据走一遍第 ① 步：空库新建供应商、从库里选、表的各种状态、看不到金额的人起草并批准自己的卡、待批与锁轮时的按钮、「回复截止」没有截标日的写法、「招标要求」文案。截图放 `docs/acceptance/bidpage-2/`。
@@ -98,7 +98,7 @@
   - `next build --webpack` 通过；
   - 开关关：分支与 main 的页签 HTML 逐字节相同，截图逐像素一致。
 
-- [ ] 6. 写 `docs/QINGYAN_BIDPAGE-2_REPORT.md` + 更新 TASKFLOW 状态列（BIDPAGE-2 改 `[~]`）+ 更新 `docs/QINGYAN_BIDPAGE_HANDOFF.md`。
+- [x] 6. 写 `docs/QINGYAN_BIDPAGE-2_REPORT.md` + 更新 TASKFLOW 状态列（BIDPAGE-2 改 `[~]`）+ 更新 `docs/QINGYAN_BIDPAGE_HANDOFF.md`。
 
   verify：
   - 报告含：

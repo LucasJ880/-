@@ -5,8 +5,8 @@
 | TASKFLOW | BIDPAGE-2（Phase F（续）：标书与报价页改版） |
 | 任务书 | `docs/QINGYAN_BIDPAGE_BID_QUOTE_REDESIGN_TASKBRIEF.md` 的「BIDPAGE-2」、验收 2 与 9、不确定处 3、附录 C 决定 A / C |
 | OpenSpec change | `openspec/changes/bid-page-sourcing-step/`：新能力 `tender/bid-page-sourcing`（22 条）；改 `tender/bid-page` 3 条、`tender/rfq-supplier-attachment` 3 条、`tender/supplier-identity-guard` 1 条；加 `tender/rfq-web-entry` 2 条 |
-| 合并 | __MERGE__ |
-| 基线 | 开工时 origin/main 是 `6caa3a99`（#604，BIDPAGE-5 归档合并后）。之后合入 main 三次（都用合并，不变基、不强推）：`32b745c8` 合入 `53d7fcb0`（TREE-4 #594 代码、#605 归档，研究树，与本 change 不交叉）；`92779811` 合入 `ce5cb3bb`（CHAIN-2e #556：`resolveQuoteCapabilities` 签名改成 `{ finance }`，本 change 的 `amounts-gate.ts` 随之改成与汇总接口同一写法）；`d8f3110e` 合入 `ddedf833`（FIX-26 #588、FIX-20 #607 与归档 #609；FIX-26 的全仓审计守卫 `audit-detail-redaction.test.ts` 对本 change 新加的四处审计 42/0 通过）。__BASECHECK__ |
+| 合并 | #608（合并提交写在归档 PR 与交接里） |
+| 基线 | 开工时 origin/main 是 `6caa3a99`（#604，BIDPAGE-5 归档合并后）。之后合入 main 三次（都用合并，不变基、不强推）：`32b745c8` 合入 `53d7fcb0`（TREE-4 #594 代码、#605 归档，研究树，与本 change 不交叉）；`92779811` 合入 `ce5cb3bb`（CHAIN-2e #556：`resolveQuoteCapabilities` 签名改成 `{ finance }`，本 change 的 `amounts-gate.ts` 随之改成与汇总接口同一写法）；`d8f3110e` 合入 `ddedf833`（FIX-26 #588、FIX-20 #607 与归档 #609；FIX-26 的全仓审计守卫 `audit-detail-redaction.test.ts` 对本 change 新加的四处审计 42/0 通过）。`d8f3110e` 之后 main 又进了 `75445b29`（#611，FIX-26 归档，只有文档与规格）：本地试合无冲突、`docs/` `openspec/` 以外无差异，主规格 strict 171/171，以 PR 头合并。 |
 | 开关 | `TENDER_BID_PAGE_V2_ENABLED` + `TENDER_BID_PAGE_V2_ORG_ALLOWLIST`，默认关，与 BIDPAGE-1 / 3 / 4 / 5 / 6 同一组 |
 
 ## 1. 做了什么
@@ -71,8 +71,8 @@ proposal 列了十四条，理由见 design。
 | 隔离库 `src/lib/bid-page-v2/__tests__/sourcing-db.isolated.test.ts` | 152 / 0（库 `qingyan_xv`；跑两遍都过） |
 | 既有 `bid-page-v2.test.tsx` 与 tasks.md 列的十几份既有测试 | 全过 |
 | 变异检验 | 审查前：纯逻辑 + 页面 34 处变异，第一次漏「待批卡与最近一次发出同一轮」一处，补测后全抓。审查与交叉验证之后：交叉验证在 `32b745c8` 上做 27 次，指出没被抓的几处（建搜索 409 的调用点、审批面板状态说明与结果文字、关联卡锁、添加重试、日志、锁键哈希），补测后在最终代码上复核：去掉关联卡锁、去掉建搜索那一步的参数、去掉面板两处按钮名替换、去掉添加重试、回复截止不看入口原因，各自被抓；邮箱通配符要转义与「按原样再比」两层都去掉才被抓（任一层都能挡住误配） |
-| 全量门禁（`npm test`，隔离库） | __GATE_FULL__ |
-| `npm run test:ci`（CI 同款环境变量）/ `lint:baseline` / 注册校验 | __GATE_CI__ |
+| 全量门禁（`npm test`，隔离库） | 审查前 bp2a（`37677954`）765/775；审查与交叉验证修改并合入 main 后 bp2c（`901a6678`）769/779、bp2d（`d8f3110e`，合入 FIX-26 后的最终代码）**774/784**；每次 10 项失败都与 main 基线逐项相同 |
+| `npm run test:ci`（CI 同款环境变量）/ `lint:baseline` / 注册校验 | bp2a / bp2c / bp2d 都过（bp2d：注册 744，历史欠账 66） |
 | `npm run typecheck`、`openspec validate bid-page-sourcing-step --strict` | 通过 |
 | `next build --webpack` | 通过（在 `32b745c8` 上；之后的提交只改了 `amounts-gate.ts` 一行签名、测试与文档） |
 | 开关关：分支与 main 的标书页签（两个演示项目） | 分支 `32b745c8` 与 main `53d7fcb0` 的标书页签 HTML 逐字节相同、截图逐字节相同（`bpshot_proj` 有一轮询价，`bpshot_proj2` 分析待审；`docs/acceptance/bidpage-2/bp2-main-off.png`、`bp2-branch-off.png`） |
