@@ -5,8 +5,8 @@
 
 | 项 | 值 |
 |---|---|
-| 最后更新 | 2026-11-30（第 17 次：TREE-8 #628 已合并；TREE-8 归档） |
-| 当前 main | `e3070641`（#628 TREE-8，2026-11-30；其前 #626 TREE-7 归档 `2db5d0f4`、#625 TREE-7 `25dc14e8`、#624 交接、#623 / #622 BIDPAGE-7、#621 / #614 FIX-15、#620 / #617 TREE-6、#618 / #610 FIX-19、#616 / #615 TREE-5、#605 / #594 TREE-4）；TREE-3 合并提交 `077b5c17`；TREE-2 合并提交 `58508ecc`、归档 #583 `e77e2c72`。TREE-1 合并提交 `99bd7e18`、归档 #567 `86a85724` |
+| 最后更新 | 2026-11-30（第 18 次：八个都已合并并归档；整体交叉验证与验收前报告 `docs/QINGYAN_TREE_PREACCEPTANCE_REPORT.md`） |
+| 当前 main | `3192bd39`（#630 TREE-8 归档，2026-11-30；其前 #628 TREE-8 `e3070641`、#626 TREE-7 归档 `2db5d0f4`、#625 TREE-7 `25dc14e8`、#624 交接、#623 / #622 BIDPAGE-7、#621 / #614 FIX-15、#620 / #617 TREE-6、#618 / #610 FIX-19、#616 / #615 TREE-5、#605 / #594 TREE-4）；TREE-3 合并提交 `077b5c17`；TREE-2 合并提交 `58508ecc`、归档 #583 `e77e2c72`。TREE-1 合并提交 `99bd7e18`、归档 #567 `86a85724` |
 | 工作分支 | `claude/awesome-maxwell-9wh9m6`（会话指定的唯一可推送分支；八个 PR 依次从它开：上一个合并后把它重置到最新 main 再做下一个） |
 | 授权 | Evan 2026-11-22 20:08：TREE-0 ～ TREE-8 全权交给实现者，PR 自行合并，条件是至少七维度子 agent 独立审查 + 一个挑错子 agent 亲自重跑验证 + 每条意见有去向 + 基于最新 main 重跑门禁。**不在授权内**：改预发 / 生产环境变量与开关、买付费数据、对外发送、改数据库结构、改任务运行时、绕过访问限制 |
 
@@ -25,6 +25,10 @@
 | TREE-8 | `research-buyer-question` | 已合并（2026-11-30，合并提交 `e3070641`，PR 头 `5fe25d61`）；已归档进 `openspec/specs/tender/research-buyer-question/spec.md`（新，6 条） | PR [LucasJ880/-#628](https://github.com/LucasJ880/-/pull/628)；归档 [LucasJ880/-#630](https://github.com/LucasJ880/-/pull/630) |
 
 ## 2. 正在做的与下一步
+
+- **八个都已合并并归档**（TREE-8 归档 #630 合并于 2026-11-30，`3192bd39`）。
+- **整体交叉验证与验收前报告**：`docs/QINGYAN_TREE_PREACCEPTANCE_REPORT.md`（本次 PR）。新起五个子 agent（都没参与实现与审查）从最终 main 出发核验收十三条、通读八个 PR 的合计 diff。结论：十三条里本地能核的**都核通了，没有「未通过」**（1、7、8、11、12、13 的真实数据 / 模型 / 预发配置部分只能在预发看）；跨 PR **没有阻断项**，有 8 条**应改**（F1–F8：TREE-7 与 TREE-8 的「查到」口径相反且 TREE-7 不看核对在查；撤回的补页在 TREE-7 仍算数；核对员的被挡站匹配丢了伞形域名例外；剔除指纹随网址写法与中标方抽取变化而失效、被剔除的数回到区间；官方域名名单三份不一致；读取层两道闸没有测试守着；「按网站推断」的币种与「未能换模型」到不了页面）。开关关着时零变化、零出站再次独立证实。全量门禁见报告 §3。
+- **下一步（要授权）**：开一个修复 change（暂名 `research-tree-fixups`）一次改完 F1–F8（F1 先请 Evan 定口径），照八个 change 的规矩走；它**不在八个 change 的授权之内**，开工前要 Lucas / Evan 点头。建议改完再开预发验收（F1、F3、F4 直接影响验收 1、4、5、12、13 看到的结果）。预发要设的变量与验收步骤见报告 §4、§5（本文件 §8 已同步）。
 
 - **TREE-8 已合并**：[LucasJ880/-#628](https://github.com/LucasJ880/-/pull/628)（`e3070641`，2026-11-30）。合并前：全量 `f9751541`（main `25dc14e8`）794/804，10 项失败与 main 逐条相同（逐个在 main 上单独跑：9 项也失败、Autopilot A2-P0 单独跑能过）；main 到 `2db5d0f4`（TREE-7 归档，只动文档与规格）→ 变基、按 D-26 快检查（代码与 `f9751541` 逐字相同，openspec 178/178、归档演练 179/179、注册、架构、typecheck、纯函数与卡片测试都过）；CI `validate-lint-typecheck-test-build` 在 `5fe25d61` 上 success（2026-11-30 15:31 UTC），PR 没有人工评论或审查意见（只有 Vercel 预览），合并时 main 仍是 `2db5d0f4`。
 - **生产部署**（2026-11-30 15:32 UTC `release-drift`，[运行 127](https://github.com/LucasJ880/-/actions/runs/46451410594)）：线上 `2db5d0f`——**包含 TREE-1 ～ TREE-7**（运行 126 时线上是 `9b7ad50`，之间有人手动部署过），**不含 TREE-8**（`e3070641`）。工作流照例报「生产部署落后于 main，需要手动 `vercel --prod`」。开关默认关，生产行为不变；开关的生产值实现者不读，**未核实**。TREE-8 的入口都在开关后面（读取接口 404 → 卡片不渲染；RFI 问题清单导出开关关时与今天逐字一致），情报页签不变。
@@ -54,7 +58,7 @@
 - **生产部署**（2026-11-29 17:20 UTC `release-drift` 手动触发，[运行 115](https://github.com/LucasJ880/-/actions/runs/46289034815)）：线上 `deployedCommit` = `96113ce`——**包含 TREE-1、TREE-2**（`58508ecc` 是它的祖先），**不含 TREE-3**（`077b5c17`）。工作流照例报「生产部署落后于 main，合并后需要手动 `vercel --prod`」：生产部署由 Lucas / Evan 手动做，实现者不做。开关默认关，生产行为不变；开关的生产值实现者不读，**未核实**。TREE-3 的卡片只在招标要求页（开关关 → 读取接口 404 → 不渲染），情报页签不变。
 - **TREE-3 归档核对**：`openspec archive research-branches-awards --yes` 后，一个子 agent 逐块核对：research-branches 14 条 ADDED、research-tree 10 条 MODIFIED 与 delta 逐字相同，REMOVED 的「条款一支本批不查」已去掉，其余 10 条与归档前逐字相同；归档目录与原件逐字相同；`openspec validate --specs --strict` 164/164。
 - **TREE-2 已合并**：[LucasJ880/-#575](https://github.com/LucasJ880/-/pull/575)（`58508ecc`，2026-11-23），归档 #583（`e77e2c72`）。上一次部署核对（运行 106）时线上是 `9ff1b29`、不含 TREE-2；运行 115 时已含。
-- **下一步**：TREE-8 归档 #630 合并 → 八个都完：新起一组子 agent 做整体交叉验证、写预验收报告、告诉用户预发要配的环境变量与验收步骤、在 `docs/QINGYAN_TENDER_FLOW_HANDOFF.md` 加一行索引。
+- （第 17 次写的下一步——八个都完后做整体交叉验证、写验收前报告、告诉用户环境变量与预发验收步骤、在 `docs/QINGYAN_TENDER_FLOW_HANDOFF.md` 加一行索引——已在第 18 次做完，见本节开头。）
 - **门禁锁**：本机内存有限，同一时间只跑一个 `npm test`；实现者与挑错子 agent 都用 `flock <scratchpad>/gate.lock` 包起来。
 
 ## 3. 开工核对（2026-11-23）
@@ -176,7 +180,8 @@
 ## 8. 上线时要设的环境变量（由 Evan / Lucas 设，实现者不碰）
 
 - `TENDER_RESEARCH_TREE_ENABLED=1`
-- `TENDER_RESEARCH_TREE_ORG_ALLOWLIST=<Sunny 的组织 id>`（**生产不能留空**；留空 = 所有组织）
+- `TENDER_RESEARCH_TREE_ORG_ALLOWLIST=<Sunny 的组织 id>`（**生产不能留空**；留空 = 所有组织，代码没有防呆）
+- 整体交叉验证后补（验收前报告 §4）：调研 Job 跑在既有任务运行时上，要 `WORKFORCE_RUNTIME_ENABLED` 开且至少配一个允许名单（配了组织名单就要含 Sunny），否则「开始调研」回 503；联邦数据与网页搜索要 `TENDER_EXTERNAL_INTEL_ENABLED=1` 与 `TAVILY_API_KEY`；验收 12 要 `PROCUREMENT_RECORDS_SCHEMA_READY`；补页的截图 / PDF 上传要 `BLOB_PRIVATE_READ_WRITE_TOKEN`（或 `BLOB_READ_WRITE_TOKEN`）。这几项在预发 / 生产的现值都**未核实**。
 
 ## 9. 接手从哪开始
 
