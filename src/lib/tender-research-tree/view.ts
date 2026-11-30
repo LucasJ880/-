@@ -8,13 +8,27 @@
  */
 
 import { db } from "@/lib/db";
-import { BRANCH_DEFS, BRANCH_STEP_IDS, RESEARCH_STEP_IDS, TEXT_ZH, handoffFromOutput, recordsOf, statusLineZh } from "./fork-rules";
+import {
+  BRANCH_DEFS,
+  BRANCH_STEP_IDS,
+  RESEARCH_STEP_IDS,
+  TEXT_ZH,
+  handoffFromOutput,
+  isSafeSummaryName,
+  recordsOf,
+  statusLineZh,
+  unchasedLeadsOf,
+} from "./fork-rules";
+import { BRANCH_ROW_KEYS, branchRowOf, headlineOf as treeHeadlineOf, leadLabelZh, rangePhraseZh, usageTotal, type BranchRowView } from "./trunk-view";
+import { baseJobIdOf, inheritFromOf, previousFromOf, rerunBranchOf } from "./rerun";
+import { loadInheritedOutputsFromDb } from "./deps";
 import { RESEARCH_TREE_LIMITS } from "./limits";
 import { OPEN_RESEARCH_STATUSES, researchJobWhere } from "./start";
-import { exclusionInfoOf, loadExclusionRows, type ExclusionInfo } from "./exclusions";
+import { exclusionInfoOf, loadProjectExclusionRows, recordKeyOf, verifyItemKeyOf, type ExclusionInfo, type ExclusionKey } from "./exclusions";
 import { priceRangesOf, type PriceRange } from "./range";
 import { VERIFY_STATUS_ZH, awardKeysOf, finalVerdicts, verifySummaryZh, type RereadCheck, type VerifyItem, type VerifyStatus } from "./verify";
-import type { AwardComparability, BranchStatus, ClauseFindingsV1, ResearchAwardRecordV1, ResearchHandoffV1, ScopeBasisTag } from "./types";
+import type { AwardComparability, BranchStatus, ClauseFindingsV1, RecordFieldKey, ResearchAwardRecordV1, ResearchHandoffV1, ScopeBasisTag } from "./types";
+import { SCOPE_BASIS_ZH } from "./awards";
 
 export type ResearchClausesView =
   | { state: "pending" }
@@ -56,7 +70,45 @@ export type ResearchRecordView = {
   excluded: boolean;
   /** 被剔除时：谁、什么时候、为什么（没被剔除为 null） */
   exclusion: { byZh: string | null; at: string; reasonZh: string | null } | null;
+  /** 出处的原文摘录（网页上逐字的那一段 / 联邦数据按原始字段拼的一行；每段 ≤200 字，最多 6 段；纯文本） */
+  excerpts: Array<{ labelZh: string; text: string }>;
 };
+
+const FIELD_LABEL_ZH: Readonly<Record<RecordFieldKey, string>> = Object.freeze({
+  priorTender: "往期标名",
+  winner: "中标方",
+  buyer: "采购方",
+  item: "品项",
+  amount: "合同额",
+  quantity: "数量",
+  year: "年份",
+  currency: "币种",
+});
+const EXCERPT_ORDER: readonly RecordFieldKey[] = ["winner", "amount", "quantity", "buyer", "year", "priorTender", "item", "currency"];
+
+/** 记录的原文摘录：同一段只列一次（几个字段常常摘的是同一句），口径的摘录放最后 */
+export function recordExcerptsOf(rec: ResearchAwardRecordV1 | null): ResearchRecordView["excerpts"] {
+  if (!rec) return [];
+  const out: ResearchRecordView["excerpts"] = [];
+  const seen = new Map<string, number>();
+  const add = (labelZh: string, raw: unknown) => {
+    if (typeof raw !== "string") return;
+    const text = raw.replace(/\p{Cf}/gu, "").replace(/\s+/g, " ").trim().slice(0, 200);
+    if (!text) return;
+    const at = seen.get(text);
+    if (at !== undefined) {
+      if (!out[at]!.labelZh.includes(labelZh)) out[at] = { labelZh: `${out[at]!.labelZh}、${labelZh}`, text };
+      return;
+    }
+    if (out.length >= 6) return;
+    seen.set(text, out.length);
+    out.push({ labelZh, text });
+  };
+  const fields = rec.fields && typeof rec.fields === "object" ? rec.fields : {};
+  for (const k of EXCERPT_ORDER) add(FIELD_LABEL_ZH[k], (fields as Record<string, { excerpt?: unknown } | undefined>)[k]?.excerpt);
+  for (const b of Array.isArray(rec.basisEvidence) ? rec.basisEvidence : []) if (b) add(`口径（${SCOPE_BASIS_ZH[b.tag] ?? "不明"}）`, b.excerpt);
+  return out;
+}
 
 /** 核对视图（三种状态都列出各支的记录：没核对完的记「未核对」） */
 export type ResearchVerifyView =
@@ -76,10 +128,36 @@ export type ResearchVerifyView =
       ranges: PriceRange[];
     };
 
+/** TREE-5：树干结论（一句话、区间、待反查、未追线索）与全树用量 */
+export type ResearchTrunkSummaryView = {
+  headlineZh: string;
+  ranges: PriceRange[];
+  /** 每个区间的中文说法（与 ranges 一一对应；卡片只显示） */
+  rangesZh: string[];
+  verifiedCount: number;
+  total: number;
+  pendingReverse: string[];
+  unchasedLeads: Array<{ kind: string; labelZh: string }>;
+  usage: { searches: number; reads: number; modelCalls: number };
+};
+
 export type ResearchTreeView = {
-  job: { id: string; status: string; createdAt: string } | null;
+  job: {
+    id: string;
+    status: string;
+    createdAt: string;
+    /** 结束时间（还在查为 null） */
+    finishedAt: string | null;
+    /** 在查（排队或运行中） */
+    open: boolean;
+    /** 重查树：沿用的那一棵与重查的那一支；整棵树为 null */
+    rerun: { baseJobId: string; branchKey: string } | null;
+  } | null;
   clauses: ResearchClausesView | null;
   verify: ResearchVerifyView | null;
+  /** TREE-5：五支与核对一行一行（没有树为 []） */
+  branches: BranchRowView[];
+  summary: ResearchTrunkSummaryView | null;
 };
 
 /** 条款一步的业务输出 → 视图（形状不对的：结果读不出来） */
@@ -118,6 +196,7 @@ const NOT_CHECKED_ZH = Object.freeze({
   legacy: "这棵树是旧版，没有核对一步",
   notDone: "核对还没做完",
   overLimit: `超出每棵树核对 ${RESEARCH_TREE_LIMITS.VERIFY_MAX_RECORDS} 条的上限，没有核对`,
+  newAfterRerun: "重新查以后新查到的，核对还没做完",
 });
 
 export type ExclusionLookup = { info: ReadonlyMap<string, ExclusionInfo>; userNames?: ReadonlyMap<string, string> };
@@ -180,6 +259,7 @@ function recordView(
     contradicts: verdict.contradicts,
     excluded: exclusion !== null,
     exclusion,
+    excerpts: recordExcerptsOf(rec),
   };
 }
 
@@ -250,7 +330,12 @@ function headlineOf(verifiedCount: number, total: number): { status: BranchStatu
  * 核对一步完成的结果 + 剔除 → 视图：按剔除重算每条的状态（被剔除的不再给别的记录作印证）、状态行、理由句与建议区间；
  * 没进核对的记录（超出 30 条上限）照列、记「未核对」；核对一步没交回核对结果（出错停下）→ 各支的记录都列成「未核对」。
  */
-export function verifyViewOf(outputJson: unknown, branchOutputs: Readonly<Record<string, unknown>>, ex: ExclusionLookup = NO_EXCLUSIONS): ResearchVerifyView {
+export function verifyViewOf(
+  outputJson: unknown,
+  branchOutputs: Readonly<Record<string, unknown>>,
+  ex: ExclusionLookup = NO_EXCLUSIONS,
+  notInItemsZh: string = NOT_CHECKED_ZH.overLimit,
+): ResearchVerifyView {
   const h: ResearchHandoffV1 | null = handoffFromOutput(outputJson);
   if (!h || h.kind !== "verify") return { state: "stopped", messageZh: VERIFY_UNREADABLE_ZH, records: allNotChecked(branchOutputs, VERIFY_UNREADABLE_ZH, ex) };
   const v = h.verify;
@@ -267,7 +352,7 @@ export function verifyViewOf(outputJson: unknown, branchOutputs: Readonly<Record
   const verdicts = new Map(final.map((x) => [x.recordId, x]));
   const records = items.map((it) => recordView(it, recs.get(it.recordId)?.record ?? null, verdicts.get(it.recordId)!, ex));
   const inItems = new Set(items.map((it) => it.recordId));
-  for (const [id, { record, branchKey }] of recs) if (!inItems.has(id)) records.push(notCheckedView(record, branchKey, NOT_CHECKED_ZH.overLimit, ex));
+  for (const [id, { record, branchKey }] of recs) if (!inItems.has(id)) records.push(notCheckedView(record, branchKey, notInItemsZh, ex));
   const verifiedCount = records.filter((r) => r.status === "verified").length;
   const head = headlineOf(verifiedCount, items.length);
   return {
@@ -312,27 +397,134 @@ export function verifyViewFor(
   branchOutputs: Readonly<Record<string, unknown>>,
   ex: ExclusionLookup,
   plan: "none" | "legacy" | "current",
+  notInItemsZh?: string,
 ): ResearchVerifyView {
-  if (step && step.status === "completed") return verifyViewOf(step.outputJson, branchOutputs, ex);
+  if (step && step.status === "completed") return verifyViewOf(step.outputJson, branchOutputs, ex, notInItemsZh);
   if (plan === "legacy") return legacyVerifyViewOf(branchOutputs, ex);
   const jobOpen = (OPEN_RESEARCH_STATUSES as readonly string[]).includes(jobStatus);
   if (jobOpen && !(step && STOPPED_STEP_STATUSES.has(step.status))) return { state: "pending", records: allNotChecked(branchOutputs, NOT_CHECKED_ZH.notDone, ex) };
   return { state: "stopped", messageZh: VERIFY_STOPPED_ZH, records: allNotChecked(branchOutputs, VERIFY_STOPPED_ZH, ex) };
 }
 
-/** 这棵树交接单里的记录号（剔除 / 恢复只认这些） */
-export async function loadTreeRecordIds(orgId: string, jobId: string): Promise<Set<string>> {
-  const steps = await db.agentRunStep.findMany({
-    where: { orgId, runId: jobId, stepKey: { in: [...BRANCH_STEP_IDS, RESEARCH_STEP_IDS.verify] } },
-    select: { stepKey: true, outputJson: true },
+/** 这一棵、它沿用的与它上一次的那几棵（按沿用表与 researchPreviousFrom；剔除 / 恢复的记录号校验用） */
+export function treeJobIdsOf(jobId: string, metadata: unknown): string[] {
+  return [...new Set([jobId, ...Object.values(inheritFromOf(metadata)), ...Object.values(previousFromOf(metadata))])];
+}
+
+type OwnStepRow = { stepKey: string; status: string; outputJson: unknown };
+export type ShownStep = { status: string; outputJson: unknown };
+export type ShownSteps = {
+  /** 重查树停下了、计划里有一步没做完：计划里的所有步骤一起退回上一次的结果 */
+  fellBack: boolean;
+  /** 页面上这一步显示的结果（没做完的给步骤状态；计划里没有、也不沿用的 → null） */
+  stepFor: (key: string) => ShownStep | null;
+  /** 显示的是更早一棵的结果（计划之外沿用的，或整组退回上一次的） */
+  isInherited: (key: string) => boolean;
+  /** 显示的结果来自哪一棵（没有结果 → null） */
+  sourceOf: (key: string) => string | null;
+  /** 有计划（有步骤行或沿用表；用来认没有核对一步的旧单） */
+  planned: boolean;
+};
+
+/** 整组退回时这一次做完、上一次却没有结果的那一步：不显示这一次的（免得新旧混在一起），显示停下了 */
+const SUPERSEDED_STEP: ShownStep = Object.freeze({ status: "cancelled", outputJson: null });
+
+/** 重查树停下了（不在查）而计划里有一步没做完（停下 / 失败 / 取消 / 还没排出来） */
+export function rerunStoppedMidway(input: { rerun: boolean; open: boolean; own: ReadonlyArray<{ status: string }> }): boolean {
+  return input.rerun && !input.open && (input.own.length === 0 || input.own.some((s) => s.status !== "completed"));
+}
+
+/**
+ * 页面上每一步显示哪一次的结果（纯函数；读取接口与剔除的记录号校验共用，D4）：
+ * - 本树做完的用本树的；计划之外的按沿用表（inherited）；
+ * - 重查树停下了、计划里只要有一步没做完（停下 / 失败 / 取消）→ 计划里的所有步骤（重查的支、第二波、核对、树干）一起退回
+ *   上一次的结果（previous，按 researchPreviousFrom），不把这一次已做完的几步与上一次的混在一起；上一次也没有结果的那一步
+ *   显示停下了。
+ */
+export function shownStepsOf(input: {
+  jobId: string;
+  open: boolean;
+  rerun: boolean;
+  own: ReadonlyArray<OwnStepRow>;
+  inherited: Readonly<Record<string, unknown>>;
+  inheritFrom: Readonly<Record<string, string>>;
+  previous: Readonly<Record<string, unknown>>;
+  previousFrom: Readonly<Record<string, string>>;
+}): ShownSteps {
+  const own = new Map(input.own.map((s) => [s.stepKey, s]));
+  const fellBack = rerunStoppedMidway(input);
+  const inPlan = (key: string) => own.has(key) || (fellBack && key in input.previousFrom);
+  const stepFor = (key: string): ShownStep | null => {
+    const s = own.get(key);
+    if (fellBack && inPlan(key)) {
+      if (key in input.previous) return { status: "completed", outputJson: input.previous[key] };
+      return s && s.status !== "completed" ? s : SUPERSEDED_STEP;
+    }
+    if (s) return s;
+    return key in input.inherited ? { status: "completed", outputJson: input.inherited[key] } : null;
+  };
+  const sourceOf = (key: string): string | null => {
+    if (fellBack && inPlan(key)) return key in input.previous ? input.previousFrom[key] ?? null : null;
+    const s = own.get(key);
+    if (s) return s.status === "completed" ? input.jobId : null;
+    return key in input.inherited ? input.inheritFrom[key] ?? null : null;
+  };
+  const isInherited = (key: string) => {
+    const src = sourceOf(key);
+    return src !== null && src !== input.jobId;
+  };
+  return { fellBack, stepFor, isInherited, sourceOf, planned: input.own.length > 0 || Object.keys(input.inherited).length > 0 };
+}
+
+const SHOWN_STEP_KEYS: readonly string[] = Object.freeze([...BRANCH_STEP_IDS, RESEARCH_STEP_IDS.verify, RESEARCH_STEP_IDS.trunk]);
+
+/** 读库：这棵树的步骤行、沿用的结果，与（停在中途的重查树）上一次的结果 → 页面上每一步显示哪一次的 */
+export async function loadShownSteps(orgId: string, projectId: string, job: { id: string; status: string; metadata: unknown }): Promise<ShownSteps> {
+  const open = (OPEN_RESEARCH_STATUSES as readonly string[]).includes(job.status);
+  const rerun = baseJobIdOf(job.metadata) !== null;
+  const own = await db.agentRunStep.findMany({
+    where: { orgId, runId: job.id, stepKey: { in: [...SHOWN_STEP_KEYS] } },
+    select: { stepKey: true, status: true, outputJson: true },
   });
-  const ids = new Set<string>();
-  for (const s of steps) {
-    const h = handoffFromOutput(s.outputJson);
-    for (const r of recordsOf(h)) ids.add(r.recordId);
-    for (const it of h?.verify?.items ?? []) if (it && typeof it.recordId === "string") ids.add(it.recordId);
+  const inheritFrom = inheritFromOf(job.metadata);
+  const previousFrom = previousFromOf(job.metadata);
+  // 重查树：计划之外的支按沿用表读（读不出来 → 整个读取出错，不假装没有沿用：否则沿用的支与剔除会悄悄消失）
+  const inherited = await loadInheritedOutputsFromDb(orgId, projectId, inheritFrom);
+  // 重查树停在中途：计划里的步骤整组退回显示上一次的结果（标「沿用上一次」）；只在这时才读
+  const previous = rerunStoppedMidway({ rerun, open, own }) ? await loadInheritedOutputsFromDb(orgId, projectId, previousFrom) : {};
+  return shownStepsOf({ jobId: job.id, open, rerun, own, inherited, inheritFrom, previous, previousFrom });
+}
+
+/** 交接单里的记录与核对项 → 记录号 → 剔除判定的键（先给的优先：同一记录号只取第一份） */
+export function recordKeysOf(outputs: ReadonlyArray<unknown>, into: Map<string, ExclusionKey> = new Map()): Map<string, ExclusionKey> {
+  for (const o of outputs) {
+    const h = handoffFromOutput(o);
+    if (!h) continue;
+    for (const it of Array.isArray(h.verify?.items) ? h.verify!.items : []) {
+      if (it && typeof it.recordId === "string" && !into.has(it.recordId)) into.set(it.recordId, verifyItemKeyOf(it as VerifyItem));
+    }
+    for (const r of recordsOf(h)) if (r && typeof r.recordId === "string" && !into.has(r.recordId)) into.set(r.recordId, recordKeyOf(r));
   }
-  return ids;
+  return into;
+}
+
+/**
+ * 剔除 / 恢复认的记录（记录号 → 剔除判定的键）：页面上这棵树显示的那几条优先（指纹按显示的那一份算），再加这一棵、它沿用的与
+ * 它上一次的几棵里的其余记录（页面刚变、人点在变之前看到的那一条也认）。
+ */
+export async function loadTreeRecordKeys(orgId: string, projectId: string, job: { id: string; status: string; metadata: unknown }): Promise<Map<string, ExclusionKey>> {
+  const shown = await loadShownSteps(orgId, projectId, job);
+  const shownOutputs: unknown[] = [];
+  for (const key of [RESEARCH_STEP_IDS.verify, ...BRANCH_STEP_IDS]) {
+    const s = shown.stepFor(key);
+    if (s && s.status === "completed") shownOutputs.push(s.outputJson);
+  }
+  const keys = recordKeysOf(shownOutputs);
+  const steps = await db.agentRunStep.findMany({
+    where: { orgId, runId: { in: treeJobIdsOf(job.id, job.metadata) }, stepKey: { in: [RESEARCH_STEP_IDS.verify, ...BRANCH_STEP_IDS] } },
+    select: { outputJson: true },
+  });
+  return recordKeysOf(steps.map((s) => s.outputJson), keys);
 }
 
 /** 剔除人的显示名（只给名字；没填名字的不显示，不拿邮箱充数） */
@@ -342,34 +534,106 @@ async function loadUserNames(ids: ReadonlyArray<string>): Promise<Map<string, st
   return new Map(users.filter((u) => u.name && u.name.trim()).map((u) => [u.id, u.name!.trim()]));
 }
 
+const TREE_STOPPED_STATUSES: ReadonlySet<string> = new Set(["cancelled", "failed", "needs_human", "awaiting_approval"]);
+
 export async function loadResearchTreeView(orgId: string, projectId: string): Promise<ResearchTreeView> {
   const job = await db.agentRun.findFirst({
     where: researchJobWhere(orgId, projectId),
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    select: { id: true, status: true, createdAt: true },
+    select: { id: true, status: true, createdAt: true, completedAt: true, metadata: true },
   });
-  if (!job) return { job: null, clauses: null, verify: null };
-  const steps = await db.agentRunStep.findMany({
-    where: { orgId, runId: job.id, stepKey: { in: [...BRANCH_STEP_IDS, RESEARCH_STEP_IDS.verify] } },
-    select: { stepKey: true, status: true, outputJson: true },
-  });
-  const byKey = new Map(steps.map((s) => [s.stepKey, s]));
-  const clauses = clausesViewFor(job.status, byKey.get(RESEARCH_STEP_IDS.clauses) ?? null);
-  // 核对视图单独兜底：它出错不连累条款卡片
+  if (!job) return { job: null, clauses: null, verify: null, branches: [], summary: null };
+  const open = (OPEN_RESEARCH_STATUSES as readonly string[]).includes(job.status);
+  const baseJobId = baseJobIdOf(job.metadata);
+  const rerunBranch = rerunBranchOf(job.metadata);
+  const shown = await loadShownSteps(orgId, projectId, job);
+  const { stepFor, isInherited, planned } = shown;
+
+  const clauses = clausesViewFor(job.status, stepFor(RESEARCH_STEP_IDS.clauses));
+  const branchOutputs: Record<string, unknown> = {};
+  for (const key of BRANCH_STEP_IDS) {
+    const s = stepFor(key);
+    if (s && s.status === "completed") branchOutputs[key] = s.outputJson;
+  }
+  // 核对视图单独兜底：它出错不连累条款卡片。剔除按本项目所有调研树读（D11），按内容指纹认显示的这几条
   let verify: ResearchVerifyView;
   try {
-    const branchOutputs: Record<string, unknown> = {};
-    for (const s of steps) if (s.status === "completed" && s.stepKey !== RESEARCH_STEP_IDS.verify) branchOutputs[s.stepKey] = s.outputJson;
-    const info = exclusionInfoOf(await loadExclusionRows(orgId, job.id));
+    const verifyStep = stepFor(RESEARCH_STEP_IDS.verify);
+    const keys = recordKeysOf([verifyStep && verifyStep.status === "completed" ? verifyStep.outputJson : null, ...BRANCH_STEP_IDS.map((k) => branchOutputs[k])]);
+    const info = exclusionInfoOf(await loadProjectExclusionRows(orgId, projectId), keys.values());
     const userNames = await loadUserNames([...info.values()].map((e) => e.userId).filter((x): x is string => Boolean(x)));
-    const verifyStep = byKey.get(RESEARCH_STEP_IDS.verify) ?? null;
-    verify = verifyViewFor(job.status, verifyStep, branchOutputs, { info, userNames }, verifyStep ? "current" : steps.length > 0 ? "legacy" : "none");
+    // 核对的结果比显示的这棵树早（沿用来的）：没进核对的记录是重新查以后新查到的
+    const verifySource = shown.sourceOf(RESEARCH_STEP_IDS.verify);
+    const verifyFromEarlier = verifySource !== null && verifySource !== (shown.fellBack ? baseJobId : job.id);
+    verify = verifyViewFor(job.status, verifyStep, branchOutputs, { info, userNames }, verifyStep ? "current" : planned ? "legacy" : "none", verifyFromEarlier ? NOT_CHECKED_ZH.newAfterRerun : undefined);
   } catch {
     verify = { state: "stopped", messageZh: "核对结果暂时读不出来，请稍后再试", records: [] };
   }
+
+  // 每支一行与树干结论：交接单形状不对时不连累条款与核对视图
+  let branches: BranchRowView[] = [];
+  let summary: ResearchTrunkSummaryView | null = null;
+  try {
+    const done = verify.state === "done" ? verify : null;
+    branches = BRANCH_ROW_KEYS.map((key) => {
+      const row = branchRowOf({
+        key,
+        jobOpen: open,
+        step: stepFor(key),
+        inherited: isInherited(key),
+        absent: key === RESEARCH_STEP_IDS.verify && planned && !stepFor(key),
+      });
+      // 核对一行的条数按剔除重算（与顶上一句话一致）
+      return key === RESEARCH_STEP_IDS.verify && done && !done.legacy ? { ...row, status: done.status, statusZh: done.statusZh } : row;
+    });
+    const handoffs = BRANCH_STEP_IDS.map((k) => handoffFromOutput(branchOutputs[k]));
+    summary = {
+      headlineZh: treeHeadlineOf({
+        job: { open, stopped: !open && TREE_STOPPED_STATUSES.has(job.status) },
+        rows: branches,
+        records: done ? { total: done.total, verified: done.verifiedCount, legacy: done.legacy } : verify.records.length ? { total: verify.records.length, verified: 0, legacy: true } : { total: 0, verified: 0, legacy: false },
+        ranges: done ? done.ranges : [],
+      }),
+      ranges: done ? done.ranges : [],
+      rangesZh: (done ? done.ranges : []).map(rangePhraseZh),
+      verifiedCount: done ? done.verifiedCount : 0,
+      total: done ? done.total : verify.records.length,
+      pendingReverse: priorWinnersOf(verify.records),
+      unchasedLeads: unchasedLeadsOf(handoffs).map((l) => ({ kind: l.kind, labelZh: leadLabelZh(l.kind) })),
+      usage: usageTotal(branches),
+    };
+  } catch {
+    branches = [];
+    summary = null;
+  }
   return {
-    job: { id: job.id, status: job.status, createdAt: job.createdAt.toISOString() },
+    job: {
+      id: job.id,
+      status: job.status,
+      createdAt: job.createdAt.toISOString(),
+      finishedAt: job.completedAt ? job.completedAt.toISOString() : null,
+      open,
+      rerun: baseJobId && rerunBranch ? { baseJobId, branchKey: rerunBranch } : null,
+    },
     clauses,
     verify,
+    branches,
+    summary,
   };
+}
+
+/**
+ * 往期同标查到的中标方（暂不自动追查）：只取往期同标记录里的中标方，被剔除、被拒的不算；不收没成记录的零散事实
+ * （它们没过核对，网页上的一句话可能冒充结论）。卡片把每个名字单独放进引号里显示，不拼成一句话。
+ */
+export function priorWinnersOf(records: ReadonlyArray<ResearchRecordView>): string[] {
+  const out: string[] = [];
+  for (const r of records) {
+    if (r.branchKey !== RESEARCH_STEP_IDS.priorAwards || r.excluded || r.status === "rejected" || !r.winner) continue;
+    const name = r.winner.normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/\s+/g, " ").trim().slice(0, 120);
+    if (!isSafeSummaryName(name)) continue;
+    if (!out.some((x) => x.toLowerCase() === name.toLowerCase())) out.push(name);
+    if (out.length >= RESEARCH_TREE_LIMITS.MAX_PENDING_REVERSE) break;
+  }
+  return out;
 }

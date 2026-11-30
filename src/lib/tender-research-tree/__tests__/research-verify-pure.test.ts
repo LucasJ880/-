@@ -225,8 +225,9 @@ console.log("\n[⑧ 剔除与恢复]");
     { action: RECORD_RESTORED_ACTION, recordId: "a", at: 3, seq: 2 },
     { action: "other", recordId: "c", at: 4, seq: 3 },
   ];
-  ok(JSON.stringify([...effectiveExclusions(rows)]) === '["b"]', "当前剔除 = 每条记录最新的那一行");
-  ok(effectiveExclusions([{ action: RECORD_RESTORED_ACTION, recordId: "a", at: 5, seq: 1 }, { action: RECORD_EXCLUDED_ACTION, recordId: "a", at: 5, seq: 2 }]).has("a"), "同一时刻按写入顺序");
+  const byId = (...ids: string[]) => ids.map((recordId) => ({ recordId, fingerprint: null }));
+  ok(JSON.stringify([...effectiveExclusions(rows, byId("a", "b", "c"))]) === '["b"]', "当前剔除 = 每条记录最新的那一行");
+  ok(effectiveExclusions([{ action: RECORD_RESTORED_ACTION, recordId: "a", at: 5, seq: 1 }, { action: RECORD_EXCLUDED_ACTION, recordId: "a", at: 5, seq: 2 }], byId("a")).has("a"), "同一时刻按写入顺序");
   ok(cleanReason("  价格‮不对 \n ") === "价格不对" && cleanReason("") === null && cleanReason(5) === null && cleanReason("x".repeat(300))!.length === 200, "原因清洗与截断");
   const a = verifyItemsFrom([handoff([webRecord({ url: "https://a.example.com/1", winner: "Acme", amount: "$230,000", quantity: "10,000", year: "2024" })])])[0]!;
   const b = verifyItemsFrom([handoff([webRecord({ url: "https://b.example.org/1", winner: "Acme", amount: "$230,000", quantity: "10,000", year: "2024" })])])[0]!;
@@ -375,7 +376,7 @@ console.log("\n[⑦⑧ 换模型的取法、剔除信息、理由句]");
     { action: RECORD_EXCLUDED_ACTION, recordId: "x", at: 1_700_000_000_000, seq: 0, userId: "u1", reason: "不对" },
     { action: RECORD_EXCLUDED_ACTION, recordId: "y", at: 1, seq: 1, userId: "u2", reason: null },
     { action: RECORD_RESTORED_ACTION, recordId: "y", at: 2, seq: 2, userId: "u2", reason: null },
-  ]);
+  ], [{ recordId: "x", fingerprint: null }, { recordId: "y", fingerprint: null }]);
   ok(info.size === 1 && info.get("x")?.userId === "u1" && info.get("x")?.reasonZh === "不对" && /^2023-/.test(info.get("x")!.at), "剔除信息：谁、什么时候、为什么；恢复了的不在里面");
   ok(verifySummaryZh([], 0) === "没有要核对的记录" && verifySummaryZh([{ statusZh: "已核实" }, { statusZh: "被拒" }, { statusZh: "已核实" }], 3) === "核对 3 条：已核实 2 条、被拒 1 条", "理由句");
 }

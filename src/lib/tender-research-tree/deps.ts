@@ -34,8 +34,9 @@ import { RESEARCH_BRANCH_PROMPT_VERSION } from "./prompt";
 import { RESEARCH_TREE_LIMITS, RESEARCH_TREE_TIMING } from "./limits";
 import type { OpenDataRow } from "./awards";
 import type { ClausePage } from "./clauses";
-import type { ResearchTreeSummaryV1 } from "./types";
+import type { ResearchAwardRecordV1, ResearchTreeSummaryV1 } from "./types";
 import { chooseVerifierModel, type VerifierModelChoice } from "./verify";
+import { researchJobWhere } from "./job-query";
 
 export const BRANCH_STEP_AUDIT_ACTION = "research.branch_step" as const;
 export const RESEARCH_AUDIT_TARGET_TYPE = "research_job" as const;
@@ -256,7 +257,53 @@ export type ResearchStore = {
   loadTenderPages: (projectId: string) => Promise<TenderPagesRow>;
   /** 授标支：数量与合同期（只读；没有可用分析或读不出 → null） */
   loadRequirementFacts: (projectId: string) => Promise<RequirementFactsRow>;
+  /**
+   * 重查树（TREE-5）：按沿用表（步骤键 → 调研 Job）读那几步已完成的结果；只认本组织、本项目的调研 Job。
+   * 没给这个函数的（单元测试的内存实现）当作没有沿用。
+   */
+  loadInheritedOutputs?: (orgId: string, projectId: string, sources: Readonly<Record<string, string>>) => Promise<Record<string, unknown>>;
+  /** 重查树（TREE-5）：沿用的几支在它们那一棵里读过的网址（游标行，只取这几支的），给「同一网址一棵树只读一次」用 */
+  loadInheritedCursorRows?: (orgId: string, projectId: string, sources: Readonly<Record<string, string>>) => Promise<CursorRow[]>;
+  /**
+   * 本项目所有调研树里的人工剔除 → 判一条记录是不是被剔除了（第二波分叉不再把它们算成查到了）；按内容指纹认，旧行按记录号
+   * （exclusions.ts）
+   */
+  loadExclusionCheck?: (orgId: string, projectId: string) => Promise<(record: ResearchAwardRecordV1) => boolean>;
 };
+
+/** 沿用表里那几棵：只留本组织、本项目的调研 Job */
+async function verifiedSourceJobs(orgId: string, projectId: string, sources: Readonly<Record<string, string>>): Promise<Set<string>> {
+  const ids = [...new Set(Object.values(sources))];
+  if (ids.length === 0) return new Set();
+  const jobs = await db.agentRun.findMany({ where: { id: { in: ids }, ...researchJobWhere(orgId, projectId) }, select: { id: true } });
+  return new Set(jobs.map((j) => j.id));
+}
+
+/** 沿用的结果：按沿用表一步一读，只读完成的步骤；表里的 Job 不是本项目的调研 Job → 那一步当作没有 */
+export async function loadInheritedOutputsFromDb(orgId: string, projectId: string, sources: Readonly<Record<string, string>>): Promise<Record<string, unknown>> {
+  const ok = await verifiedSourceJobs(orgId, projectId, sources);
+  const wanted = Object.entries(sources).filter(([, jobId]) => ok.has(jobId));
+  if (wanted.length === 0) return {};
+  const steps = await db.agentRunStep.findMany({
+    where: { orgId, status: "completed", OR: wanted.map(([stepKey, runId]) => ({ runId, stepKey })) },
+    select: { stepKey: true, outputJson: true },
+  });
+  const out: Record<string, unknown> = {};
+  for (const st of steps) if (st.outputJson != null) out[st.stepKey] = st.outputJson;
+  return out;
+}
+
+/** 沿用的几支在它们那一棵里的游标行（只取这几支的；每棵最多 CURSOR 上限那么多行） */
+export async function loadInheritedCursorRowsFromDb(orgId: string, projectId: string, sources: Readonly<Record<string, string>>): Promise<CursorRow[]> {
+  const ok = await verifiedSourceJobs(orgId, projectId, sources);
+  const out: CursorRow[] = [];
+  for (const jobId of ok) {
+    const keys = new Set(Object.entries(sources).filter(([, j]) => j === jobId).map(([k]) => k));
+    const rows = await productionStore.loadCursorRows(orgId, jobId, RESEARCH_TREE_LIMITS.CURSOR_MAX_ROWS + 1);
+    for (const r of rows) if (r.branchKey && keys.has(r.branchKey)) out.push(r);
+  }
+  return out;
+}
 
 /** 关键事实槽 → 归一化前的原文（factId 形状再读那条事实；只认这一次分析运行里的） */
 async function criticalFactText(runId: string, summaryJson: unknown, type: string): Promise<{ raw: string | null; claim: string } | null> {
@@ -280,6 +327,13 @@ function parseAfterData(raw: unknown): Record<string, unknown> | null {
 }
 
 export const productionStore: ResearchStore = {
+  loadInheritedOutputs: (orgId, projectId, sources) => loadInheritedOutputsFromDb(orgId, projectId, sources),
+  loadInheritedCursorRows: (orgId, projectId, sources) => loadInheritedCursorRowsFromDb(orgId, projectId, sources),
+  loadExclusionCheck: async (orgId, projectId) => {
+    const { loadProjectExclusionRows, exclusionIndexOf, isExcluded, recordKeyOf } = await import("./exclusions");
+    const index = exclusionIndexOf(await loadProjectExclusionRows(orgId, projectId));
+    return (record) => isExcluded(index, recordKeyOf(record));
+  },
   loadJob: (runId) => db.agentRun.findUnique({ where: { id: runId }, select: { id: true, orgId: true, status: true, metadata: true } }),
   loadProject: (projectId) =>
     db.project.findUnique({
