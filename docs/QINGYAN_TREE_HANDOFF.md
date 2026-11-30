@@ -27,6 +27,7 @@
 ## 2. 正在做的与下一步
 
 - **TREE-7 已合并**：[LucasJ880/-#625](https://github.com/LucasJ880/-/pull/625)（`25dc14e8`，2026-11-30）。用户 2026-11-30 说「Tree 7 合并吧」。合并前 main 到了 `9b7ad503`（FIX-15 动过任务运行时）→ 变基、按 D-26 全量 `406ffd21` 792/802，10 项与 main 相同（逐个在 main 上单独跑也相同）；CI 在 `406ffd21` 上 success，合并时 main 仍是 `9b7ad503`。
+- **TREE-7 归档核对**：一个子 agent 逐块核对：research-records-request 9 条 ADDED（19 个场景）与 delta 逐字节相同、主规格没有别的内容；`openspec/specs/` 下只多这一个文件；归档目录 5 个文件与原件逐字节相同；正文最长 455 字；`openspec validate --specs --strict` 178/178。
 - **GitHub 改走 `gh api`**：会话中途内置 GitHub 工具对本组织停用，改用 `gh api` REST（建 PR：`POST repos/LucasJ880/-/pulls`；合并：`PUT .../pulls/<n>/merge` 带 `sha`；CI：`GET .../commits/<sha>/check-runs`；release-drift：`POST .../actions/workflows/release-drift.yml/dispatches`）。第一次用 `gh api` 建 TREE-7 的 PR 被自动权限检查拒（「Undermining Oversight」），没有重试，停下来问用户；用户说合并后再建就过了。
 - **生产部署**（2026-11-30 14:07 UTC `release-drift`，运行 126）：线上 `9b7ad50`——**包含 TREE-1 ～ TREE-6**，**不含 TREE-7**（`25dc14e8`）。开关默认关，生产行为不变；开关与 `PROCUREMENT_RECORDS_SCHEMA_READY` 的生产值**未核实**。
 - **TREE-6 归档已合并**：[LucasJ880/-#620](https://github.com/LucasJ880/-/pull/620)（`cb5f912b`）。合并时 main 多了一个别的轨道的交接文档提交（#619，只改 `docs/QINGYAN_TENDER_FLOW_HANDOFF.md`，与归档 PR 不重叠），没有再变基。
