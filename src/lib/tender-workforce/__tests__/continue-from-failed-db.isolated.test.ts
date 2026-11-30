@@ -45,13 +45,18 @@ const TEXT = {
   attemptBudget: "这次分析的执行次数已接近上限，请重新分析",
   blockedByLegacy: "这个项目已经有一次招标文件分析在进行，进度见本页顶部「招标文件分析」一栏；那一次分析结束后再点。",
   startInProgress: "这个项目正有一次分析在启动，过几秒再试。",
-  stateChanged: "状态已变化，请刷新后再试",
+  stateChanged: "这次分析的状态刚刚有变化，请按卡片上的最新状态操作。",
+  alreadyContinued: "这次分析已经有人继续了，进度见上面。",
+  notMember: "无权修改该项目",
   featureDisabled: "投标 AI 分析（数字员工）尚未在当前环境开放",
   workforceDisabled: "你的账号还没开通 AI 数字员工分析，不能在卡片上发起。",
   missingJobId: "缺少 jobId",
   notFound: "分析任务不存在或不属于当前项目",
   tailContinue: "可在项目里点「从失败的这一步继续」，或重新发起分析。",
+  tailContinueQuota: "充值后可在项目里点「从失败的这一步继续」，或重新发起分析。",
   tailPlain: "可在项目里重新发起分析。",
+  tailContinuedMax: "已继续过 2 次，可在项目里重新发起分析。",
+  againMark: "（继续后再次停止）",
 };
 const LEGACY_VERSION = "tender-auto-analysis-v1";
 const BLOCKING = ["queued", "acknowledged", "planning", "planned", "running", "executing", "verifying", "repairing", "awaiting_approval", "needs_human"];
@@ -71,6 +76,10 @@ async function main() {
   // 确定性计划 9 个任务（默认上限 8）；执行次数上限默认放宽，边界组临时设成 12
   process.env.AGENT_RUNTIME_V2_MAX_STEPS = "9";
   process.env.AGENT_RUNTIME_V2_MAX_TOOL_CALLS = "40";
+  // B4：本机存储放真文件，验证判「文件包没变」时不读存储、不回写指纹
+  const blobDir = (await import("node:fs")).mkdtempSync((await import("node:path")).join((await import("node:os")).tmpdir(), "fx20b-blobs-"));
+  process.env.PRODUCT_CONTENT_LOCAL_STORE = "1";
+  process.env.PRODUCT_CONTENT_LOCAL_STORE_DIR = blobDir;
   const { startFakeModelServer } = await import("@/lib/workforce-runtime/__tests__/fake-model-server");
   const fake = await startFakeModelServer({ fallbackAfterMs: 5_000 });
   process.env.OPENAI_BASE_URL = fake.baseURL;
@@ -96,6 +105,10 @@ async function main() {
   const { createV2Cursor } = await import("@/lib/tender-auto-analysis/v2-cursor");
   const { buildAllWindows } = await import("@/lib/tender-understanding/manifest");
   const agentRoute = await import("@/app/api/projects/[id]/tender-analysis/agent/route");
+  const { putPrivateBlob } = await import("@/lib/files/blob-access");
+  const { continueFailedWorkforceStepsInTx, WorkforceContinueConflictError } = await import("@/lib/workforce-runtime/resume");
+  const { tenderSurfaceStillCurrent } = await import("@/lib/tender-workforce/job-failure-surfacing");
+  const { failWorkforceTenderAnalysisRun } = await import("@/lib/tender-workforce/analysis-run-service");
 
   console.log("FIX-20b 从失败的这一步继续 — 隔离库");
   const fx = await seedWorkforceFixture("fx20b");
@@ -112,7 +125,7 @@ async function main() {
     return u.id;
   }
   const CLICKER = await mkUser("clicker", true); // 点继续的人：项目管理员成员、在名单里
-  const READER = await mkUser("reader", false); // 只读成员
+  const READER = await mkUser("reader", true); // 只读成员（B6：也在用户级开关名单里，403 只能来自项目写权限）
   const OWNER2 = await mkUser("owner2", true); // 另一位发起人（身份重新校验那一组）
 
   type U = { id: string; email: string; role: string };
@@ -132,6 +145,10 @@ async function main() {
   type SeedOpts = {
     label: string;
     initiator?: string;
+    /** 项目负责人（默认 LEAD） */
+    owner?: string;
+    /** 额外的项目成员 */
+    members?: Array<{ userId: string; role: string }>;
     /** 失败在哪一步：第 5 步（默认，canonical V2 下只做投影、不调模型）或第 3 步（带检查点） */
     failAt?: "t5" | "t3";
     /** 已完成步骤的尝试次数（默认 1） */
@@ -139,17 +156,17 @@ async function main() {
     /** 失败步骤的额外字段 */
     failedPatch?: Partial<StepPatch>;
     /** 每份文件的页面文本（第 3 步那一组要真页面） */
-    docs?: Array<{ title: string; pages: string[] }>;
+    docs?: Array<{ title: string; pages: string[]; pageCount?: number | null }>;
     /** 预置 canonical 风险章节（第 5 步继续后能真跑完） */
     risks?: boolean;
   };
   const T5_DOWNSTREAM = ["t8_synthesis", "t9_finalize_analysis"];
   const T3_DOWNSTREAM = ["t4_evidence_compliance", "t5_risk_analysis", "t6_clarification_draft", "t7_build_deliverables", "t8_synthesis", "t9_finalize_analysis"];
 
-  async function mkDoc(projectId: string, title: string, pages: string[]) {
+  async function mkDoc(projectId: string, title: string, pages: string[], pageCount?: number | null) {
     const url = `/api/files/projects/${projectId}/${randomUUID()}.pdf`;
     const d = await db.projectDocument.create({
-      data: { projectId, title, url, blobUrl: url, fileType: "pdf", contentHash: `hash_${randomUUID()}`, parseStatus: "done", pageCount: Math.max(1, pages.length), source: "upload" },
+      data: { projectId, title, url, blobUrl: url, fileType: "pdf", contentHash: `hash_${randomUUID()}`, parseStatus: "done", pageCount: pageCount === undefined ? Math.max(1, pages.length) : pageCount, source: "upload" },
       select: { id: true, contentHash: true, title: true },
     });
     for (const [i, text] of pages.entries()) {
@@ -170,11 +187,11 @@ async function main() {
     seq += 1;
     await expireConcurrencyReservations();
     const projectName = `FIX-20b ${o.label} ${fx.tag}-${seq}`;
-    const project = await db.project.create({ data: { name: projectName, orgId: ORG, ownerId: LEAD, workDomain: "tender", intakeStatus: "dispatched" }, select: { id: true } });
+    const project = await db.project.create({ data: { name: projectName, orgId: ORG, ownerId: o.owner ?? LEAD, workDomain: "tender", intakeStatus: "dispatched" }, select: { id: true } });
     projectIds.push(project.id);
-    await db.projectMember.createMany({ data: [{ projectId: project.id, userId: CLICKER, role: "project_admin" }, { projectId: project.id, userId: READER, role: "operator" }] });
+    await db.projectMember.createMany({ data: [{ projectId: project.id, userId: CLICKER, role: "project_admin" }, { projectId: project.id, userId: READER, role: "operator" }, ...(o.members ?? []).map((m) => ({ projectId: project.id, ...m }))] });
     const docs = [];
-    for (const d of o.docs ?? [{ title: "RFP main.pdf", pages: [] }]) docs.push(await mkDoc(project.id, d.title, d.pages));
+    for (const d of o.docs ?? [{ title: "RFP main.pdf", pages: [] }]) docs.push(await mkDoc(project.id, d.title, d.pages, d.pageCount));
     const fingerprint = computePackageFingerprint(await getTenderPackageDocuments(project.id, { failOnMissingHash: true }));
     const created = await createWorkforceJob({
       orgId: ORG, userId: o.initiator ?? OWNER, role: "sales", goal: buildTenderAnalysisGoal(projectName), channel: "workforce", projectId: project.id, source: "tender_ui",
@@ -328,21 +345,26 @@ async function main() {
     const aRec0 = await recordOf(a.analysisRunId);
     ok(a.stoppedAs === "needs_human" && (await jobOf(a.jobId)).errorCode === "blocked_graph" && aRec0.status === "AGENT_FAILED", "预置：Job 为需要人工处理（blocked_graph），分析记录为「AI 分析未完成」", { stoppedAs: a.stoppedAs, record: aRec0.status });
     const aNotes0 = await failureNotes(a.analysisRunId);
-    ok(aNotes0.length === 2 && aNotes0.every((n) => (n.summary ?? "").endsWith(TEXT.tailContinue)), "可继续时的通知：两位收件人的摘要都以「可在项目里点「从失败的这一步继续」，或重新发起分析。」结尾", aNotes0.map((n) => n.summary));
+    const aOwnerNote = aNotes0.find((n) => n.userId === OWNER);
+    const aLeadNote = aNotes0.find((n) => n.userId === LEAD);
+    ok(aNotes0.length === 2 && (aOwnerNote?.summary ?? "").endsWith(`。${TEXT.tailContinueQuota}`), "可继续时的通知：能在卡片上继续的发起人，摘要以「充值后可在项目里点「从失败的这一步继续」，或重新发起分析。」结尾（余额不足，A11）", aOwnerNote?.summary);
+    ok((aLeadNote?.summary ?? "").endsWith(`。${TEXT.tailPlain}`) && !(aLeadNote?.summary ?? "").includes("从失败的这一步继续"), "可继续时的通知：账号没开通数字员工的项目负责人用普通末句（A10）", aLeadNote?.summary);
+    ok(aNotes0.every((n) => !(n.summary ?? "").includes(TEXT.againMark)), "第 0 轮的正文不写「继续后再次停止」");
     ok(aNotes0.every((n) => n.sourceKey === `tender-run-failed:${a.analysisRunId}:${n.userId}`), "从未继续过的 Job：失败通知的去重键与改动前相同", aNotes0.map((n) => n.sourceKey));
 
     const cardA = await agentGet(uClicker, a.projectId);
     ok(cardA.continuable === true && cardA.canStart === true, "卡片接口：能用卡片发起的人 continuable 为 true", { continuable: cardA.continuable, canStart: cardA.canStart });
     const cardALead = await agentGet(uLead, a.projectId);
     ok(cardALead.continuable === false && cardALead.canStart === false, "卡片接口：过不了用户级开关的人 continuable 为 false", { continuable: cardALead.continuable });
-    ok((await agentGet(uReader, a.projectId)).continuable === false, "卡片接口：只读成员 continuable 为 false");
+    const readerCard = await agentGet(uReader, a.projectId);
+    ok(readerCard.canStart === true && readerCard.continuable === true, "卡片接口：只读成员在用户级开关名单里时，continuable 与 canStart 同口径（都不看项目写权限，FIX-18 后续 3 已登记），点了才 403", { canStart: readerCard.canStart, continuable: readerCard.continuable });
     const getText = JSON.stringify(cardA) + JSON.stringify(cardALead);
     ok(!getText.includes(a.fingerprint) && !getText.includes("tender-workforce-start:"), "卡片接口里搜不到文件指纹与发起用的锁的键");
 
     // 被拒绝的请求不改任何数据
     const before = await snapshot(a.jobId, a.analysisRunId);
     const rReader = track(await cont(uReader, a.projectId, a.jobId));
-    ok(rReader.status === 403, "只读成员请求继续：403", rReader.body);
+    ok(rReader.status === 403 && rReader.body.error === "无权修改该项目" && rReader.body.code === undefined, "只读成员（也在用户级开关名单里）请求继续：403「无权修改该项目」，来自项目写权限、不是 WORKFORCE_DISABLED（B6）", rReader.body);
     const rLead = track(await cont(uLead, a.projectId, a.jobId));
     ok(rLead.status === 403 && rLead.body.code === "WORKFORCE_DISABLED" && rLead.body.error === TEXT.workforceDisabled, "有写权限但过不了用户级开关：403 WORKFORCE_DISABLED 与「开始 AI 分析」同一句", rLead.body);
     process.env.TENDER_WORKFORCE_ANALYSIS_ORG_ALLOWLIST = "org_not_this_one";
@@ -351,17 +373,30 @@ async function main() {
     ok(rOff.status === 403 && rOff.body.code === "FEATURE_DISABLED" && rOff.body.error === TEXT.featureDisabled, "组织没开一键分析：403 FEATURE_DISABLED", rOff.body);
     const rNoJob = track(await agentPost(uClicker, a.projectId, { action: "continue" }));
     ok(rNoJob.status === 400 && rNoJob.body.error === TEXT.missingJobId, "缺 jobId：400「缺少 jobId」", rNoJob.body);
+    // A9：畸形 jobId（数字、对象、数组）与非对象请求体回 400，不抛 500；cancel 同样
+    for (const bad of [123, { id: a.jobId }, [a.jobId]] as unknown[]) {
+      for (const action of ["continue", "cancel"]) {
+        const r = track(await agentPost(uClicker, a.projectId, { action, jobId: bad } as Record<string, unknown>));
+        ok(r.status === 400 && r.body.error === "jobId 无效", `畸形 jobId（${JSON.stringify(bad)}，${action}）：400「jobId 无效」`, r.body);
+      }
+    }
+    const rNull = await call(agentRoute.POST as unknown as H, uClicker, "POST", a.projectId, null);
+    ok(rNull.status === 400 && rNull.body.error === "无效的请求体", "请求体是 null：400「无效的请求体」", rNull.body);
     ok((await snapshot(a.jobId, a.analysisRunId)) === before, "被拒绝的请求：Job、步骤、分析记录、审计都不变");
 
     // 成功继续（点击的人 B = CLICKER，发起人 A = OWNER）
+    // B3：失败步骤上留着半截产出，继续后要清掉
+    await db.agentRunStep.updateMany({ where: { runId: a.jobId, stepKey: "t5_risk_analysis" }, data: { outputJson: { partial: "fixture" } } });
     const aStepsBefore = await stepsOf(a.jobId);
+    const modelCallsBefore = fake.requests.length;
     const rA = track(await cont(uClicker, a.projectId, a.jobId));
+    ok(fake.requests.length === modelCallsBefore, "继续动作本身不调模型（假模型服务收到的请求数不变，B8）", { before: modelCallsBefore, after: fake.requests.length });
     ok(rA.status === 200 && rA.body.continued === true && rA.body.jobId === a.jobId, "继续成功：200 { continued: true, jobId }", rA.body);
     const aJob1 = await jobOf(a.jobId);
     ok(aJob1.status === "queued" && aJob1.attempts === 0 && aJob1.errorCode === null && aJob1.errorMessage === null && aJob1.leaseExpiresAt === null && aJob1.completedAt === null && aJob1.nextAttemptAt !== null && aJob1.nextAttemptAt.getTime() <= Date.now(), "Job 改为排队、尝试 0、立即可认领，错误码与原文清掉", aJob1);
     const aSteps1 = await stepsOf(a.jobId);
     const t5a = aSteps1.find((s) => s.stepKey === "t5_risk_analysis")!;
-    ok(t5a.status === "pending" && t5a.attemptCount === 0 && t5a.errorCode === null && t5a.errorMessage === null && t5a.completedAt === null && t5a.outputJson === null, "失败的第 5 步改回待开始、尝试清零，错误码 / 原文 / 完成时间 / 产出清掉", t5a);
+    ok(t5a.status === "pending" && t5a.attemptCount === 0 && t5a.errorCode === null && t5a.errorMessage === null && t5a.completedAt === null && t5a.outputJson === null, "失败的第 5 步改回待开始、尝试清零，错误码 / 原文 / 完成时间 / 产出（预置的半截产出，B3）清掉", t5a);
     ok(t5a.evidenceJson === null, "截断次数被清掉：第 5 步的执行记录里不再有截断次数（evidenceJson.continuation.deadlineCuts）", t5a.evidenceJson);
     const untouched = (xs: typeof aSteps1) => xs.filter((s) => !["t5_risk_analysis", "t8_synthesis", "t9_finalize_analysis"].includes(s.stepKey)).map((s) => [s.stepKey, s.status, s.attemptCount, JSON.stringify(s.outputJson)]);
     ok(JSON.stringify(untouched(aSteps1)) === JSON.stringify(untouched(aStepsBefore)), "已完成步骤的状态、尝试次数与产出都没动");
@@ -378,7 +413,12 @@ async function main() {
     const cardA2 = await agentGet(uClicker, a.projectId);
     ok((cardA2.job as { status?: string } | null)?.status === "WORKING" && cardA2.continuable === false, "继续后卡片接口：作业回到「AI 分析中」，continuable 为 false", { job: (cardA2.job as { status?: string } | null)?.status, continuable: cardA2.continuable });
     const rA2 = track(await cont(uClicker, a.projectId, a.jobId));
-    ok(rA2.status === 409 && rA2.body.error === TEXT.notStoppedOnFailure && rA2.body.code === undefined && (await continuedAudits(a.jobId)).length === 1, "已在排队的 Job 再点继续：409「这次分析没有停在失败的步骤上」，不多写审计", rA2.body);
+    ok(rA2.status === 409 && rA2.body.error === TEXT.alreadyContinued && rA2.body.code === undefined && (await continuedAudits(a.jobId)).length === 1, "已被继续、在排队的 Job 再点继续：409「这次分析已经有人继续了，进度见上面。」，不多写审计（A4）", rA2.body);
+    // B8：收尾之后、发通知之前已有人继续——记录回到「分析中」，失败通知不发
+    const { notifyTenderRunFailed } = await import("@/lib/tender-auto-analysis/alerts");
+    const notesBeforeLate = (await failureNotes(a.analysisRunId)).length;
+    await notifyTenderRunFailed(a.analysisRunId, { round: 1, continuable: true });
+    ok((await failureNotes(a.analysisRunId)).length === notesBeforeLate, "收尾之后、发通知之前已有人继续（记录回到分析中）：不再发这条失败通知（B8）");
 
     // 由定时任务接手：既有的队列处理认领它（处理时按发起人重新解析执行主体）
     const q = await processQueuedWorkforceJobs(5, { executionBudget: budget() });
@@ -404,14 +444,19 @@ async function main() {
     const ownerNotes1 = bNotes1.filter((n) => n.userId === OWNER);
     ok(ownerNotes1.length === 2 && bNotes1.length === 4, "发起人共收到两条失败通知（两位收件人共四条）", bNotes1.map((n) => n.sourceKey));
     ok(bNotes1.filter((n) => (n.sourceKey ?? "").includes(`:${b.analysisRunId}:r1:`)).length === 2, "第 1 轮的去重键带 r1", bNotes1.map((n) => n.sourceKey));
-    ok(bNotes1.length === 4 && bNotes1.slice(2).every((n) => (n.summary ?? "").endsWith(TEXT.tailContinue)), "继续过 1 次又停下、仍可继续：末句提示「从失败的这一步继续」", bNotes1.slice(2).map((n) => n.summary));
+    const r1Notes = bNotes1.filter((n) => (n.sourceKey ?? "").includes(":r1:"));
+    const r1Owner = r1Notes.find((n) => n.userId === OWNER);
+    const r1Lead = r1Notes.find((n) => n.userId === LEAD);
+    ok(bNotes1.length === 4 && (r1Owner?.summary ?? "").endsWith(`。${TEXT.tailContinue}`) && (r1Lead?.summary ?? "").endsWith(`。${TEXT.tailPlain}`), "继续过 1 次又停下、仍可继续：发起人的末句提示「从失败的这一步继续」，没开通的项目负责人用普通末句", r1Notes.map((n) => [n.userId === OWNER ? "owner" : "lead", n.summary]));
+    ok(r1Notes.length === 2 && r1Notes.every((n) => (n.summary ?? "").includes(`的 AI 分析已停止${TEXT.againMark}：`)), "第 1 轮起正文写明「（继续后再次停止）」（A11）", r1Notes.map((n) => n.summary));
     const replay = await surfaceTenderJobStopped(b.jobId);
     ok(!replay.surfaced && (await surfacedAudits(b.jobId)) === 2 && (await failureNotes(b.analysisRunId)).length === 4, "同一轮重放收尾：审计仍两条、通知不多发", replay);
     ok((await cont(uClicker, b.projectId, b.jobId)).status === 200, "第二次继续成功");
     ok((await driveToTerminal(b.jobId)) === "needs_human", "又停下");
     const bNotes2 = await failureNotes(b.analysisRunId);
     ok((await surfacedAudits(b.jobId)) === 3 && bNotes2.length === 6 && bNotes2.filter((n) => (n.sourceKey ?? "").includes(":r2:")).length === 2, "第 2 轮：审计三条、通知六条，去重键带 r2", bNotes2.map((n) => n.sourceKey));
-    ok(bNotes2.length === 6 && bNotes2.slice(4).every((n) => (n.summary ?? "").endsWith(TEXT.tailPlain) && !(n.summary ?? "").includes("从失败的这一步继续")), "继续满两次之后的通知：以「可在项目里重新发起分析。」结尾", bNotes2.slice(4).map((n) => n.summary));
+    const r2Notes = bNotes2.filter((n) => (n.sourceKey ?? "").includes(":r2:"));
+    ok(r2Notes.length === 2 && r2Notes.every((n) => (n.summary ?? "").endsWith(`。${TEXT.tailContinuedMax}`) && !(n.summary ?? "").includes("从失败的这一步继续") && (n.summary ?? "").includes(TEXT.againMark)), "继续满两次之后的通知：写明「已继续过 2 次，可在项目里重新发起分析。」（A11）", r2Notes.map((n) => n.summary));
     const bBefore3 = await snapshot(b.jobId, b.analysisRunId);
     const r3 = track(await cont(uClicker, b.projectId, b.jobId));
     ok(r3.status === 409 && r3.body.error === TEXT.continuedTooOften, "第三次继续：409「这次分析已经继续过 2 次，请重新分析」", r3.body);
@@ -439,7 +484,7 @@ async function main() {
     pair.forEach(track);
     const oks = pair.filter((r) => r.status === 200);
     const conflicts = pair.filter((r) => r.status === 409);
-    ok(oks.length === 1 && conflicts.length === 1 && conflicts[0].body.error === TEXT.stateChanged, "两个请求同时继续：只有一个成功，另一个 409「状态已变化，请刷新后再试」", pair.map((r) => r.body));
+    ok(oks.length === 1 && conflicts.length === 1 && conflicts[0].body.error === TEXT.stateChanged, "两个请求同时继续（都在对方生效前判定过）：只有一个成功，另一个 409「这次分析的状态刚刚有变化…」", pair.map((r) => r.body));
     ok(hookCalls === 2, "第二个请求确实进了锁、做到了条件更新那一步（不是在锁外就被挡掉）", { hookCalls });
     const cSteps = await stepsOf(c.jobId);
     ok((await continuedAudits(c.jobId)).length === 1 && (await jobOf(c.jobId)).status === "queued" && cSteps.find((s) => s.stepKey === "t5_risk_analysis")?.status === "pending", "库里没有多余改动：审计只有一条，Job 排队，第 5 步待开始");
@@ -457,6 +502,7 @@ async function main() {
       const res = await Promise.all([px, fire(y)]);
       const blocking = await blockingJobs(d.projectId);
       ok(blocking.length === 1, `4（${order}）：结束后项目里只有一单一键分析在排队或进行`, { blocking, res: res.map((r) => [r.status, r.body.error ?? r.body.jobId]) });
+      ok(res.some((r) => r.status === 200) && blocking.every((j) => j.status !== "needs_human"), `4（${order}）：至少一个请求成功，剩下在跑的那一单不是停着的旧单（B7）`, { blocking, res: res.map((r) => r.status) });
       for (const j of (await db.agentRun.findMany({ where: { orgId: ORG, runType: "workforce_job", metadata: { path: ["projectId"], equals: d.projectId } }, select: { id: true } }))) if (!jobIds.includes(j.id)) jobIds.push(j.id);
     }
 
@@ -484,6 +530,7 @@ async function main() {
     {
       const e = await seedStoppedJob({ label: "g5c" });
       const fr = await mkLegacyRun(e.projectId, "FAILED", 2);
+      const fr2 = await mkLegacyRun(e.projectId, "FAILED", 1);
       let claimedCount = -1;
       setTenderStartBeforeSupersedeHookForTests(async () => {
         const now = new Date();
@@ -506,6 +553,8 @@ async function main() {
       ok(ej.status === "needs_human" && er.status === "AGENT_FAILED" && (await continuedAudits(e.jobId)).length === 0, "Job 仍为需要人工处理、分析记录仍为「AI 分析未完成」、没有审计", { job: ej.status, record: er.status });
       const lr = await db.tenderAnalysisRun.findUniqueOrThrow({ where: { id: fr.id }, select: { status: true, attemptCount: true } });
       ok(lr.status === "EXTRACTING" && lr.attemptCount === 3, "那条记录照旧由定时任务跑（EXTRACTING，没被标成已被替代）", lr);
+      const lr2 = await db.tenderAnalysisRun.findUniqueOrThrow({ where: { id: fr2.id }, select: { status: true } });
+      ok(lr2.status === "FAILED", "被拒后整个事务回滚：另一条失败待重试的记录仍为 FAILED（已标的已被替代被撤销，B2）", lr2);
     }
 
     /* ══════════ 6. 等锁超时 ══════════ */
@@ -543,14 +592,49 @@ async function main() {
       ok(Object.keys(r2.body).join(",") === "error" && !r2.text.includes(i.fingerprint) && !/[a-z]+_[a-z_]+/.test(String(r2.body.error)), "409 的原因：响应只有中文原因，搜不到指纹值与任何错误码", r2.body);
       ok((await snapshot(i.jobId, i.analysisRunId)) === before7, "文件包已变化被拒：不改任何数据");
 
-      // 缺内容指纹、有存储地址的文件：按缺指纹算（不读存储、不回写指纹）
+      // B4：分析开始后进来一份缺内容指纹、存储里有真文件的招标文件——算新文件（不可继续）；判的时候不读存储、不回写指纹
       const nh = await seedStoppedJob({ label: "g7c" });
-      const noHashUrl = `/api/files/projects/${nh.projectId}/${randomUUID()}.pdf`;
+      const noHashUrl = (await putPrivateBlob({ pathname: `projects/${nh.projectId}/${randomUUID()}.pdf`, body: Buffer.from("%PDF-1.4\nlate addendum\n%%EOF"), contentType: "application/pdf" })).proxyUrl;
       const noHash = await db.projectDocument.create({ data: { projectId: nh.projectId, title: "RFP late.pdf", url: noHashUrl, blobUrl: noHashUrl, fileType: "pdf", contentHash: null, parseStatus: "done", pageCount: 1, source: "upload" }, select: { id: true } });
       const nhCard = await agentGet(uClicker, nh.projectId);
       const rNh = track(await cont(uClicker, nh.projectId, nh.jobId));
       const nhAfter = await db.projectDocument.findUniqueOrThrow({ where: { id: noHash.id }, select: { contentHash: true } });
-      ok(nhCard.continuable === false && rNh.status === 409 && rNh.body.error === TEXT.packageChanged && nhAfter.contentHash === null, "文件包里有缺内容指纹的文件：不可继续（文件包已变化），卡片读接口与继续都不补写指纹", { continuable: nhCard.continuable, body: rNh.body, hash: nhAfter.contentHash });
+      ok(nhCard.continuable === false && rNh.status === 409 && rNh.body.error === TEXT.packageChanged && nhAfter.contentHash === null, "分析开始后进来一份缺内容指纹的招标文件（存储里有真文件）：不可继续；卡片读接口与继续都没有读存储补写指纹（B4）", { continuable: nhCard.continuable, body: rNh.body, hash: nhAfter.contentHash });
+
+      // A1：第 2 步把页数写成 120（发起时页数为空）之后，仍可继续——不按选包规则重算
+      const big = await seedStoppedJob({ label: "g7e", docs: [{ title: "RFP huge.pdf", pages: [], pageCount: null }] });
+      await db.projectDocument.updateMany({ where: { id: big.docIds[0] }, data: { pageCount: 120 } });
+      ok((await agentGet(uClicker, big.projectId)).continuable === true, "A1：发起时页数为空、第 2 步写成 120 页之后：卡片接口 continuable 为 true");
+      const rBig = track(await cont(uClicker, big.projectId, big.jobId));
+      ok(rBig.status === 200, "A1：发起时页数为空、第 2 步写成 120 页之后：继续成功（以前判「投标文件包已变化」）", rBig.body);
+      // A1：两份文件里一份第 2 步解析失败，仍可继续
+      const pf = await seedStoppedJob({ label: "g7f", docs: [{ title: "RFP a.pdf", pages: [] }, { title: "RFP b.pdf", pages: [] }] });
+      await db.projectDocument.updateMany({ where: { id: pf.docIds[1] }, data: { parseStatus: "failed" } });
+      const rPf = track(await cont(uClicker, pf.projectId, pf.jobId));
+      ok(rPf.status === 200, "A1：两份文件里一份第 2 步解析失败：仍可继续", rPf.body);
+      // A1：删掉一份文件 / 替换一份文件的内容，不可继续
+      const del = await seedStoppedJob({ label: "g7g", docs: [{ title: "RFP a.pdf", pages: [] }, { title: "RFP b.pdf", pages: [] }] });
+      await db.projectDocument.delete({ where: { id: del.docIds[1] } });
+      const beforeDel = await snapshot(del.jobId, del.analysisRunId);
+      const rDel = track(await cont(uClicker, del.projectId, del.jobId));
+      ok(rDel.status === 409 && rDel.body.error === TEXT.packageChanged && (await snapshot(del.jobId, del.analysisRunId)) === beforeDel, "A1：删掉一份文件（记录文件那一行随之级联删掉）：409「投标文件包已变化」，不改数据", rDel.body);
+      const repl = await seedStoppedJob({ label: "g7h" });
+      await db.projectDocument.updateMany({ where: { id: repl.docIds[0] }, data: { contentHash: `hash_${randomUUID()}` } });
+      const rRepl = track(await cont(uClicker, repl.projectId, repl.jobId));
+      ok(rRepl.status === 409 && rRepl.body.error === TEXT.packageChanged, "A1：替换一份文件的内容（内容指纹变了）：409「投标文件包已变化」", rRepl.body);
+
+      // B1：项目里另有一张更早的作业，最新那张照样能继续
+      const m7 = await seedStoppedJob({ label: "g7d" });
+      await expireConcurrencyReservations();
+      const older = await createWorkforceJob({ orgId: ORG, userId: OWNER, role: "sales", goal: "更早的一次", channel: "workforce", projectId: m7.projectId, workDomain: "tender" } as Parameters<typeof createWorkforceJob>[0]);
+      if (older.ok) {
+        jobIds.push(older.jobId);
+        await db.agentRun.update({ where: { id: older.jobId }, data: { status: "cancelled", createdAt: new Date(Date.now() - 86_400_000) } });
+      }
+      const m7Card = await agentGet(uClicker, m7.projectId);
+      ok(older.ok && m7Card.continuable === true, "B1：项目里还有一张更早的作业：最新那张卡片 continuable 为 true", { older: older.ok, continuable: m7Card.continuable });
+      const rM7 = track(await cont(uClicker, m7.projectId, m7.jobId));
+      ok(rM7.status === 200, "B1：项目里还有一张更早的作业：继续最新那张成功", rM7.body);
 
       const r3 = track(await cont(uClicker, i.projectId, h.jobId));
       ok(r3.status === 404 && r3.body.error === TEXT.notFound, "请求里的 jobId 属于另一个项目：404", r3.body);
@@ -605,7 +689,9 @@ async function main() {
       const j = await seedStoppedJob({ label: "g9", failAt: "t3", docs });
       ok(j.stoppedAs === "needs_human", "预置：第 3 步余额不足失败，Job 停在需要人工处理", j.stoppedAs);
       const jNotes = await failureNotes(j.analysisRunId);
-      ok(jNotes.length === 2 && jNotes.every((n) => (n.summary ?? "").includes("卡在第 3 步") && (n.summary ?? "").endsWith(TEXT.tailContinue)), "第 3 步因余额不足停下、可继续：两位收件人的通知摘要都以「从失败的这一步继续」那句结尾", jNotes.map((n) => n.summary));
+      const jOwner = jNotes.find((n) => n.userId === OWNER);
+      const jLead = jNotes.find((n) => n.userId === LEAD);
+      ok(jNotes.length === 2 && jNotes.every((n) => (n.summary ?? "").includes("卡在第 3 步")) && (jOwner?.summary ?? "").endsWith(`。${TEXT.tailContinueQuota}`) && (jLead?.summary ?? "").endsWith(`。${TEXT.tailPlain}`), "第 3 步因余额不足停下、可继续：能继续的发起人摘要以「充值后可在项目里点「从失败的这一步继续」…」结尾，没开通的项目负责人用普通末句", jNotes.map((n) => n.summary));
       // 写检查点：第一份文件的内容段已做完（与第 3 步失败前写下的检查点形状相同）
       const analyzerInput = await buildAnalyzerInputForRun(j.analysisRunId);
       if (!analyzerInput) throw new Error("fixture analyzer input missing");
@@ -650,6 +736,100 @@ async function main() {
       ok(kj.status === "needs_human" && ["MEMBERSHIP_INACTIVE", "NO_MEMBERSHIP"].includes(kj.errorCode ?? ""), "处理器认领时按发起人重新校验：发起人已不是有效成员，Job 转为需要人工处理（不以点击的人身份执行）", kj);
       const ev = (await db.agentRunEvent.findFirst({ where: { runId: k.jobId, eventType: "job.resumed" } }))?.payload as Record<string, unknown> | undefined;
       ok(ev?.principalUserId === OWNER2 && ev?.humanActorUserId === CLICKER && (await continuedAudits(k.jobId))[0]?.userId === CLICKER, "恢复事件里执行主体为 A、点击的人为 B，审计的操作人为 B", ev);
+    }
+
+    /* ══════════ 12. 被移出组织的人（A2） ══════════ */
+    console.log("\n[12 被移出组织、项目权限还在的人不能继续]");
+    {
+      const EXOWNER = await mkUser("exowner", true);
+      const x = await seedStoppedJob({ label: "g12a", owner: EXOWNER, risks: true });
+      await db.organizationMember.updateMany({ where: { orgId: ORG, userId: EXOWNER }, data: { status: "inactive" } });
+      const uEx = await userOf(EXOWNER);
+      const xCard = await agentGet(uEx, x.projectId);
+      ok(xCard.continuable === false, "被移出组织、但仍是项目负责人的人：卡片接口 continuable 为 false", { canStart: xCard.canStart, continuable: xCard.continuable });
+      const beforeX = await snapshot(x.jobId, x.analysisRunId);
+      const rx = track(await cont(uEx, x.projectId, x.jobId));
+      ok(rx.status === 403 && rx.body.error === TEXT.notMember && rx.body.code === undefined, "被移出组织、但仍是项目负责人的人点继续：403「无权修改该项目」（A2，照审查 X8）", rx.body);
+      ok((await snapshot(x.jobId, x.analysisRunId)) === beforeX, "被拒后 Job、步骤、分析记录、审计都不变");
+
+      const EXPA = await mkUser("expa", true);
+      const y = await seedStoppedJob({ label: "g12b", members: [{ userId: EXPA, role: "project_admin" }] });
+      await db.organizationMember.updateMany({ where: { orgId: ORG, userId: EXPA }, data: { status: "inactive" } });
+      const ry = track(await cont(await userOf(EXPA), y.projectId, y.jobId));
+      ok(ry.status === 403 && ry.body.error === TEXT.notMember && (await continuedAudits(y.jobId)).length === 0, "被移出组织、项目成员行仍是 project_admin 的人点继续：403，不写审计（A2，照审查 X9）", ry.body);
+    }
+
+    /* ══════════ 13. 持锁时才发现的变化、组织关了开关、域回调回滚（B8） ══════════ */
+    console.log("\n[13 持锁时才发现不是最新 / 已继续满 2 次；组织没开；域回调回滚]");
+    {
+      const n1 = await seedStoppedJob({ label: "g13a" });
+      const held = holdLock(n1.projectId, 2_500);
+      await held.acquired;
+      const pending = cont(uClicker, n1.projectId, n1.jobId);
+      await sleep(800); // 锁外判定已经过了，请求在锁上等着
+      await expireConcurrencyReservations();
+      const newer = await createWorkforceJob({ orgId: ORG, userId: OWNER, role: "sales", goal: "持锁期间又发起了一次", channel: "workforce", projectId: n1.projectId, workDomain: "tender" } as Parameters<typeof createWorkforceJob>[0]);
+      if (newer.ok) jobIds.push(newer.jobId);
+      await held.done;
+      const r1 = track(await pending);
+      ok(newer.ok && r1.status === 409 && r1.body.error === TEXT.notLatest && (await jobOf(n1.jobId)).status === "needs_human", "持锁时才发现已不是最新的一次：409「这次分析已不是最新的一次」，Job 不变（B8）", r1.body);
+      if (newer.ok) await db.agentRun.update({ where: { id: newer.jobId }, data: { status: "cancelled" } });
+
+      const n2 = await seedStoppedJob({ label: "g13b" });
+      const held2 = holdLock(n2.projectId, 2_500);
+      await held2.acquired;
+      const pending2 = cont(uClicker, n2.projectId, n2.jobId);
+      await sleep(800);
+      for (let k = 0; k < 2; k++) {
+        await db.auditLog.create({ data: { userId: CLICKER, orgId: ORG, projectId: n2.projectId, action: "tender.workforce.continued", targetType: "workforce_job", targetId: n2.jobId, afterData: JSON.stringify({ fixture: true }) } });
+      }
+      await held2.done;
+      const r2 = track(await pending2);
+      ok(r2.status === 409 && r2.body.error === TEXT.continuedTooOften && (await jobOf(n2.jobId)).status === "needs_human", "持锁时才发现已继续满 2 次：409「这次分析已经继续过 2 次」，Job 不变（B8）", r2.body);
+
+      const n3 = await seedStoppedJob({ label: "g13c" });
+      process.env.TENDER_WORKFORCE_ANALYSIS_ORG_ALLOWLIST = "org_not_this_one";
+      const offCard = await agentGet(uClicker, n3.projectId);
+      process.env.TENDER_WORKFORCE_ANALYSIS_ORG_ALLOWLIST = ORG;
+      ok(offCard.enabled === false && offCard.continuable === false, "组织没开一键分析：卡片接口 continuable 为 false（B8）", { enabled: offCard.enabled, continuable: offCard.continuable });
+
+      // 域回调说「状态已变」时整个事务回滚：Job 与失败步骤的改动一并撤销（resume.ts 的回滚分支，B8）
+      const failedStep = (await db.agentRunStep.findFirstOrThrow({ where: { runId: n3.jobId, stepKey: "t5_risk_analysis" }, select: { id: true } })).id;
+      let threw: unknown = null;
+      try {
+        await db.$transaction(async (tx) => {
+          await continueFailedWorkforceStepsInTx(tx, {
+            orgId: ORG, runId: n3.jobId, fromErrorCodes: ["blocked_graph", "verification_failed"], failedStepIds: [failedStep],
+            humanActorUserId: CLICKER, trigger: "continue_from_failed_step", eventTitle: "从失败的这一步继续", onReset: async () => false,
+          });
+        });
+      } catch (e) {
+        threw = e;
+      }
+      const n3Job = await jobOf(n3.jobId);
+      const n3Step = await db.agentRunStep.findUniqueOrThrow({ where: { id: failedStep }, select: { status: true, attemptCount: true } });
+      ok(threw instanceof WorkforceContinueConflictError && n3Job.status === "needs_human" && n3Step.status === "failed" && n3Step.attemptCount === 2 && (await db.agentRunEvent.count({ where: { runId: n3.jobId, eventType: "job.resumed" } })) === 0, "域回调返回 false：抛出冲突、整个事务回滚，Job 仍需要人工处理、失败步骤原样、没有恢复事件", { threw: threw instanceof Error ? threw.message : threw, job: n3Job.status, step: n3Step });
+      // A8：调用方传进来的错误码不在运行时允许的集合里，一律不放行
+      let threw2: unknown = null;
+      try {
+        await db.$transaction((tx) => continueFailedWorkforceStepsInTx(tx, { orgId: ORG, runId: n3.jobId, fromErrorCodes: ["USER_INACTIVE"], failedStepIds: [failedStep], humanActorUserId: CLICKER, trigger: "x", eventTitle: "x", onReset: async () => true }));
+      } catch (e) {
+        threw2 = e;
+      }
+      ok(threw2 instanceof WorkforceContinueConflictError && (await jobOf(n3.jobId)).status === "needs_human", "运行时只认 blocked_graph / verification_failed：传别的错误码不放行（A8）", threw2 instanceof Error ? threw2.message : threw2);
+    }
+
+    /* ══════════ 14. 迟到的上一轮收尾不改新一轮的记录（A7） ══════════ */
+    console.log("\n[14 迟到的收尾]");
+    {
+      // c（第 3 组）已被继续一次：Job 在排队、记录回到分析中、继续次数 1。模拟第 0 轮的收尾这时才走到改记录那一步
+      const still0 = await db.$transaction((tx) => tenderSurfaceStillCurrent(tx, { orgId: ORG, jobId: c.jobId, round: 0 }));
+      const late = await failWorkforceTenderAnalysisRun({ orgId: ORG, jobId: c.jobId, errorCode: "model_quota_exhausted", errorMessage: "迟到的收尾", guard: (tx) => tenderSurfaceStillCurrent(tx, { orgId: ORG, jobId: c.jobId, round: 0 }) });
+      ok(still0 === false && late.updated === false && (await recordOf(c.analysisRunId)).status === "AGENT_ANALYZING", "Job 已被继续（在排队）：迟到的第 0 轮收尾不改新一轮的分析记录（A7）", { still0, late, record: (await recordOf(c.analysisRunId)).status });
+      const s14 = await seedStoppedJob({ label: "g14" });
+      const ok0 = await db.$transaction((tx) => tenderSurfaceStillCurrent(tx, { orgId: ORG, jobId: s14.jobId, round: 0 }));
+      const bad1 = await db.$transaction((tx) => tenderSurfaceStillCurrent(tx, { orgId: ORG, jobId: s14.jobId, round: 1 }));
+      ok(ok0 === true && bad1 === false, "Job 仍停着、轮次一致才放行；轮次对不上就不改", { ok0, bad1 });
     }
 
     /* ══════════ 11. 不外露内部文本 ══════════ */

@@ -75,6 +75,8 @@ export const AGENT_CARD_TEXT = {
   restart: "重新分析",
   /** FIX-20b */
   continueFromFailed: "从失败的这一步继续",
+  /** FIX-20b（第一轮修订 A5）：两个按钮同时出现时，按钮下面的浅灰说明 */
+  continueHint: "「从失败的这一步继续」保留已做完的步骤，只补做没做完的；「重新分析」从第一步重来，用时更长。",
   cancel: "取消",
 } as const;
 
@@ -105,8 +107,11 @@ export type AgentCardViewInput = {
   data: AgentCardPayload | null;
   /** 客户端：点下去之后、读到新作业之前 */
   clientStarting: boolean;
-  /** 最近一次发起失败：接口给的原因，以及失败后重新读取到的作业号（作业换了就不再显示） */
-  startError: { message: string; jobId: string | null } | null;
+  /**
+   * 最近一次发起失败：接口给的原因，以及失败后重新读取到的作业号（作业换了就不再显示）；
+   * jobStatus（FIX-20b A4）：重新读到的作业当时的状态——作业状态变了（比如别人点了继续、作业跑完）也不再显示。没有时只看作业号
+   */
+  startError: { message: string; jobId: string | null; jobStatus?: string | null } | null;
   /** 其它操作（取消）的错误 */
   actionError?: string | null;
   /** 取消请求进行中 */
@@ -124,6 +129,8 @@ export type AgentCardView = {
   startButton: null | { label: string; disabled: boolean; restart: boolean; secondary: boolean };
   /** FIX-20b：「从失败的这一步继续」主按钮；null = 不显示 */
   continueButton: null | { label: string; disabled: boolean };
+  /** FIX-20b（A5）：两个按钮同时出现时按钮下面那行说明；null = 不显示 */
+  buttonHint: string | null;
   errorLine: string | null;
   footer: { reviewReady: boolean; synthesisNote: string | null; organizing: boolean };
   /** 是否每 8 秒重新读取 */
@@ -149,8 +156,8 @@ export type CardStartState = {
   starting: boolean;
   /** 发起请求成功时的读取序号：此后开始的任何一次读取成功都结束「正在启动」；null = 请求还没成功 */
   endAfterSeq: number | null;
-  /** 最近一次发起失败的原因与当时挂的作业号 */
-  startError: { message: string; jobId: string | null } | null;
+  /** 最近一次发起失败的原因与当时挂的作业号（jobStatus：重新读到时作业的状态，FIX-20b A4） */
+  startError: { message: string; jobId: string | null; jobStatus?: string | null } | null;
 };
 
 export const CARD_START_IDLE: CardStartState = { starting: false, endAfterSeq: null, startError: null };
@@ -190,7 +197,9 @@ export function reduceCardStart(state: CardStartState, event: CardStartEvent): C
       return {
         starting: false,
         endAfterSeq: null,
-        startError: { message: event.message, jobId: event.reloaded ? (event.reloaded.job?.jobId ?? null) : event.shownJobId },
+        startError: event.reloaded
+          ? { message: event.message, jobId: event.reloaded.job?.jobId ?? null, jobStatus: event.reloaded.job?.status ?? null }
+          : { message: event.message, jobId: event.shownJobId },
       };
     case "clear_error":
       return state.startError === null ? state : { ...state, startError: null };
@@ -204,11 +213,14 @@ export function reduceCardStart(state: CardStartState, event: CardStartEvent): C
 export function reduceTerminalNotify(
   mark: string | null,
   job: { jobId: string; status: string } | null | undefined,
-): { mark: string | null; notify: boolean } {
-  if (!job) return { mark, notify: false };
-  if (ACTIVE_JOB_STATUSES.has(job.status)) return { mark: mark === job.jobId ? null : mark, notify: false };
-  if (mark === job.jobId) return { mark, notify: false };
-  return { mark: job.jobId, notify: true };
+): { mark: string | null; notify: boolean; refresh: boolean } {
+  if (!job) return { mark, notify: false, refresh: false };
+  // 第一轮修订 A12：清掉记号的那一下（作业被继续、回到排队 / 分析中）刷新一次下方面板，面板不再停在「AI 分析未完成」
+  if (ACTIVE_JOB_STATUSES.has(job.status)) {
+    return mark === job.jobId ? { mark: null, notify: false, refresh: true } : { mark, notify: false, refresh: false };
+  }
+  if (mark === job.jobId) return { mark, notify: false, refresh: false };
+  return { mark: job.jobId, notify: true, refresh: false };
 }
 
 /** 卡片上的文件提示句（「还没纳入」与面板是 FIX-13 的同一句、同一个 N） */
@@ -251,6 +263,7 @@ export function buildAgentCardView(input: AgentCardViewInput): AgentCardView {
     showCancel: false,
     startButton: null,
     continueButton: null,
+    buttonHint: null,
     errorLine: null,
     footer: { reviewReady: false, synthesisNote: null, organizing: false },
     poll: false,
@@ -263,9 +276,14 @@ export function buildAgentCardView(input: AgentCardViewInput): AgentCardView {
   const starting = input.clientStarting || data.starting === true;
   const isActive = job ? ACTIVE_JOB_STATUSES.has(job.status) : false;
   const hasHistory = Boolean(job || run);
-  // 发起失败的那句只对「失败后重新读取到的那张作业」有效；作业换了（别人又点了）就不再显示
+  // 发起失败的那句只对「失败后重新读取到的那张作业」有效；作业换了（别人又点了）就不再显示；
+  // FIX-20b（A4）：同一张作业的状态变了（别人点了继续、作业跑完）也不再显示
   const startError =
-    input.startError && input.startError.jobId === (job?.jobId ?? null) ? input.startError.message : null;
+    input.startError &&
+    input.startError.jobId === (job?.jobId ?? null) &&
+    (input.startError.jobStatus === undefined || input.startError.jobStatus === (job?.status ?? null))
+      ? input.startError.message
+      : null;
 
   let statusLine: string;
   let tone: CardTone;
@@ -317,6 +335,9 @@ export function buildAgentCardView(input: AgentCardViewInput): AgentCardView {
     });
   }
 
+  // FIX-20b（A6）：作业已停下（需要你处理 / 失败）而分析记录还在「分析中」——收尾窗口，与已完成而记录还在分析中一样写「正在整理分析记录…」
+  const stoppedButRecordAnalyzing = !starting && run?.status === "AGENT_ANALYZING" && (job?.status === "NEEDS_YOU" || job?.status === "FAILED");
+  const organizing = run?.status === "AGENT_ANALYZING" && (job?.status === "COMPLETED" || stoppedButRecordAnalyzing);
   let startButton: AgentCardView["startButton"] = null;
   let continueButton: AgentCardView["continueButton"] = null;
   if (canStart) {
@@ -345,14 +366,16 @@ export function buildAgentCardView(input: AgentCardViewInput): AgentCardView {
     showCancel: isActive && !starting,
     startButton,
     continueButton,
+    buttonHint: continueButton ? AGENT_CARD_TEXT.continueHint : null,
     errorLine: startError ?? input.actionError ?? null,
     footer: {
       reviewReady: run?.status === "REVIEW_REQUIRED",
       // FIX-20：待审阅时，综合汇总没做出来就在「分析结果已就绪」那一行下方写明（只接「招标分析结果见下方。」）
       synthesisNote: run?.status === "REVIEW_REQUIRED" && job?.synthesisNotGenerated ? job.synthesisNotGenerated.sentenceZh : null,
-      organizing: run?.status === "AGENT_ANALYZING" && job?.status === "COMPLETED",
+      organizing: organizing,
     },
-    poll: isActive || starting,
+    // FIX-20b（A6）：作业已停下、分析记录还在「分析中」（收尾还没写完）时也继续读，读到收尾之后才出现「从失败的这一步继续」
+    poll: isActive || starting || stoppedButRecordAnalyzing,
   };
 }
 

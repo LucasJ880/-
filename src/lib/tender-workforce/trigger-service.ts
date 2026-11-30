@@ -45,7 +45,6 @@ import { buildTenderDeterministicPlan } from "./deterministic-plan";
 import { tenderWorkforceDeterministicTools } from "./tools";
 import {
   buildWorkforceTenderIdempotencyKey,
-  computeCurrentWorkforcePackageFingerprint,
   failWorkforceTenderAnalysisRun,
   TENDER_AGENT_RUN_STATUS,
   TENDER_WORKFORCE_ANALYSIS_VERSION,
@@ -58,8 +57,10 @@ import {
   TENDER_JOB_CONTINUE_MAX,
   TENDER_JOB_CONTINUE_TRIGGER,
   TENDER_JOB_CONTINUED_AUDIT_ACTION,
+  workforcePackageUnchanged,
   type ContinueEligibilityResult,
 } from "./continue-eligibility";
+import { getOrgMembership } from "@/lib/auth";
 import {
   SINGLE_ENTRY_TEXT,
   TENDER_JOB_BLOCKING_STATUSES,
@@ -329,8 +330,43 @@ export async function countTenderJobContinued(client: Client, orgId: string, job
 }
 
 /**
+ * 当前用户是不是项目所属组织的有效成员（第一轮修订 A2）：被移出组织、但仍是项目负责人或项目管理员成员的人，
+ * 项目写权限还在（FIX-21 后续 4），继续时用这一条挡住；卡片的 continuable 用同一判定。
+ */
+export async function isActiveOrgMember(orgId: string, userId: string): Promise<boolean> {
+  const m = await getOrgMembership(userId, orgId);
+  return m?.status === "active";
+}
+
+/**
+ * 第 6 条「文件包没变」要的数据（第一轮修订 A1）：分析记录里记下的文件与项目现在的文件。只读：不读存储、不回写指纹。
+ */
+async function readWorkforcePackageUnchanged(input: { orgId: string; projectId: string; jobId: string }): Promise<boolean> {
+  const record = await db.tenderAnalysisRun.findFirst({
+    where: {
+      orgId: input.orgId,
+      projectId: input.projectId,
+      analysisVersion: TENDER_WORKFORCE_ANALYSIS_VERSION,
+      idempotencyKey: buildWorkforceTenderIdempotencyKey(input.jobId),
+    },
+    select: { createdAt: true, sourceHashFingerprint: true, documents: { select: { documentId: true, contentHash: true } } },
+  });
+  if (!record) return false;
+  const projectDocuments = await db.projectDocument.findMany({
+    where: { projectId: input.projectId },
+    select: { id: true, contentHash: true, fileType: true, createdAt: true, source: true, blobUrl: true, url: true },
+  });
+  return workforcePackageUnchanged({
+    recordFingerprint: record.sourceHashFingerprint,
+    recordCreatedAt: record.createdAt,
+    recorded: record.documents,
+    projectDocuments,
+  });
+}
+
+/**
  * 读出可继续判定所需的数据并判定（design D1）。Job 不属于该项目时返回 null。
- * 文件包指纹只在第 1、2、5 条成立时才重算（其余情况结论更早就定了，不读文件包）。
+ * 第 6 条只在第 1、2、5 条成立时才读文件（其余情况结论更早就定了）。
  * assumeRunStoppedNotCancelled：收尾时用（design D6），第 5 条按「即将收尾为未完成、不是取消」代入。
  */
 export async function readTenderJobContinueEligibility(input: {
@@ -362,7 +398,7 @@ export async function readTenderJobContinueEligibility(input: {
         analysisVersion: TENDER_WORKFORCE_ANALYSIS_VERSION,
         idempotencyKey: buildWorkforceTenderIdempotencyKey(job.id),
       },
-      select: { status: true, errorCode: true, sourceHashFingerprint: true },
+      select: { status: true, errorCode: true },
     }),
     countTenderJobContinued(db, input.orgId, job.id),
   ]);
@@ -374,12 +410,14 @@ export async function readTenderJobContinueEligibility(input: {
     analysisRun,
     assumeRunStoppedNotCancelled: input.assumeRunStoppedNotCancelled === true,
   };
-  // 只读重算（不读存储、不回写指纹）：卡片读接口与收尾都会走到这里
-  const fingerprint = continuePrerequisitesHold(base) ? await computeCurrentWorkforcePackageFingerprint(input.projectId) : null;
+  // 只读（不读存储、不回写指纹）：卡片读接口与收尾都会走到这里
+  const packageUnchanged = continuePrerequisitesHold(base)
+    ? await readWorkforcePackageUnchanged({ orgId: input.orgId, projectId: input.projectId, jobId: job.id })
+    : false;
   return evaluateTenderJobContinue({
     ...base,
     steps,
-    currentPackageFingerprint: fingerprint,
+    packageUnchanged,
     continuedCount,
     maxToolCalls: getRuntimeV2Limits().maxToolCalls,
   });
@@ -389,7 +427,7 @@ export type ContinueTenderAnalysisResult =
   | { ok: true; jobId: string }
   | {
       ok: false;
-      code: "FEATURE_DISABLED" | "WORKFORCE_DISABLED" | "NOT_FOUND" | "NOT_CONTINUABLE" | "ACTIVE_JOB_EXISTS";
+      code: "FEATURE_DISABLED" | "WORKFORCE_DISABLED" | "NOT_ORG_MEMBER" | "NOT_FOUND" | "NOT_CONTINUABLE" | "ACTIVE_JOB_EXISTS";
       error: string;
     };
 
@@ -419,6 +457,10 @@ export async function continueTenderWorkforceAnalysis(input: {
 }): Promise<ContinueTenderAnalysisResult> {
   if (!isTenderWorkforceAnalysisEnabled({ orgId: input.orgId })) {
     return { ok: false, code: "FEATURE_DISABLED", error: "投标 AI 分析（数字员工）尚未在当前环境开放" };
+  }
+  // 第一轮修订 A2：被移出组织的人（项目写权限可能还在）不能继续——不然别人的作业会以在职发起人的身份跑完
+  if (!(await isActiveOrgMember(input.orgId, input.userId))) {
+    return { ok: false, code: "NOT_ORG_MEMBER", error: "无权修改该项目" };
   }
   // FIX-18 同一判定：过不了就 403，不读写任何作业与分析记录
   const allowed = await canUserStartFromCard({ orgId: input.orgId, userId: input.userId, role: input.role });
@@ -722,10 +764,11 @@ export async function getTenderWorkforceAnalysisStatus(input: {
         packageHint = null;
       }
     }
-    // FIX-20b（design D5）：只对能用卡片发起的人判；判定只读，抛错按不可继续
-    if (canStart && latestJob) {
+    // FIX-20b（design D5）：只对能用卡片发起、且是组织有效成员（A2）的人判；判定只读，抛错按不可继续
+    if (canStart && latestJob && input.viewer) {
       try {
-        const r = await readTenderJobContinueEligibility({ orgId: input.orgId, projectId: input.projectId, jobId: latestJob.id });
+        const member = await isActiveOrgMember(input.orgId, input.viewer.userId);
+        const r = member ? await readTenderJobContinueEligibility({ orgId: input.orgId, projectId: input.projectId, jobId: latestJob.id }) : null;
         continuable = r?.ok === true;
       } catch {
         continuable = false;

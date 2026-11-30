@@ -614,6 +614,13 @@ export class WorkforceContinueConflictError extends Error {
   }
 }
 
+/**
+ * 运行时一侧允许「从失败的这一步继续」的 needs_human 错误码（第一轮修订 A8）：调用方传入的集合只能是它的子集——
+ * 执行器的依赖无法推进、验证器的结果没有通过校验。身份失效、审批被拒 / 过期、澄清等等待原因一律不在其中
+ * （那些由 resumeWorkforceJob 按 2C-1 规则处理）。
+ */
+export const CONTINUE_ALLOWED_FROM_ERROR_CODES: readonly string[] = ["blocked_graph", "verification_failed"];
+
 export type ContinueFailedWorkforceStepsInput = {
   orgId: string;
   runId: string;
@@ -642,12 +649,19 @@ export type ContinueFailedWorkforceStepsInput = {
  * 已完成步骤一律不动；随后调用域回调，最后写一条用户可见的 job.resumed。
  * 任一条件更新没命中就抛 WorkforceContinueConflictError（调用方的事务随之回滚）。
  * 不推进时间片：由下一次定时触发的既有队列处理认领。
+ *
+ * **调用方须持有业务域的发起锁**（招投标：FIX-18 的 runWithTenderStartLock，tx 就是持锁事务），
+ * 并且已经在锁内复查过业务条件；本函数不拿锁、不判业务。全仓只有 tender-workforce/trigger-service.ts 调用它
+ * （continue-eligibility.test.ts 源码断言）。
  */
 export async function continueFailedWorkforceStepsInTx(
   tx: Prisma.TransactionClient,
   input: ContinueFailedWorkforceStepsInput,
 ): Promise<{ stepKeys: string[]; principalUserId: string | null }> {
   if (input.failedStepIds.length === 0) throw new WorkforceContinueConflictError("steps");
+  // 只认运行时允许的那两种错误码（A8）：调用方多传的一律去掉，一个都不剩就不放行
+  const fromErrorCodes = input.fromErrorCodes.filter((c) => CONTINUE_ALLOWED_FROM_ERROR_CODES.includes(c));
+  if (fromErrorCodes.length === 0) throw new WorkforceContinueConflictError("run");
   const run = await tx.agentRun.findFirst({
     where: { id: input.runId, orgId: input.orgId, runType: WORKFORCE_JOB_RUN_TYPE },
     select: { metadata: true },
@@ -660,7 +674,7 @@ export async function continueFailedWorkforceStepsInTx(
       orgId: input.orgId,
       runType: WORKFORCE_JOB_RUN_TYPE,
       status: "needs_human",
-      errorCode: { in: [...input.fromErrorCodes] },
+      errorCode: { in: fromErrorCodes },
     },
     data: {
       status: "queued",
@@ -704,12 +718,13 @@ export async function continueFailedWorkforceStepsInTx(
     runId: input.runId,
     eventType: "job.resumed",
     title: input.eventTitle,
+    // 调用方给的字段先展开，固定字段写在后面，不会被覆盖（A8）
     payload: {
+      ...(input.eventPayload ?? {}),
       trigger: input.trigger,
       stepKeys,
       principalUserId,
       humanActorUserId: input.humanActorUserId,
-      ...(input.eventPayload ?? {}),
     },
     visibleToUser: true,
   });

@@ -153,10 +153,14 @@ export function TenderAnalysisAgentCard({ projectId, onAnalysisFinished, onCanSt
     shownJobIdRef.current = data?.job?.jobId ?? null;
   }, [data]);
 
-  // 终态通知父级刷新结果 + 重置 requestId；同一张作业被继续、回到分析中时清掉记号（FIX-20b）
+  // 终态通知父级刷新结果 + 重置 requestId；同一张作业被继续、回到分析中时清掉记号并刷新一次面板（FIX-20b，A12）
   useEffect(() => {
     const next = reduceTerminalNotify(lastTerminalNotifiedRef.current, data?.job ?? null);
     lastTerminalNotifiedRef.current = next.mark;
+    if (next.refresh) {
+      onAnalysisFinished?.();
+      return;
+    }
     if (!next.notify) return;
     requestIdRef.current = newRequestId();
     onAnalysisFinished?.();
@@ -224,8 +228,9 @@ export function TenderAnalysisAgentCard({ projectId, onAnalysisFinished, onCanSt
 
   return (
     <div className="rounded-xl border border-border bg-card p-4 space-y-3" data-testid="tender-analysis-agent-card">
-      <div className="flex items-center justify-between gap-3">
-        <div className="min-w-0">
+      {/* FIX-20b（A3）：窄屏两个按钮放不下时整块换行，左栏至少 15rem，不被挤成一条 */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 flex-1 basis-60">
           <div className="text-sm font-medium">{AGENT_CARD_TEXT.title}</div>
           <div className={`mt-1 text-sm ${TONE_CLASS[view.tone]}`} data-testid="tender-analysis-agent-status">
             {view.statusLine}
@@ -240,7 +245,7 @@ export function TenderAnalysisAgentCard({ projectId, onAnalysisFinished, onCanSt
             </div>
           ))}
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           {view.showCancel ? (
             <button type="button" onClick={() => void cancel()} disabled={busy} className={SECONDARY_BUTTON_CLASS}>
               {AGENT_CARD_TEXT.cancel}
@@ -270,6 +275,11 @@ export function TenderAnalysisAgentCard({ projectId, onAnalysisFinished, onCanSt
           ) : null}
         </div>
       </div>
+      {view.buttonHint ? (
+        <div className="text-xs text-muted" data-testid="tender-analysis-continue-hint">
+          {view.buttonHint}
+        </div>
+      ) : null}
       {view.errorLine ? <div className="text-xs text-red-600">{view.errorLine}</div> : null}
       <div className="flex flex-wrap items-center gap-3 text-xs text-muted">
         {job && canOpen(`/workforce/${job.jobId}`) && canOpen("/bids") ? (

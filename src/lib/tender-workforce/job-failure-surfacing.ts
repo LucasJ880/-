@@ -29,7 +29,9 @@ import {
 } from "@/lib/workforce-runtime/read-model/stop-reason";
 import { isModelQuotaExhaustedText, STEP_ERROR_MODEL_QUOTA_EXHAUSTED } from "@/lib/workforce-runtime/constants";
 import { buildWorkforceTenderIdempotencyKey, failWorkforceTenderAnalysisRun, TENDER_WORKFORCE_ANALYSIS_VERSION } from "./analysis-run-service";
-import { countTenderJobContinued, readTenderJobContinueEligibility } from "./trigger-service";
+import type { Prisma } from "@prisma/client";
+import { canUserStartFromCard } from "./single-entry";
+import { countTenderJobContinued, isActiveOrgMember, readTenderJobContinueEligibility } from "./trigger-service";
 
 export const TENDER_JOB_FAILED_SURFACED_AUDIT_ACTION = "tender.workforce.failed_surfaced" as const;
 
@@ -85,6 +87,28 @@ const SURFACED_STATUSES: ReadonlySet<string> = new Set(["failed", "needs_human"]
 
 export type SurfaceResult = { surfaced: boolean; reason?: "not_found" | "not_tender" | "not_stopped" | "already_terminal" };
 
+/**
+ * 收尾改记录前在同一个事务里再确认一次（第一轮修订 A7）：先锁住 Job 那一行，它仍停在失败 / 需要人工处理，
+ * 而且继续次数（= 轮次）与开头算的相同。不成立就不改：迟到的上一轮收尾不会把新一轮（已被继续、记录回到分析中）改成未完成。
+ * 继续那边也先锁 Job 行再改分析记录，两边同一顺序。
+ */
+export async function tenderSurfaceStillCurrent(
+  tx: Prisma.TransactionClient,
+  input: { orgId: string; jobId: string; round: number },
+): Promise<boolean> {
+  const rows = await tx.$queryRaw<Array<{ status: string }>>`SELECT status FROM "AgentRun" WHERE id = ${input.jobId} FOR UPDATE`;
+  if (!rows[0] || !SURFACED_STATUSES.has(rows[0].status)) return false;
+  return (await countTenderJobContinued(tx, input.orgId, input.jobId)) === input.round;
+}
+
+/** 失败通知的这位收件人能不能在卡片上点继续（第一轮修订 A10）：组织有效成员，且过了用户级开关（与卡片同一判定） */
+async function recipientCanContinue(orgId: string, userId: string): Promise<boolean> {
+  if (!(await isActiveOrgMember(orgId, userId))) return false;
+  const user = await db.user.findUnique({ where: { id: userId }, select: { role: true } });
+  if (!user) return false;
+  return canUserStartFromCard({ orgId, userId, role: user.role });
+}
+
 /** Job 停下后的收尾（由 workforce-runtime/domain-hooks 调用；调用方 try/catch） */
 export async function surfaceTenderJobStopped(runId: string): Promise<SurfaceResult> {
   const job = await db.agentRun.findUnique({
@@ -122,8 +146,16 @@ export async function surfaceTenderJobStopped(runId: string): Promise<SurfaceRes
     continuable = false;
   }
 
-  // 只改仍在「分析中」的那条（既有 CAS）；改了才会发既有失败通知
-  const { updated } = await failWorkforceTenderAnalysisRun({ orgId: job.orgId, jobId: job.id, errorCode, errorMessage: message, notification: { round, continuable } });
+  // 只改仍在「分析中」的那条（既有 CAS），且在同一个事务里确认 Job 仍停着、轮次没变（A7）；改了才会发既有失败通知
+  const orgId = job.orgId;
+  const { updated } = await failWorkforceTenderAnalysisRun({
+    orgId,
+    jobId: job.id,
+    errorCode,
+    errorMessage: message,
+    guard: (tx) => tenderSurfaceStillCurrent(tx, { orgId, jobId: job.id, round }),
+    notification: { round, continuable, recipientCanContinue: (userId) => recipientCanContinue(orgId, userId) },
+  });
   if (!updated) return { surfaced: false, reason: "already_terminal" };
 
   const run = await db.tenderAnalysisRun.findFirst({

@@ -31,9 +31,29 @@ const REASON_TEXT: Record<string, string> = {
   workforce_failed: "分析过程中出错",
 };
 
-/** 失败通知的末句（FIX-20b：停下时可以「从失败的这一步继续」就换成第二句） */
+/** 失败通知的末句（FIX-20b：停下时可以「从失败的这一步继续」就换句；第一轮修订 A11 按原因与轮次再细分） */
 export const TENDER_FAILURE_NEXT_STEP = "可在项目里重新发起分析。";
 export const TENDER_FAILURE_NEXT_STEP_CONTINUABLE = "可在项目里点「从失败的这一步继续」，或重新发起分析。";
+export const TENDER_FAILURE_NEXT_STEP_CONTINUABLE_QUOTA = "充值后可在项目里点「从失败的这一步继续」，或重新发起分析。";
+export const TENDER_FAILURE_NEXT_STEP_CONTINUABLE_ORG_BUDGET =
+  "调高本组织本月 AI 费用上限后可在项目里点「从失败的这一步继续」，或重新发起分析。";
+export const TENDER_FAILURE_NEXT_STEP_CONTINUED_MAX = "已继续过 2 次，可在项目里重新发起分析。";
+/** 继续之后再次停下的那几轮，正文在「已停止」后面加这一句 */
+export const TENDER_FAILURE_AFTER_CONTINUE = "（继续后再次停止）";
+
+/**
+ * 失败通知的末句（FIX-20b）。可继续（且这位收件人能在卡片上点继续）时提示继续，余额不足 / 本组织费用上限先说怎么解；
+ * 继续满 2 次之后写明；其余照旧。
+ */
+export function tenderFailureNextStep(input: { continuable?: boolean; round?: number; errorCode?: string | null }): string {
+  if (input.continuable) {
+    if (input.errorCode === "model_quota_exhausted") return TENDER_FAILURE_NEXT_STEP_CONTINUABLE_QUOTA;
+    if (input.errorCode === "org_ai_budget_exhausted") return TENDER_FAILURE_NEXT_STEP_CONTINUABLE_ORG_BUDGET;
+    return TENDER_FAILURE_NEXT_STEP_CONTINUABLE;
+  }
+  if ((input.round ?? 0) >= 2) return TENDER_FAILURE_NEXT_STEP_CONTINUED_MAX;
+  return TENDER_FAILURE_NEXT_STEP;
+}
 
 export function tenderFailureSummary(input: {
   projectName: string | null;
@@ -41,8 +61,10 @@ export function tenderFailureSummary(input: {
   attemptCount: number;
   /** CHAIN-0c：分析记录上写的「卡在第 N 步〈…〉：…」（确定性中文）；有就用它，替代按错误码查的那句 */
   stopReason?: string | null;
-  /** FIX-20b：停下时可继续（一键分析的收尾按 design D1 判定后传入）；不传按不可继续 */
+  /** FIX-20b：停下时可继续（一键分析的收尾按 design D1 判定、再按收件人判后传入）；不传按不可继续 */
   continuable?: boolean;
+  /** FIX-20b：一键分析的第几轮（0 = 从未继续过；第 1 轮起正文写明「继续后再次停止」） */
+  round?: number;
 }): string {
   const reason =
     (input.stopReason && input.stopReason.startsWith("卡在第") ? input.stopReason : null) ||
@@ -52,8 +74,9 @@ export function tenderFailureSummary(input: {
   // 包2：workforce 域 run 的 attemptCount 恒 0（重试在 Job 层）——不显示误导性次数
   const attempts =
     input.attemptCount > 0 ? `（已尝试 ${input.attemptCount} 次）` : "";
-  const nextStep = input.continuable ? TENDER_FAILURE_NEXT_STEP_CONTINUABLE : TENDER_FAILURE_NEXT_STEP;
-  return `${proj}的 AI 分析已停止：${reason}${attempts}。${nextStep}`;
+  const nextStep = tenderFailureNextStep({ continuable: input.continuable, round: input.round, errorCode: input.errorCode });
+  const again = (input.round ?? 0) > 0 ? TENDER_FAILURE_AFTER_CONTINUE : "";
+  return `${proj}的 AI 分析已停止${again}：${reason}${attempts}。${nextStep}`;
 }
 
 /**
@@ -77,11 +100,12 @@ export function resolveFailureRecipients(input: {
 /**
  * 对进入终态 FAILED 的 run 发一次站内通知（幂等、best-effort）。
  * 调用方不需要 await 结果正确性——本函数自行吞掉所有异常。
- * FIX-20b：opts.round = 一键分析的第几轮（去重键带上它），opts.continuable = 停下时可继续（换末句）。
+ * FIX-20b：opts.round = 一键分析的第几轮（去重键带上它、正文写明继续后再次停止），opts.continuable = 停下时可继续，
+ * opts.recipientCanContinue = 这位收件人能不能在卡片上点继续（过不了的用普通末句，第一轮修订 A10）。
  */
 export async function notifyTenderRunFailed(
   runId: string,
-  opts?: { round?: number; continuable?: boolean },
+  opts?: { round?: number; continuable?: boolean; recipientCanContinue?: (userId: string) => Promise<boolean> },
 ): Promise<void> {
   const round = opts?.round && opts.round > 0 ? Math.floor(opts.round) : 0;
   try {
@@ -109,15 +133,19 @@ export async function notifyTenderRunFailed(
     });
     if (recipients.length === 0) return;
 
-    const summary = tenderFailureSummary({
-      projectName: run.project?.name ?? null,
-      errorCode: run.errorCode,
-      attemptCount: run.attemptCount,
-      stopReason: run.errorMessageSanitized,
-      continuable: opts?.continuable === true,
-    });
-
     for (const userId of recipients) {
+      let continuable = opts?.continuable === true;
+      if (continuable && opts?.recipientCanContinue) {
+        continuable = await opts.recipientCanContinue(userId).catch(() => false);
+      }
+      const summary = tenderFailureSummary({
+        projectName: run.project?.name ?? null,
+        errorCode: run.errorCode,
+        attemptCount: run.attemptCount,
+        stopReason: run.errorMessageSanitized,
+        continuable,
+        round,
+      });
       await createNotification({
         userId,
         orgId: run.orgId,

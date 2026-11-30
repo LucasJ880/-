@@ -115,11 +115,6 @@ export type GetTenderPackageDocumentsOptions = {
    * reanalyze / 强制纳入路径应开启。
    */
   failOnMissingHash?: boolean;
-  /**
-   * FIX-20b：只读——缺 contentHash 的文件不读存储、不回写指纹，直接按缺指纹处理。
-   * 「从失败的这一步继续」判文件包变没变时用（卡片读接口、收尾都会判，不能有副作用）。
-   */
-  noHashBackfill?: boolean;
 };
 
 export class MissingPackageContentHashError extends Error {
@@ -213,7 +208,7 @@ export async function getTenderPackageDocuments(
     if (!parseOk && !forced) continue;
 
     let hash = row.contentHash?.trim() || "";
-    if (!hash && row.blobUrl && !opts?.noHashBackfill) {
+    if (!hash && row.blobUrl) {
       // 已有文件手动 package 分析：补写 contentHash，避免必须重传
       try {
         const blob = await readBlobBuffer(row.blobUrl);

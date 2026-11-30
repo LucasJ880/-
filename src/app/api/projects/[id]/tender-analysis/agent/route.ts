@@ -26,6 +26,12 @@ import {
  * → requireProjectReadAccess/WriteAccess），org 恒取自已授权项目。
  */
 
+/** jobId 取值（A9）：没给 → ""；给了但不是字符串 → null；字符串去掉首尾空白 */
+function readJobId(raw: unknown): string | null {
+  if (raw === undefined || raw === null) return "";
+  return typeof raw === "string" ? raw.trim() : null;
+}
+
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
@@ -58,17 +64,24 @@ export async function POST(
   let body: {
     action?: string;
     requestId?: string;
-    jobId?: string;
+    jobId?: unknown;
   };
   try {
     body = await request.json();
   } catch {
     return NextResponse.json({ error: "无效的请求体" }, { status: 400 });
   }
+  // FIX-20b（第一轮修订 A9）：请求体不是对象（null、数组、数字）时也回 400，不抛 500
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return NextResponse.json({ error: "无效的请求体" }, { status: 400 });
+  }
   const action = body.action ?? "start";
 
   if (action === "cancel") {
-    const jobId = (body.jobId ?? "").trim();
+    const jobId = readJobId(body.jobId);
+    if (jobId === null) {
+      return NextResponse.json({ error: "jobId 无效" }, { status: 400 });
+    }
     if (!jobId) {
       return NextResponse.json({ error: "缺少 jobId" }, { status: 400 });
     }
@@ -87,7 +100,10 @@ export async function POST(
   }
 
   if (action === "continue") {
-    const jobId = (body.jobId ?? "").trim();
+    const jobId = readJobId(body.jobId);
+    if (jobId === null) {
+      return NextResponse.json({ error: "jobId 无效" }, { status: 400 });
+    }
     if (!jobId) {
       return NextResponse.json({ error: "缺少 jobId" }, { status: 400 });
     }
@@ -104,6 +120,9 @@ export async function POST(
           case "FEATURE_DISABLED":
           case "WORKFORCE_DISABLED":
             return NextResponse.json({ error: continued.error, code: continued.code }, { status: 403 });
+          case "NOT_ORG_MEMBER":
+            // 已不是项目所属组织的有效成员（A2）：与项目写权限被拒同一句、同样不带码
+            return NextResponse.json({ error: continued.error }, { status: 403 });
           case "NOT_FOUND":
             return NextResponse.json({ error: continued.error }, { status: 404 });
           case "ACTIVE_JOB_EXISTS":
