@@ -11,7 +11,9 @@
 --   3：项目名、项目编号、分析编号、分析状态、建立时间、不该在里面的文件数、「来源/角色」汇总、文件编号
 --   4：项目编号、项目名、文件数
 -- 不输出任何文件标题、正文、存储地址或链接原文（标题里可能有客户与报价信息；参照 FIX-26 去掉报价单标题的做法）。
--- 「有存储地址 / 有指纹」与判定函数（src/lib/files/document-source.ts）同口径：空串与只有空白的都算没有。
+-- 「有存储地址 / 有指纹」与判定函数（src/lib/files/document-source.ts）基本同口径：空串与只有空格的都算没有；
+-- 制表符、换行、不换行空格这类空白判定函数也算没有，这里的 btrim 不算（实际数据不会出现：写入方只写代理地址、
+-- sha256 指纹或不写；挑错复核的 19 种夹具里 16 种两边一致，不一致的 3 种都是这类空白）。
 
 BEGIN READ ONLY;
 
@@ -60,7 +62,7 @@ pkg AS (
 )
 SELECT '3' AS check_no, p.name, l."projectId", l.id AS run_id, l.status, l."createdAt",
        count(*) AS not_in_package_docs,
-       string_agg(DISTINCT COALESCE(d.source, '(空)') || '/' || rd.role, ', ') AS source_roles,
+       string_agg(DISTINCT COALESCE(NULLIF(btrim(d.source), ''), '(空)') || '/' || rd.role, ', ') AS source_roles,
        string_agg(d.id, ',' ORDER BY d.id) AS document_ids
 FROM latest l
 JOIN "TenderAnalysisRunDocument" rd ON rd."runId" = l.id
