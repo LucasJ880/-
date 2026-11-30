@@ -10,54 +10,23 @@
  *
  * 用户永远不需要理解 AgentRun/Task/Handoff：状态用人话，
  * 「查看执行详情」链接到既有 Workforce Job Center（§25/§26）。
+ *
+ * FIX-18（openspec change tender-analysis-single-entry）：显示全部由纯函数 buildAgentCardView 算
+ * （src/lib/tender-workforce/agent-card-view.ts）；点下去到读到新作业之间显示「正在启动…」；发起失败后也重新读取；
+ * 每次读完把「能不能用卡片发起」回报给面板（接口失败、非 2xx、enabled=false 都回报 false）；按钮用主题里定义过的颜色。
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api-fetch";
 import { useNavigationAccess } from "@/lib/navigation/use-navigation-access";
-
-type AgentStatusPayload = {
-  enabled: boolean;
-  job: {
-    jobId: string;
-    status:
-      | "QUEUED"
-      | "WORKING"
-      | "NEEDS_YOU"
-      | "COMPLETED"
-      | "PARTIAL"
-      | "FAILED"
-      | "CANCELLED";
-    title?: string;
-    progress: {
-      totalTasks: number;
-      completedTasks: number;
-      activeTasks: number;
-      blockedTasks: number;
-    };
-    currentTaskTitle?: string;
-    needsYou?: { title?: string; detail?: string };
-    finalSummary?: string;
-    createdAt: string;
-    completedAt?: string;
-    /** FIX-20：有步骤在重试时（整句由服务端拼好） */
-    retrying?: { stepIndex: number; stepTitle: string; attempt: number; maxRetries: number; reasonZh: string; running: boolean; sentenceZh: string };
-    /** FIX-20：进行中而有失败步骤时的停止原因整句 */
-    blockedReason?: string;
-    /** FIX-20：综合汇总未生成（整句由服务端拼好） */
-    synthesisNotGenerated?: { stepIndex: number; stepTitle: string; reasonZh: string; nextStepZh?: string; sentenceZh: string };
-  } | null;
-  latestAnalysisRun: {
-    id: string;
-    status: string;
-    summaryText: string | null;
-    completedAt: string | null;
-    /** CHAIN-0c：分析未完成时的原因 */
-    failureReason?: string;
-  } | null;
-};
-
-const ACTIVE_STATUSES = new Set(["QUEUED", "WORKING"]);
+import {
+  AGENT_CARD_TEXT,
+  buildAgentCardView,
+  cardCanStartReport,
+  type AgentCardPayload,
+  type CardNoteTone,
+  type CardTone,
+} from "@/lib/tender-workforce/agent-card-view";
 
 function newRequestId(): string {
   try {
@@ -67,76 +36,156 @@ function newRequestId(): string {
   }
 }
 
+/** 发起按钮：与「招标要求」页签「向业主提问」同一组颜色与形状（design D12） */
+const START_BUTTON_CLASS =
+  "rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-[color:var(--on-accent)] hover:bg-accent-hover disabled:opacity-50";
+/** 「取消」：有边框的次按钮，悬停底色与通用 Button 的 ghost 变体一样 */
+const CANCEL_BUTTON_CLASS =
+  "rounded-lg border border-border px-3 py-1.5 text-xs hover:bg-foreground/[0.04] disabled:opacity-50";
+
+const TONE_CLASS: Record<CardTone, string> = {
+  active: "text-blue-600",
+  warn: "text-amber-600",
+  done: "text-emerald-600",
+  fail: "text-muted",
+  idle: "text-muted",
+};
+
+const NOTE_TONE_CLASS: Record<CardNoteTone, string> = {
+  muted: "text-muted",
+  warn: "text-amber-600",
+};
+
+/** 与既有测试锚点保持一致的 data-testid */
+const NOTE_TEST_ID: Partial<Record<string, string>> = {
+  retrying: "tender-analysis-retrying",
+  blocked: "tender-analysis-blocked-reason",
+  "failure-reason": "tender-analysis-failure-reason",
+  "file-hint": "tender-analysis-package-hint",
+  account: "tender-analysis-account-not-enabled",
+};
+
 type Props = {
   projectId: string;
   /** Job 到达终态时通知父级刷新分析结果（可选） */
   onAnalysisFinished?: () => void;
+  /** FIX-18：每次读完接口，回报当前用户能不能用卡片发起（面板据此决定旧按钮，design D2） */
+  onCanStartChange?: (canStart: boolean) => void;
 };
 
-export function TenderAnalysisAgentCard({ projectId, onAnalysisFinished }: Props) {
+export function TenderAnalysisAgentCard({ projectId, onAnalysisFinished, onCanStartChange }: Props) {
   // VIS-1b：作业固定是投标域——「查看执行详情」只给作业详情与招投标中心都放行的人（design D12）
   const { canOpen } = useNavigationAccess();
-  const [data, setData] = useState<AgentStatusPayload | null>(null);
+  const [data, setData] = useState<AgentCardPayload | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  // FIX-18：点下去之后、读到请求返回的那张作业之前，卡片显示「正在启动…」
+  const [clientStarting, setClientStarting] = useState(false);
+  const [expectedJobId, setExpectedJobId] = useState<string | null>(null);
+  const [startError, setStartError] = useState<{ message: string; jobId: string | null } | null>(null);
   // 同一次"启动意图"内保持稳定（双击共享同一 requestId → 服务端幂等）；
   // 到达终态后重置，允许下一次「重新分析」
   const requestIdRef = useRef<string>(newRequestId());
   const lastTerminalNotifiedRef = useRef<string | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<AgentCardPayload | null> => {
     try {
       const res = await apiFetch(`/api/projects/${projectId}/tender-analysis/agent`);
-      if (!res.ok) return;
-      const body = (await res.json()) as { agent: AgentStatusPayload };
+      if (!res.ok) {
+        onCanStartChange?.(false);
+        return null;
+      }
+      const body = (await res.json()) as { agent: AgentCardPayload };
+      // 回报在任何提前返回之前（enabled=false 时回报 false）
+      onCanStartChange?.(cardCanStartReport(body.agent));
       setData(body.agent);
+      return body.agent;
     } catch {
+      onCanStartChange?.(false);
       /* 静默：状态轮询失败不打扰用户 */
+      return null;
     }
-  }, [projectId]);
+  }, [projectId, onCanStartChange]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const jobStatus = data?.job?.status;
-  const isActive = jobStatus ? ACTIVE_STATUSES.has(jobStatus) : false;
+  const view = buildAgentCardView({ data, clientStarting, startError, actionError, busy });
 
-  // 活跃期轮询（8s）
+  // 排队 / 分析中 / 正在启动时每 8 秒轮询
   useEffect(() => {
-    if (!isActive) return;
+    if (!view.poll) return;
     const timer = setInterval(() => void load(), 8000);
     return () => clearInterval(timer);
-  }, [isActive, load]);
+  }, [view.poll, load]);
+
+  // 读到请求返回的那张作业，「正在启动」结束
+  useEffect(() => {
+    if (clientStarting && expectedJobId && data?.job?.jobId === expectedJobId) {
+      setClientStarting(false);
+      setExpectedJobId(null);
+    }
+  }, [clientStarting, expectedJobId, data]);
 
   // 终态通知父级刷新结果 + 重置 requestId
   useEffect(() => {
     const job = data?.job;
     if (!job) return;
-    if (ACTIVE_STATUSES.has(job.status)) return;
+    if (job.status === "QUEUED" || job.status === "WORKING") return;
     if (lastTerminalNotifiedRef.current === job.jobId) return;
     lastTerminalNotifiedRef.current = job.jobId;
     requestIdRef.current = newRequestId();
     onAnalysisFinished?.();
   }, [data, onAnalysisFinished]);
 
-  const post = async (payload: Record<string, unknown>) => {
+  const start = async (restart: boolean) => {
+    setClientStarting(true);
+    setExpectedJobId(null);
+    setStartError(null);
+    setActionError(null);
+    let failure: string | null = null;
+    try {
+      const res = await apiFetch(`/api/projects/${projectId}/tender-analysis/agent`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: restart ? "restart" : "start", requestId: requestIdRef.current }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { error?: string; jobId?: string };
+      if (!res.ok) {
+        failure = body.error ?? "操作失败，请稍后重试";
+      } else if (body.jobId) {
+        setExpectedJobId(body.jobId);
+      } else {
+        setClientStarting(false);
+      }
+    } catch {
+      failure = "操作失败，请稍后重试";
+    }
+    if (failure !== null) {
+      // 发起失败后也重新读取：旧单可能已被取消（design D10）
+      setClientStarting(false);
+      const latest = await load();
+      setStartError({ message: failure, jobId: latest?.job?.jobId ?? null });
+      return;
+    }
+    await load();
+  };
+
+  const cancel = async () => {
+    if (!data?.job) return;
     setBusy(true);
     setActionError(null);
+    setStartError(null);
     try {
-      const res = await apiFetch(
-        `/api/projects/${projectId}/tender-analysis/agent`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        },
-      );
-      const body = await res.json().catch(() => ({}));
+      const res = await apiFetch(`/api/projects/${projectId}/tender-analysis/agent`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "cancel", jobId: data.job.jobId }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setActionError(
-          (body as { error?: string }).error ?? "操作失败，请稍后重试",
-        );
+        setActionError(body.error ?? "操作失败，请稍后重试");
         return;
       }
       await load();
@@ -145,141 +194,62 @@ export function TenderAnalysisAgentCard({ projectId, onAnalysisFinished }: Props
     }
   };
 
-  const start = (restart: boolean) =>
-    post({
-      action: restart ? "restart" : "start",
-      requestId: requestIdRef.current,
-    });
-
-  const cancel = () => {
-    if (!data?.job) return;
-    void post({ action: "cancel", jobId: data.job.jobId });
-  };
-
   // flag 关闭 / 尚未加载：不渲染任何新 UI（legacy 行为原样）
-  if (!data || !data.enabled) return null;
-
+  if (!view.render || !data) return null;
   const job = data.job;
-  const run = data.latestAnalysisRun;
-  const hasHistory = Boolean(job || run);
-
-  let statusLine: string;
-  let statusTone: "idle" | "active" | "warn" | "done" | "fail" = "idle";
-  if (!job) {
-    statusLine = "尚未运行 AI 数字员工分析";
-  } else if (job.status === "QUEUED") {
-    statusLine = "AI 分析已排队，即将开始";
-    statusTone = "active";
-  } else if (job.status === "WORKING") {
-    statusLine = `AI 分析中 · ${job.progress.completedTasks}/${job.progress.totalTasks} 个任务完成${job.currentTaskTitle ? ` · 当前：${job.currentTaskTitle}` : ""}`;
-    statusTone = "active";
-  } else if (job.status === "NEEDS_YOU") {
-    statusLine = `AI 分析需要处理${job.needsYou?.title ? `：${job.needsYou.title}` : ""}`;
-    statusTone = "warn";
-  } else if (job.status === "COMPLETED") {
-    statusLine = "AI 分析完成，结果已生成";
-    statusTone = "done";
-  } else if (job.status === "CANCELLED") {
-    statusLine = "上次 AI 分析已取消";
-    statusTone = "fail";
-  } else {
-    statusLine = "上次 AI 分析未完成";
-    statusTone = "fail";
-  }
-
-  const toneClass =
-    statusTone === "active"
-      ? "text-blue-600"
-      : statusTone === "warn"
-        ? "text-amber-600"
-        : statusTone === "done"
-          ? "text-emerald-600"
-          : statusTone === "fail"
-            ? "text-muted-foreground"
-            : "text-muted-foreground";
+  const startButton = view.startButton;
 
   return (
-    <div
-      className="rounded-xl border border-border bg-card p-4 space-y-3"
-      data-testid="tender-analysis-agent-card"
-    >
+    <div className="rounded-xl border border-border bg-card p-4 space-y-3" data-testid="tender-analysis-agent-card">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <div className="text-sm font-medium">AI 数字员工 · 投标分析</div>
-          <div className={`mt-1 text-sm ${toneClass}`}>{statusLine}</div>
-          {/* FIX-20：「AI 分析中」那一行后面写重试句与受阻原因（句子由接口给，组件不拼原因文字） */}
-          {job?.status === "WORKING" && job.retrying ? (
-            <div className="mt-1 text-xs text-muted-foreground" data-testid="tender-analysis-retrying">
-              {job.retrying.sentenceZh}
+          <div className="text-sm font-medium">{AGENT_CARD_TEXT.title}</div>
+          <div className={`mt-1 text-sm ${TONE_CLASS[view.tone]}`} data-testid="tender-analysis-agent-status">
+            {view.statusLine}
+          </div>
+          {view.notes.map((note) => (
+            <div
+              key={note.key}
+              className={`mt-1 text-xs ${NOTE_TONE_CLASS[note.tone]}${note.clamp ? " line-clamp-2" : ""}`}
+              data-testid={NOTE_TEST_ID[note.key]}
+            >
+              {note.text}
             </div>
-          ) : null}
-          {job?.status === "WORKING" && job.blockedReason ? (
-            <div className="mt-1 text-xs text-amber-600" data-testid="tender-analysis-blocked-reason">
-              {job.blockedReason}
-            </div>
-          ) : null}
-          {job?.status === "NEEDS_YOU" && job.needsYou?.detail && !run?.failureReason ? (
-            <div className="mt-1 text-xs text-muted-foreground">
-              {job.needsYou.detail}
-            </div>
-          ) : null}
-          {/* CHAIN-0c：分析未完成时写明卡在哪一步、为什么；按钮仍是右边的「重新分析」 */}
-          {run?.status === "AGENT_FAILED" && run.failureReason && job?.status !== "WORKING" && job?.status !== "QUEUED" ? (
-            <div className="mt-1 text-xs text-muted-foreground" data-testid="tender-analysis-failure-reason">
-              {run.failureReason}
-            </div>
-          ) : null}
-          {job?.status === "COMPLETED" && job.finalSummary ? (
-            <div className="mt-1 text-xs text-muted-foreground line-clamp-2">
-              {job.finalSummary}
-            </div>
-          ) : null}
+          ))}
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          {isActive ? (
+          {view.showCancel ? (
+            <button type="button" onClick={() => void cancel()} disabled={busy} className={CANCEL_BUTTON_CLASS}>
+              {AGENT_CARD_TEXT.cancel}
+            </button>
+          ) : null}
+          {startButton ? (
             <button
               type="button"
-              onClick={cancel}
-              disabled={busy}
-              className="rounded-md border border-border px-3 py-1.5 text-xs hover:bg-muted disabled:opacity-50"
+              onClick={() => void start(startButton.restart)}
+              disabled={startButton.disabled}
+              className={START_BUTTON_CLASS}
+              data-testid="tender-analysis-start"
             >
-              取消
+              {startButton.label}
             </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => start(hasHistory ? true : false)}
-              disabled={busy}
-              className="rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground hover:opacity-90 disabled:opacity-50"
-            >
-              {hasHistory ? "重新分析" : "开始 AI 分析"}
-            </button>
-          )}
+          ) : null}
         </div>
       </div>
-      {actionError ? (
-        <div className="text-xs text-red-600">{actionError}</div>
-      ) : null}
-      <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+      {view.errorLine ? <div className="text-xs text-red-600">{view.errorLine}</div> : null}
+      <div className="flex flex-wrap items-center gap-3 text-xs text-muted">
         {job && canOpen(`/workforce/${job.jobId}`) && canOpen("/bids") ? (
           <a href={`/workforce/${job.jobId}`} className="underline-offset-2 hover:underline">
             查看执行详情
           </a>
         ) : null}
-        {run && run.status === "REVIEW_REQUIRED" ? (
-          <span>分析结果已就绪，请在下方审阅确认</span>
-        ) : null}
-        {/* FIX-20：待审阅时，综合汇总没做出来就在这一行下方写明（只接「招标分析结果见下方。」） */}
-        {run && run.status === "REVIEW_REQUIRED" && job?.synthesisNotGenerated ? (
+        {view.footer.reviewReady ? <span>{AGENT_CARD_TEXT.reviewReady}</span> : null}
+        {view.footer.synthesisNote ? (
           <span className="basis-full" data-testid="tender-analysis-synthesis-not-generated">
-            {job.synthesisNotGenerated.sentenceZh}
+            {view.footer.synthesisNote}
           </span>
         ) : null}
-        {run &&
-        run.status === "AGENT_ANALYZING" &&
-        job?.status === "COMPLETED" ? (
-          <span>正在整理分析记录…</span>
-        ) : null}
+        {view.footer.organizing ? <span>{AGENT_CARD_TEXT.organizing}</span> : null}
       </div>
     </div>
   );

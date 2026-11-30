@@ -53,7 +53,7 @@
 
 ## 4. 卡片与面板
 
-- [ ] 4.1 新增纯函数 `src/lib/tender-workforce/agent-card-view.ts`（D11），并改卡片 `agent-card.tsx`。
+- [x] 4.1 新增纯函数 `src/lib/tender-workforce/agent-card-view.ts`（D11），并改卡片 `agent-card.tsx`。
   - 纯函数覆盖：状态行、说明、按钮、文件提示、「正在启动…」、「上一单已取消，新的分析没能启动」、过不了用户级开关时的那一行；面板这一侧的 D2 表（旧入口、空态说明、「还没纳入」那句）；FIX-20 已加的重试句、受阻句、「综合汇总未生成」那句逐字搬进来。
   - 卡片改动：
     - 只调用这个纯函数；

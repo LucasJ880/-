@@ -7,6 +7,7 @@ import path from "node:path";
 import { tenderJobStopMessageZh, tenderJobStopReason, type TenderStopStep } from "../job-failure-surfacing";
 import { tenderFailureSummary } from "@/lib/tender-auto-analysis/alerts";
 import { projectAgentCardNotes } from "../trigger-service";
+import { buildAgentCardView, type AgentCardPayload } from "../agent-card-view";
 
 let pass = 0;
 let fail = 0;
@@ -119,18 +120,32 @@ console.log("job-failure-surfacing");
     ok(!/process\.env/.test(src), `${f} 不读任何开关 / 环境变量`);
   }
   ok(/failWorkforceTenderAnalysisRun\(/.test(mod) && /if \(!updated\) return/.test(mod), "收尾走既有 failWorkforceTenderAnalysisRun，只有改到了才写审计");
-  const card = read("src/components/tender-analysis/agent-card.tsx");
-  ok(/run\?\.status === "AGENT_FAILED" && run\.failureReason/.test(card), "项目卡片：分析未完成且有原因时显示原因（取消的不显示）");
-  ok(/job\.needsYou\?\.detail && !run\?\.failureReason/.test(card), "项目卡片：有原因时不再另外显示需要你处理的说明（只一句）");
-  ok(/重新分析/.test(card), "项目卡片：按钮仍是「重新分析」");
+  // FIX-18：卡片的显示挪进纯函数 buildAgentCardView（src/lib/tender-workforce/agent-card-view.ts），这里对纯函数做用例，意思不变
+  type CardJob = NonNullable<AgentCardPayload["job"]>;
+  const cardJob = (status: CardJob["status"], extra: Partial<CardJob> = {}): CardJob => ({ jobId: "j1", status, progress: { totalTasks: 9, completedTasks: 2, activeTasks: 1, blockedTasks: 0 }, createdAt: "2026-11-22T00:00:00.000Z", ...extra });
+  const cardView = (p: Partial<AgentCardPayload>) =>
+    buildAgentCardView({ data: { enabled: true, job: null, latestAnalysisRun: null, canStart: true, starting: false, packageHint: null, ...p }, clientStarting: false, startError: null });
+  const failedRun = { id: "r1", status: "AGENT_FAILED", summaryText: null, completedAt: null, failureReason: "卡在第 3 步〈Canonical V2 包级分析〉：模型调用全部失败，未产出有效分析" };
+  const withReason = cardView({ job: cardJob("NEEDS_YOU", { needsYou: { title: "需要人工处理", detail: "需要你处理的说明" } }), latestAnalysisRun: failedRun });
+  ok(withReason.notes.some((n) => n.key === "failure-reason" && n.text === failedRun.failureReason), "项目卡片：分析未完成且有原因时显示原因（取消的接口不给原因）", withReason.notes);
+  ok(!withReason.notes.some((n) => n.key === "needs-you"), "项目卡片：有原因时不再另外显示需要你处理的说明（只一句）", withReason.notes);
+  ok(cardView({ job: cardJob("NEEDS_YOU", { needsYou: { detail: "需要你处理的说明" } }) }).notes.some((n) => n.key === "needs-you"), "项目卡片：没有原因时照旧显示需要你处理的说明");
+  ok(!cardView({ job: cardJob("WORKING"), latestAnalysisRun: failedRun }).notes.some((n) => n.key === "failure-reason"), "项目卡片：作业还在跑（分析中）时不显示上一次的原因");
+  ok(withReason.startButton?.label === "重新分析", "项目卡片：按钮仍是「重新分析」（能用卡片发起的人，FIX-18）", withReason.startButton);
   const svc = read("src/lib/tender-workforce/trigger-service.ts");
   ok(/latestRun\.errorCode !== "cancelled"/.test(svc), "项目卡片接口：用户主动取消的不给原因");
 
-  // FIX-20：卡片的三句说明（句子由接口给，组件只渲染）
-  ok(/job\?\.status === "WORKING" && job\.retrying \?[\s\S]{0,200}\{job\.retrying\.sentenceZh\}/.test(card), "项目卡片：AI 分析中那一行后面写重试句");
-  ok(/job\?\.status === "WORKING" && job\.blockedReason \?[\s\S]{0,200}\{job\.blockedReason\}/.test(card), "项目卡片：AI 分析中那一行后面写受阻原因");
-  ok(/分析结果已就绪，请在下方审阅确认[\s\S]{0,300}run\.status === "REVIEW_REQUIRED" && job\?\.synthesisNotGenerated \?[\s\S]{0,300}\{job\.synthesisNotGenerated\.sentenceZh\}/.test(card), "项目卡片：待审阅那一行下方写「综合汇总未生成」");
-  ok(!/可照常审阅|不影响/.test(card) && !/reasonZh\}/.test(card), "项目卡片：不写「可照常审阅」「不影响」，也不自己拼原因文字");
+  // FIX-20：卡片的三句说明（句子由接口给，卡片只挑出来显示）——FIX-18 后对纯函数做用例
+  const retryInfo = { stepIndex: 8, stepTitle: "Workforce 执行汇总", attempt: 1, maxRetries: 1, reasonZh: "原因白话", running: false, sentenceZh: "第 8 步〈Workforce 执行汇总〉等待第 1 次重试（最多重试 1 次）。上一次没成功：原因白话" };
+  const working = cardView({ job: cardJob("WORKING", { retrying: retryInfo, blockedReason: "卡在第 3 步〈Canonical V2 包级分析〉：工具执行失败" }) });
+  ok(working.statusLine.startsWith("AI 分析中") && working.notes[0]?.key === "retrying" && working.notes[0].text === retryInfo.sentenceZh, "项目卡片：AI 分析中那一行后面写重试句", working.notes);
+  ok(working.notes[1]?.key === "blocked" && working.notes[1].text === "卡在第 3 步〈Canonical V2 包级分析〉：工具执行失败", "项目卡片：AI 分析中那一行后面写受阻原因", working.notes);
+  ok(!cardView({ job: cardJob("COMPLETED", { retrying: retryInfo, blockedReason: "x" }) }).notes.some((n) => n.key === "retrying" || n.key === "blocked"), "项目卡片：不在分析中时不写重试句与受阻原因");
+  const sngNote = "本次 AI 数字员工的综合汇总未生成：原因。招标分析结果见下方。";
+  const reviewing = cardView({ job: cardJob("COMPLETED", { synthesisNotGenerated: { stepIndex: 8, stepTitle: "Workforce 执行汇总", reasonZh: "原因", sentenceZh: sngNote } }), latestAnalysisRun: { id: "r1", status: "REVIEW_REQUIRED", summaryText: null, completedAt: null } });
+  ok(reviewing.footer.reviewReady && reviewing.footer.synthesisNote === sngNote, "项目卡片：待审阅那一行（分析结果已就绪）下方写「综合汇总未生成」", reviewing.footer);
+  const cardSources = read("src/lib/tender-workforce/agent-card-view.ts") + read("src/components/tender-analysis/agent-card.tsx");
+  ok(!/可照常审阅|不影响/.test(cardSources) && !/reasonZh\}/.test(cardSources) && !/reasonZh\b[^;]*\+/.test(cardSources), "项目卡片：不写「可照常审阅」「不影响」，也不自己拼原因文字（卡片与纯函数源码）");
   ok(/\.\.\.projectAgentCardNotes\(v\)/.test(svc), "项目卡片接口：三项说明从已拿到的作业视图转出");
   // 多维审查（G7 复议为 B）：完成通知多一句，只在综合汇总未生成时；alerts.ts 只加这一句
   const alertsSrc = read("src/lib/tender-auto-analysis/alerts.ts");
