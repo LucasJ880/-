@@ -434,7 +434,7 @@
 | TREE-5 | 树干结论与情报页签「调研树」卡：证据表、建议区间与中位数（不少于 3 条已核实才出）、每支状态、重新查、这条不对；确认招标要求时自动起一次（判断点 2，TREE-2 移来） | TREE-3、TREE-4 | OpenSpec change `research-trunk-view`（已归档）；报告 `docs/QINGYAN_TREE-5_REPORT.md`；PR [LucasJ880/-#615](https://github.com/LucasJ880/-/pull/615)（`41eaebc7`） | [x] |
 | TREE-6 | 一键送页：粘贴网址与文字、截图 / PDF、书签小工具；记为「人工提供，未复读」，按单一来源对待 | TREE-5 | OpenSpec change `research-page-intake`（已归档）；报告 `docs/QINGYAN_TREE-6_REPORT.md`；PR [LucasJ880/-#617](https://github.com/LucasJ880/-/pull/617)（`385da89c`） | [x] |
 | TREE-7 | 查不到金额时「起草资料申请」：带参数进 PROC-1 的申请卡草稿，不提交 | TREE-5 | OpenSpec change `research-records-request-draft`（已归档）；报告 `docs/QINGYAN_TREE-7_REPORT.md`；PR [LucasJ880/-#625](https://github.com/LucasJ880/-/pull/625)（`25dc14e8`） | [x] |
-| TREE-8 | 直接问采购方：往期同标没查到时往澄清问题清单加一条待确认的问题与英文邮件草稿；过提问截止日不显示 | TREE-5 | OpenSpec change `research-buyer-question`；报告 `docs/QINGYAN_TREE-8_REPORT.md` | [ ] |
+| TREE-8 | 直接问采购方：往期同标没查到时往澄清问题清单加一条待确认的问题与英文邮件草稿；过提问截止日不显示 | TREE-5 | OpenSpec change `research-buyer-question`；报告 `docs/QINGYAN_TREE-8_REPORT.md` | [~] |
 
 ---
 

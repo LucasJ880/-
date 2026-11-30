@@ -37,6 +37,9 @@ import { SCOPE_BASIS_ZH } from "./awards";
 // TREE-7：往期同标一支的「起草资料申请」（只加不改：有起草信息的那一行多一项 recordsRequest）
 import { withRecordsRequests } from "./records-request-draft";
 import type { ResearchRecordsRequestView } from "./records-request";
+// TREE-8 直接问采购方：往期同标一支挂的那一条（触发、截止日与模板在 buyer-question.ts，取数在 buyer-question-read.ts）
+import { loadBuyerQuestionView } from "./buyer-question-read";
+import type { ResearchBuyerQuestionView } from "./buyer-question";
 
 export type ResearchClausesView =
   | { state: "pending" }
@@ -156,6 +159,8 @@ export type ResearchTrunkSummaryView = {
 
 /** 每支一行；TREE-7 加起草资料申请的信息（往期同标一支、采购记录申请已启用、有触发记录或本项目已建过一张时才有，否则不带这个键） */
 export type ResearchBranchView = BranchRowView & { recordsRequest?: ResearchRecordsRequestView };
+/** TREE-8：往期同标一支多一个「直接问采购方」（只在有这一条时带这个键；不触发、过了截止日、别的支都没有这个键） */
+export type ResearchBranchRowView = ResearchBranchView & { buyerQuestion?: ResearchBuyerQuestionView };
 
 export type ResearchTreeView = {
   job: {
@@ -171,8 +176,8 @@ export type ResearchTreeView = {
   } | null;
   clauses: ResearchClausesView | null;
   verify: ResearchVerifyView | null;
-  /** TREE-5：五支与核对一行一行（没有树为 []）；TREE-7：有起草信息的那一行加 recordsRequest（没有就不带这个键） */
-  branches: ResearchBranchView[];
+  /** TREE-5：五支与核对一行一行（没有树为 []）；TREE-7：有起草信息的那一行加 recordsRequest（没有就不带这个键）；TREE-8：往期同标一行带 buyerQuestion */
+  branches: ResearchBranchRowView[];
   summary: ResearchTrunkSummaryView | null;
 };
 
@@ -663,9 +668,15 @@ function withIntakeFiles(records: ResearchRecordView[], fileUrlOf: ReadonlyMap<s
  * TREE-7 加的选项（不给时与原来一样）：`orgRole` 是看的人在本组织的角色（起草信息里的 canDraft）；`strict` 给建草稿接口用——
  * 核对视图、每支一行与起草信息读不出来时原样抛出，不当成「没有记录」。
  */
-export type ResearchTreeViewOptions = { orgRole?: string | null; strict?: boolean };
+export type ResearchTreeViewOptions = {
+  orgRole?: string | null;
+  strict?: boolean;
+  /** TREE-8：只用于判提问截止日过没过（默认现在） */
+  now?: Date;
+};
 
 export async function loadResearchTreeView(orgId: string, projectId: string, opts: ResearchTreeViewOptions = {}): Promise<ResearchTreeView> {
+  const now = opts.now ?? new Date(); // TREE-8
   const job = await db.agentRun.findFirst({
     where: researchJobWhere(orgId, projectId),
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
@@ -688,6 +699,8 @@ export async function loadResearchTreeView(orgId: string, projectId: string, opt
   const intakes = await loadIntakeLookup(orgId, projectId);
   // 核对视图单独兜底：它出错不连累条款卡片。剔除按本项目所有调研树读（D11），按内容指纹认显示的这几条
   let verify: ResearchVerifyView;
+  /** TREE-8：核对视图读出来了（出错时记录是空的，不能据此判「没查到」） */
+  let verifyRead = true;
   try {
     const verifyStep = stepFor(RESEARCH_STEP_IDS.verify);
     // 撤回了哪几页补页读不出来、而显示的结果里有人工补页的记录：不冒充核实过（与剔除读不出来一样，整个核对视图兜底）
@@ -703,6 +716,7 @@ export async function loadResearchTreeView(orgId: string, projectId: string, opt
   } catch (e) {
     if (opts.strict) throw e; // TREE-7：建草稿接口要知道是读不出来，不是没有记录
     verify = { state: "stopped", messageZh: "核对结果暂时读不出来，请稍后再试", records: [] };
+    verifyRead = false; // TREE-8
   }
 
   // 每支一行与树干结论：交接单形状不对时不连累条款与核对视图
@@ -763,6 +777,17 @@ export async function loadResearchTreeView(orgId: string, projectId: string, opt
     { orgId, projectId, branchOutputs, verdicts: new Map(verify.records.map((r) => [r.recordId, { status: r.status, excluded: r.excluded }])), orgRole: opts.orgRole },
     { strict: opts.strict },
   );
+  // TREE-8 直接问采购方：有这一条时往期同标一行才加 buyerQuestion 键（不触发 / 过了提问截止日不加，读取与没有本功能时逐字
+  // 一致）。核对读不出来时不给（记录是空的，会误判成「没查到」）；核对在查时不给；取数出错也只是这一条不显示
+  if (verifyRead && branches.length > 0) {
+    let buyerQuestion: ResearchBuyerQuestionView | null = null;
+    try {
+      buyerQuestion = await loadBuyerQuestionView({ orgId, projectId, rows: branches, records: verify.records, verifyInProgress: verify.state === "pending", now });
+    } catch {
+      buyerQuestion = null;
+    }
+    if (buyerQuestion) branches = branches.map((r) => (r.key === RESEARCH_STEP_IDS.priorAwards ? { ...r, buyerQuestion } : r));
+  }
   return {
     job: {
       id: job.id,

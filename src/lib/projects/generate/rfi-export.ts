@@ -14,7 +14,7 @@ import {
 } from "@/lib/tender-understanding/llm";
 import { legacyRfiWithheldNoteZh } from "@/lib/tender-intel/memo-pricing";
 
-export type RfiSource = "memo" | "analysis";
+export type RfiSource = "memo" | "analysis" | "research"; // TREE-8 加 research：直接问采购方的那一条（generate-docs 在翻译之后追加）
 
 export type RfiItem = {
   n: number;
@@ -136,7 +136,7 @@ export function renderRfiHtml(input: {
 <td class="n">${it.n}</td>
 <td class="en">${it.questionEn ? esc(it.questionEn) : '<span class="pending">(EN translation pending — 请人工补译)</span>'}</td>
 <td class="zh">${esc(it.questionZh)}${it.whyZh ? `<div class="why">为什么问：${esc(it.whyZh)}</div>` : ""}</td>
-<td class="src">${it.source === "memo" ? "策略备忘录" : "文件分析"}</td>
+<td class="src">${it.source === "memo" ? "策略备忘录" : it.source === "research" ? "调研树（固定模板，请确认要不要问）" : "文件分析"}</td>
 </tr>`,
     )
     .join("\n");

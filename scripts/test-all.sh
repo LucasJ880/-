@@ -750,6 +750,8 @@ run_test "调研树卡片「我来补一页」与补页框、补页页面渲染�
 run_test "调研树起草资料申请 纯函数：两种触发（只看往期同标；没核实的金额不算有）、剔除与被拒与同类项目不触发、编号白名单（网页来的严格、联邦数据照收）、采购方只用可信来源、近 10 年与不晚于今天、标题「往期合同资料」、缺口句全角、辖区推断与冲突、市级机关提醒、去重键（TREE-7）" "npx tsx src/lib/tender-research-tree/__tests__/research-records-request-pure.test.ts"
 run_test "调研树起草资料申请 DB：读取接口的起草信息与 canDraft、建草稿接口（没启用 409、开关关 / 不设 / 名单外 404、只读 403、观察者与不在组织 403、请求体与辖区 400、不是最新的树 404、没有触发 / 被拒 / 剔除 409）、每个项目一张（重复点、并发、重查树、停在中途、整棵重查）、网页原文不进正文方括号与就绪闸、辖区要人选、整库只多建草稿服务自己写的（隔离库执行，否则跳过，TREE-7）" "NODE_ENV=test npx tsx src/lib/tender-research-tree/__tests__/research-records-request-db.isolated.test.ts"
 run_test "招标要求页「标书条款（调研树）」卡片渲染：各状态文字、只读、404 与读取中不显示（TREE-3）" "npx tsx src/components/tender-analysis/__tests__/research-clauses-card.test.tsx"
+run_test "直接问采购方 纯函数：触发真值表（只看往期同标一支、按那一行的记录号认、要交回结果、核对在查不问、只有已核实 / 单一来源 / 公司名待确认 / 口径不明才算查到、矛盾照问、补查有也照问）、提问截止日（项目字段、UTC 零点当作只填了日期、分析那句话、当天、昨天、多伦多晚上）、问题与英文邮件模板（编号只收像编号的短串、分析那句话从严、含中文含全角、控制字符）、RFI 导出的建清单与翻译与 TREE-5 逐字一致、翻译请求里没有那一条（TREE-8）" "npx tsx src/lib/tender-research-tree/__tests__/research-buyer-question-pure.test.ts"
+run_test "直接问采购方 DB：读取接口给出这一条（没交回结果、核对在查、没过核对、补查的同类授标、重查同类支后按记录号认、核对读不出来、不触发时没有这个键）、验收 13 原样（只有中标方 → 清单有那一行；UTC 零点存成昨天 → 没有）、三种关法读取 404 且导出逐字一致、满 20 条留位置、翻译请求里没有那一条、剔除后重算、整库无出站（隔离库执行，否则跳过，TREE-8）" "NODE_ENV=test npx tsx src/lib/tender-research-tree/__tests__/research-buyer-question-db.isolated.test.ts"
 run_test "询价追踪页（T-2）" "npx tsx src/lib/tender-rfq/__tests__/tracker-pure.test.tsx"
 run_test "询价追踪页 DB（隔离库执行，否则跳过，T-2）" "NODE_ENV=test npx tsx src/lib/tender-rfq/__tests__/tracker-db.isolated.test.ts"
 run_test "组织页 询价与落地价设置（W-2）" "npx tsx src/lib/tender-rfq/__tests__/settings-form.test.tsx"
