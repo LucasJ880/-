@@ -15,6 +15,10 @@
  * （src/lib/tender-workforce/agent-card-view.ts）；点下去到读到新作业之间显示「正在启动…」，状态转移在纯函数 reduceCardStart；
  * 发起失败后也重新读取，读完才写入失败原因、结束「正在启动」；每次读完把「能不能用卡片发起」回报给面板（enabled=false 回报 false；
  * 还没读到过数据时接口失败、非 2xx 回报 false，已经读到过数据时保留上一次的回报）；按钮用主题里定义过的颜色。
+ *
+ * FIX-20b（openspec change tender-job-continue-from-failed）：可继续时主按钮「从失败的这一步继续」、「重新分析」为次按钮；
+ * 点继续走同一个发起流程（reduceCardStart，请求期间「正在启动…」）；「已通知结束」的记号由 reduceTerminalNotify 决定，
+ * 同一张作业被继续后回到分析中就清掉，这次分析结束时照常通知面板刷新。
  */
 
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
@@ -27,6 +31,7 @@ import {
   cardCanStartReport,
   cardReportOnLoadFailure,
   reduceCardStart,
+  reduceTerminalNotify,
   type AgentCardPayload,
   type CardNoteTone,
   type CardTone,
@@ -43,8 +48,8 @@ function newRequestId(): string {
 /** 发起按钮：与「招标要求」页签「向业主提问」同一组颜色与形状（design D12） */
 const START_BUTTON_CLASS =
   "rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-[color:var(--on-accent)] hover:bg-accent-hover disabled:opacity-50";
-/** 「取消」：有边框的次按钮，悬停底色与通用 Button 的 ghost 变体一样 */
-const CANCEL_BUTTON_CLASS =
+/** 次按钮（「取消」，以及可继续时的「重新分析」）：有边框，悬停底色与通用 Button 的 ghost 变体一样 */
+const SECONDARY_BUTTON_CLASS =
   "rounded-lg border border-border px-3 py-1.5 text-xs hover:bg-foreground/[0.04] disabled:opacity-50";
 
 const TONE_CLASS: Record<CardTone, string> = {
@@ -121,7 +126,7 @@ export function TenderAnalysisAgentCard({ projectId, onAnalysisFinished, onCanSt
       reportCanStart(cardCanStartReport(body.agent));
       hasLoadedRef.current = true;
       setData(body.agent);
-      dispatchStart({ type: "load_ok", seq });
+      dispatchStart({ type: "load_ok", seq, job: body.agent.job });
       return body.agent;
     } catch {
       const report = cardReportOnLoadFailure(hasLoadedRef.current);
@@ -148,18 +153,21 @@ export function TenderAnalysisAgentCard({ projectId, onAnalysisFinished, onCanSt
     shownJobIdRef.current = data?.job?.jobId ?? null;
   }, [data]);
 
-  // 终态通知父级刷新结果 + 重置 requestId
+  // 终态通知父级刷新结果 + 重置 requestId；同一张作业被继续、回到分析中时清掉记号并刷新一次面板（FIX-20b，A12）
   useEffect(() => {
-    const job = data?.job;
-    if (!job) return;
-    if (job.status === "QUEUED" || job.status === "WORKING") return;
-    if (lastTerminalNotifiedRef.current === job.jobId) return;
-    lastTerminalNotifiedRef.current = job.jobId;
+    const next = reduceTerminalNotify(lastTerminalNotifiedRef.current, data?.job ?? null);
+    lastTerminalNotifiedRef.current = next.mark;
+    if (next.refresh) {
+      onAnalysisFinished?.();
+      return;
+    }
+    if (!next.notify) return;
     requestIdRef.current = newRequestId();
     onAnalysisFinished?.();
   }, [data, onAnalysisFinished]);
 
-  const start = async (restart: boolean) => {
+  // continueJobId（FIX-20b）：点的是「从失败的这一步继续」——请求体换成 continue + jobId，其余流程与开始 / 重新分析相同
+  const start = async (restart: boolean, continueJobId?: string | null) => {
     dispatchStart({ type: "click" });
     setActionError(null);
     let failure: string | null = null;
@@ -167,7 +175,9 @@ export function TenderAnalysisAgentCard({ projectId, onAnalysisFinished, onCanSt
       const res = await apiFetch(`/api/projects/${projectId}/tender-analysis/agent`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: restart ? "restart" : "start", requestId: requestIdRef.current }),
+        body: JSON.stringify(
+          continueJobId ? { action: "continue", jobId: continueJobId } : { action: restart ? "restart" : "start", requestId: requestIdRef.current },
+        ),
       });
       const body = (await res.json().catch(() => ({}))) as { error?: string; jobId?: string };
       if (!res.ok) {
@@ -218,8 +228,9 @@ export function TenderAnalysisAgentCard({ projectId, onAnalysisFinished, onCanSt
 
   return (
     <div className="rounded-xl border border-border bg-card p-4 space-y-3" data-testid="tender-analysis-agent-card">
-      <div className="flex items-center justify-between gap-3">
-        <div className="min-w-0">
+      {/* FIX-20b（A3）：窄屏两个按钮放不下时整块换行，左栏至少 15rem，不被挤成一条 */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 flex-1 basis-60">
           <div className="text-sm font-medium">{AGENT_CARD_TEXT.title}</div>
           <div className={`mt-1 text-sm ${TONE_CLASS[view.tone]}`} data-testid="tender-analysis-agent-status">
             {view.statusLine}
@@ -234,9 +245,9 @@ export function TenderAnalysisAgentCard({ projectId, onAnalysisFinished, onCanSt
             </div>
           ))}
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           {view.showCancel ? (
-            <button type="button" onClick={() => void cancel()} disabled={busy} className={CANCEL_BUTTON_CLASS}>
+            <button type="button" onClick={() => void cancel()} disabled={busy} className={SECONDARY_BUTTON_CLASS}>
               {AGENT_CARD_TEXT.cancel}
             </button>
           ) : null}
@@ -245,14 +256,30 @@ export function TenderAnalysisAgentCard({ projectId, onAnalysisFinished, onCanSt
               type="button"
               onClick={() => void start(startButton.restart)}
               disabled={startButton.disabled}
-              className={START_BUTTON_CLASS}
+              className={startButton.secondary ? SECONDARY_BUTTON_CLASS : START_BUTTON_CLASS}
               data-testid="tender-analysis-start"
             >
               {startButton.label}
             </button>
           ) : null}
+          {view.continueButton && job ? (
+            <button
+              type="button"
+              onClick={() => void start(false, job.jobId)}
+              disabled={view.continueButton.disabled}
+              className={START_BUTTON_CLASS}
+              data-testid="tender-analysis-continue"
+            >
+              {view.continueButton.label}
+            </button>
+          ) : null}
         </div>
       </div>
+      {view.buttonHint ? (
+        <div className="text-xs text-muted" data-testid="tender-analysis-continue-hint">
+          {view.buttonHint}
+        </div>
+      ) : null}
       {view.errorLine ? <div className="text-xs text-red-600">{view.errorLine}</div> : null}
       <div className="flex flex-wrap items-center gap-3 text-xs text-muted">
         {job && canOpen(`/workforce/${job.jobId}`) && canOpen("/bids") ? (

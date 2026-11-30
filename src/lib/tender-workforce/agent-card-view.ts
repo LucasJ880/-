@@ -4,6 +4,10 @@
  * 只依赖数据：不连库、不读环境变量、不引 React，客户端组件直接引用；卡片 agent-card.tsx 与面板 analysis-panel.tsx 都只调用它。
  * FIX-20 加在卡片上的重试句、受阻句、「综合汇总未生成」那句逐字搬到这里：句子都由接口给（sentenceZh / blockedReason），
  * 这里只按状态挑出来，不自己拼原因文字。颜色类不在这里（只回语气），卡片按语气选主题里定义过的颜色。
+ *
+ * FIX-20b（openspec change tender-job-continue-from-failed，design D5）：接口说可继续时多一个主按钮「从失败的这一步继续」，
+ * 「重新分析」降为次按钮（startButton.secondary）；点继续走同一个 reduceCardStart。
+ * 「已经通知过结束」的记号由 reduceTerminalNotify 决定：同一张作业回到排队 / 分析中（被继续）就清掉，下次结束照常通知。
  */
 
 import { notYetAnalyzedHint } from "@/lib/tender-auto-analysis/exclusion-text";
@@ -26,6 +30,11 @@ export type AgentCardPayload = {
     finalSummary?: string;
     createdAt: string;
     completedAt?: string;
+    /**
+     * FIX-20b 第二轮修订 Y1：作业停下（需要人工处理 / 失败，不含等审批）不到 2 分钟——收尾窗口。
+     * 服务端按自己的时钟算；旧接口没有时按 false
+     */
+    wrapUpWindow?: boolean;
     /** FIX-20：有步骤在重试时（整句由服务端拼好） */
     retrying?: { stepIndex: number; stepTitle: string; attempt: number; maxRetries: number; reasonZh: string; running: boolean; sentenceZh: string };
     /** FIX-20：进行中而有失败步骤时的停止原因整句 */
@@ -47,7 +56,21 @@ export type AgentCardPayload = {
   starting?: boolean;
   /** FIX-18：文件提示 */
   packageHint?: null | { kind: "ready" } | { kind: "not_yet_analyzed"; count: number };
+  /** FIX-20b：最近一次分析可以从失败的这一步继续（只对能用卡片发起的人为 true；旧接口没有时按 false） */
+  continuable?: boolean;
 };
+
+/** 收尾窗口（第二轮修订 Y1）：作业停下之后这么久以内，分析记录还在「分析中」才当作收尾还没写完 */
+export const TENDER_CARD_WRAP_UP_WINDOW_MS = 2 * 60_000;
+
+/**
+ * 作业是不是刚停下、还在收尾窗口里（第二轮修订 Y1，服务端调用）：原始状态是需要人工处理或失败（等审批不算），
+ * 停下时刻（作业行最后一次更新）距现在不到 2 分钟。时刻都取服务端的，不看客户端时钟、不靠客户端计次。
+ */
+export function tenderJobInWrapUpWindow(input: { rawStatus: string; stoppedAt: Date; now: Date }): boolean {
+  if (input.rawStatus !== "needs_human" && input.rawStatus !== "failed") return false;
+  return input.now.getTime() - input.stoppedAt.getTime() < TENDER_CARD_WRAP_UP_WINDOW_MS;
+}
 
 /** 卡片与面板上的固定文案 */
 export const AGENT_CARD_TEXT = {
@@ -67,6 +90,10 @@ export const AGENT_CARD_TEXT = {
   organizing: "正在整理分析记录…",
   start: "开始 AI 分析",
   restart: "重新分析",
+  /** FIX-20b */
+  continueFromFailed: "从失败的这一步继续",
+  /** FIX-20b（第一轮修订 A5）：两个按钮同时出现时，按钮下面的浅灰说明 */
+  continueHint: "「从失败的这一步继续」保留已做完的步骤，只补做没做完的；「重新分析」从第一步重来，用时更长。",
   cancel: "取消",
 } as const;
 
@@ -97,8 +124,11 @@ export type AgentCardViewInput = {
   data: AgentCardPayload | null;
   /** 客户端：点下去之后、读到新作业之前 */
   clientStarting: boolean;
-  /** 最近一次发起失败：接口给的原因，以及失败后重新读取到的作业号（作业换了就不再显示） */
-  startError: { message: string; jobId: string | null } | null;
+  /**
+   * 最近一次发起失败：接口给的原因，以及失败后重新读取到的作业号（作业换了就不再显示）；
+   * jobStatus（FIX-20b A4）：重新读到的作业当时的状态——作业状态变了（比如别人点了继续、作业跑完）也不再显示。没有时只看作业号
+   */
+  startError: { message: string; jobId: string | null; jobStatus?: string | null } | null;
   /** 其它操作（取消）的错误 */
   actionError?: string | null;
   /** 取消请求进行中 */
@@ -112,8 +142,12 @@ export type AgentCardView = {
   tone: CardTone;
   notes: CardNote[];
   showCancel: boolean;
-  /** null = 不显示发起按钮 */
-  startButton: null | { label: string; disabled: boolean; restart: boolean };
+  /** null = 不显示发起按钮；secondary = 与「从失败的这一步继续」同时出现时的「重新分析」（次按钮，FIX-20b） */
+  startButton: null | { label: string; disabled: boolean; restart: boolean; secondary: boolean };
+  /** FIX-20b：「从失败的这一步继续」主按钮；null = 不显示 */
+  continueButton: null | { label: string; disabled: boolean };
+  /** FIX-20b（A5）：两个按钮同时出现时按钮下面那行说明；null = 不显示 */
+  buttonHint: string | null;
   errorLine: string | null;
   footer: { reviewReady: boolean; synthesisNote: string | null; organizing: boolean };
   /** 是否每 8 秒重新读取 */
@@ -139,8 +173,8 @@ export type CardStartState = {
   starting: boolean;
   /** 发起请求成功时的读取序号：此后开始的任何一次读取成功都结束「正在启动」；null = 请求还没成功 */
   endAfterSeq: number | null;
-  /** 最近一次发起失败的原因与当时挂的作业号 */
-  startError: { message: string; jobId: string | null } | null;
+  /** 最近一次发起失败的原因与当时挂的作业号（jobStatus：重新读到时作业的状态，FIX-20b A4） */
+  startError: { message: string; jobId: string | null; jobStatus?: string | null } | null;
 };
 
 export const CARD_START_IDLE: CardStartState = { starting: false, endAfterSeq: null, startError: null };
@@ -150,8 +184,11 @@ export type CardStartEvent =
   | { type: "click" }
   /** 发起请求成功；loadSeq = 此刻最后一次读取的序号（请求成功前已发出的读取不算） */
   | { type: "request_ok"; loadSeq: number }
-  /** 序号为 seq 的读取成功 */
-  | { type: "load_ok"; seq: number }
+  /**
+   * 序号为 seq 的读取成功；job = 这次读到的作业（第二轮修订 Y3：作业号或状态与被拒时记下的不同就清掉被拒原因）。
+   * 不带 job 时不动被拒原因（FIX-18 的用法）
+   */
+  | { type: "load_ok"; seq: number; job?: { jobId: string; status: string } | null }
   /**
    * 发起请求失败，且失败后的重新读取已经结束：reloaded = 重新读到的数据（读取也失败时为 null），
    * shownJobId = 此刻卡片正在显示的作业号。
@@ -159,6 +196,15 @@ export type CardStartEvent =
   | { type: "request_failed_reloaded"; message: string; reloaded: Pick<AgentCardPayload, "job"> | null; shownJobId: string | null }
   /** 点了「取消」：清掉上一次的启动失败原因 */
   | { type: "clear_error" };
+
+/** 被拒原因还挂在这张作业的这个状态上（作业号相同；记了状态时状态也相同） */
+function startErrorStillCurrent(
+  err: NonNullable<CardStartState["startError"]>,
+  job: { jobId: string; status: string } | null,
+): boolean {
+  if ((job?.jobId ?? null) !== err.jobId) return false;
+  return err.jobStatus === undefined || (job?.status ?? null) === err.jobStatus;
+}
 
 /**
  * 状态转移：
@@ -173,18 +219,40 @@ export function reduceCardStart(state: CardStartState, event: CardStartEvent): C
       return { starting: true, endAfterSeq: null, startError: null };
     case "request_ok":
       return { ...state, endAfterSeq: event.loadSeq };
-    case "load_ok":
-      if (state.endAfterSeq !== null && event.seq > state.endAfterSeq) return { ...state, starting: false, endAfterSeq: null };
-      return state;
+    case "load_ok": {
+      // 第二轮修订 Y3：作业号或状态一变就清掉被拒原因，之后状态绕一圈回到原值也不会再出现
+      const next = state.startError && event.job !== undefined && !startErrorStillCurrent(state.startError, event.job) ? { ...state, startError: null } : state;
+      if (next.endAfterSeq !== null && event.seq > next.endAfterSeq) return { ...next, starting: false, endAfterSeq: null };
+      return next;
+    }
     case "request_failed_reloaded":
       return {
         starting: false,
         endAfterSeq: null,
-        startError: { message: event.message, jobId: event.reloaded ? (event.reloaded.job?.jobId ?? null) : event.shownJobId },
+        startError: event.reloaded
+          ? { message: event.message, jobId: event.reloaded.job?.jobId ?? null, jobStatus: event.reloaded.job?.status ?? null }
+          : { message: event.message, jobId: event.shownJobId },
       };
     case "clear_error":
       return state.startError === null ? state : { ...state, startError: null };
   }
+}
+
+/**
+ * 卡片「已经通知过结束」的记号（FIX-20b，design D5）。作业到了不再排队 / 分析中的状态，就通知一次「分析结束」（面板随之刷新），
+ * 同一张作业只通知一次；同一张作业又回到排队 / 分析中（被「从失败的这一步继续」）时清掉记号，这次分析结束时照常再通知。
+ */
+export function reduceTerminalNotify(
+  mark: string | null,
+  job: { jobId: string; status: string } | null | undefined,
+): { mark: string | null; notify: boolean; refresh: boolean } {
+  if (!job) return { mark, notify: false, refresh: false };
+  // 第一轮修订 A12：清掉记号的那一下（作业被继续、回到排队 / 分析中）刷新一次下方面板，面板不再停在「AI 分析未完成」
+  if (ACTIVE_JOB_STATUSES.has(job.status)) {
+    return mark === job.jobId ? { mark: null, notify: false, refresh: true } : { mark, notify: false, refresh: false };
+  }
+  if (mark === job.jobId) return { mark, notify: false, refresh: false };
+  return { mark: job.jobId, notify: true, refresh: false };
 }
 
 /** 卡片上的文件提示句（「还没纳入」与面板是 FIX-13 的同一句、同一个 N） */
@@ -226,6 +294,8 @@ export function buildAgentCardView(input: AgentCardViewInput): AgentCardView {
     notes: [],
     showCancel: false,
     startButton: null,
+    continueButton: null,
+    buttonHint: null,
     errorLine: null,
     footer: { reviewReady: false, synthesisNote: null, organizing: false },
     poll: false,
@@ -238,9 +308,14 @@ export function buildAgentCardView(input: AgentCardViewInput): AgentCardView {
   const starting = input.clientStarting || data.starting === true;
   const isActive = job ? ACTIVE_JOB_STATUSES.has(job.status) : false;
   const hasHistory = Boolean(job || run);
-  // 发起失败的那句只对「失败后重新读取到的那张作业」有效；作业换了（别人又点了）就不再显示
+  // 发起失败的那句只对「失败后重新读取到的那张作业」有效；作业换了（别人又点了）就不再显示；
+  // FIX-20b（A4）：同一张作业的状态变了（别人点了继续、作业跑完）也不再显示
   const startError =
-    input.startError && input.startError.jobId === (job?.jobId ?? null) ? input.startError.message : null;
+    input.startError &&
+    input.startError.jobId === (job?.jobId ?? null) &&
+    (input.startError.jobStatus === undefined || input.startError.jobStatus === (job?.status ?? null))
+      ? input.startError.message
+      : null;
 
   let statusLine: string;
   let tone: CardTone;
@@ -292,16 +367,27 @@ export function buildAgentCardView(input: AgentCardViewInput): AgentCardView {
     });
   }
 
+  // FIX-20b（A6）：作业已停下（需要你处理 / 失败）而分析记录还在「分析中」——收尾窗口，与已完成而记录还在分析中一样写「正在整理分析记录…」
+  // 第二轮修订 Y1：只在收尾窗口里（服务端说作业停下不到 2 分钟、不是等审批）才算「收尾还没写完」，过了窗口按普通的停下状态显示、不再轮询
+  const stoppedButRecordAnalyzing =
+    !starting && run?.status === "AGENT_ANALYZING" && (job?.status === "NEEDS_YOU" || job?.status === "FAILED") && job?.wrapUpWindow === true;
+  const organizing = run?.status === "AGENT_ANALYZING" && (job?.status === "COMPLETED" || stoppedButRecordAnalyzing);
   let startButton: AgentCardView["startButton"] = null;
+  let continueButton: AgentCardView["continueButton"] = null;
   if (canStart) {
     if (starting) {
-      startButton = { label: AGENT_CARD_TEXT.starting, disabled: true, restart: hasHistory };
+      // 正在启动（含点了继续之后）：只剩一个不可点的「正在启动…」
+      startButton = { label: AGENT_CARD_TEXT.starting, disabled: true, restart: hasHistory, secondary: false };
     } else if (!isActive) {
+      // FIX-20b：可继续时「从失败的这一步继续」为主按钮、「重新分析」为次按钮
+      const canContinue = data.continuable === true && Boolean(job);
       startButton = {
         label: hasHistory ? AGENT_CARD_TEXT.restart : AGENT_CARD_TEXT.start,
         disabled: Boolean(input.busy),
         restart: hasHistory,
+        secondary: canContinue,
       };
+      if (canContinue) continueButton = { label: AGENT_CARD_TEXT.continueFromFailed, disabled: Boolean(input.busy) };
     }
   }
 
@@ -313,14 +399,17 @@ export function buildAgentCardView(input: AgentCardViewInput): AgentCardView {
     // 「取消」的显示条件不变（排队 / 分析中）；正在启动时不显示
     showCancel: isActive && !starting,
     startButton,
+    continueButton,
+    buttonHint: continueButton ? AGENT_CARD_TEXT.continueHint : null,
     errorLine: startError ?? input.actionError ?? null,
     footer: {
       reviewReady: run?.status === "REVIEW_REQUIRED",
       // FIX-20：待审阅时，综合汇总没做出来就在「分析结果已就绪」那一行下方写明（只接「招标分析结果见下方。」）
       synthesisNote: run?.status === "REVIEW_REQUIRED" && job?.synthesisNotGenerated ? job.synthesisNotGenerated.sentenceZh : null,
-      organizing: run?.status === "AGENT_ANALYZING" && job?.status === "COMPLETED",
+      organizing: organizing,
     },
-    poll: isActive || starting,
+    // FIX-20b（A6）：作业已停下、分析记录还在「分析中」（收尾还没写完）时也继续读，读到收尾之后才出现「从失败的这一步继续」
+    poll: isActive || starting || stoppedButRecordAnalyzing,
   };
 }
 

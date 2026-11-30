@@ -20,10 +20,15 @@
  * 过期审批 reconcile（设计 §8E）：expireOverdueApprovals 标记过期后调用
  * reconcileWorkforceRunsAfterApprovalExpiry —— 过期 ≠ 拒绝 ≠ 自动重新申请，
  * run 从 awaiting_approval 转 needs_human 交人决定，不再永久卡死。
+ *
+ * FIX-20b（continueFailedWorkforceStepsInTx，文件末尾）：「从失败的这一步继续」的通用部分——
+ * 在调用方给的事务里把停在需要人工处理的 Job 放回排队、失败步骤改回待开始；与 resumeWorkforceJob 互不相干，
+ * resumeWorkforceJob 的状态规则一行不改。
  */
 
+import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
-import { appendAgentRunEvent } from "@/lib/agent-runtime/run";
+import { appendAgentRunEvent, appendAgentRunEventInTx } from "@/lib/agent-runtime/run";
 import { checkResumeFreshness } from "./resume-freshness";
 import {
   runtimeFromRunMetadata,
@@ -594,4 +599,134 @@ export async function reconcileWorkforceRunsAfterApprovalExpiry(
     reconciledRuns += 1;
   }
   return { reconciledRuns };
+}
+
+/* ══════════════ FIX-20b：从失败的这一步继续（通用部分，在调用方的事务里） ══════════════ */
+
+/**
+ * 继续的条件更新没有命中（判定之后状态被别人改了）。抛出它让调用方的整个事务回滚——
+ * Job、步骤与域回调里的写入要么全部生效、要么都不生效。
+ */
+export class WorkforceContinueConflictError extends Error {
+  constructor(readonly part: "run" | "steps" | "domain") {
+    super(`WORKFORCE_CONTINUE_CONFLICT:${part}`);
+    this.name = "WorkforceContinueConflictError";
+  }
+}
+
+/**
+ * 运行时一侧允许「从失败的这一步继续」的 needs_human 错误码（第一轮修订 A8）：调用方传入的集合只能是它的子集——
+ * 执行器的依赖无法推进、验证器的结果没有通过校验。身份失效、审批被拒 / 过期、澄清等等待原因一律不在其中
+ * （那些由 resumeWorkforceJob 按 2C-1 规则处理）。
+ */
+export const CONTINUE_ALLOWED_FROM_ERROR_CODES: readonly string[] = ["blocked_graph", "verification_failed"];
+
+export type ContinueFailedWorkforceStepsInput = {
+  orgId: string;
+  runId: string;
+  /** 允许继续的「需要人工处理」错误码（由业务域给，运行时不认业务语义） */
+  fromErrorCodes: readonly string[];
+  /** 判定时取到的失败步骤（id）；重置时仍须为 failed，命中数必须等于它的大小 */
+  failedStepIds: readonly string[];
+  /** 点继续的人：只记录在恢复事件里，绝不成为执行身份（执行身份照旧由处理器按 metadata.initiatedByUserId 现查） */
+  humanActorUserId: string;
+  /** 恢复事件 payload.trigger */
+  trigger: string;
+  /** 恢复事件里额外带的字段（如第几次继续） */
+  eventPayload?: Record<string, unknown>;
+  /** 恢复事件标题 */
+  eventTitle: string;
+  /**
+   * 同一事务里的域写入（如招投标把分析记录改回分析中、写审计）。
+   * 返回 false = 域状态已被别人改了，整个事务回滚。
+   */
+  onReset: (tx: Prisma.TransactionClient, ctx: { stepKeys: string[] }) => Promise<boolean>;
+};
+
+/**
+ * 在调用方给的事务里：Job 从 needs_human 放回排队（与审批恢复第 10 步同一写法），失败步骤改回 pending、
+ * 尝试次数清零，清掉错误码 / 错误原文 / 完成时间 / 产出 / 执行记录（执行记录里有被截止截断的次数），
+ * 已完成步骤一律不动；随后调用域回调，最后写一条用户可见的 job.resumed。
+ * 任一条件更新没命中就抛 WorkforceContinueConflictError（调用方的事务随之回滚）。
+ * 不推进时间片：由下一次定时触发的既有队列处理认领。
+ *
+ * **调用方须持有业务域的发起锁**（招投标：FIX-18 的 runWithTenderStartLock，tx 就是持锁事务），
+ * 并且已经在锁内复查过业务条件；本函数不拿锁、不判业务。全仓只有 tender-workforce/trigger-service.ts 调用它
+ * （continue-eligibility.test.ts 源码断言）。
+ */
+export async function continueFailedWorkforceStepsInTx(
+  tx: Prisma.TransactionClient,
+  input: ContinueFailedWorkforceStepsInput,
+): Promise<{ stepKeys: string[]; principalUserId: string | null }> {
+  if (input.failedStepIds.length === 0) throw new WorkforceContinueConflictError("steps");
+  // 只认运行时允许的那两种错误码（A8）：调用方多传的一律去掉，一个都不剩就不放行
+  const fromErrorCodes = input.fromErrorCodes.filter((c) => CONTINUE_ALLOWED_FROM_ERROR_CODES.includes(c));
+  if (fromErrorCodes.length === 0) throw new WorkforceContinueConflictError("run");
+  const run = await tx.agentRun.findFirst({
+    where: { id: input.runId, orgId: input.orgId, runType: WORKFORCE_JOB_RUN_TYPE },
+    select: { metadata: true },
+  });
+  if (!run) throw new WorkforceContinueConflictError("run");
+
+  const requeued = await tx.agentRun.updateMany({
+    where: {
+      id: input.runId,
+      orgId: input.orgId,
+      runType: WORKFORCE_JOB_RUN_TYPE,
+      status: "needs_human",
+      errorCode: { in: fromErrorCodes },
+    },
+    data: {
+      status: "queued",
+      attempts: 0,
+      nextAttemptAt: new Date(),
+      leaseExpiresAt: null,
+      errorCode: null,
+      errorMessage: null,
+      completedAt: null,
+    },
+  });
+  if (requeued.count !== 1) throw new WorkforceContinueConflictError("run");
+
+  const steps = await tx.agentRunStep.findMany({
+    where: { id: { in: [...input.failedStepIds] }, runId: input.runId, orgId: input.orgId, status: "failed" },
+    select: { id: true, stepKey: true },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  });
+  if (steps.length !== input.failedStepIds.length) throw new WorkforceContinueConflictError("steps");
+  const reset = await tx.agentRunStep.updateMany({
+    where: { id: { in: steps.map((s) => s.id) }, runId: input.runId, orgId: input.orgId, status: "failed" },
+    data: {
+      status: "pending",
+      attemptCount: 0,
+      errorCode: null,
+      errorMessage: null,
+      completedAt: null,
+      outputJson: Prisma.DbNull,
+      evidenceJson: Prisma.DbNull,
+    },
+  });
+  if (reset.count !== steps.length) throw new WorkforceContinueConflictError("steps");
+  const stepKeys = steps.map((s) => s.stepKey);
+
+  if (!(await input.onReset(tx, { stepKeys }))) throw new WorkforceContinueConflictError("domain");
+
+  const meta = (run.metadata && typeof run.metadata === "object" && !Array.isArray(run.metadata) ? run.metadata : {}) as Record<string, unknown>;
+  const principalUserId = typeof meta.initiatedByUserId === "string" ? meta.initiatedByUserId : null;
+  await appendAgentRunEventInTx(tx, {
+    orgId: input.orgId,
+    runId: input.runId,
+    eventType: "job.resumed",
+    title: input.eventTitle,
+    // 调用方给的字段先展开，固定字段写在后面，不会被覆盖（A8）
+    payload: {
+      ...(input.eventPayload ?? {}),
+      trigger: input.trigger,
+      stepKeys,
+      principalUserId,
+      humanActorUserId: input.humanActorUserId,
+    },
+    visibleToUser: true,
+  });
+  return { stepKeys, principalUserId };
 }

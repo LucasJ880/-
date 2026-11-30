@@ -617,6 +617,8 @@ run_test "FIX-19 系统生成的文件不进招标文件包 DB+HTTP（选包 / �
 run_test "FIX-18 招标分析只留一个入口：卡片与面板显示纯函数 / 在跑判定 / 卡片颜色 / 共享锁与发起接线（纯逻辑，无 DB）" "npx tsx src/lib/tender-workforce/__tests__/single-entry.test.ts"
 run_test "FIX-18 招标分析只留一个入口 DB+HTTP（两条流程互斥 / 并发至多一单 / 等锁超时 / 停掉旧管线重试 / 上传后不自动发起 / 能不能用卡片发起 / 文件提示 / 没开一键分析的组织照常；隔离库执行，否则跳过）" "NODE_ENV=test npx tsx src/lib/tender-workforce/__tests__/single-entry-db.isolated.test.ts"
 run_test "FIX-18 只读核对 SQL 隔离库回归（夹具逐段对行 / 1b 旧管线失败待重试加作业在跑 / 「12-3」窗口 / 不出项目名；隔离库执行，否则跳过）" "NODE_ENV=test npx tsx src/lib/tender-workforce/__tests__/prod-check-fix18-db.isolated.test.ts"
+run_test "FIX-20b 招标一键分析从失败的这一步继续：可继续判定八条与十一句原因 / 执行次数边界 / 继续经同一把锁与锁内顺序（纯函数与源码断言，无 DB）" "npx tsx src/lib/tender-workforce/__tests__/continue-eligibility.test.ts"
+run_test "FIX-20b 招标一键分析从失败的这一步继续 DB+HTTP（路由 400 / 403 / 404 / 409、并发、旧管线与失败待重试、等锁超时、第 3 步检查点、真处理器跑完、执行次数边界、按轮收尾与通知、迟到的收尾走真实入口、收尾窗口、卡片接口；隔离库执行，否则跳过）" "NODE_ENV=test npx tsx src/lib/tender-workforce/__tests__/continue-from-failed-db.isolated.test.ts"
 run_test "RFI 问题清单导出" "npx tsx src/lib/projects/generate/__tests__/rfi-export.test.ts"
 run_test "投标文件起草" "npx tsx src/lib/tender-bid-draft/__tests__/bid-draft.test.ts"
 run_test "两道闸：No-Go 提醒与未批准分析起草的标注（FLOW-H5）" "npx tsx src/lib/tender-decision-gates/__tests__/decision-gates.test.tsx"

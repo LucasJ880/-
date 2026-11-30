@@ -625,8 +625,8 @@ async function main() {
     startBody.slice(-200),
   );
   ok(
-    /const seq = \+\+loadSeqRef\.current/.test(loadBody) && /setData\(body\.agent\); dispatchStart\(\{ type: "load_ok", seq \}\);/.test(loadBody),
-    "卡片：每次读取取一个递增序号，读取成功时带序号派发 load_ok",
+    /const seq = \+\+loadSeqRef\.current/.test(loadBody) && /setData\(body\.agent\); dispatchStart\(\{ type: "load_ok", seq(?:, job: body\.agent\.job)? \}\);/.test(loadBody),
+    "卡片：每次读取取一个递增序号，读取成功时带序号派发 load_ok（FIX-20b 第二轮修订 Y3 起同时带上读到的作业）",
   );
   ok(
     /useEffect\(\(\) => \{ shownJobIdRef\.current = data\?\.job\?\.jobId \?\? null; \}, \[data\]\);/.test(cardCode),

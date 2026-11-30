@@ -66,6 +66,8 @@ npx tsx 'src/app/(main)/workforce/__tests__/operator-ux.test.ts'
 npx tsx src/lib/tender-workforce/__tests__/t1b-pure.test.ts
 # FIX-18（openspec change tender-analysis-single-entry）：招标分析只留一个入口——卡片与面板显示纯函数、在跑判定、卡片颜色与发起接线（无 DB）
 npx tsx src/lib/tender-workforce/__tests__/single-entry.test.ts
+# FIX-20b（openspec change tender-job-continue-from-failed）：招标一键分析从失败的这一步继续——可继续判定纯函数与源码断言（无 DB）
+npx tsx src/lib/tender-workforce/__tests__/continue-eligibility.test.ts
 npx tsx src/lib/workforce-runtime/__tests__/t5-plan-seam.test.ts
 npx tsx src/lib/workforce-runtime/__tests__/t5-execution-policy.test.ts
 npx tsx src/lib/tender-workforce/__tests__/t5-seg2-v2-spine.test.ts
