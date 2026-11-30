@@ -5,7 +5,8 @@ import {
   LostLeaseError,
   type RunFence,
 } from "@/lib/agent-runtime/lease";
-import { getRuntimeV2Limits } from "./flags";
+import { getRuntimeV2Limits, planInvocationModelCall } from "./flags";
+import type { RuntimeExecutionBudget } from "./adapters";
 import { emitRuntimeV2Event } from "./events";
 import {
   VerifierOutputSchema,
@@ -219,29 +220,65 @@ export function applyDeterministicHardFloor(
   return model;
 }
 
+type VerifierModelInvoke = (input: {
+  systemPrompt: string;
+  userPrompt: string;
+  timeoutMs?: number;
+}) => Promise<string>;
+
+/**
+ * 测试接缝（FIX-15）：仅 NODE_ENV=test 可注入模型复核替身（记下超时 / 调用次数）。
+ * 存在 globalThis（Symbol key），对 tsx 下的模块实例二象性免疫；生产路径恒走统一 Model Runtime。
+ */
+const VERIFIER_STUB_KEY = Symbol.for("qingyan.agentRuntimeV2.verifierModelStub");
+
+function verifierModelOverrideForTests(): VerifierModelInvoke | null {
+  if (process.env.NODE_ENV !== "test") return null;
+  const fn = (globalThis as Record<symbol, unknown>)[VERIFIER_STUB_KEY];
+  return typeof fn === "function" ? (fn as VerifierModelInvoke) : null;
+}
+
+export function setRuntimeV2VerifierModelForTests(fn: VerifierModelInvoke | null): void {
+  if (process.env.NODE_ENV !== "test") {
+    throw new Error("setRuntimeV2VerifierModelForTests 仅允许在 NODE_ENV=test 下调用");
+  }
+  (globalThis as Record<symbol, unknown>)[VERIFIER_STUB_KEY] = fn ?? undefined;
+}
+
 async function modelVerify(input: {
   orgId: string;
   userId: string;
   runId: string;
   plan: PlannerOutput;
   deterministic: VerifierOutput;
+  /** FIX-15 D5：本次 serverless 调用的时间预算（server-only）；不传 = 不带超时，与以前相同 */
+  executionBudget?: RuntimeExecutionBudget;
 }): Promise<VerifierOutput> {
   if (input.deterministic.verdict !== "PASS") return input.deterministic;
+  // FIX-15 D5：可用时间不足 20 秒不发复核请求，按确定性结论（与复核出错时的既有处理相同）
+  const call = planInvocationModelCall("verifier", input.executionBudget);
+  if (!call.send) return input.deterministic;
   try {
-    const text = await createCompletion({
-      systemPrompt:
-        "你是青砚 Agent Runtime Verifier。只根据给定证据判断是否完成用户目标。不得臆造证据。仅输出 JSON：verdict(PASS|REPAIR|NEEDS_HUMAN|BLOCKED), summary, satisfiedCriteria[], unsatisfiedCriteria[], evidenceReferences[], repairInstructions[]。",
-      userPrompt: JSON.stringify({
-        objective: input.plan.objective,
-        criteria: input.plan.completionCriteria,
-        deterministic: input.deterministic,
-      }),
-      temperature: 0,
-      maxTokens: 800,
-      orgId: input.orgId,
-      userId: input.userId,
-      agentRunId: input.runId,
+    const systemPrompt =
+      "你是青砚 Agent Runtime Verifier。只根据给定证据判断是否完成用户目标。不得臆造证据。仅输出 JSON：verdict(PASS|REPAIR|NEEDS_HUMAN|BLOCKED), summary, satisfiedCriteria[], unsatisfiedCriteria[], evidenceReferences[], repairInstructions[]。";
+    const userPrompt = JSON.stringify({
+      objective: input.plan.objective,
+      criteria: input.plan.completionCriteria,
+      deterministic: input.deterministic,
     });
+    const stub = verifierModelOverrideForTests();
+    const text = stub
+      ? await stub({ systemPrompt, userPrompt, timeoutMs: call.timeoutMs })
+      : await createCompletion({
+          systemPrompt,
+          userPrompt,
+          temperature: 0,
+          maxTokens: 800,
+          orgId: input.orgId,
+          userId: input.userId,
+          agentRunId: input.runId,
+          ...(call.timeoutMs !== undefined ? { timeoutMs: call.timeoutMs } : {}),
+        });
     const m = text.match(/\{[\s\S]*\}/);
     if (!m) return input.deterministic;
     const parsed = VerifierOutputSchema.safeParse(JSON.parse(m[0]));
@@ -274,6 +311,8 @@ export async function verifyRuntimeV2Run(input: {
   runId: string;
   userId: string;
   fence?: RunFence;
+  /** FIX-15 D5：本次 serverless 调用的时间预算（workforce 处理器经 process.ts 传入；不传行为不变） */
+  executionBudget?: RuntimeExecutionBudget;
 }): Promise<VerifierOutput> {
   const fence = input.fence;
   const run = await db.agentRun.findFirst({
@@ -330,6 +369,7 @@ export async function verifyRuntimeV2Run(input: {
         runId: input.runId,
         plan,
         deterministic,
+        executionBudget: input.executionBudget,
       });
   // #90A §27：deterministic hard floor——LLM 不得解除确定性失败
   const final = applyDeterministicHardFloor(deterministic, modeled);

@@ -224,6 +224,8 @@ export async function processAgentRuntimeV2Run(input: {
           runId: input.runId,
           userId: input.userId,
           fence: input.fence,
+          // FIX-15 D5：模型复核不越过整次调用的截止（时间不够就按确定性结论）
+          executionBudget: input.executionBudget,
         });
         continue;
       }
@@ -264,6 +266,8 @@ export async function processAgentRuntimeV2Run(input: {
           runId: input.runId,
           userId: input.userId,
           fence: input.fence,
+          // FIX-15 D5：模型复核不越过整次调用的截止（时间不够就按确定性结论）
+          executionBudget: input.executionBudget,
         });
         continue;
       }
