@@ -56,8 +56,9 @@ export const INTAKE_LIMITS = Object.freeze({
   TITLE_MAX: 200,
   URL_MAX: 2_048,
   FILE_NAME_MAX: 120,
-  IMAGE_MAX_BYTES: 6 * 1024 * 1024,
-  PDF_MAX_BYTES: 10 * 1024 * 1024,
+  /** 截图与 PDF 都 ≤4 MB：Vercel 函数的请求体上限约 4.5 MB（预发未实测），留出表单其余字段的余量 */
+  IMAGE_MAX_BYTES: 4 * 1024 * 1024,
+  PDF_MAX_BYTES: 4 * 1024 * 1024,
   /** PDF 只取前几页的文字层 */
   PDF_MAX_PAGES: 50,
   /** 补页页面等书签小工具的内容最多等几毫秒，之后提示复制粘贴 */
@@ -84,15 +85,17 @@ export const INTAKE_TEXT_ZH = Object.freeze({
   imageMissing: "请选一张截图",
   pdfMissing: "请选一份 PDF",
   imageType: "截图只收 PNG、JPG 或 WebP 图片",
-  imageTooBig: "截图太大（最多 6 MB）",
+  imageTooBig: "截图太大（最多 4 MB），请只截有用的那一块，或者存成 JPG 再传",
   pdfType: "只收 PDF 文件",
-  pdfTooBig: "PDF 太大（最多 10 MB）",
+  pdfTooBig: "PDF 太大（最多 4 MB），请只留有用的几页，或者把文字粘贴进来",
   pdfNoText: "这份 PDF 没有文字层，请改用截图并抄下要点",
   pdfUnreadable: "这份 PDF 读不出来，请改用截图并抄下要点",
   kindInvalid: "上传的方式不对（只收截图或 PDF）",
   badBody: "请求的格式不对",
   crossSite: "这个请求不是从青砚的页面发来的，没有收",
-  bodyTooBig: "请求太大",
+  /** 请求体超过上限（413；按读到的字节数判，不靠请求头里声明的长度） */
+  bodyTooBig: "上传的内容太大（截图与 PDF 最多 4 MB），请只留有用的部分，或者把文字粘贴进来",
+  textTooBig: "粘贴的内容太长（正文最多 5 万字），请只留有用的那一部分",
   treeBusy: "调研树还在查，等这一棵查完再补",
   starting: "正在开始调研，请稍后再补",
   storeMissing: "这个环境没有配置文件存储，暂时不能补页",
@@ -412,6 +415,8 @@ export const INTAKE_MESSAGE_TYPE = "qingyan-page-intake" as const;
 export const INTAKE_PAGE_PATH = "/research-intake" as const;
 /** 书签小工具打开的窗口名（再点一次复用同一个窗口） */
 export const INTAKE_WINDOW_NAME = "qingyan_research_intake" as const;
+/** 书签小工具把这一次的监听挂在原页面 window 的这个属性上：同一页（单页应用不换文档）再点一次，先摘掉上一次没交出去的监听 */
+export const INTAKE_LISTENER_KEY = "__qingyanIntakeListener" as const;
 
 /** 青砚的地址 → 只留协议与主机（只收 http / https）；不对 → null */
 export function intakeOriginOf(raw: string): string | null {
@@ -428,6 +433,8 @@ export function intakeOriginOf(raw: string): string | null {
  * 确实来自它打开的那个窗口与青砚的地址，才用指定了青砚地址的 postMessage 交过去当前页的网址、标题与正文（innerText，最多
  * 50 000 字），交完立刻摘掉监听（只交一次）。只读 `location.href`、`document.title`、`document.body.innerText`；不读
  * cookie、本地存储、会话存储与表单，不发任何请求。弹窗被拦时提示一句。10 分钟后不再等（含先去登录的时间）。
+ * 同一页再点一次（单页应用里文档不换、同名窗口被复用）：先摘掉上一次还没交出去的监听（挂在 `window[INTAKE_LISTENER_KEY]`），
+ * 只有这一次的监听会回「准备好了」——交的是这一次的页面。
  */
 export function bookmarkletCode(qingyanOrigin: string): string {
   const origin = intakeOriginOf(qingyanOrigin);
@@ -439,9 +446,11 @@ export function bookmarkletCode(qingyanOrigin: string): string {
     `text:String(document.body?document.body.innerText:"").slice(0,${INTAKE_LIMITS.TEXT_MAX})};` +
     `var w=window.open(o+${j(INTAKE_PAGE_PATH)},${j(INTAKE_WINDOW_NAME)});` +
     `if(!w){alert(${j(INTAKE_TEXT_ZH.popupBlocked)});return}` +
-    `var h=function(e){if(e.source!==w||e.origin!==o||!e.data||e.data.type!==${j(INTAKE_READY_TYPE)})return;window.removeEventListener("message",h);w.postMessage(d,o)};` +
-    `window.addEventListener("message",h);` +
-    `setTimeout(function(){window.removeEventListener("message",h)},${INTAKE_LIMITS.BOOKMARKLET_LISTEN_MS})})();`;
+    `var k=${j(INTAKE_LISTENER_KEY)};if(window[k])window.removeEventListener("message",window[k]);` +
+    `var x=function(){window.removeEventListener("message",h);if(window[k]===h)window[k]=null};` +
+    `var h=function(e){if(e.source!==w||e.origin!==o||!e.data||e.data.type!==${j(INTAKE_READY_TYPE)})return;x();w.postMessage(d,o)};` +
+    `window[k]=h;window.addEventListener("message",h);` +
+    `setTimeout(x,${INTAKE_LIMITS.BOOKMARKLET_LISTEN_MS})})();`;
   return `javascript:${code}`;
 }
 
@@ -539,7 +548,7 @@ export function intakeBodyKind(contentType: string | null): "json" | "form" | nu
 
 /* ───────────────────────────── 补页的文件 ───────────────────────────── */
 
-/** 补页文件在私有文件存储里的目录（经 /api/files 读要项目读权限） */
+/** 补页原文件（截图、PDF）在私有文件存储里的目录（经 /api/files 读要项目读权限；正文另放，见 intake-store.ts intakeContentPath） */
 export function intakeDirOf(projectId: string, intakeId: string): string {
   return `projects/${projectId}/research-intake/${intakeId}`;
 }

@@ -44,4 +44,4 @@ TASKFLOW：TREE-6（Phase F（续）— 情报调研树）。任务书 `docs/QIN
 - 改的既有测试：`research-tree-pure.test.ts`（发起服务的引用方加补页文件、补页文件只被补页接口引用、分支提示的块标记带随机串）、`tree2-research-branch.test.ts` 与 `tree3-research-branches.test.ts`（对分支提示不可信块的断言按随机标记写）、`research-tree-card.test.tsx`（「没有内部说法」加「分叉」）、`route-gate.test.ts`（页面快照）。
 - 依赖：不加 npm 依赖（PDF 用已有的 unpdf，存放用已有的私有文件存储）。
 - 文档：`docs/QINGYAN_TREE-6_REPORT.md`、TASKFLOW TREE-6 → `[~]`、`docs/QINGYAN_TREE_HANDOFF.md`。
-- 归档顺序：本 change 的 MODIFIED 针对 TREE-3 / 4 / 5 的规格，等 TREE-5 归档后再归档。
+- 归档顺序：本 change 的 MODIFIED 针对 TREE-3 / 4 / 5 的规格，**要等 TREE-4（`research-cross-verify`）与 TREE-5（`research-trunk-view`）都归档之后**再归档——`tender/research-verify` 的主规格由 TREE-4 归档产生，现在还不存在（`openspec validate` 的 INFO 就是这一条）。

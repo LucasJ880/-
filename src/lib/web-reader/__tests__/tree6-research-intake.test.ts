@@ -92,6 +92,8 @@ function makeHarness(opts: {
   /** 审计索引里的有效页数（缺省 = 读出来的页数） */
   validCounts?: Record<string, number>;
   texts?: Record<string, IntakeTextResult>;
+  /** 本项目撤回了的补页号（第二波分叉不算来自它们的记录） */
+  withdrawn?: string[];
   decide?: (req: LlmCallRequest, n: number, h: { advance: (ms: number) => void }) => unknown;
   search?: (q: string) => TavilyDetailedResult;
   openData?: (q: string) => OpenDataResult;
@@ -133,6 +135,7 @@ function makeHarness(opts: {
       const pages = (opts.intakes ?? {})[branchKey] ?? [];
       return { validCount: (opts.validCounts ?? {})[branchKey] ?? pages.length, pages };
     },
+    ...(opts.withdrawn ? { loadWithdrawnIntakeIds: async () => (storeCalls.push("loadWithdrawnIntakeIds"), new Set(opts.withdrawn)) } : {}),
     loadIntakeTexts: async (_o, projectId, ids) => {
       storeCalls.push(`loadIntakeTexts:${projectId}:${ids.join(",")}`);
       return new Map(ids.map((id) => [id, (opts.texts ?? {})[id] ?? { status: "unreadable" as const }]));
@@ -348,6 +351,14 @@ async function main() {
     const flaky = makeHarness({ rows: hx.rows.filter((x) => x.kind !== "finish"), intakes: { [RESEARCH_STEP_IDS.wave2Full]: [] }, validCounts: { [RESEARCH_STEP_IDS.wave2Full]: 1 }, decide: decideFacts });
     const hf = handoffOf(await flaky.run(RESEARCH_STEP_IDS.wave2Full, { priorEvidence: { [RESEARCH_STEP_IDS.priorAwards]: prior } }));
     ok(hf.status === "found" && (hf.reasonZh ?? "").includes("有人工补的页（1 页）") && hf.records?.some((x) => x.source === "manual") === true, "正文读不出来也照跑（按有效页数），已经收下的补页事实还在", { s: hf.status, r: hf.reasonZh });
+    // 上游往期同标只有一条来自补页的记录：那一页还在 → 第二波甲无需追查；撤回了（重算停下、上游还留着它）→ 不算查到了，照跑
+    const manualPrior = { ...priorRec, recordId: "r-prior-manual", source: "manual" as const, intake: { intakeId: "ri_wd00aa11bb22cc33", kind: "paste" as const, byUserId: "u1", byName: "王经理", at: "2026-11-29T08:00:00.000Z" } };
+    const priorManual = { researchHandoff: { ...prior.researchHandoff, records: [manualPrior] } };
+    const kept = makeHarness({ withdrawn: [], decide: decideFacts });
+    const hk = handoffOf(await kept.run(RESEARCH_STEP_IDS.wave2Full, { priorEvidence: { [RESEARCH_STEP_IDS.priorAwards]: priorManual } }));
+    const wd = makeHarness({ withdrawn: ["ri_wd00aa11bb22cc33"], decide: decideFacts });
+    const hw = handoffOf(await wd.run(RESEARCH_STEP_IDS.wave2Full, { priorEvidence: { [RESEARCH_STEP_IDS.priorAwards]: priorManual } }));
+    ok(hk.status === "not_needed" && hw.status !== "not_needed" && wd.storeCalls.includes("loadWithdrawnIntakeIds"), "来自撤回了的补页的上游记录：第二波不算查到了（与剔除一样），照跑", { kept: hk.status, withdrawn: hw.status });
   }
 
   /* ── 上限与开关 ── */

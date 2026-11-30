@@ -31,7 +31,7 @@ import { RESEARCH_TREE_LIMITS } from "./limits";
 import { OPEN_RESEARCH_STATUSES, researchJobWhere } from "./start";
 import { exclusionInfoOf, loadProjectExclusionRows, recordKeyOf, verifyItemKeyOf, type ExclusionInfo, type ExclusionKey } from "./exclusions";
 import { priceRangesOf, type PriceRange } from "./range";
-import { VERIFY_STATUS_ZH, awardKeysOf, finalVerdicts, verifySummaryZh, type RereadCheck, type VerifyItem, type VerifyStatus } from "./verify";
+import { MANUAL_VERIFY_ZH, VERIFY_STATUS_ZH, awardKeysOf, finalVerdicts, verifySummaryZh, type RereadCheck, type VerifyItem, type VerifyStatus } from "./verify";
 import type { AwardComparability, BranchStatus, ClauseFindingsV1, IntakeKind, RecordFieldKey, ResearchAwardRecordV1, ResearchHandoffV1, ScopeBasisTag } from "./types";
 import { SCOPE_BASIS_ZH } from "./awards";
 
@@ -209,7 +209,16 @@ const NOT_CHECKED_ZH = Object.freeze({
   newAfterRerun: "重新查以后新查到的，核对还没做完",
 });
 
-export type ExclusionLookup = { info: ReadonlyMap<string, ExclusionInfo>; userNames?: ReadonlyMap<string, string> };
+/**
+ * 读取时按审计行即刻生效的人工操作：剔除（记录号 → 剔除人与原因）；撤回了的人工补页（补页号，TREE-6：来自这一页的记录读取时
+ * 记「未能核对」、不进区间——重算停下或没发起成也一样）
+ */
+export type ExclusionLookup = { info: ReadonlyMap<string, ExclusionInfo>; userNames?: ReadonlyMap<string, string>; withdrawnIntakes?: ReadonlySet<string> };
+
+/** 这一项来自一页已经撤回的人工补页（TREE-6） */
+function fromWithdrawnIntake(item: Pick<VerifyItem, "source" | "intake">, ex: ExclusionLookup): boolean {
+  return item.source === "manual" && Boolean(item.intake?.intakeId) && ex.withdrawnIntakes?.has(item.intake!.intakeId) === true;
+}
 
 const NO_EXCLUSIONS: ExclusionLookup = { info: new Map() };
 
@@ -315,14 +324,13 @@ function itemOfRecord(r: ResearchAwardRecordV1, branchKey: string): VerifyItem {
 
 /** 没核对到的记录：被剔除的记「人工剔除」，其余记「未核对」并写明为什么 */
 function notCheckedView(record: ResearchAwardRecordV1, branchKey: string, reasonZh: string, ex: ExclusionLookup): ResearchRecordView {
+  const item = itemOfRecord(record, branchKey);
   const excluded = ex.info.has(record.recordId);
-  const status: VerifyStatus = excluded ? "excluded" : "not_checked";
-  return recordView(
-    itemOfRecord(record, branchKey),
-    record,
-    { status, statusZh: VERIFY_STATUS_ZH[status], reasonsZh: excluded ? ["人工标成「不对」，已剔除", reasonZh] : [reasonZh], contradicts: [] },
-    ex,
-  );
+  // 来自撤回了的补页（TREE-6）：未能核对，写明撤回了
+  const withdrawn = fromWithdrawnIntake(item, ex);
+  const status: VerifyStatus = excluded ? "excluded" : withdrawn ? "unverifiable" : "not_checked";
+  const reasons = [...(excluded ? ["人工标成「不对」，已剔除"] : []), ...(withdrawn ? [MANUAL_VERIFY_ZH.withdrawn] : [reasonZh])];
+  return recordView(item, record, { status, statusZh: VERIFY_STATUS_ZH[status], reasonsZh: reasons, contradicts: [] }, ex);
 }
 
 /** 各支的记录都列成「未核对」（核对没做完、停下了、旧单） */
@@ -373,7 +381,14 @@ export function verifyViewOf(
     return { state: "done", status: h.status, statusZh: h.statusZh, reasonZh: why, legacy: false, verifier: null, verifiedCount: 0, total: records.length, records, ranges: [] };
   }
   const items = v.items as VerifyItem[];
-  const checks: RereadCheck[] = v.checks.map((c) => ({ recordId: c.recordId, outcome: c.outcome, missing: [...c.missing], reasonZh: c.reasonZh, windows: [] }));
+  // 来自撤回了的补页的记录（TREE-6）：读取时改成未能核对（核对时还在、之后撤回，重算又停下或没发起成）——不给别的记录比矛盾
+  const withdrawnIds = new Set(items.filter((it) => fromWithdrawnIntake(it, ex)).map((it) => it.recordId));
+  const checks: RereadCheck[] = v.checks.map((c) =>
+    withdrawnIds.has(c.recordId)
+      ? { recordId: c.recordId, outcome: "unverifiable", missing: [], reasonZh: MANUAL_VERIFY_ZH.withdrawn, windows: [] }
+      : { recordId: c.recordId, outcome: c.outcome, missing: [...c.missing], reasonZh: c.reasonZh, windows: [] },
+  );
+  for (const id of withdrawnIds) if (!checks.some((c) => c.recordId === id)) checks.push({ recordId: id, outcome: "unverifiable", missing: [], reasonZh: MANUAL_VERIFY_ZH.withdrawn, windows: [] });
   const excludedIds = new Set(ex.info.keys());
   const final = finalVerdicts(items, checks, excludedIds);
   const verdicts = new Map(final.map((x) => [x.recordId, x]));
@@ -593,15 +608,18 @@ export function intakeViewsOf(entries: ReadonlyArray<IntakeIndexEntry>, userName
 }
 
 /** 补页列表与原文件地址（读不出来 → 空，不连累调研结果的其余部分） */
-async function loadIntakeLookup(orgId: string, projectId: string): Promise<{ views: Map<string, ResearchIntakeView[]>; fileUrlOf: Map<string, string> }> {
+type IntakeLookup = { ok: boolean; views: Map<string, ResearchIntakeView[]>; fileUrlOf: Map<string, string>; withdrawn: Set<string> };
+
+/** 补页列表、原文件地址与撤回了的补页号（读不出来 → 空且 ok 为 false：列表不连累调研结果的其余部分，核对视图另行兜底） */
+async function loadIntakeLookup(orgId: string, projectId: string): Promise<IntakeLookup> {
   try {
     const entries = await loadProjectIntakeIndex(orgId, projectId);
     const names = await loadIntakeUserNames(entries.map((e) => e.userId));
     const fileUrlOf = new Map<string, string>();
     for (const e of entries) if (e.filePath && !e.withdrawn) fileUrlOf.set(e.intakeId, toProxyUrl(e.filePath));
-    return { views: intakeViewsOf(entries, names), fileUrlOf };
+    return { ok: true, views: intakeViewsOf(entries, names), fileUrlOf, withdrawn: new Set(entries.filter((e) => e.withdrawn).map((e) => e.intakeId)) };
   } catch {
-    return { views: new Map(), fileUrlOf: new Map() };
+    return { ok: false, views: new Map(), fileUrlOf: new Map(), withdrawn: new Set() };
   }
 }
 
@@ -660,13 +678,15 @@ export async function loadResearchTreeView(orgId: string, projectId: string): Pr
   let verify: ResearchVerifyView;
   try {
     const verifyStep = stepFor(RESEARCH_STEP_IDS.verify);
+    // 撤回了哪几页补页读不出来、而显示的结果里有人工补页的记录：不冒充核实过（与剔除读不出来一样，整个核对视图兜底）
+    if (!intakes.ok && [...branchRecordsOf(branchOutputs).values()].some(({ record }) => record.source === "manual")) throw new Error("intake index unavailable");
     const keys = recordKeysOf([verifyStep && verifyStep.status === "completed" ? verifyStep.outputJson : null, ...BRANCH_STEP_IDS.map((k) => branchOutputs[k])]);
     const info = exclusionInfoOf(await loadProjectExclusionRows(orgId, projectId), keys.values());
     const userNames = await loadUserNames([...info.values()].map((e) => e.userId).filter((x): x is string => Boolean(x)));
     // 核对的结果比显示的这棵树早（沿用来的）：没进核对的记录是重新查以后新查到的
     const verifySource = shown.sourceOf(RESEARCH_STEP_IDS.verify);
     const verifyFromEarlier = verifySource !== null && verifySource !== (shown.fellBack ? baseJobId : job.id);
-    verify = verifyViewFor(job.status, verifyStep, branchOutputs, { info, userNames }, verifyStep ? "current" : planned ? "legacy" : "none", verifyFromEarlier ? NOT_CHECKED_ZH.newAfterRerun : undefined);
+    verify = verifyViewFor(job.status, verifyStep, branchOutputs, { info, userNames, withdrawnIntakes: intakes.withdrawn }, verifyStep ? "current" : planned ? "legacy" : "none", verifyFromEarlier ? NOT_CHECKED_ZH.newAfterRerun : undefined);
     verify = { ...verify, records: withIntakeFiles(verify.records, intakes.fileUrlOf) };
   } catch {
     verify = { state: "stopped", messageZh: "核对结果暂时读不出来，请稍后再试", records: [] };

@@ -237,14 +237,17 @@ export async function runResearchBranch(ctx: AdapterContext, deps: BranchRunDeps
   let alreadyCovered: string[] = [];
   let reasonZh: string | null = null;
   if (def.wave === 2) {
-    // 人已经标成「这条不对」的记录（本项目任何一棵树里）不算查到了：不让它压住第二波
+    // 人已经标成「这条不对」的记录（本项目任何一棵树里）不算查到了：不让它压住第二波；来自撤回了的补页的记录同样不算（TREE-6）
     let excluded: (record: ResearchAwardRecordV1) => boolean = () => false;
+    let withdrawnIntakes: ReadonlySet<string> = new Set();
     try {
       if (store.loadExclusionCheck) excluded = await store.loadExclusionCheck(ctx.orgId, jc.projectId);
+      if (store.loadWithdrawnIntakeIds) withdrawnIntakes = await store.loadWithdrawnIntakeIds(ctx.orgId, jc.projectId);
     } catch {
       return done(staticHandoff(def, "unavailable", internalErrorZh(def)));
     }
-    const up = (key: string) => withoutExcluded(handoffFromOutput(ctx.priorEvidence?.[key]), excluded);
+    const notCounted = (r: ResearchAwardRecordV1) => excluded(r) || (r.source === "manual" && Boolean(r.intake) && withdrawnIntakes.has(r.intake!.intakeId));
+    const up = (key: string) => withoutExcluded(handoffFromOutput(ctx.priorEvidence?.[key]), notCounted);
     const d = withIntakePages(
       def.stepId === RESEARCH_STEP_IDS.wave2Full
         ? decideWave2Full(up(RESEARCH_STEP_IDS.priorAwards))

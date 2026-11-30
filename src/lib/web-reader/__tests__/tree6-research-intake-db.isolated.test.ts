@@ -71,6 +71,32 @@ const MARKS: Array<{ mark: string; facts: Array<{ factType: string; value: strin
   },
 ];
 
+/** 三页政府网址的补页（往期同标）：单价 21.00 / 23.00 / 25.00，核对后已核实，建议区间 21.00–25.00、中位 23.00 */
+const GOV_PAGES = [
+  { n: 1, winner: "Alpha Bins Ltd", amount: "210,000", unit: "21.00" },
+  { n: 2, winner: "Bravo Bins Ltd", amount: "230,000", unit: "23.00" },
+  { n: 3, winner: "Charlie Bins Ltd", amount: "250,000", unit: "25.00" },
+].map((g) => ({
+  ...g,
+  url: `https://buyandsell.gc.ca/award/notice-${g.n}`,
+  text:
+    `INTAKE-MARK-GOVPAGE-${g.n} Contract award notice. The City of Example awarded the contract to ${g.winner} for 10,000 bins. ` +
+    `Total value $${g.amount} including delivery. All amounts are in CAD. ` +
+    "Public notice for the record. ".repeat(4),
+}));
+for (const g of GOV_PAGES) {
+  MARKS.push({
+    mark: `INTAKE-MARK-GOVPAGE-${g.n}`,
+    facts: [
+      { factType: "winner", value: g.winner, excerpt: `awarded the contract to ${g.winner} for 10,000 bins.`, group: "g" },
+      { factType: "award_amount", value: `$${g.amount}`, excerpt: `Total value $${g.amount} including delivery.`, group: "g" },
+      { factType: "quantity", value: "10,000", excerpt: `awarded the contract to ${g.winner} for 10,000 bins.`, group: "g" },
+      { factType: "scope_basis", value: "freight", excerpt: `Total value $${g.amount} including delivery.`, group: "g" },
+      { factType: "currency", value: "CAD", excerpt: "All amounts are in CAD.", group: "g" },
+    ],
+  });
+}
+
 type Call = { status: number; body: Record<string, unknown>; text: string };
 
 async function main() {
@@ -89,6 +115,7 @@ async function main() {
   const { buildPdf } = await import("@/lib/tender-auto-analysis/__tests__/fixtures/nul-pdf");
   const intakeRoute = await import("@/app/api/projects/[id]/research-tree/intake/route");
   const treeRoute = await import("@/app/api/projects/[id]/research-tree/route");
+  const filesRoute = await import("@/app/api/files/[...path]/route");
 
   console.log("TREE-6 research page intake — isolated DB");
   const fx = await seedWorkforceFixture("ri");
@@ -107,9 +134,10 @@ async function main() {
 
   // 假的私有文件存储（内存）
   const files = new Map<string, { body: Buffer; contentType: string }>();
+  let puts = 0;
   const memoryStore = {
     configured: () => true,
-    put: async (p: string, body: Buffer, contentType: string) => void files.set(p, { body: Buffer.from(body), contentType }),
+    put: async (p: string, body: Buffer, contentType: string) => ((puts += 1), void files.set(p, { body: Buffer.from(body), contentType })),
     read: async (p: string) => files.get(p)?.body ?? null,
     remove: async (p: string) => void files.delete(p),
   };
@@ -184,6 +212,32 @@ async function main() {
     const req = new NextRequest(`http://localhost/api/projects/${projectId}/research-tree/intake`, { method: "POST", headers: { cookie: await cookieFor(user) }, body: form });
     return asCall(await intakeRoute.POST(req, { params: Promise.resolve({ id: projectId }) }));
   }
+  /** 不带 content-length 的流式请求体（分块上传）：highWaterMark 0，只有真去读才会拉；记下拉了几块 */
+  function countingStream(totalBytes: number, chunk = 64 * 1024) {
+    const st = { pulls: 0, sent: 0 };
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        pull(c) {
+          st.pulls += 1;
+          if (st.sent >= totalBytes) return c.close();
+          const n = Math.min(chunk, totalBytes - st.sent);
+          st.sent += n;
+          c.enqueue(new Uint8Array(n).fill(0x41));
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    return { stream, st };
+  }
+  async function postStream(user: { id: string; email: string; role: string }, projectId: string, contentType: string, stream: ReadableStream<Uint8Array>): Promise<Call> {
+    const req = new NextRequest(`http://localhost/api/projects/${projectId}/research-tree/intake`, {
+      method: "POST",
+      headers: { cookie: await cookieFor(user), "content-type": contentType },
+      body: stream,
+      duplex: "half",
+    } as ConstructorParameters<typeof NextRequest>[1]);
+    return asCall(await intakeRoute.POST(req, { params: Promise.resolve({ id: projectId }) }));
+  }
   async function view(user: { id: string; email: string; role: string }, projectId: string): Promise<Call> {
     const req = new NextRequest(`http://localhost/api/projects/${projectId}/research-tree`, { method: "GET", headers: { cookie: await cookieFor(user) } });
     return asCall(await treeRoute.GET(req, { params: Promise.resolve({ id: projectId }) }));
@@ -216,7 +270,8 @@ async function main() {
       where: { orgId: ORG, targetId: projectId, action: { in: [INTAKE_AUDIT_ACTION, INTAKE_WITHDRAW_AUDIT_ACTION] } },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     });
-  const filesOf = (projectId: string) => [...files.keys()].filter((k) => k.startsWith(`projects/${projectId}/research-intake/`));
+  const filesOf = (projectId: string) => [...files.keys()].filter((k) => k.startsWith(`projects/${projectId}/research-intake/`) || k.startsWith(`research-intake-text/${projectId}/`));
+  const textPath = (projectId: string, intakeId: string) => `research-intake-text/${projectId}/${intakeId}/content.json`;
   const paste = (branchKey = "research_prior_awards", text = PASTE_TEXT, url = "https://portal.example-city.ca/award?id=77&sessionid=abc#top") => ({ branchKey, url, title: "Award RFT-2023-044", text });
   const PNG = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4])], { type: "image/png" });
   const allResponses: string[] = [];
@@ -230,6 +285,8 @@ async function main() {
   const p2 = await mkProject();
   const p3 = await mkProject();
   const pRace = await mkProject();
+  const pGov = await mkProject();
+  const pGov2 = await mkProject();
   await db.bidIntelligenceRoom.create({ data: { orgId: ORG, projectId: p1, summaryJson: { otherFeature: { keep: true } } } });
   const roomPrior = async () =>
     (((await db.bidIntelligenceRoom.findUniqueOrThrow({ where: { projectId: p1 }, select: { summaryJson: true } })).summaryJson as Record<string, unknown>).researchTree as
@@ -266,6 +323,13 @@ async function main() {
         track(await postJson(WRITER, p1, { action: "withdraw", intakeId: "ri_nosuch000000000" })).status,
       ];
       ok(codes.every((c) => c === 404) && (await intakeAudits(p1)).length === 0 && filesOf(p1).length === 0 && (await researchJobs(p1)).length === 0, `开关关（${label}）：粘贴、截图、PDF、撤回都 404，不存、不建 Job`, codes);
+      const offForm = countingStream(8 * 1024 * 1024);
+      const offJson = countingStream(1024 * 1024);
+      const offCodes = [
+        (await postStream(WRITER, p1, "multipart/form-data; boundary=x", offForm.stream)).status,
+        (await postStream(WRITER, p1, "application/json", offJson.stream)).status,
+      ];
+      ok(offCodes.every((c) => c === 404) && offForm.st.pulls === 0 && offJson.st.pulls === 0, `开关关（${label}）：请求体一块都没读（分块上传的流一次都没被拉）`, { offCodes, pulls: [offForm.st.pulls, offJson.st.pulls] });
       on();
     }
     const plain = track(await postJson(WRITER, p1, paste(), { "content-type": "text/plain" }));
@@ -286,6 +350,26 @@ async function main() {
     ok(short.status === 400 && /太短/.test(String(short.body.error)), "正文太短：400 写明哪一项", short);
     const badUrl = track(await postJson(WRITER, p1, paste("research_prior_awards", PASTE_TEXT, "javascript:alert(1)")));
     ok(badUrl.status === 400 && (await intakeAudits(p1)).length === 0, "网址不是 http / https：400", badUrl);
+
+    /* ── 请求体按上限读：不靠 content-length ── */
+    console.log("\n[请求体的上限（不靠声明的长度）]");
+    const putsBefore = puts;
+    const bigForm = countingStream(6 * 1024 * 1024);
+    const tooBigForm = track(await postStream(WRITER, p1, "multipart/form-data; boundary=----qy", bigForm.stream));
+    ok(
+      tooBigForm.status === 413 && tooBigForm.body.error === "上传的内容太大（截图与 PDF 最多 4 MB），请只留有用的部分，或者把文字粘贴进来" && bigForm.st.sent < 6 * 1024 * 1024 && puts === putsBefore && (await intakeAudits(p1)).length === 0 && (await researchJobs(p1)).length === 0,
+      "表单请求体没有 content-length、实际超过 4 MB 多：读到上限就停（没读完）、413 写明怎么办，没存文件、没写审计、没建 Job",
+      { status: tooBigForm.status, sent: bigForm.st.sent, puts: puts - putsBefore },
+    );
+    const bigJson = countingStream(2 * 1024 * 1024);
+    const tooBigJson = track(await postStream(WRITER, p1, "application/json", bigJson.stream));
+    ok(
+      tooBigJson.status === 413 && tooBigJson.body.error === "粘贴的内容太长（正文最多 5 万字），请只留有用的那一部分" && bigJson.st.sent < 2 * 1024 * 1024 && puts === putsBefore && (await intakeAudits(p1)).length === 0,
+      "JSON 请求体没有 content-length、实际超过上限：读到上限就停、413，不存",
+      { status: tooBigJson.status, sent: bigJson.st.sent },
+    );
+    const declared = track(await postJson(WRITER, p1, paste(), { "content-length": String(9 * 1024 * 1024) }));
+    ok(declared.status === 413 && puts === putsBefore, "声明的长度就超了：不读、413", declared.status);
 
     /* ── 粘贴一页：还没有树 → 整棵树 ── */
     console.log("\n[粘贴一页：存放、审计、整棵树]");
@@ -320,8 +404,21 @@ async function main() {
       "审计行只有约定的几项",
       Object.keys(after1),
     );
-    const stored = files.get(`projects/${p1}/research-intake/${intake1}/content.json`);
-    ok(stored !== undefined && JSON.parse(stored.body.toString("utf8")).text === PASTE_TEXT && filesOf(p1).length === 1, "正文只进私有文件存储（本项目目录下一个 JSON）");
+    const stored = files.get(textPath(p1, intake1));
+    ok(stored !== undefined && JSON.parse(stored.body.toString("utf8")).text === PASTE_TEXT && filesOf(p1).length === 1 && after1.contentPath === textPath(p1, intake1), "正文只进私有文件存储（research-intake-text/<项目>/<补页号>/ 下一个 JSON，不在项目目录下）", after1.contentPath);
+    // 文件代理不认这个开头：项目成员（只读的、能改的）经 /api/files 都取不到正文（未知前缀 404，连项目权限都不走）
+    const viaFiles = async (u: { id: string; email: string; role: string }, path: string) => {
+      const req = new NextRequest(`http://localhost/api/files/${path}`, { method: "GET", headers: { cookie: await cookieFor(u) } });
+      return asCall(await filesRoute.GET(req, { params: Promise.resolve({ path: path.split("/") }) }));
+    };
+    const fr = await viaFiles(READER, textPath(p1, intake1));
+    const fw = await viaFiles(WRITER, textPath(p1, intake1));
+    const fGuarded = await viaFiles(READER, `projects/no-such-project-${fx.tag}/research-intake/${intake1}/original.png`);
+    ok(
+      fr.status === 404 && fw.status === 404 && fr.body.error === "文件不存在" && !fr.text.includes("PASTE-SECRET") && !fw.text.includes("PASTE-SECRET") && fGuarded.status === 403,
+      "经 /api/files 取正文：只读成员与能改的人都 404（未知前缀，不走项目权限；对照：项目目录下的路径要过项目权限，403）",
+      [fr.status, fw.status, fGuarded.status],
+    );
     ok(!s1.text.includes("PASTE-SECRET"), "接口响应里没有正文");
 
     /* ── 有在查的树：409，什么都不存 ── */
@@ -382,7 +479,7 @@ async function main() {
     ok(!v2.text.includes("PASTE-SECRET") && !v2.text.includes("SHOT-SECRET"), "整个响应里没有正文与抄录（只有 ≤200 字的摘录）");
     ok((await roomPrior())?.recordCount === 2, "树干结论跟着变：往期同标 2 条（粘贴一条、截图一条）");
     // 存储里的正文被改过（哈希对不上）：分支与核对都当这一页不存在
-    const shotPath = `projects/${p1}/research-intake/${intake2}/content.json`;
+    const shotPath = textPath(p1, intake2);
     const original = files.get(shotPath)!;
     files.set(shotPath, { ...original, body: Buffer.from(original.body.toString("utf8").replace("$96,000", "$69,000"), "utf8") });
     const tampered = await loadBranchIntakePages(ORG, p1, "research_prior_awards");
@@ -404,7 +501,7 @@ async function main() {
     const pdf = track(await postForm(WRITER, p1, { branchKey: "research_similar", kind: "pdf", file: new Blob([new Uint8Array(twoPagesPdf)], { type: "application/pdf" }), url: "https://buyandsell.gc.ca/x" }));
     const intake3 = String(pdf.body.intakeId);
     ok(pdf.status === 200 && pdf.body.saved === true, "有文字的 PDF：收下", pdf.body);
-    const pdfText = JSON.parse(files.get(`projects/${p1}/research-intake/${intake3}/content.json`)!.body.toString("utf8")).text as string;
+    const pdfText = JSON.parse(files.get(textPath(p1, intake3))!.body.toString("utf8")).text as string;
     ok(/〔第 1 页〕[\s\S]*INTAKE-MARK-PDF[\s\S]*〔第 2 页〕[\s\S]*Gamma Ltd/.test(pdfText), "存下的正文按「〔第 1 页〕」「〔第 2 页〕」分页", pdfText.slice(0, 200));
     const after3 = JSON.parse(String((await intakeAudits(p1))[2]!.afterData)) as Record<string, unknown>;
     ok(after3.kind === "pdf" && after3.pages === 2 && after3.fileName === "upload.bin", "PDF 的审计行有页数与清洗过的原文件名", after3);
@@ -434,7 +531,7 @@ async function main() {
           title: null,
           chars: 30,
           sha256: "0".repeat(64),
-          contentPath: `projects/${p1}/research-intake/ri_cap${i}0000000000/content.json`,
+          contentPath: textPath(p1, `ri_cap${i}0000000000`),
           filePath: null,
           fileName: null,
           pages: null,
@@ -468,7 +565,7 @@ async function main() {
     const jobsW = await researchJobs(p1);
     const metaW = jobsW[jobsW.length - 1]!.metadata as Record<string, unknown>;
     ok(jobsW.length === jobsBeforeW + 1 && metaW.researchTrigger === "human_page_intake" && metaW.researchRerunBranch === "research_prior_awards", "撤回后为这一支建一棵重查树（发起方式 human_page_intake）", metaW);
-    ok(!files.has(`projects/${p1}/research-intake/${intake1}/content.json`) && files.has(`projects/${p1}/research-intake/${intake2}/content.json`), "撤回时删掉这一页的正文（别的页不动）");
+    ok(!files.has(textPath(p1, intake1)) && files.has(textPath(p1, intake2)), "撤回时删掉这一页的正文（别的页不动）");
     ok((await runToEnd(jobsW[jobsW.length - 1]!.id)) === "completed", "重查树跑完");
     const newPrompts = modelPrompts.slice(promptsBefore);
     ok(!newPrompts.some((x) => x.includes("INTAKE-MARK-PASTE")) && newPrompts.some((x) => x.includes("INTAKE-MARK-SHOT")), "新树里这一支不再读撤回的那一页（另一页照读）");
@@ -625,6 +722,62 @@ async function main() {
     const vRace = track(await view(WRITER, pRace));
     const raceIntakes = ((vRace.body.branches as Array<Record<string, unknown>>).find((b) => b.key === "research_prior_awards")!.intakes as Array<Record<string, unknown>>);
     ok(raceIntakes.length === 1 && raceIntakes[0]!.unusedZh === "还没用上（点「重新查」）", "复用了查别的支的树、查完后：这页标「还没用上（点「重新查」）」", raceIntakes);
+
+    /* ── 撤回后重算停下 / 没发起成：撤回那一页的记录不再「已核实」、不进区间（读取时即刻生效） ── */
+    console.log("\n[撤回后重算停下或没发起成：读取时这一页的记录记未能核对、移出区间]");
+    type GovRec = Record<string, unknown> & { manual?: Record<string, unknown> | null; reasonsZh?: string[] };
+    const govRecs = (c: Call) => (c.body.verify as { records: GovRec[] }).records;
+    const rangesOfView = (c: Call) => ((c.body.summary as { ranges?: Array<Record<string, unknown>> } | null)?.ranges ?? []).map((r) => `${r.min}–${r.max}/${r.median}/${r.count}`);
+    async function threeGovPages(projectId: string): Promise<string[]> {
+      const ids: string[] = [];
+      for (const g of GOV_PAGES) {
+        const c = track(await postJson(WRITER, projectId, { branchKey: "research_prior_awards", url: g.url, title: `Award notice ${g.n}`, text: g.text }));
+        ids.push(String(c.body.intakeId));
+        if (c.status !== 200 || (await runToEnd(String(c.body.jobId))) !== "completed") return [];
+      }
+      return ids;
+    }
+    const govIds = await threeGovPages(pGov);
+    const vGov = track(await view(WRITER, pGov));
+    const verifiedGov = govRecs(vGov).filter((r) => r.source === "manual" && r.status === "verified");
+    ok(govIds.length === 3 && verifiedGov.length === 3 && JSON.stringify(rangesOfView(vGov)) === JSON.stringify(["21.00–25.00/23.00/3"]), "准备：三页政府网址的补页都已核实，建议区间 21.00–25.00、中位 23.00", { n: verifiedGov.length, ranges: rangesOfView(vGov) });
+    const wGov = track(await postJson(WRITER, pGov, { action: "withdraw", intakeId: govIds[1] }));
+    ok(wGov.status === 200 && wGov.body.started === true, "撤回单价 23.00 的那一页：开始重算", wGov.body);
+    const stopGov = track(await postTree(WRITER, pGov, { action: "cancel", jobId: String(wGov.body.jobId) }));
+    ok(stopGov.status === 200, "这棵重查树没跑就停了");
+    const vGovStop = track(await view(WRITER, pGov));
+    const gone = govRecs(vGovStop).find((r) => r.manual?.intakeId === govIds[1]);
+    ok(
+      gone !== undefined && gone.status === "unverifiable" && (gone.reasonsZh ?? []).some((x) => x.includes("这一页补页已经撤回")) && gone.unitPrice === "23.00",
+      "重算停下、整组退回上一次：撤回那一页的记录记「未能核对」，原因写这一页补页已经撤回",
+      gone,
+    );
+    ok(
+      rangesOfView(vGovStop).length === 0 && (vGovStop.body.summary as { verifiedCount: number }).verifiedCount === 2 && govRecs(vGovStop).filter((r) => r.status === "verified").length === 2,
+      "它移出建议区间：只剩两条已核实，不到 3 笔，不出区间",
+      { ranges: rangesOfView(vGovStop), verified: (vGovStop.body.summary as { verifiedCount: number }).verifiedCount },
+    );
+    // 运行时关着（后台跑不了 Job）：撤回了，重算没发起成
+    const govIds2 = await threeGovPages(pGov2);
+    const vGov2 = track(await view(WRITER, pGov2));
+    ok(govIds2.length === 3 && JSON.stringify(rangesOfView(vGov2)) === JSON.stringify(["21.00–25.00/23.00/3"]), "准备：另一个项目同样三页、区间 21.00–25.00", rangesOfView(vGov2));
+    const keepAllow = process.env.WORKFORCE_RUNTIME_USER_ALLOWLIST;
+    process.env.WORKFORCE_RUNTIME_USER_ALLOWLIST = "nobody";
+    let wGov2: Call;
+    try {
+      wGov2 = track(await postJson(WRITER, pGov2, { action: "withdraw", intakeId: govIds2[1] }));
+    } finally {
+      process.env.WORKFORCE_RUNTIME_USER_ALLOWLIST = keepAllow;
+    }
+    const vGov2W = track(await view(WRITER, pGov2));
+    const gone2 = govRecs(vGov2W).find((r) => r.manual?.intakeId === govIds2[1]);
+    ok(
+      wGov2.status === 200 && wGov2.body.changed === true && wGov2.body.started === false && gone2?.status === "unverifiable" && (gone2.reasonsZh ?? []).some((x) => x.includes("这一页补页已经撤回")) && rangesOfView(vGov2W).length === 0,
+      "后台跑不了 Job、重算没发起成：撤回那一页的记录同样记未能核对、移出区间（不出 21.00–25.00）",
+      { w: wGov2.body, status: gone2?.status, ranges: rangesOfView(vGov2W) },
+    );
+    const withdrawnSet = await productionStore.loadWithdrawnIntakeIds!(ORG, pGov2);
+    ok(withdrawnSet.has(govIds2[1]!) && !withdrawnSet.has(govIds2[0]!), "研究库给第二波分叉的撤回名单里有这一页（来自它的记录不算查到了）");
 
     /* ── 补页页面的项目列表 ── */
     console.log("\n[补页页面的项目列表]");

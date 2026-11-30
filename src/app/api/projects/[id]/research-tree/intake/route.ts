@@ -28,7 +28,7 @@ import {
  *   application/json { action: "withdraw", intakeId } → { intakeId, withdrawn: true, changed, started, jobId, messageZh }
  *
  * 第一步、不带条件地校验项目写权限（失败原样返回）；项目没有组织或开关对该组织关着 → 404，不存任何东西；不是招投标项目 → 409；
- * 请求体不是这两种类型 → 415；浏览器说这个请求不是本站页面发来的（Sec-Fetch-Site / Origin）→ 403；条款一支与不认识的支 →
+ * 请求体不是这两种类型 → 415；请求体按上限一块一块读（不靠声明的长度），超了 413、不解析；浏览器说这个请求不是本站页面发来的（Sec-Fetch-Site / Origin）→ 403；条款一支与不认识的支 →
  * 400「这一支不收补页」；没配文件存储 → 503；有在查的树 → 409「调研树还在查，等这一棵查完再补」；超上限 → 400——这几项在读文件
  * 与解析 PDF 之前查，都不存任何东西。截图不识别、不交给任何模型（抄录就是正文）；PDF 用既有的 unpdf 一页一页取前 50 页的
  * 文字层，扫描件 400 不存。系统不因补页去请求这个网址。正文只在请求体里；出错只回固定的中文句（不带原始错误文本）；本文件
@@ -39,28 +39,55 @@ export const maxDuration = 60;
 
 const NOT_FOUND = { error: "未找到" } as const;
 
-/** 请求体的上限：JSON（正文最多 5 万字，UTF-8 下按 4 字节算再留余量）；表单（PDF 最多 10 MB，留 1 MB 给别的字段） */
+/**
+ * 请求体的上限：JSON（正文最多 5 万字，UTF-8 下按 4 字节算再留余量）；表单（截图与 PDF 最多 4 MB，留 256 KB 给抄录与别的
+ * 字段；合起来仍在 Vercel 函数请求体约 4.5 MB 的上限之内）
+ */
 const JSON_MAX_BYTES = INTAKE_LIMITS.TEXT_MAX * 4 + 64 * 1024;
-const FORM_MAX_BYTES = INTAKE_LIMITS.PDF_MAX_BYTES + 1024 * 1024;
+const FORM_MAX_BYTES = Math.max(INTAKE_LIMITS.PDF_MAX_BYTES, INTAKE_LIMITS.IMAGE_MAX_BYTES) + 256 * 1024;
 
 const bad = (error: string, status = 400) => NextResponse.json({ error }, { status });
 
-function declaredLength(request: NextRequest): number | null {
-  const raw = request.headers.get("content-length");
-  if (!raw) return null;
-  const n = Number(raw);
-  return Number.isFinite(n) && n >= 0 ? n : null;
+/**
+ * 按上限读请求体：声明的长度超了不读；没声明（分块上传）或声明得不对的，一块一块读、边读边数，超过上限立刻停下、取消读取
+ * （不把整个请求读进内存）。读出错 → "UNREADABLE"。
+ */
+async function readCappedBody(request: NextRequest, maxBytes: number): Promise<Buffer | "TOO_LARGE" | "UNREADABLE"> {
+  const declared = Number(request.headers.get("content-length") ?? "");
+  if (Number.isFinite(declared) && declared > maxBytes) return "TOO_LARGE";
+  const reader = request.body?.getReader();
+  if (!reader) return Buffer.alloc(0);
+  const chunks: Buffer[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        return "TOO_LARGE";
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } catch {
+    return "UNREADABLE";
+  }
+  return Buffer.concat(chunks);
 }
 
 type Actor = { orgId: string; projectId: string; userId: string; role: string };
 
-/** 表单上传：截图（文件头校验、≤6 MB、抄录 20 ～ 5 000 字）或 PDF（文件头校验、≤10 MB、取文字层） */
+/** 表单上传：截图（文件头校验、≤4 MB、抄录 20 ～ 5 000 字）或 PDF（文件头校验、≤4 MB、取文字层） */
 async function formSubmission(request: NextRequest, actor: Actor): Promise<{ ok: true; sub: IntakeSubmission } | { ok: false; res: NextResponse }> {
-  const len = declaredLength(request);
-  if (len !== null && len > FORM_MAX_BYTES) return { ok: false, res: bad(INTAKE_TEXT_ZH.bodyTooBig) };
+  const raw = await readCappedBody(request, FORM_MAX_BYTES);
+  if (raw === "TOO_LARGE") return { ok: false, res: bad(INTAKE_TEXT_ZH.bodyTooBig, 413) };
+  if (raw === "UNREADABLE") return { ok: false, res: bad(INTAKE_TEXT_ZH.badBody) };
   let form: FormData;
   try {
-    form = await request.formData();
+    // 读够了（没超上限）再按原来的请求体类型（带 boundary）解析
+    form = await new Response(new Uint8Array(raw), { headers: { "content-type": request.headers.get("content-type") ?? "" } }).formData();
   } catch {
     return { ok: false, res: bad(INTAKE_TEXT_ZH.badBody) };
   }
@@ -135,13 +162,12 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       return NextResponse.json(r.body, { status: r.status });
     }
 
-    const len = declaredLength(request);
-    if (len !== null && len > JSON_MAX_BYTES) return bad(INTAKE_TEXT_ZH.bodyTooBig);
-    const raw = await request.text().catch(() => "");
-    if (raw.length > JSON_MAX_BYTES) return bad(INTAKE_TEXT_ZH.bodyTooBig);
+    const bytes = await readCappedBody(request, JSON_MAX_BYTES);
+    if (bytes === "TOO_LARGE") return bad(INTAKE_TEXT_ZH.textTooBig, 413);
+    if (bytes === "UNREADABLE") return bad(INTAKE_TEXT_ZH.badBody);
     let body: Record<string, unknown>;
     try {
-      const parsed: unknown = JSON.parse(raw);
+      const parsed: unknown = JSON.parse(bytes.toString("utf8"));
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return bad(INTAKE_TEXT_ZH.badBody);
       body = parsed as Record<string, unknown>;
     } catch {

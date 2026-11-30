@@ -14,6 +14,7 @@ import {
   INTAKE_BRANCH_KEYS,
   INTAKE_BRANCH_LABEL_ZH,
   INTAKE_LIMITS,
+  INTAKE_LISTENER_KEY,
   INTAKE_MESSAGE_TYPE,
   INTAKE_READY_TYPE,
   INTAKE_TEXT_ZH,
@@ -34,13 +35,14 @@ import {
   validateTranscription,
 } from "../intake-pure";
 import { BRANCH_DEFS, RESEARCH_STEP_IDS, decideWave2Full, decideWave2Relaxed, factKey, withIntakePages, INTAKE_RUN_REASON_ZH } from "../fork-rules";
-import { MANUAL_REASON_ZH, VERIFY_STATUS_ZH, checkManualText, finalVerdicts, manualReasonZh, statusRank, verifyItemsFrom, type RereadCheck, type VerifyItem } from "../verify";
-import { MANUAL_ENTRY_NOTE_ZH, buildVerifyUserPrompt, verifyPromptEntries } from "../verify-prompt";
+import { MANUAL_REASON_ZH, MANUAL_VERIFY_ZH, VERIFY_STATUS_ZH, checkManualText, finalVerdicts, manualReasonZh, statusRank, verifyItemsFrom, type RereadCheck, type VerifyItem } from "../verify";
+import { MANUAL_ENTRY_NOTE_ZH, RESEARCH_VERIFY_PROMPT_VERSION, RESEARCH_VERIFY_PROMPT_VERSION_MANUAL, buildVerifySystemPrompt, buildVerifyUserPrompt, verifyPromptEntries, verifyPromptVersionOf } from "../verify-prompt";
 import { RESEARCH_TREE_LIMITS } from "../limits";
 import { assembleRecords } from "../awards";
 import { restoreCursorState } from "../cursor";
 import { RECORD_EXCLUDED_ACTION, effectiveExclusions, exclusionIndexOf, isExcluded, recordKeyOf, verifyItemKeyOf, type ExclusionRow } from "../exclusions";
-import { recordKeysOf, shownStepsOf } from "../view";
+import { legacyVerifyViewOf, recordKeysOf, shownStepsOf, verifyViewOf } from "../view";
+import { INTAKE_TEXT_PREFIX, intakeContentPath } from "../intake-store";
 import { intakeUnusedZh } from "../intake-pure";
 import { RESEARCH_HANDOFF_VERSION, type FoundFact, type IntakeRef, type ResearchHandoffV1 } from "../types";
 
@@ -139,7 +141,20 @@ console.log("\n[三种方式的校验]");
   ok(validateIntakeFile("pdf", pdf).ok && !validateIntakeFile("pdf", png).ok, "PDF 只收 PDF");
   const big = new Uint8Array(INTAKE_LIMITS.IMAGE_MAX_BYTES + 1);
   big.set(png);
-  ok(!validateIntakeFile("screenshot", big).ok, "截图超过 6 MB 不收");
+  const bigPdf = new Uint8Array(INTAKE_LIMITS.PDF_MAX_BYTES + 1);
+  bigPdf.set(pdf);
+  const okShot = new Uint8Array(INTAKE_LIMITS.IMAGE_MAX_BYTES);
+  okShot.set(png);
+  const shotBig = validateIntakeFile("screenshot", big);
+  const pdfBig = validateIntakeFile("pdf", bigPdf);
+  ok(
+    INTAKE_LIMITS.IMAGE_MAX_BYTES === 4 * 1024 * 1024 && INTAKE_LIMITS.PDF_MAX_BYTES === 4 * 1024 * 1024 && !shotBig.ok && !pdfBig.ok && validateIntakeFile("screenshot", okShot).ok,
+    "截图与 PDF 都最多 4 MB（正好 4 MB 收）",
+  );
+  ok(
+    !shotBig.ok && shotBig.reasonZh === "截图太大（最多 4 MB），请只截有用的那一块，或者存成 JPG 再传" && !pdfBig.ok && pdfBig.reasonZh === "PDF 太大（最多 4 MB），请只留有用的几页，或者把文字粘贴进来",
+    "太大的写明上限与怎么办",
+  );
   const noShot = validateIntakeFile("screenshot", null);
   const noPdf = validateIntakeFile("pdf", new Uint8Array(0));
   ok(!noShot.ok && noShot.reasonZh === "请选一张截图" && !noPdf.ok && noPdf.reasonZh === "请选一份 PDF", "没选文件不收：写「请选一张截图」/「请选一份 PDF」");
@@ -214,7 +229,19 @@ console.log("\n[书签小工具（D8）]");
   ok(threw, "青砚的地址不是 http / https：不生成");
 
   // 在假的页面里跑一遍：记下它读了哪些东西、打开了什么网址、什么时候交、交给谁
-  type Run = { reads: string[]; opened: Array<{ url: string; name: string }>; posted: Array<{ data: Record<string, unknown>; origin: string }>; alerts: number; fire: (e: Record<string, unknown>) => void; timers: number[] };
+  type Run = {
+    reads: string[];
+    opened: Array<{ url: string; name: string }>;
+    posted: Array<{ data: Record<string, unknown>; origin: string }>;
+    alerts: number;
+    fire: (e: Record<string, unknown>) => void;
+    timers: number[];
+    /** 同一个文档里再点一次书签（单页应用：页面内容变了、文档没换；同名窗口被复用，还是同一个窗口） */
+    again: (text: string) => void;
+    listenerCount: () => number;
+    /** 第 i 次点的 10 分钟到了 */
+    expire: (i: number) => void;
+  };
   function run(opts: { popup?: boolean; text?: string } = {}): Run {
     const reads: string[] = [];
     const track = <T extends object>(name: string, o: T): T =>
@@ -228,9 +255,11 @@ console.log("\n[书签小工具（D8）]");
     const posted: Run["posted"] = [];
     const listeners: Array<(e: unknown) => void> = [];
     const timers: number[] = [];
+    const timerFns: Array<() => void> = [];
     let alerts = 0;
     const child = { postMessage: (data: unknown, origin: string) => posted.push({ data: JSON.parse(JSON.stringify(data)), origin }) };
-    const body = track("body", { innerText: opts.text ?? "Awarded to Acme Bins Ltd for $230,000", innerHTML: "<b>SECRET-HTML</b>" });
+    const rawBody = { innerText: opts.text ?? "Awarded to Acme Bins Ltd for $230,000", innerHTML: "<b>SECRET-HTML</b>" };
+    const body = track("body", rawBody);
     const ctx = {
       location: track("location", { href: "https://portal.example.ca/award?id=77", search: "?id=77", hash: "" }),
       document: track("document", { title: "Award 77", body, cookie: "session=SECRET-COOKIE", forms: [] }),
@@ -249,17 +278,34 @@ console.log("\n[书签小工具（D8）]");
       alert: () => {
         alerts += 1;
       },
-      setTimeout: (_fn: () => void, ms: number) => {
+      setTimeout: (fn: () => void, ms: number) => {
         timers.push(ms);
+        timerFns.push(fn);
         return 1;
       },
       String,
     };
-    vm.runInNewContext(code.slice("javascript:".length), ctx);
-    return { reads, opened, posted, alerts, timers, fire: (e) => [...listeners].forEach((h) => h({ ...e, source: e.source === "child" ? child : e.source })) };
+    const context = vm.createContext(ctx);
+    vm.runInContext(code.slice("javascript:".length), context);
+    return {
+      reads,
+      opened,
+      posted,
+      get alerts() {
+        return alerts;
+      },
+      timers,
+      fire: (e) => [...listeners].forEach((h) => h({ ...e, source: e.source === "child" ? child : e.source })),
+      again: (text) => {
+        rawBody.innerText = text;
+        vm.runInContext(code.slice("javascript:".length), context);
+      },
+      listenerCount: () => listeners.length,
+      expire: (i) => timerFns[i]?.(),
+    };
   }
   const r = run();
-  const allowed = new Set(["location.href", "document.title", "document.body", "body.innerText", "window.open", "window.addEventListener", "window.removeEventListener"]);
+  const allowed = new Set(["location.href", "document.title", "document.body", "body.innerText", "window.open", "window.addEventListener", "window.removeEventListener", `window.${INTAKE_LISTENER_KEY}`]);
   ok(r.reads.every((x) => allowed.has(x)) && r.reads.includes("location.href") && r.reads.includes("document.title") && r.reads.includes("body.innerText"), "只读 location.href、document.title、document.body.innerText", r.reads);
   ok(JSON.stringify(r.opened) === JSON.stringify([{ url: `${QY}/research-intake`, name: "qingyan_research_intake" }]), "打开的是补页页面，网址里没有正文、没有任何参数", r.opened);
   ok(r.posted.length === 0, "还没收到「准备好了」：什么都不交");
@@ -285,11 +331,30 @@ console.log("\n[书签小工具（D8）]");
   second.fire({ source: "child", origin: QY, data: { type: INTAKE_READY_TYPE } });
   ok(second.posted.length === 1 && second.posted[0]!.data.text === "Second page: awarded to Beta Co for $99,000", "第二次点：交的是第二次的页面", second.posted);
   ok(r.timers.length === 1 && r.timers[0] === INTAKE_LIMITS.BOOKMARKLET_LISTEN_MS, "10 分钟后不再等");
+  // 同一个文档里连点两次（单页应用；上一次的窗口还没回「准备好了」）：只交第二次的内容
+  const spa = run({ text: "First view: awarded to Alpha Co for $11,000" });
+  spa.again("Second view: awarded to Omega Co for $22,000");
+  ok(spa.listenerCount() === 1 && spa.opened.length === 2, "同一页再点一次：先摘掉上一次没交出去的监听，只留这一次的", spa.listenerCount());
+  spa.fire({ source: "child", origin: QY, data: { type: INTAKE_READY_TYPE } });
+  ok(spa.posted.length === 1 && spa.posted[0]!.data.text === "Second view: awarded to Omega Co for $22,000", "补页页面收到的是第二次点时的页面，不是上一次的", spa.posted);
+  spa.fire({ source: "child", origin: QY, data: { type: INTAKE_READY_TYPE } });
+  ok(spa.posted.length === 1 && spa.listenerCount() === 0, "交完摘掉；再来「准备好了」不再交");
+  // 上一次的 10 分钟先到：不摘这一次的监听
+  const spa2 = run({ text: "First view again" });
+  spa2.again("Second view again");
+  spa2.expire(0);
+  ok(spa2.listenerCount() === 1 && spa2.timers.length === 2, "上一次的 10 分钟到了：这一次的监听还在（每点一次各有自己的 10 分钟）");
+  spa2.fire({ source: "child", origin: QY, data: { type: INTAKE_READY_TYPE } });
+  ok(spa2.posted.length === 1 && spa2.posted[0]!.data.text === "Second view again", "照样交这一次的页面");
+  const spa3 = run({ text: "Third: first" });
+  spa3.again("Third: second");
+  spa3.expire(1);
+  ok(spa3.listenerCount() === 0, "这一次的 10 分钟到了：不再等");
   const longRun = run({ text: "z".repeat(60_000) });
   longRun.fire({ source: "child", origin: QY, data: { type: INTAKE_READY_TYPE } });
   ok(String(longRun.posted[0]?.data.text ?? "").length === INTAKE_LIMITS.TEXT_MAX, "正文最多 5 万字");
   const blocked = run({ popup: false });
-  ok(blocked.alerts === 1 && blocked.timers.length === 0, "弹窗被拦：提示一句，不监听");
+  ok(blocked.alerts === 1 && blocked.timers.length === 0 && blocked.listenerCount() === 0, "弹窗被拦：提示一句，不监听");
 }
 
 /* ───────────────────────────── 核对：人工提供，未复读 ───────────────────────────── */
@@ -361,6 +426,84 @@ console.log("\n[核对：人工提供，未复读（D5）]");
   const vp = buildVerifyUserPrompt(ents.entries, "abcdef123456");
   const heads = vp.split("\n").filter((l) => /^\[K[0-9a-f]{8}\]/.test(l));
   ok(heads.length === 6 && heads.filter((l) => l.includes(`（${MANUAL_ENTRY_NOTE_ZH}）`)).length === 3, "补页的三项项头注明人工补页的原文、系统没有重读；网页的三项不注明", heads);
+  // 系统提示里那一句说明只在这一次请求有补页的项时才加；没有的与 TREE-4 一字不差、版本号 v2
+  const webOnly = verifyPromptEntries([wItem], [checkManualText({ ...wItem, source: "web" }, TEXT)]);
+  ok(
+    !buildVerifySystemPrompt().includes(MANUAL_ENTRY_NOTE_ZH) && buildVerifySystemPrompt({ manual: true }).includes(MANUAL_ENTRY_NOTE_ZH) && !buildVerifySystemPrompt().includes("人工"),
+    "核对员系统提示：有补页的项才多那一句说明，没有的不提补页",
+  );
+  ok(
+    verifyPromptVersionOf(ents.entries) === RESEARCH_VERIFY_PROMPT_VERSION_MANUAL &&
+      RESEARCH_VERIFY_PROMPT_VERSION_MANUAL === "research-verify-prompt/v3" &&
+      verifyPromptVersionOf(webOnly.entries) === RESEARCH_VERIFY_PROMPT_VERSION &&
+      RESEARCH_VERIFY_PROMPT_VERSION === "research-verify-prompt/v2" &&
+      !buildVerifyUserPrompt(webOnly.entries, "abcdef123456").includes(MANUAL_ENTRY_NOTE_ZH),
+    "提示版本：有补页的项 v3，没有的 v2（项头也不注明）",
+  );
+}
+
+/* ─────────────────────── 撤回了的补页：读取时即刻生效 ─────────────────────── */
+
+console.log("\n[撤回了的补页：读取时记未能核对、移出区间]");
+{
+  const gov = (n: number, unit: string, winner: string) =>
+    item({
+      recordId: `g${n}`,
+      source: "manual",
+      url: `https://buyandsell.gc.ca/award/notice-${n}`,
+      intake: { ...INTAKE, intakeId: `ri_gov${n}0000000000` },
+      values: { winner, amount: `$${unit}0,000`, quantity: "10,000" },
+      unitPrice: unit,
+    });
+  const items3 = [gov(1, "21.00", "Alpha Bins Ltd"), gov(2, "23.00", "Bravo Bins Ltd"), gov(3, "25.00", "Charlie Bins Ltd")];
+  const out = {
+    researchHandoff: {
+      version: RESEARCH_HANDOFF_VERSION,
+      kind: "verify",
+      branchKey: RESEARCH_STEP_IDS.verify,
+      status: "found",
+      statusZh: "x",
+      found: [],
+      notFound: [],
+      verify: { items: items3, checks: items3.map((i) => okCheck(i.recordId)), verifier: null },
+    },
+  };
+  const before = verifyViewOf(out, {}, { info: new Map() });
+  const after = verifyViewOf(out, {}, { info: new Map(), withdrawnIntakes: new Set(["ri_gov20000000000"]) });
+  const statusesOf = (v: typeof before) => v.records.map((r) => r.status);
+  const rangesOf = (v: typeof before) => (v.state === "done" ? v.ranges.map((r) => `${r.min}–${r.max}/${r.median}`) : []);
+  ok(
+    JSON.stringify(statusesOf(before)) === JSON.stringify(["verified", "verified", "verified"]) && JSON.stringify(rangesOf(before)) === JSON.stringify(["21.00–25.00/23.00"]),
+    "三页政府网址的补页都已核实：区间 21.00–25.00、中位 23.00",
+    { s: statusesOf(before), r: rangesOf(before) },
+  );
+  const g2 = after.records.find((r) => r.recordId === "g2")!;
+  ok(
+    g2.status === "unverifiable" &&
+      g2.reasonsZh.includes(MANUAL_VERIFY_ZH.withdrawn) &&
+      MANUAL_VERIFY_ZH.withdrawn.includes("这一页补页已经撤回") &&
+      after.state === "done" &&
+      after.verifiedCount === 2 &&
+      rangesOf(after).length === 0,
+    "撤回了其中一页（重算停下或没发起成）：读取时那一条记「未能核对」、原因写撤回了，移出区间（剩 2 条，不出区间）",
+    { g2, r: rangesOf(after) },
+  );
+  ok(after.records.filter((r) => r.recordId !== "g2").every((r) => r.status === "verified"), "别的两条不受影响");
+  // 核对还没做 / 旧单（各支的记录列成未核对）时同样标明撤回了
+  const legacyRec = assembleRecords(
+    [{ factType: "winner", value: "Bravo Bins Ltd", url: "https://buyandsell.gc.ca/award/notice-2", excerpt: "awarded to Bravo Bins Ltd", fetchedAt: INTAKE.at, source: "manual", intake: { ...INTAKE, intakeId: "ri_gov20000000000" } }],
+    "prior_award",
+    { buyer: null, quantity: null, refYear: 2026, specTokens: [] },
+  )[0]!;
+  const legacy = legacyVerifyViewOf(
+    { [RESEARCH_STEP_IDS.priorAwards]: { researchHandoff: { version: RESEARCH_HANDOFF_VERSION, kind: "prior_awards", branchKey: RESEARCH_STEP_IDS.priorAwards, records: [legacyRec], found: [], notFound: [] } } },
+    { info: new Map(), withdrawnIntakes: new Set(["ri_gov20000000000"]) },
+  );
+  ok(
+    legacy.records[0]?.status === "unverifiable" && legacy.records[0]!.reasonsZh.includes(MANUAL_VERIFY_ZH.withdrawn),
+    "没核对到的记录（旧单 / 停下了）来自撤回了的补页：同样记未能核对、写明撤回了",
+    legacy.records[0],
+  );
 }
 
 /* ───────────────────────────── 分叉规则 ───────────────────────────── */
@@ -540,6 +683,18 @@ console.log("\n[源码扫描：补页的模块、接口与页面不打印、不�
   }
   const route = strip(readFileSync(join(process.cwd(), "src/app/api/projects/[id]/research-tree/intake/route.ts"), "utf8"));
   ok(!/searchParams|nextUrl\.search/.test(route), "接口不读网址参数（正文只在请求体里）");
+  // 补页正文放在文件代理不认的开头下（D1）：/api/files 对它走「未知前缀 404」，没有哪一种前缀放行它
+  const filesProxy = readFileSync(join(process.cwd(), "src/app/api/files/[...path]/route.ts"), "utf8");
+  const heads = [...filesProxy.matchAll(/case\s+"([^"]+)"\s*:/g)].map((m) => m[1]);
+  ok(
+    intakeContentPath("p1", "ri_abc123def456") === `${INTAKE_TEXT_PREFIX}/p1/ri_abc123def456/content.json` &&
+      !heads.includes(INTAKE_TEXT_PREFIX) &&
+      heads.includes("projects") &&
+      /default:\s*return "unknown";/.test(filesProxy) &&
+      !intakeContentPath("p1", "ri_abc123def456").startsWith("projects/"),
+    "补页正文的路径不在项目目录下，文件代理的前缀里没有它（落到未知前缀 404）",
+    heads,
+  );
   const page = strip(readFileSync(join(process.cwd(), "src/app/(main)/research-intake/page.tsx"), "utf8"));
   ok(!/searchParams/.test(page), "补页页面不读网址参数");
 }

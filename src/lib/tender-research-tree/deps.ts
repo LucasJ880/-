@@ -298,6 +298,11 @@ export type ResearchStore = {
   loadBranchIntakes?: (orgId: string, projectId: string, branchKey: string) => Promise<BranchIntakeSet>;
   /** 人工补页（TREE-6）：核对员按补页号读正文（只读本项目的） */
   loadIntakeTexts?: (orgId: string, projectId: string, intakeIds: ReadonlyArray<string>) => Promise<Map<string, IntakeTextResult>>;
+  /**
+   * 人工补页（TREE-6）：本项目撤回了的补页号——来自这几页的记录第二波分叉不算查到了（与剔除一样；重算停下或没发起成时，
+   * 上游交接单里还留着它们）。没给这个函数的当作没有撤回。
+   */
+  loadWithdrawnIntakeIds?: (orgId: string, projectId: string) => Promise<Set<string>>;
 };
 
 /** 沿用表里那几棵：只留本组织、本项目的调研 Job */
@@ -359,6 +364,8 @@ export const productionStore: ResearchStore = {
   // 人工补页（TREE-6）：存放与读取在 intake-store.ts（用到时才加载文件存储的模块）
   loadBranchIntakes: async (orgId, projectId, branchKey) => (await import("./intake-store")).loadBranchIntakePages(orgId, projectId, branchKey),
   loadIntakeTexts: async (orgId, projectId, intakeIds) => (await import("./intake-store")).loadIntakeTexts(orgId, projectId, intakeIds),
+  loadWithdrawnIntakeIds: async (orgId, projectId) =>
+    new Set((await (await import("./intake-store")).loadProjectIntakeIndex(orgId, projectId)).filter((e) => e.withdrawn).map((e) => e.intakeId)),
   loadInheritedOutputs: (orgId, projectId, sources) => loadInheritedOutputsFromDb(orgId, projectId, sources),
   loadInheritedCursorRows: (orgId, projectId, sources) => loadInheritedCursorRowsFromDb(orgId, projectId, sources),
   loadExclusionCheck: async (orgId, projectId) => {

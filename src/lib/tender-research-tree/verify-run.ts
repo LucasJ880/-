@@ -54,13 +54,14 @@ import {
 } from "./verify";
 import {
   RESEARCH_VERIFY_PROMPT_NAME,
-  RESEARCH_VERIFY_PROMPT_VERSION,
+  RESEARCH_VERIFY_PROMPT_VERSION_MANUAL,
   VERIFY_MODEL_MAX_TOKENS,
   VerifyDecisionSchema,
   buildVerifySystemPrompt,
   buildVerifyUserPrompt,
   verdictsByRecord,
   verifyPromptEntries,
+  verifyPromptVersionOf,
 } from "./verify-prompt";
 
 export type VerifyRunInput = {
@@ -409,11 +410,13 @@ export async function runVerifyStep(i: VerifyRunInput): Promise<AdapterResult> {
     } else {
       if (remainingMs() < VERIFY_MIN_CALL_MS) return branchYield(i.def.stepId, st.modelCalls + 1);
       const finderModels = upstream.flatMap((h) => h?.usage.models ?? []);
+      // 有人工补页的项才用 v3（系统提示多一句、项头注明）；没有的与 TREE-4 一字不差（v2）
+      const promptVersion = verifyPromptVersionOf(entries);
       const { invoker, choice } = i.ext.verifierInvokerFor({
         orgId: i.ctx.orgId,
         userId: i.initiatedByUserId,
         finderModels,
-        promptVersion: RESEARCH_VERIFY_PROMPT_VERSION,
+        promptVersion,
       });
       await i.record("model_call", { turn: 1, entries: entries.length, model: choice.model });
       st.modelCalls += 1;
@@ -421,8 +424,8 @@ export async function runVerifyStep(i: VerifyRunInput): Promise<AdapterResult> {
         invoker,
         {
           promptName: RESEARCH_VERIFY_PROMPT_NAME,
-          promptVersion: RESEARCH_VERIFY_PROMPT_VERSION,
-          systemPrompt: buildVerifySystemPrompt(),
+          promptVersion,
+          systemPrompt: buildVerifySystemPrompt({ manual: promptVersion === RESEARCH_VERIFY_PROMPT_VERSION_MANUAL }),
           userPrompt: buildVerifyUserPrompt(entries),
           maxTokens: VERIFY_MODEL_MAX_TOKENS,
           timeoutMs: RESEARCH_TREE_TIMING.MODEL_TIMEOUT_MS,

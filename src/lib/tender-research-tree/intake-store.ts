@@ -1,8 +1,9 @@
 /**
  * 一键送页（TREE-6）的存放与读取（design D1）。
  *
- * - 正文（粘贴的文字、PDF 取出的文字、截图的抄录）写成一个 JSON 文件，原文件（截图、PDF）另存一个文件，都放私有文件存储
- *   `projects/<项目>/research-intake/<补页号>/…`（浏览器经 /api/files 读要项目读权限）。
+ * - 正文（粘贴的文字、PDF 取出的文字、截图的抄录）写成一个 JSON 文件，放私有文件存储 `research-intake-text/<项目>/<补页号>/`
+ *   （/api/files 不认这个开头，浏览器取不到，只有服务端读）；原文件（截图、PDF）另存一个文件，放
+ *   `projects/<项目>/research-intake/<补页号>/…`（证据表的「看原图」/「看原文件」经 /api/files 读，要项目读权限）。
  * - 审计记一行 `research.page_intake`（记在提交人名下、targetType research_project、targetId 项目号，**不填** projectId 列，
  *   免得进项目动态）：只有版本、补页号、支、方式、网址、网址清洗过没有、标题、字数、正文的 sha256、文件路径、清洗过的原文件名、
  *   页数——不记正文。撤回记一行 `research.page_intake_withdraw`（补页号、支）。
@@ -83,8 +84,14 @@ export function sha256Hex(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
+/**
+ * 补页正文（粘贴的文字、PDF 取出的文字、截图的抄录）放在 /api/files 不认的前缀下（D1）：那个代理对不认识的开头一律 404，
+ * 浏览器取不到，只有服务端（分支与核对员）按审计行里的路径读。原文件（截图、PDF）留在项目目录下，证据表要给人「看原图」。
+ */
+export const INTAKE_TEXT_PREFIX = "research-intake-text" as const;
+
 export function intakeContentPath(projectId: string, intakeId: string): string {
-  return `${intakeDirOf(projectId, intakeId)}/content.json`;
+  return `${INTAKE_TEXT_PREFIX}/${projectId}/${intakeId}/content.json`;
 }
 
 export function intakeOriginalPath(projectId: string, intakeId: string, ext: keyof typeof INTAKE_FILE_CONTENT_TYPE): string {

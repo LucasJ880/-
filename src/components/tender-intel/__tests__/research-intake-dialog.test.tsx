@@ -189,6 +189,12 @@ console.log("补页框：三种方式");
   const pdf = form({ tab: "pdf" });
   ok(pdf.includes('accept="application/pdf"') && text(pdf).includes(INTAKE_DIALOG_TEXT.urlOptional) && /disabled=""/.test(submitOf(pdf)), "PDF：选文件、网址可空；没选文件不能提交");
   ok(!/disabled=""/.test(submitOf(form({ tab: "pdf", fileName: "a.pdf", fileType: "application/pdf", fileSize: 1000 })) ), "选了 PDF：可以提交");
+  const bigShot = form({ tab: "screenshot", fileName: "a.png", fileSize: 4 * 1024 * 1024 + 1, fileType: "image/png", previewUrl: "blob:x", transcription: "中标方 Delta Supply Inc，合同额 $96,000，数量 4,000 个" });
+  const bigPdf = form({ tab: "pdf", fileName: "a.pdf", fileType: "application/pdf", fileSize: 4 * 1024 * 1024 + 1 });
+  ok(
+    text(form({ tab: "screenshot" })).includes("最多 4 MB") && text(pdf).includes("最多 4 MB") && /disabled=""/.test(submitOf(bigShot)) && /disabled=""/.test(submitOf(bigPdf)) && text(bigPdf).includes("请只留有用的几页，或者把文字粘贴进来"),
+    "截图与 PDF 写明最多 4 MB；超了不能提交，写明怎么办",
+  );
   const bm = p.split('data-testid="research-intake-bookmarklet-box"')[1] ?? "";
   ok(
     text(bm).includes(INTAKE_DIALOG_TEXT.bookmarkletLink) && text(bm).includes("按住拖到浏览器的书签栏") && text(bm).includes("Ctrl+Shift+B") && text(bm).includes("电脑浏览器") && text(bm).includes("不读你在那个网站的登录信息") && !text(bm).includes("cookie"),
