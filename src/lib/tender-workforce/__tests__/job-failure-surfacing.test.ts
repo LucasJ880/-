@@ -145,6 +145,11 @@ console.log("job-failure-surfacing");
   const reviewing = cardView({ job: cardJob("COMPLETED", { synthesisNotGenerated: { stepIndex: 8, stepTitle: "Workforce 执行汇总", reasonZh: "原因", sentenceZh: sngNote } }), latestAnalysisRun: { id: "r1", status: "REVIEW_REQUIRED", summaryText: null, completedAt: null } });
   ok(reviewing.footer.reviewReady && reviewing.footer.synthesisNote === sngNote, "项目卡片：待审阅那一行（分析结果已就绪）下方写「综合汇总未生成」", reviewing.footer);
   const cardSources = read("src/lib/tender-workforce/agent-card-view.ts") + read("src/components/tender-analysis/agent-card.tsx");
+  // 卡片真的把纯函数挑出的句子渲染出来（FIX-18 修订 B3：改写成纯函数用例后补上渲染这一环的保护）
+  const cardTsx = read("src/components/tender-analysis/agent-card.tsx");
+  ok(/\{\s*view\.notes\.map\(\(\w+\) => \([\s\S]{0,400}\{\s*\w+\.text\s*\}/.test(cardTsx), "项目卡片：逐条渲染纯函数给的说明（原因 / 重试句 / 受阻原因）");
+  ok(/\{\s*view\.footer\.synthesisNote\s*\?\s*\([\s\S]{0,300}\{\s*view\.footer\.synthesisNote\s*\}/.test(cardTsx), "项目卡片：渲染「综合汇总未生成」那句");
+  ok(/buildAgentCardView\(\{\s*data,/.test(cardTsx), "项目卡片：显示由 buildAgentCardView 算");
   ok(!/可照常审阅|不影响/.test(cardSources) && !/reasonZh\}/.test(cardSources) && !/reasonZh\b[^;]*\+/.test(cardSources), "项目卡片：不写「可照常审阅」「不影响」，也不自己拼原因文字（卡片与纯函数源码）");
   ok(/\.\.\.projectAgentCardNotes\(v\)/.test(svc), "项目卡片接口：三项说明从已拿到的作业视图转出");
   // 多维审查（G7 复议为 B）：完成通知多一句，只在综合汇总未生成时；alerts.ts 只加这一句

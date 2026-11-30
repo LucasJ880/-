@@ -586,7 +586,8 @@ export function TenderAnalysisPanel({
               {approveHintZh(reviewCounts.pending)}
             </p>
           ) : null}
-          {data.run.status !== "SUPERSEDED" && entry.showLegacyEntry ? (
+          {/* FIX-18：只看纯函数（不再按最新记录已被替代隐藏：…/package 的重新分析不看记录号，最新一条被替代时它是唯一入口） */}
+          {entry.showLegacyEntry ? (
             <button
               type="button"
               disabled={busy}

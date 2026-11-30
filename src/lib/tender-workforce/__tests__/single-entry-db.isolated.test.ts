@@ -40,12 +40,12 @@ function ok(cond: boolean, name: string, detail?: unknown) {
 
 /** 规格里的文案（design D7） */
 const TEXT = {
-  blockedByLegacy: "这个项目已经有一单招标文件分析在进行，进度见本页顶部「招标文件分析」一栏；那一单结束后再点。",
-  orgOn: "AI 数字员工正在分析这个项目（或在等人处理），进度见「AI 数字员工 · 投标分析」卡片；那一单结束后再发起。",
-  orgOff: "AI 数字员工还有一单分析没跑完，跑完后再发起。",
-  startInProgress: "这个项目正有一单分析在启动，过几秒再看。",
+  blockedByLegacy: "这个项目已经有一次招标文件分析在进行，进度见本页顶部「招标文件分析」一栏；那一次分析结束后再点。",
+  orgOn: "AI 数字员工正在分析这个项目（或在等人处理），进度见「AI 数字员工 · 投标分析」卡片；那一次分析结束后再发起。",
+  orgOff: "AI 数字员工还有一次分析没跑完，跑完后再发起。",
+  startInProgress: "这个项目正有一次分析在启动，过几秒再试。",
   legacyOwnActive: "当前分析仍在进行中，请等待完成后再重新分析",
-  workforceDisabled: "Workforce Runtime 未开启，无法启动 AI 分析",
+  workforceDisabled: "你的账号还没开通 AI 数字员工分析，不能在卡片上发起。",
 };
 const LEGACY_VERSION = "tender-auto-analysis-v1";
 const WF_VERSION = "tender-workforce-analysis-v1";
@@ -74,6 +74,9 @@ async function main() {
   const runsRoute = await import("@/app/api/projects/[id]/tender-analysis/runs/route");
   const reanalyzeRoute = await import("@/app/api/projects/[id]/tender-analysis/runs/[runId]/reanalyze/route");
   const filesRoute = await import("@/app/api/projects/[id]/files/route");
+  const { buildPanelEntryView } = await import("../agent-card-view");
+  const { runWithTenderStartLock } = await import("../single-entry");
+  const fsMod = await import("node:fs");
 
   console.log("FIX-18 招标分析只留一个入口 — 隔离库");
   const fxA = await seedWorkforceFixture("fix18a"); // 开了一键分析的组织
@@ -175,6 +178,7 @@ async function main() {
    * 每轮 / 每组之后清掉本项目的分析记录，作业标为已取消（不删行：并发配额的预留按作业号在作业结束时惰性释放，
    * 删掉作业行会让预留一直占着额度到 5 分钟过期）。已取消的作业不在活跃阻断集里。
    */
+  const deleteLegacyRuns = (projectId: string) => db.tenderAnalysisRun.deleteMany({ where: { projectId, analysisVersion: { not: WF_VERSION } } });
   async function resetProject(orgId: string, projectId: string) {
     await db.tenderAnalysisRun.deleteMany({ where: { projectId } });
     await db.agentRun.updateMany({ where: { ...jobWhere(orgId, projectId), status: { notIn: ["completed", "failed", "cancelled"] } }, data: { status: "cancelled" } });
@@ -227,14 +231,20 @@ async function main() {
     return { status: res.status, body: JSON.parse(text) as Record<string, unknown> };
   }
   const agentOf = (r: Res) => (r.body.agent ?? {}) as Record<string, unknown>;
-  const holdLock = (orgId: string, projectId: string, ms: number) =>
-    db.$transaction(
+  /** 另开一个事务拿住发起用的锁 ms 毫秒；acquired 在真正拿到锁时 resolve（从这一刻起计时），done 在事务结束时 resolve */
+  function holdLock(orgId: string, projectId: string, ms: number): { acquired: Promise<void>; done: Promise<void> } {
+    let markAcquired!: () => void;
+    const acquired = new Promise<void>((r) => (markAcquired = r));
+    const done = db.$transaction(
       async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`tender-workforce-start:${orgId}:${projectId}`}))`;
+        markAcquired();
         await sleep(ms);
       },
       { maxWait: 5_000, timeout: ms + 15_000 },
     );
+    return { acquired, done };
+  }
 
   try {
     /* ══════════ 1. 旧管线 PENDING：一键分析开始与重新分析都 409 ══════════ */
@@ -253,6 +263,16 @@ async function main() {
       const lr = await db.tenderAnalysisRun.findUniqueOrThrow({ where: { id: legacy.id }, select: { status: true } });
       ok(lr.status === "PENDING", "1：旧管线记录仍是 PENDING", lr);
       await resetProject(fxA.orgId, p);
+
+      // 作业等人处理、同时旧管线有一单 PENDING：「重新分析」被挡住，等人处理的作业不被取消
+      const pn = await mkProject(fxA.orgId, ownerA.id, "g1b");
+      const waiting = await mkJob(fxA.orgId, ownerA.id, pn, "needs_human");
+      await mkLegacyRun(fxA.orgId, pn, "PENDING");
+      const rn = await agentPost(ownerA, pn, { action: "restart", requestId: randomUUID() });
+      ok(rn.status === 409 && rn.body.code === "ACTIVE_JOB_EXISTS" && rn.body.error === TEXT.blockedByLegacy, "1：作业等人处理、旧管线 PENDING 时「重新分析」返回 409", rn.body);
+      const wj = await jobsOf(fxA.orgId, pn);
+      ok(wj.length === 1 && wj[0].id === waiting && wj[0].status === "needs_human", "1：等人处理的作业没被取消、没有新建作业", wj);
+      await resetProject(fxA.orgId, pn);
     }
 
     /* ══════════ 2. 旧管线 FAILED 待重试：标为已被替代再发起 ══════════ */
@@ -263,17 +283,19 @@ async function main() {
       const f5 = await mkLegacyRun(fxA.orgId, p, "FAILED", { attemptCount: 5 });
       const s = await agentPost(ownerA, p, { action: "start", requestId: randomUUID() });
       ok(s.status === 200 && typeof s.body.jobId === "string", "2：FAILED 尝试 2 次时一键分析发起成功", s.body);
-      const r2 = await db.tenderAnalysisRun.findUniqueOrThrow({ where: { id: f2.id }, select: { status: true, nextAttemptAt: true, leaseOwner: true } });
+      const r2 = await db.tenderAnalysisRun.findUniqueOrThrow({ where: { id: f2.id }, select: { status: true, nextAttemptAt: true } });
       const r5 = await db.tenderAnalysisRun.findUniqueOrThrow({ where: { id: f5.id }, select: { status: true } });
-      ok(r2.status === "SUPERSEDED" && r2.nextAttemptAt === null && r2.leaseOwner === null, "2：那一单变成 SUPERSEDED（清掉下次重试时间与租约），定时任务不再认领", r2);
+      ok(r2.status === "SUPERSEDED" && r2.nextAttemptAt === null, "2：那一单变成 SUPERSEDED、下次重试时间清空，定时任务不再认领", r2);
       ok(r5.status === "FAILED", "2：尝试 5 次的失败记录不动", r5);
       await resetProject(fxA.orgId, p);
 
       const p2 = await mkProject(fxA.orgId, ownerA.id, "g2b");
       const f = await mkLegacyRun(fxA.orgId, p2, "FAILED", { attemptCount: 2 });
-      await db.tenderAnalysisRun.update({ where: { id: f.id }, data: { status: "EXTRACTING" } }); // 定时任务刚认领
+      // 发起之前定时任务已经认领（EXTRACTING）：被锁内第一步的「旧管线在跑」预检挡住。
+      // 「标记那一下才被认领」的交错见 single-entry.test.ts 的假事务用例与源码断言
+      await db.tenderAnalysisRun.update({ where: { id: f.id }, data: { status: "EXTRACTING" } });
       const s2 = await agentPost(ownerA, p2, { action: "start", requestId: randomUUID() });
-      ok(s2.status === 409 && s2.body.code === "ACTIVE_JOB_EXISTS" && s2.body.error === TEXT.blockedByLegacy, "2：那一单已被定时任务认领（EXTRACTING）时返回 409", s2.body);
+      ok(s2.status === 409 && s2.body.code === "ACTIVE_JOB_EXISTS" && s2.body.error === TEXT.blockedByLegacy, "2：预检——那一单在发起前已被定时任务认领（EXTRACTING）时返回 409", s2.body);
       ok((await jobsOf(fxA.orgId, p2)).length === 0, "2：被挡住时不建作业");
       await resetProject(fxA.orgId, p2);
     }
@@ -351,7 +373,7 @@ async function main() {
     {
       const p = await mkProject(fxA.orgId, ownerA.id, "g5");
       const holder6 = holdLock(fxA.orgId, p, 6_000);
-      await sleep(400);
+      await holder6.acquired;
       const during = await agentGet(ownerA, p);
       ok(agentOf(during).starting === true, "5：另一个事务拿住发起用的锁时，卡片接口 starting=true", agentOf(during));
       const t0 = Date.now();
@@ -360,10 +382,10 @@ async function main() {
         pkgPost(ownerA, p, "reanalyze"),
         pkgPost(ownerA, p, "enqueue"),
       ]);
-      await holder6;
+      await holder6.done;
       const elapsed6 = Date.now() - t0;
       ok(
-        three6.every((r) => r.status === 200 || r.status === 409) && elapsed6 >= 5_000,
+        three6.length === 3 && three6.every((r) => r.status === 200 || r.status === 409) && elapsed6 >= 5_000,
         `5：拿住 6 秒时三个入口在锁释放后照常判定，没有 500（${elapsed6} ms；${three6.map((r) => r.status).join("/")}）`,
         three6.map((r) => [r.status, r.body.code, r.body.error]),
       );
@@ -373,7 +395,7 @@ async function main() {
       await resetProject(fxA.orgId, p);
 
       const holder12 = holdLock(fxA.orgId, p, 12_000);
-      await sleep(400);
+      await holder12.acquired;
       const t1 = Date.now();
       const [wf, re, en] = await Promise.all([
         agentPost(ownerA, p, { action: "start", requestId: randomUUID() }),
@@ -381,17 +403,29 @@ async function main() {
         pkgPost(ownerA, p, "enqueue"),
       ]);
       const elapsed12 = Date.now() - t1;
-      await holder12;
+      await holder12.done;
       ok(wf.status === 409 && wf.body.code === "ACTIVE_JOB_EXISTS" && wf.body.error === TEXT.startInProgress, "5：拿住 12 秒时一键分析开始返回 409 / ACTIVE_JOB_EXISTS / 「正在启动」", wf.body);
       ok(re.status === 409 && re.body.code === "ACTIVE_RUN_EXISTS" && re.body.error === TEXT.startInProgress, "5：拿住 12 秒时旧管线重新分析返回 409 / ACTIVE_RUN_EXISTS / 「正在启动」", re.body);
       ok(en.status === 409 && en.body.code === "ACTIVE_RUN_EXISTS" && en.body.error === TEXT.startInProgress, "5：拿住 12 秒时旧管线入队返回 409 / ACTIVE_RUN_EXISTS / 「正在启动」", en.body);
       ok(
-        [wf.ms, re.ms, en.ms].every((ms) => ms >= 9_000 && ms < 11_900),
+        [wf.ms, re.ms, en.ms].every((ms) => ms >= 9_000 && ms < 11_000),
         `5：三者都在约 10 秒时返回（${[wf.ms, re.ms, en.ms].join(" / ")} ms，总 ${elapsed12} ms）`,
       );
       const tot = await inFlightTotal(fxA.orgId, p);
       ok(tot.total === 0 && (await legacyRunsOf(p)).length === 0, "5：等锁超时没有新建任何记录", tot);
       await resetProject(fxA.orgId, p);
+
+      // 持锁回调里抛出的普通错误，消息里含「lock timeout」字样也原样抛出（不当成等锁超时）
+      const plain = new Error("upstream service lock timeout, please retry");
+      let thrown: unknown = null;
+      try {
+        await runWithTenderStartLock(fxA.orgId, p, async () => {
+          throw plain;
+        });
+      } catch (e) {
+        thrown = e;
+      }
+      ok(thrown === plain, "5：持锁回调里消息含「lock timeout」的普通错误原样抛出，不回「正在启动」");
     }
 
     /* ══════════ 6. canStart / agentCardEnabled / 名单外的人 403 / 文件提示 ══════════ */
@@ -429,7 +463,28 @@ async function main() {
         `6：「还没纳入」的 N 与 FIX-13 覆盖计数一致（N=${hint?.count}，覆盖 ${coverage.eligible}-${coverage.analyzed}）`,
         { hint, coverage: { eligible: coverage.eligible, analyzed: coverage.analyzed } },
       );
+      // 投标包 AI 体验关着：「还没纳入」不算；从没有过一键分析作业、文件包已就绪 → 按代码落到 ready
+      process.env.TENDER_PACKAGE_AI_EXPERIENCE_ENABLED = "0";
+      const hintOff = agentOf(await agentGet(ownerA, p2)).packageHint;
+      process.env.TENDER_PACKAGE_AI_EXPERIENCE_ENABLED = "1";
+      ok(JSON.stringify(hintOff) === JSON.stringify({ kind: "ready" }), "6：投标包 AI 体验关着时不出「还没纳入」；没有过作业、文件就绪 → ready", hintOff);
       await resetProject(fxA.orgId, p2);
+
+      // 反例：旧管线有一单在跑 → null；有过一张已完成的作业、文件就绪、没有记录 → null；最新记录已纳入全部文件、没有作业 → ready
+      const p3 = await mkProject(fxA.orgId, ownerA.id, "g6c");
+      await mkLegacyRun(fxA.orgId, p3, "PENDING");
+      ok(agentOf(await agentGet(ownerA, p3)).packageHint === null, "6：旧管线有一单在跑时不出文件提示（null）");
+      await resetProject(fxA.orgId, p3);
+      const p4 = await mkProject(fxA.orgId, ownerA.id, "g6d");
+      await mkJob(fxA.orgId, ownerA.id, p4, "completed");
+      ok(agentOf(await agentGet(ownerA, p4)).packageHint === null, "6：有过一张已完成的作业、文件就绪时不出「文件已就绪」（null）");
+      await resetProject(fxA.orgId, p4);
+      const p5 = await mkProject(fxA.orgId, ownerA.id, "g6e", 0);
+      const e1 = await mkDoc(p5, "RFP main.pdf");
+      const e2 = await mkDoc(p5, "Addendum 1.pdf");
+      await mkLegacyRun(fxA.orgId, p5, "REVIEW_REQUIRED", { documentIds: [e1.id, e2.id] });
+      ok(JSON.stringify(agentOf(await agentGet(ownerA, p5)).packageHint) === JSON.stringify({ kind: "ready" }), "6：最新记录已纳入全部能读的文件、没有作业 → ready（不出「还没纳入」）");
+      await resetProject(fxA.orgId, p5);
     }
 
     /* ══════════ 7. 开了一键分析的组织：上传后不自动发起（做法 B） ══════════ */
@@ -490,6 +545,9 @@ async function main() {
     {
       const p = await mkProject(fxB.orgId, ownerB.id, "g9");
       await mkJob(fxB.orgId, ownerB.id, p, "needs_human");
+      const ae = await pkgPost(ownerB, p, "enqueue");
+      ok(ae.status === 200 && ae.body.enqueued === true, "9：作业等人处理时旧管线入队照常新建", ae.body);
+      await deleteLegacyRuns(p);
       const a = await pkgPost(ownerB, p, "reanalyze");
       const ar = await legacyRunsOf(p);
       ok(a.status === 200 && ar.length === 1 && ar[0].status === "PENDING", "9：作业等人处理时旧管线重新分析照常新建 PENDING", a.body);
@@ -498,13 +556,18 @@ async function main() {
       const p2 = await mkProject(fxB.orgId, ownerB.id, "g9b");
       const queuedJob = await mkJob(fxB.orgId, ownerB.id, p2, "queued");
       const b = await pkgPost(ownerB, p2, "reanalyze");
-      ok(b.status === 409 && b.body.code === "ACTIVE_RUN_EXISTS" && b.body.error === TEXT.orgOff && !b.text.includes(queuedJob), "9：作业排队时返回 409 / ACTIVE_RUN_EXISTS / 组织关着那句", b.body);
+      const be = await pkgPost(ownerB, p2, "enqueue");
+      ok(b.status === 409 && b.body.code === "ACTIVE_RUN_EXISTS" && b.body.error === TEXT.orgOff && !b.text.includes(queuedJob), "9：作业排队时重新分析返回 409 / ACTIVE_RUN_EXISTS / 组织关着那句", b.body);
+      ok(be.status === 409 && be.body.code === "ACTIVE_RUN_EXISTS" && be.body.error === TEXT.orgOff && !be.text.includes(queuedJob), "9：作业排队时入队同样 409 / 组织关着那句", be.body);
       ok((await legacyRunsOf(p2)).length === 0, "9：被挡住时不新建");
       await resetProject(fxB.orgId, p2);
 
       const p3 = await mkProject(fxB.orgId, ownerB.id, "g9c");
       const doneJob = await mkJob(fxB.orgId, ownerB.id, p3, "completed");
       await mkLegacyRun(fxB.orgId, p3, "AGENT_ANALYZING", { analysisVersion: WF_VERSION, idempotencyKey: `tender-workforce:v1:${doneJob}` });
+      const ce = await pkgPost(ownerB, p3, "enqueue");
+      ok(ce.status === 200 && ce.body.enqueued === true, "9：作业已完成、领域记录停在「分析中」时旧管线入队照常新建", ce.body);
+      await deleteLegacyRuns(p3);
       const c = await pkgPost(ownerB, p3, "reanalyze");
       const cr = await legacyRunsOf(p3);
       ok(c.status === 200 && cr.length === 1 && cr[0].status === "PENDING", "9：作业已完成、领域记录停在「分析中」时旧入口照常新建", c.body);
@@ -538,6 +601,33 @@ async function main() {
       const newRun = typeof re.body.runId === "string" ? await db.tenderAnalysisRun.findUnique({ where: { id: re.body.runId }, select: { status: true } }) : null;
       const old = await db.tenderAnalysisRun.findUniqueOrThrow({ where: { id: wfReview.id }, select: { status: true } });
       ok(re.status === 200 && newRun?.status === "PENDING" && old.status === "SUPERSEDED", "11：名单外的人点「重新分析当前投标文件包」→ 新建 PENDING，一键分析的待审结果变成 SUPERSEDED", { re: re.body, old });
+      await resetProject(fxA.orgId, p);
+    }
+
+    /* ══════════ 12. 最新记录已被替代时，账号没开通的人仍有旧入口（修订 A3，复现自审查探针） ══════════ */
+    console.log("\n[12 最新记录已被替代时旧入口照常]");
+    {
+      const p = await mkProject(fxA.orgId, ownerA.id, "g12");
+      await mkLegacyRun(fxA.orgId, p, "FAILED", { attemptCount: 1 });
+      const started = await agentPost(ownerA, p, { action: "start", requestId: randomUUID() });
+      const jobId = typeof started.body.jobId === "string" ? started.body.jobId : "";
+      const cancelled = await agentPost(ownerA, p, { action: "cancel", jobId });
+      ok(started.status === 200 && cancelled.status === 200, "12：能用卡片发起的人发起（旧管线失败待重试那一单被替代），作业在排队时就被取消", [started.body, cancelled.body]);
+      const list = await runsLatest(adminA, p);
+      const latestStatus = (list.body.run as { status?: string } | null)?.status;
+      ok(latestStatus === "SUPERSEDED" && list.body.agentCardEnabled === true, "12：这时面板读到的最新一条记录是 SUPERSEDED", list.body);
+      const adminCard = agentOf(await agentGet(adminA, p));
+      const entry = buildPanelEntryView({ listState: "loaded", agentCardEnabled: true, cardReport: adminCard.canStart === true, hasCard: true });
+      ok(adminCard.canStart === false && entry.showLegacyEntry === true, "12：账号没开通的人：卡片不能发起，纯函数给出显示旧入口", { canStart: adminCard.canStart, entry });
+      const panelSrc = fsMod
+        .readFileSync("src/components/tender-analysis/analysis-panel.tsx", "utf8")
+        .replace(/\{\/\*[\s\S]*?\*\/\}/g, "")
+        .replace(/\s+/g, " ");
+      const reanalyzeGuard = /\{([^{}]*)\? \( <button(?:(?!<\/button>)[^])*重新分析当前投标文件包 <\/button> \) : null\}/.exec(panelSrc)?.[1]?.trim();
+      ok(reanalyzeGuard === "entry.showLegacyEntry", "12：面板「重新分析当前投标文件包」的显示条件只有纯函数结果（最新记录是 SUPERSEDED 时照常显示）", reanalyzeGuard);
+      const re = await pkgPost(adminA, p, "reanalyze");
+      const pending = (await legacyRunsOf(p)).filter((r) => r.status === "PENDING");
+      ok(re.status === 200 && pending.length === 1, "12：账号没开通的人点它照常新建一条 PENDING", re.body);
       await resetProject(fxA.orgId, p);
     }
   } finally {

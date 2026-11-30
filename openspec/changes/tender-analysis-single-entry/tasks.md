@@ -54,7 +54,7 @@
 ## 4. 卡片与面板
 
 - [x] 4.1 新增纯函数 `src/lib/tender-workforce/agent-card-view.ts`（D11），并改卡片 `agent-card.tsx`。
-  - 纯函数覆盖：状态行、说明、按钮、文件提示、「正在启动…」、「上一单已取消，新的分析没能启动」、过不了用户级开关时的那一行；面板这一侧的 D2 表（旧入口、空态说明、「还没纳入」那句）；FIX-20 已加的重试句、受阻句、「综合汇总未生成」那句逐字搬进来。
+  - 纯函数覆盖：状态行、说明、按钮、文件提示、「正在启动…」、「上一次分析已取消，新的分析没能启动」、过不了用户级开关时的那一行（有一次分析在跑时换一句）；面板这一侧的 D2 表（旧入口、空态说明、「还没纳入」那句）；FIX-20 已加的重试句、受阻句、「综合汇总未生成」那句逐字搬进来。
   - 卡片改动：
     - 只调用这个纯函数；
     - 点下去即进入正在启动，读到作业号等于请求返回的作业号时结束；
@@ -94,9 +94,9 @@
     - GATE 六条的结论：已定（按推荐，Lucas 2026-11-22 授权），第 1 条 B、第 2 条 ①、第 3 条改 409 码值不变、第 4 条停掉重试、第 5 条照常显示、第 6 条 A；
     - 「没有开关，合并即在生产生效」：不加开关，部署后两条流程立刻互斥，开了一键分析的组织上传后立刻不再自动发起，卡片与面板立刻按新规则显示；部署前已在并行跑的两单不回头处理；要撤回只能 revert 本 PR；
     - 「合并后要人做的事」（design「Migration Plan」四步照写）：
-      - 查开关的生产值：有 Vercel 环境变量读权限的人（Lucas 指定）只读 `TENDER_WORKFORCE_ANALYSIS_ENABLED` 与组织名单、`TENDER_AUTO_PACKAGE_ANALYSIS_ENABLED`、`WORKFORCE_RUNTIME_ENABLED` 与三个名单，结果贴回报告；
+      - 查开关的生产值：有 Vercel 环境变量读权限的人（Lucas 指定）只读 `TENDER_WORKFORCE_ANALYSIS_ENABLED` 与组织名单、`TENDER_AUTO_PACKAGE_ANALYSIS_ENABLED`、`TENDER_PACKAGE_AI_EXPERIENCE_ENABLED` 与组织名单、`WORKFORCE_RUNTIME_ENABLED` 与三个名单；报告只写开 / 关与名单条数，名单交 Lucas；
       - 通知：名单就是读出的一键分析组织，Lucas 定由谁用既有渠道说一次「上传后不再自动分析，请在卡片上点「开始 AI 分析」」，系统不发邮件；
-      - 只读查询：部署后交 Lucas 跑 `docs/acceptance/fix-18/prod-check.sql`，结果原样贴回报告；
+      - 只读查询：部署后交 Lucas 跑 `docs/acceptance/fix-18/prod-check.sql`；报告只写跑的日期、各段行数，带项目号或用户号的名单直接交 Lucas，不进 git（照 FIX-24 先例）；
       - 要重新分析的项目名单与谁来点：本次不改分析内容，不整批重新分析；第 1、2 条查出的项目按项目去重交 Lucas 定哪些重新分析，项目负责人在「招标要求」页点（能用卡片发起的人点卡片「重新分析」，其他人与没开一键分析的组织点「重新分析当前投标文件包」）；
     - 「没开一键分析的组织」例外的实测（面板加载期间与加载后、两个旧入口同时发起）；
     - 与 FIX-20 的卡片文案迁移、与 FIX-13 接线断言的改写；
@@ -108,7 +108,7 @@
     - 查招投标作业 AgentRun：`metadata.requestId` 是 UUID 的是卡片发起的，以 `auto-enqueue:` 开头的是自动入队；再看 `createdAt`、`metadata.initiatedByUserId`；
     - 查 Vercel 日志：16:27 前后的 `POST /api/projects/<id>/tender-analysis/package`（看 action）、`POST …/tender-analysis/agent`、`POST …/files`，以及 `[tender-auto-analysis] auto-enqueue outcome` 日志行。
   - `docs/acceptance/fix-18/prod-check.sql`：`BEGIN READ ONLY` 开头、`ROLLBACK` 结尾，中间只有 SELECT，按 design「Migration Plan」第 3 步写三条：
-    1. 部署时同一项目两条流程都有进行中的单（非一键分析版本、PENDING / EXTRACTING / ANALYZING 的 `TenderAnalysisRun`，与同一项目处于活跃阻断集的招投标作业 `AgentRun`）；
+    1. 部署时同一项目两条流程都有进行中的单（只输出项目号，不输出项目名；非一键分析版本、PENDING / EXTRACTING / ANALYZING 的 `TenderAnalysisRun`，与同一项目处于活跃阻断集的招投标作业 `AgentRun`）；
     2. 同一项目有两份及以上 REVIEW_REQUIRED 的 `TenderAnalysisRun`；
     3. 16:27 那个项目前后的 `TenderAnalysisRun` 与招投标作业（上面核实方法的前两条）。
   - `docs/QINGYAN_MUSE_BRIDGE_TASKFLOW.md`：FIX 序列里加 FIX-18 一行，状态 `[~]`。同时登记 7 条后续任务，各一行，编号写「待定」，状态 `[ ]`：

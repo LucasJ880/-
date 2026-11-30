@@ -44,22 +44,25 @@ export const LEGACY_RETRY_MAX_ATTEMPTS = 5;
 export const SINGLE_ENTRY_TEXT = {
   /** 一键分析被旧管线挡住（卡片发起，409 ACTIVE_JOB_EXISTS） */
   blockedByLegacy:
-    "这个项目已经有一单招标文件分析在进行，进度见本页顶部「招标文件分析」一栏；那一单结束后再点。",
+    "这个项目已经有一次招标文件分析在进行，进度见本页顶部「招标文件分析」一栏；那一次分析结束后再点。",
   /** 旧管线被一键分析挡住，组织开着一键分析 */
   blockedByWorkforceOrgOn:
-    "AI 数字员工正在分析这个项目（或在等人处理），进度见「AI 数字员工 · 投标分析」卡片；那一单结束后再发起。",
+    "AI 数字员工正在分析这个项目（或在等人处理），进度见「AI 数字员工 · 投标分析」卡片；那一次分析结束后再发起。",
   /** 旧管线被一键分析挡住，组织关了一键分析（卡片不显示，不能指向卡片） */
-  blockedByWorkforceOrgOff: "AI 数字员工还有一单分析没跑完，跑完后再发起。",
+  blockedByWorkforceOrgOff: "AI 数字员工还有一次分析没跑完，跑完后再发起。",
   /** 等锁超过 10 秒 */
-  startInProgress: "这个项目正有一单分析在启动，过几秒再看。",
+  startInProgress: "这个项目正有一次分析在启动，过几秒再试。",
 } as const;
 
 /** 开了一键分析的组织上传后不自动发起（做法 B）时给的说明（原因码 agent_card_manual） */
 export const AGENT_CARD_MANUAL_MESSAGE =
   "已开通 AI 数字员工分析：上传后不自动分析，请在「AI 数字员工 · 投标分析」卡片上发起";
 
-/** 过不了用户级开关时一键分析的 403 文案（建作业里的同一句，见 trigger-service.ts） */
-export const WORKFORCE_DISABLED_MESSAGE = "Workforce Runtime 未开启，无法启动 AI 分析";
+/**
+ * 过不了用户级开关时一键分析发起的 403 文案（FIX-18 新加的提前判定用；码值仍是 WORKFORCE_DISABLED）。
+ * 建作业里那次判定（src/lib/workforce-runtime/job.ts）原有的「Workforce Runtime 未开启，无法启动 AI 分析」不动。
+ */
+export const WORKFORCE_DISABLED_MESSAGE = "你的账号还没开通 AI 数字员工分析，不能在卡片上发起。";
 
 function includes(list: readonly string[], v: string | null | undefined): boolean {
   return typeof v === "string" && list.includes(v);

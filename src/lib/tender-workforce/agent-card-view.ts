@@ -58,8 +58,10 @@ export const AGENT_CARD_TEXT = {
   cancelled: "上次 AI 分析已取消",
   failed: "上次 AI 分析未完成",
   starting: "正在启动…",
-  startFailedAfterCancel: "上一单已取消，新的分析没能启动",
+  startFailedAfterCancel: "上一次分析已取消，新的分析没能启动",
   accountNotEnabled: "你的账号还没开通 AI 数字员工分析，请用本页下方的分析按钮",
+  /** 有一次分析正在排队、分析中、等人处理或正在启动时（这时旧按钮会被挡住） */
+  accountNotEnabledWhileBusy: "你的账号还没开通 AI 数字员工分析。这次分析结束或被取消后，可以用本页下方的分析按钮。",
   packageReady: "文件已就绪，点「开始 AI 分析」",
   reviewReady: "分析结果已就绪，请在下方审阅确认",
   organizing: "正在整理分析记录…",
@@ -72,8 +74,8 @@ export const AGENT_CARD_TEXT = {
 export const PANEL_EMPTY_TEXT = {
   /** 没开一键分析、或不能用卡片发起：原句 */
   legacy: "暂无分析记录。可对当前项目已上传的投标 PDF 包发起分析（无需重新上传）。",
-  /** 能用卡片发起 */
-  card: "暂无分析记录。请在上方「AI 数字员工 · 投标分析」卡片上发起分析。",
+  /** 能用卡片发起（不看卡片当前状态：卡片可能已在排队或正在启动） */
+  card: "暂无分析记录。分析在上方「AI 数字员工 · 投标分析」卡片上发起，完成后结果显示在这里。",
   /** 还不知道该显示哪个入口 */
   plain: "暂无分析记录。",
 } as const;
@@ -217,9 +219,15 @@ export function buildAgentCardView(input: AgentCardViewInput): AgentCardView {
   if (fileHint) {
     notes.push({ key: "file-hint", text: fileHint, tone: data.packageHint?.kind === "not_yet_analyzed" ? "warn" : "muted" });
   }
-  // design D3：过不了用户级开关的人只看状态，不给发起按钮
+  // design D3：过不了用户级开关的人只看状态，不给发起按钮；有一次分析在排队 / 分析中 / 等人处理 / 正在启动时，
+  // 旧按钮会被挡住，所以不叫他们现在去点，改说这次分析结束或被取消后再用
   if (!canStart) {
-    notes.push({ key: "account", text: AGENT_CARD_TEXT.accountNotEnabled, tone: "muted" });
+    const busy = starting || isActive || job?.status === "NEEDS_YOU";
+    notes.push({
+      key: "account",
+      text: busy ? AGENT_CARD_TEXT.accountNotEnabledWhileBusy : AGENT_CARD_TEXT.accountNotEnabled,
+      tone: "muted",
+    });
   }
 
   let startButton: AgentCardView["startButton"] = null;

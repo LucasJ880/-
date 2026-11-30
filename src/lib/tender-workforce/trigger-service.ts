@@ -233,7 +233,7 @@ export async function startTenderWorkforceAnalysis(input: {
               : ("CREATE_FAILED" as const),
           error:
             created.error === "WORKFORCE_RUNTIME_DISABLED"
-              ? WORKFORCE_DISABLED_MESSAGE
+              ? "Workforce Runtime 未开启，无法启动 AI 分析"
               : `启动失败：${created.error}`,
         };
       }

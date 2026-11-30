@@ -185,9 +185,9 @@ for (const c of reFail) {
 
 // —— FIX-18：一键分析在跑 / 等锁超时 / 开了一键分析的组织上传后不自动发起 ——
 {
-  const ORG_ON = "AI 数字员工正在分析这个项目（或在等人处理），进度见「AI 数字员工 · 投标分析」卡片；那一单结束后再发起。";
-  const ORG_OFF = "AI 数字员工还有一单分析没跑完，跑完后再发起。";
-  const STARTING = "这个项目正有一单分析在启动，过几秒再看。";
+  const ORG_ON = "AI 数字员工正在分析这个项目（或在等人处理），进度见「AI 数字员工 · 投标分析」卡片；那一次分析结束后再发起。";
+  const ORG_OFF = "AI 数字员工还有一次分析没跑完，跑完后再发起。";
+  const STARTING = "这个项目正有一次分析在启动，过几秒再试。";
   const wfDefault = normalizeEnqueueResult({ enqueued: false, reason: "workforce_active" } as EnqueuePackageResult);
   ok(
     wfDefault.ok === false && wfDefault.code === "ACTIVE_RUN_EXISTS" && wfDefault.httpStatus === 409 && wfDefault.message === ORG_ON,

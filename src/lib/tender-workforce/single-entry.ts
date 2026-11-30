@@ -23,6 +23,7 @@ import { isTenderWorkforceAnalysisEnabled } from "./flags";
 import { TENDER_AGENT_RUN_STATUS, TENDER_WORKFORCE_ANALYSIS_VERSION } from "./analysis-run-service";
 import {
   decideWorkforceBlocking,
+  isLegacyRunInFlight,
   isLegacyRunRetryPending,
   jobIdFromWorkforceIdempotencyKey,
   LEGACY_IN_FLIGHT_STATUSES,
@@ -53,13 +54,18 @@ export function tenderJobWhere(orgId: string, projectId: string): Prisma.AgentRu
   };
 }
 
-/** 数据库报的是不是等锁超时（SQLSTATE 55P03 lock_not_available） */
+/**
+ * 数据库报的是不是等锁超时（SQLSTATE 55P03 lock_not_available）。
+ * 原生查询的错误带 meta.code；Prisma 模型 API 的 PrismaClientUnknownRequestError 只在消息里带 55P03 或 Postgres 原文，
+ * 所以消息也要认，但只认 55P03 与原文「canceling statement due to lock timeout」，消息里别处出现「lock timeout」字样的错误原样抛出。
+ * 持锁事务里等行锁超过 10 秒（lock_timeout 对整个事务生效）也是 55P03，同样回「正在启动」。
+ */
 export function isLockTimeoutError(e: unknown): boolean {
   if (!e || typeof e !== "object") return false;
   const meta = (e as { meta?: { code?: unknown } }).meta;
   if (meta && meta.code === "55P03") return true;
   const message = e instanceof Error ? e.message : String((e as { message?: unknown }).message ?? "");
-  return /\b55P03\b|lock timeout/i.test(message);
+  return /\b55P03\b|canceling statement due to lock timeout/.test(message);
 }
 
 export type TenderStartLockResult<T> = { ok: true; value: T } | { ok: false; reason: "lock_timeout" };
@@ -122,9 +128,10 @@ export async function hasLegacyRunInFlight(client: Client, orgId: string, projec
       analysisVersion: { not: TENDER_WORKFORCE_ANALYSIS_VERSION },
       status: { in: [...LEGACY_IN_FLIGHT_STATUSES] },
     },
-    select: { id: true },
+    select: { status: true, analysisVersion: true },
   });
-  return Boolean(row);
+  // 查询条件与纯判定同一口径；返回前再按纯判定确认（单测测的就是这里用的判定）
+  return row ? isLegacyRunInFlight(row, TENDER_WORKFORCE_ANALYSIS_VERSION) : false;
 }
 
 /**

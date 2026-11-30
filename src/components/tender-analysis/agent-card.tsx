@@ -53,7 +53,8 @@ const TONE_CLASS: Record<CardTone, string> = {
 
 const NOTE_TONE_CLASS: Record<CardNoteTone, string> = {
   muted: "text-muted",
-  warn: "text-amber-600",
+  // 白底上 amber-600 对比度约 3:1，小字看不清；用 amber-700
+  warn: "text-amber-700",
 };
 
 /** 与既有测试锚点保持一致的 data-testid */
@@ -79,10 +80,15 @@ export function TenderAnalysisAgentCard({ projectId, onAnalysisFinished, onCanSt
   const [data, setData] = useState<AgentCardPayload | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  // FIX-18：点下去之后、读到请求返回的那张作业之前，卡片显示「正在启动…」
+  // FIX-18：点下去之后、请求成功后第一次读到卡片数据之前，卡片显示「正在启动…」（建单还没完成的情形由接口的 starting 覆盖）
   const [clientStarting, setClientStarting] = useState(false);
-  const [expectedJobId, setExpectedJobId] = useState<string | null>(null);
   const [startError, setStartError] = useState<{ message: string; jobId: string | null } | null>(null);
+  // 每次读取的序号；发起请求成功时记下当时的序号，之后开始的任何一次读取成功都结束「正在启动」
+  // （请求成功前就已发出的轮询读取不算，免得读到旧数据就结束）
+  const loadSeqRef = useRef(0);
+  const endStartingAfterSeqRef = useRef<number | null>(null);
+  // 当前正在显示的作业号：发起失败后重新读取也失败时，失败原因挂在它上面（照样显示）
+  const shownJobIdRef = useRef<string | null>(null);
   // 同一次"启动意图"内保持稳定（双击共享同一 requestId → 服务端幂等）；
   // 到达终态后重置，允许下一次「重新分析」
   const requestIdRef = useRef<string>(newRequestId());
@@ -96,6 +102,7 @@ export function TenderAnalysisAgentCard({ projectId, onAnalysisFinished, onCanSt
   const reportCanStart = useCallback((canStart: boolean) => reportRef.current?.(canStart), []);
 
   const load = useCallback(async (): Promise<AgentCardPayload | null> => {
+    const seq = ++loadSeqRef.current;
     try {
       const res = await apiFetch(`/api/projects/${projectId}/tender-analysis/agent`);
       if (!res.ok) {
@@ -106,6 +113,11 @@ export function TenderAnalysisAgentCard({ projectId, onAnalysisFinished, onCanSt
       // 回报在任何提前返回之前（enabled=false 时回报 false）
       reportCanStart(cardCanStartReport(body.agent));
       setData(body.agent);
+      const endAfter = endStartingAfterSeqRef.current;
+      if (endAfter !== null && seq > endAfter) {
+        endStartingAfterSeqRef.current = null;
+        setClientStarting(false);
+      }
       return body.agent;
     } catch {
       reportCanStart(false);
@@ -127,13 +139,9 @@ export function TenderAnalysisAgentCard({ projectId, onAnalysisFinished, onCanSt
     return () => clearInterval(timer);
   }, [view.poll, load]);
 
-  // 读到请求返回的那张作业，「正在启动」结束
   useEffect(() => {
-    if (clientStarting && expectedJobId && data?.job?.jobId === expectedJobId) {
-      setClientStarting(false);
-      setExpectedJobId(null);
-    }
-  }, [clientStarting, expectedJobId, data]);
+    shownJobIdRef.current = data?.job?.jobId ?? null;
+  }, [data]);
 
   // 终态通知父级刷新结果 + 重置 requestId
   useEffect(() => {
@@ -148,11 +156,10 @@ export function TenderAnalysisAgentCard({ projectId, onAnalysisFinished, onCanSt
 
   const start = async (restart: boolean) => {
     setClientStarting(true);
-    setExpectedJobId(null);
+    endStartingAfterSeqRef.current = null;
     setStartError(null);
     setActionError(null);
     let failure: string | null = null;
-    let createdJobId: string | null = null;
     try {
       const res = await apiFetch(`/api/projects/${projectId}/tender-analysis/agent`, {
         method: "POST",
@@ -162,29 +169,23 @@ export function TenderAnalysisAgentCard({ projectId, onAnalysisFinished, onCanSt
       const body = (await res.json().catch(() => ({}))) as { error?: string; jobId?: string };
       if (!res.ok) {
         failure = body.error ?? "操作失败，请稍后重试";
-      } else if (body.jobId) {
-        createdJobId = body.jobId;
-        setExpectedJobId(body.jobId);
       } else {
-        setClientStarting(false);
+        // 请求成功：之后任何一次读取成功都结束「正在启动」（不论读到的作业号是不是这次返回的那个）
+        endStartingAfterSeqRef.current = loadSeqRef.current;
       }
     } catch {
       failure = "操作失败，请稍后重试";
     }
     if (failure !== null) {
-      // 发起失败后也重新读取：旧单可能已被取消（design D10）
+      // 发起失败后也重新读取：上一次分析可能已被取消（design D10）
       setClientStarting(false);
       const latest = await load();
-      setStartError({ message: failure, jobId: latest?.job?.jobId ?? null });
+      // 重新读取也失败时，失败原因挂在当前正在显示的作业上（没有作业时为 null），照样显示
+      setStartError({ message: failure, jobId: latest ? (latest.job?.jobId ?? null) : shownJobIdRef.current });
       return;
     }
-    const latest = await load();
-    // 读到的已是别人更新的一单（不是这次请求返回的作业）时也结束「正在启动」，免得一直停在这里；
-    // 读失败时保持「正在启动」并按 8 秒轮询
-    if (createdJobId && latest?.job && latest.job.jobId !== createdJobId) {
-      setClientStarting(false);
-      setExpectedJobId(null);
-    }
+    // 读失败时保持「正在启动」并按 8 秒轮询，下一次读取成功就结束
+    await load();
   };
 
   const cancel = async () => {

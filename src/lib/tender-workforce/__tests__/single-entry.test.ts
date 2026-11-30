@@ -74,10 +74,10 @@ async function main() {
   if (rules) {
     const T = rules.SINGLE_ENTRY_TEXT;
     ok(
-      T.blockedByLegacy === "这个项目已经有一单招标文件分析在进行，进度见本页顶部「招标文件分析」一栏；那一单结束后再点。" &&
-        T.blockedByWorkforceOrgOn === "AI 数字员工正在分析这个项目（或在等人处理），进度见「AI 数字员工 · 投标分析」卡片；那一单结束后再发起。" &&
-        T.blockedByWorkforceOrgOff === "AI 数字员工还有一单分析没跑完，跑完后再发起。" &&
-        T.startInProgress === "这个项目正有一单分析在启动，过几秒再看。",
+      T.blockedByLegacy === "这个项目已经有一次招标文件分析在进行，进度见本页顶部「招标文件分析」一栏；那一次分析结束后再点。" &&
+        T.blockedByWorkforceOrgOn === "AI 数字员工正在分析这个项目（或在等人处理），进度见「AI 数字员工 · 投标分析」卡片；那一次分析结束后再发起。" &&
+        T.blockedByWorkforceOrgOff === "AI 数字员工还有一次分析没跑完，跑完后再发起。" &&
+        T.startInProgress === "这个项目正有一次分析在启动，过几秒再试。",
       "四句文案与 design D7 一字不差",
     );
     const blocking = ["queued", "acknowledged", "planning", "planned", "running", "executing", "verifying", "repairing", "awaiting_approval", "needs_human"];
@@ -132,6 +132,45 @@ async function main() {
       rules.AGENT_CARD_MANUAL_MESSAGE === "已开通 AI 数字员工分析：上传后不自动分析，请在「AI 数字员工 · 投标分析」卡片上发起",
       "做法 B 的说明与 design D9 一字不差",
     );
+    ok(rules.WORKFORCE_DISABLED_MESSAGE === "你的账号还没开通 AI 数字员工分析，不能在卡片上发起。", "提前判定的 403 是白话（A7），码值仍是 WORKFORCE_DISABLED");
+    ok(
+      Object.values(T).every((s) => !/一单|上一单|那一单|过几秒再看/.test(s)),
+      "新文案里不用「一单 / 那一单」，「过几秒再试」",
+    );
+    ok(
+      JSON.stringify([...rules.LEGACY_IN_FLIGHT_STATUSES]) === JSON.stringify(["PENDING", "EXTRACTING", "ANALYZING"]),
+      "旧管线在跑的状态常量是 PENDING / EXTRACTING / ANALYZING（生产查询与纯判定共用）",
+    );
+  }
+
+  /* ══════════ 1b. single-entry.ts：等锁超时判定、停掉失败待重试（假事务） ══════════ */
+  console.log("\n[single-entry.ts 不连库的部分]");
+  let seMod: typeof import("../single-entry") | null = null;
+  try {
+    seMod = await import("../single-entry");
+  } catch (e) {
+    ok(false, "single-entry.ts 存在（找不到模块）", errMsg(e));
+  }
+  if (seMod) {
+    const S = seMod;
+    ok(S.isLockTimeoutError({ code: "P2010", meta: { code: "55P03", message: "ERROR: canceling statement due to lock timeout" } }), "等锁超时：原生查询错误的 meta.code = 55P03");
+    ok(S.isLockTimeoutError(new Error("Raw query failed. Code: `55P03`. Message: `ERROR: canceling statement due to lock timeout`")), "等锁超时：消息里的 55P03");
+    ok(S.isLockTimeoutError(new Error("ERROR: canceling statement due to lock timeout")), "等锁超时：Postgres 原文");
+    ok(!S.isLockTimeoutError(new Error("upstream service lock timeout, please retry")), "消息里只是含「lock timeout」字样的普通错误不算等锁超时（原样抛出）");
+    ok(!S.isLockTimeoutError(new Error("Lock Timeout")) && !S.isLockTimeoutError(null) && !S.isLockTimeoutError("55P0"), "其它错误不算等锁超时");
+    // B1：假事务——findMany 给一条 FAILED，updateMany 改到 / 改不到
+    type FakeTx = Parameters<typeof S.supersedeLegacyRetryPending>[0];
+    const fakeTx = (count: number): FakeTx =>
+      ({
+        tenderAnalysisRun: {
+          findMany: async () => [{ id: "run_f", status: "FAILED", analysisVersion: "tender-auto-analysis-v1", attemptCount: 2 }],
+          updateMany: async () => ({ count }),
+        },
+      }) as unknown as FakeTx;
+    const lost = await S.supersedeLegacyRetryPending(fakeTx(0), "org", "p");
+    ok(lost.claimedByWorker === true && lost.supersededIds.length === 0, "D6：标记时改不到（定时任务刚认领）→ claimedByWorker = true", lost);
+    const won = await S.supersedeLegacyRetryPending(fakeTx(1), "org", "p");
+    ok(won.claimedByWorker === false && JSON.stringify(won.supersededIds) === JSON.stringify(["run_f"]), "D6：改到了 → 记进 supersededIds", won);
   }
 
   /* ══════════ 2. 卡片与面板纯函数（design D2 / D3 / D10 / D13，FIX-20 三句） ══════════ */
@@ -180,22 +219,28 @@ async function main() {
     // 启动失败
     const failedAfterCancel = card({ job: job("CANCELLED") }, { startError: { message: "启动 AI 分析失败，请稍后重试", jobId: "job_1" } });
     ok(
-      failedAfterCancel.statusLine === "上一单已取消，新的分析没能启动" &&
+      failedAfterCancel.statusLine === "上一次分析已取消，新的分析没能启动" &&
         failedAfterCancel.errorLine === "启动 AI 分析失败，请稍后重试" &&
         failedAfterCancel.startButton?.label === "重新分析" &&
         failedAfterCancel.startButton.disabled === false,
-      "建单失败：状态行「上一单已取消，新的分析没能启动」，下面一行接口给的原因，按钮仍是可点的「重新分析」",
+      "建单失败：状态行「上一次分析已取消，新的分析没能启动」，下面一行接口给的原因，按钮仍是可点的「重新分析」",
       failedAfterCancel,
     );
     const cancelledNoError = card({ job: job("CANCELLED") });
     ok(cancelledNoError.statusLine === "上次 AI 分析已取消" && cancelledNoError.errorLine === null, "没有这次失败的人：仍是「上次 AI 分析已取消」");
-    const blockedNotCancelled = card({ job: job("COMPLETED") }, { startError: { message: "这个项目已经有一单招标文件分析在进行，进度见本页顶部「招标文件分析」一栏；那一单结束后再点。", jobId: "job_1" } });
+    const blockedNotCancelled = card({ job: job("COMPLETED") }, { startError: { message: "这个项目已经有一次招标文件分析在进行，进度见本页顶部「招标文件分析」一栏；那一次分析结束后再点。", jobId: "job_1" } });
     ok(
       blockedNotCancelled.statusLine === "AI 分析完成，结果已生成" &&
-        blockedNotCancelled.errorLine === "这个项目已经有一单招标文件分析在进行，进度见本页顶部「招标文件分析」一栏；那一单结束后再点。",
+        blockedNotCancelled.errorLine === "这个项目已经有一次招标文件分析在进行，进度见本页顶部「招标文件分析」一栏；那一次分析结束后再点。",
       "被挡住而没有取消：状态行仍为「AI 分析完成，结果已生成」，下面一行是 409 的那句",
       blockedNotCancelled,
     );
+    // A1：发起失败后重新读取也失败时，失败原因挂在当前正在显示的作业上，照样显示
+    for (const st of ["COMPLETED", "CANCELLED"] as const) {
+      const v = card({ job: job(st) }, { startError: { message: "启动 AI 分析失败，请稍后重试", jobId: "job_1" } });
+      ok(v.errorLine === "启动 AI 分析失败，请稍后重试", `重新读取失败时：已有作业是 ${st}、失败原因挂在当前作业号上 → 显示原因`, v);
+    }
+    ok(card({}, { startError: { message: "x", jobId: null } }).errorLine === "x", "没有作业时（jobId 为 null）失败原因照样显示");
     const staleError = card({ job: job("QUEUED", { jobId: "job_2" }) }, { startError: { message: "x", jobId: "job_1" } });
     ok(staleError.errorLine === null && staleError.statusLine === "AI 分析已排队，即将开始", "作业换了（别人又发起了）：不再显示上一次的失败");
 
@@ -227,6 +272,35 @@ async function main() {
     );
     const noAccountWorking = card({ job: job("WORKING"), canStart: false });
     ok(noAccountWorking.showCancel === true && noAccountWorking.startButton === null, "过不了用户级开关的人：「取消」的显示条件不变（分析中照样有）");
+    // A5：有一次分析在排队 / 分析中 / 等人处理 / 正在启动时，不叫他们现在去点会被挡住的旧按钮
+    const BUSY_LINE = "你的账号还没开通 AI 数字员工分析。这次分析结束或被取消后，可以用本页下方的分析按钮。";
+    const IDLE_LINE = "你的账号还没开通 AI 数字员工分析，请用本页下方的分析按钮";
+    const accountLine = (v: ReturnType<typeof card>) => v.notes.find((n) => n.key === "account")?.text;
+    for (const [label, v] of [
+      ["排队", card({ job: job("QUEUED"), canStart: false })],
+      ["分析中", noAccountWorking],
+      ["等人处理", card({ job: job("NEEDS_YOU"), canStart: false })],
+      ["正在启动", card({ job: job("COMPLETED"), canStart: false, starting: true })],
+    ] as const) {
+      ok(accountLine(v) === BUSY_LINE, `账号没开通、作业${label}时写「这次分析结束或被取消后，可以用本页下方的分析按钮」`, accountLine(v));
+    }
+    for (const [label, v] of [
+      ["已完成", noAccount],
+      ["已取消", card({ job: job("CANCELLED"), canStart: false })],
+      ["未完成", card({ job: job("FAILED"), canStart: false })],
+      ["从没跑过", card({ canStart: false })],
+    ] as const) {
+      ok(accountLine(v) === IDLE_LINE, `账号没开通、作业${label}时仍写「请用本页下方的分析按钮」`, accountLine(v));
+    }
+    // A10：正在启动期间不显示「取消」与上一次的说明（这几秒里显示的是即将被替换的旧作业）
+    const startingWorking = card({ job: job("WORKING", { blockedReason: "卡在第 3 步〈x〉：y" }), starting: true });
+    ok(startingWorking.showCancel === false && !startingWorking.notes.some((n) => n.key === "blocked"), "分析中 + 正在启动：不显示「取消」与受阻说明", startingWorking);
+    const startingFailed = card({
+      job: job("FAILED"),
+      starting: true,
+      latestAnalysisRun: { id: "r1", status: "AGENT_FAILED", summaryText: null, completedAt: null, failureReason: "卡在第 3 步〈x〉：y" },
+    });
+    ok(!startingFailed.notes.some((n) => n.key === "failure-reason"), "正在启动：不显示上一次的原因");
     ok(card({ job: job("NEEDS_YOU") }).showCancel === false, "「需要你处理」时仍没有「取消」（不改，后续任务第 4 条）");
 
     // FIX-20 三句与 CHAIN-0c 原因（逐字搬进纯函数，意思不变）
@@ -270,7 +344,7 @@ async function main() {
       [{ listState: "loaded", agentCardEnabled: false, cardReport: null, hasCard: true }, true, P.legacy, "没开一键分析、卡片还没回报：显示旧入口与原句（不等卡片）"],
       [{ listState: "loaded", agentCardEnabled: false, cardReport: true, hasCard: true }, true, P.legacy, "没开一键分析：不论卡片回报什么都显示旧入口"],
       [{ listState: "loaded", agentCardEnabled: true, cardReport: null, hasCard: true }, false, P.plain, "开了一键分析、卡片还没回报：不显示旧入口，「暂无分析记录。」"],
-      [{ listState: "loaded", agentCardEnabled: true, cardReport: true, hasCard: true }, false, P.card, "开了一键分析、能用卡片发起：不显示旧入口，空态指向卡片"],
+      [{ listState: "loaded", agentCardEnabled: true, cardReport: true, hasCard: true }, false, P.card, "开了一键分析、能用卡片发起：不显示旧入口，空态说明分析在卡片上发起"],
       [{ listState: "loaded", agentCardEnabled: true, cardReport: false, hasCard: true }, true, P.legacy, "开了一键分析、卡片回报不能发起（含接口失败）：显示旧入口与原句"],
       [{ listState: "failed", agentCardEnabled: null, cardReport: null, hasCard: true }, false, P.plain, "列表失败、卡片还没回报：不显示"],
       [{ listState: "failed", agentCardEnabled: null, cardReport: true, hasCard: true }, false, P.card, "列表失败：按卡片回报（能发起）"],
@@ -283,7 +357,7 @@ async function main() {
     }
     ok(
       P.legacy === "暂无分析记录。可对当前项目已上传的投标 PDF 包发起分析（无需重新上传）。" &&
-        P.card === "暂无分析记录。请在上方「AI 数字员工 · 投标分析」卡片上发起分析。" &&
+        P.card === "暂无分析记录。分析在上方「AI 数字员工 · 投标分析」卡片上发起，完成后结果显示在这里。" &&
         P.plain === "暂无分析记录。",
       "空态三句与规格一字不差",
     );
@@ -306,8 +380,13 @@ async function main() {
       if (PALETTE.test(name) || ["white", "black", "transparent", "current", "inherit"].includes(name)) continue;
       if (!themeColors.has(name)) unknown.push(m[0]);
     }
-    const arbitrary = [...cardSrc.matchAll(/(?:bg|text|border)-\[color:var\((--[a-z0-9-]+)\)\]/g)];
-    for (const m of arbitrary) if (!cssVars.has(m[1])) unknown.push(m[0]);
+    // 任意值写法：var(--x) 里的变量要在 globals.css 里有定义；写死的颜色值（#…、rgb(…)）不许出现
+    const arbitrary = [...cardSrc.matchAll(/(?:bg|text|border)-\[([^\]]+)\]/g)];
+    for (const m of arbitrary) {
+      const vars = [...m[1].matchAll(/var\((--[a-z0-9-]+)\)/g)].map((v) => v[1]);
+      if (/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i.test(m[1]) || vars.some((v) => !cssVars.has(v))) unknown.push(m[0]);
+    }
+    ok(arbitrary.length > 0, "颜色检查覆盖到了任意值写法（卡片里有 text-[color:var(--on-accent)]）");
     ok(tokens.length > 5 && unknown.length === 0, "卡片里每个颜色类都是 globals.css 里定义过的主题色或 Tailwind 自带色阶", unknown);
     ok(!/primary/.test(cardSrc), "卡片里没有主题里没定义的 primary（bg-primary / text-primary-foreground）");
     ok(!/muted-foreground/.test(cardSrc), "卡片里没有没定义的 muted-foreground");
@@ -317,6 +396,7 @@ async function main() {
     ok(askBtn === D12, "「向业主提问」用的是 design D12 那一组类", askBtn);
     ok(cardSrc.includes(`"${D12} disabled:opacity-50"`), "发起按钮（开始 AI 分析 / 重新分析 / 正在启动…）与「向业主提问」同一组颜色与形状类，另加 disabled:opacity-50");
     ok(cardSrc.includes('"rounded-lg border border-border px-3 py-1.5 text-xs hover:bg-foreground/[0.04] disabled:opacity-50"'), "「取消」是有边框、悬停底色微微加深的次按钮");
+    ok(/const NOTE_TONE_CLASS[^}]*warn:\s*"text-amber-700"/.test(cardSrc) && !/text-amber-600/.test(/const NOTE_TONE_CLASS[^}]*\}/.exec(cardSrc)?.[0] ?? "x"), "卡片说明的琥珀色用 amber-700（「还没纳入」那句在白底上看得清）");
   }
 
   /* ══════════ 4. 源码接线 ══════════ */
@@ -333,8 +413,16 @@ async function main() {
 
   // 面板
   ok(/buildPanelEntryView\(/.test(panel) && /list\.agentCardEnabled === true/.test(panel), "面板：读列表带回的 agentCardEnabled，入口由 buildPanelEntryView 决定");
-  ok(/\{ ?entry\.showLegacyEntry \? \(?[^]{0,500}分析投标文件/.test(panel), "面板：空态「分析投标文件」只按纯函数结果显示");
-  ok(/data\.run\.status !== "SUPERSEDED" && entry\.showLegacyEntry \? \(?[^]{0,400}重新分析当前投标文件包/.test(panel), "面板：「重新分析当前投标文件包」只按纯函数结果显示");
+  ok(/\{\s*entry\.showLegacyEntry\s*\?\s*\(\s*<button(?:(?!<\/button>)[^])*分析投标文件(?:(?!<\/button>)[^])*<\/button>\s*\)\s*:\s*null\s*\}/.test(panel), "面板：空态「分析投标文件」只按纯函数结果显示（`entry.showLegacyEntry ? ( <button…> ) : null`）");
+  ok(/\{\s*entry\.showLegacyEntry\s*\?\s*\(\s*<button(?:(?!<\/button>)[^])*重新分析当前投标文件包\s*<\/button>\s*\)\s*:\s*null\s*\}/.test(panel), "面板：「重新分析当前投标文件包」只按纯函数结果显示（不再按最新记录已被替代隐藏）");
+  ok(!/SUPERSEDED"\s*&&\s*entry\.showLegacyEntry/.test(panel), "面板：重新分析按钮不看最新记录是不是已被替代（A3）");
+  ok(
+    /cardReport:\s*cardCanStart\s*,/.test(panel) &&
+      /hasCard:\s*showRunControls\s*,/.test(panel) &&
+      /useState<boolean \| null>\(null\);\s*const entry = buildPanelEntryView/.test(panel) &&
+      /const \[cardCanStart, setCardCanStart\] = useState<boolean \| null>\(null\)/.test(panel),
+    "面板传给纯函数的输入：卡片回报原样（初值 null = 还没回报，不当成 false）、是否挂卡片按 showRunControls",
+  );
   ok(/: entry\.emptyText\}/.test(panel) && !panel.includes("暂无分析记录。可对当前项目已上传的投标 PDF 包发起分析"), "面板：空态说明取纯函数的结果，面板里不再写死原句");
   ok(/\{ ?entry\.showNotYetHint && notYetHint \? \(?[^]{0,200}\{ ?notYetHint ?\}/.test(panel), "面板：「还没纳入」那句按纯函数结果显示");
   ok((panel.match(/onCanStartChange=\{setCardCanStart\}/g) ?? []).length === 2, "面板：两处挂卡片都收卡片的回报（切换时回报值留在面板里）");
@@ -352,22 +440,41 @@ async function main() {
     loadBody.slice(0, 400),
   );
   const startBody = block(cardCode, cardCode.indexOf("const start = async"));
-  ok(/if \(failure !== null\) \{[^]{0,200}await load\(\)/.test(startBody), "卡片：发起请求失败后也重新读取");
+  const failBlock = block(startBody, startBody.indexOf("if (failure !== null)"));
+  ok(/await load\(\)/.test(failBlock), "卡片：发起请求失败后也重新读取（在失败分支里）", failBlock.slice(0, 300));
+  ok(/jobId:\s*\w+\s*\?\s*\(\s*\w+\.job\?\.jobId \?\? null\s*\)\s*:\s*shownJobIdRef\.current/.test(failBlock) && /shownJobIdRef\.current = data\?\.job\?\.jobId \?\? null/.test(cardCode), "卡片：重新读取也失败时，失败原因挂在当前正在显示的作业号上（ref），照样显示（A1）");
+  ok(/^\{\s*setClientStarting\(true\);/.test(startBody), "卡片：点下去第一件事是进入「正在启动」");
+  ok(/buildAgentCardView\(\{\s*data,\s*clientStarting,\s*startError,\s*actionError,\s*busy\s*\}\)/.test(cardCode), "卡片：把数据、正在启动、启动失败、操作错误、取消中都交给纯函数");
+  ok(/\{\s*view\.notes\.map\(\(\w+\) => \([^]{0,400}\{\s*\w+\.text\s*\}/.test(cardCode), "卡片：逐条渲染纯函数给的说明（重试句 / 受阻 / 原因 / 文件提示 / 账号说明）");
+  ok(/\{\s*view\.footer\.synthesisNote\s*\?\s*\([^]{0,300}\{\s*view\.footer\.synthesisNote\s*\}/.test(cardCode), "卡片：渲染「综合汇总未生成」那句");
+  ok(/\{\s*view\.errorLine\s*\?\s*<div[^>]*>\s*\{\s*view\.errorLine\s*\}/.test(cardCode), "卡片：渲染错误行（启动失败原因 / 409 文案）");
+  ok(/disabled=\{\s*startButton\.disabled\s*\}/.test(cardCode), "卡片：发起按钮按纯函数给的 disabled（正在启动时不可点）");
   ok(/buildAgentCardView\(/.test(cardCode) && !cardCode.includes("上次 AI 分析已取消") && !cardCode.includes("AI 分析完成，结果已生成"), "卡片：状态文案只来自纯函数");
-  ok(/setExpectedJobId\(body\.jobId\)/.test(startBody) && /data\?\.job\?\.jobId === expectedJobId/.test(cardCode), "卡片：读到作业号等于请求返回的作业号时结束「正在启动」");
-  ok(/if \(createdJobId && latest\?\.job && latest\.job\.jobId !== createdJobId\) \{ setClientStarting\(false\);/.test(startBody), "卡片：发起成功后读到的已是别人更新的一单时也结束「正在启动」（不会一直停住）");
+  ok(
+    /endStartingAfterSeqRef\.current = loadSeqRef\.current/.test(startBody) &&
+      /const seq = \+\+loadSeqRef\.current/.test(loadBody) &&
+      /if \(\w+ !== null && seq > \w+\) \{\s*endStartingAfterSeqRef\.current = null;\s*setClientStarting\(false\);/.test(loadBody),
+    "卡片：发起请求成功后，之后开始的任何一次读取成功都结束「正在启动」（不论作业号；请求前已发出的轮询不算）（A2）",
+  );
+  ok(!/expectedJobId|createdJobId/.test(cardCode), "卡片：不再按「作业号等于返回的那个」判断（不会一直停住）");
   ok(/\}, \[projectId, reportCanStart\]\);/.test(cardCode) && !/\[projectId, onCanStartChange\]/.test(cardCode), "卡片：回报回调放在 ref 里，读取函数不随父组件传的回调变化（不会反复读取）");
 
   // 一键分析发起
   const startFn = block(svc, svc.indexOf("Promise<StartTenderAnalysisResult> {", svc.indexOf("export async function startTenderWorkforceAnalysis")));
   const iCan = startFn.indexOf("canUserStartFromCard(");
   const iLock = startFn.indexOf("runWithTenderStartLock(");
-  const iLegacy = startFn.indexOf("hasLegacyRunInFlight(tx");
+  const iLegacy = startFn.indexOf("if (await hasLegacyRunInFlight(tx");
   const iStop = startFn.indexOf("supersedeLegacyRetryPending(tx");
   const iCancel = startFn.indexOf("cancelAgentRun(");
   ok(iCan > -1 && iLock > iCan, "一键分析发起：拿锁之前先判能不能用卡片发起（过不了 403、不碰记录）", { iCan, iLock });
   ok(iLegacy > iLock && iLegacy < iCancel, "一键分析发起时先查旧管线在不在跑，再取消旧单（发起时没有查旧管线即失败）", { iLegacy, iCancel });
   ok(iStop > iLock && iStop < iCancel, "一键分析发起：停掉旧管线失败待重试在取消旧单之前");
+  ok(
+    /if \(\w+\.claimedByWorker && \(await hasLegacyRunInFlight\(tx, input\.orgId, input\.projectId\)\)\) \{\s*return \{ ok: false, code: "ACTIVE_JOB_EXISTS", error: SINGLE_ENTRY_TEXT\.blockedByLegacy \};/.test(startFn) &&
+      startFn.indexOf("claimedByWorker") < iCancel,
+    "一键分析发起：那一单被定时任务刚认领（claimedByWorker）且旧管线在跑 → 409 ACTIVE_JOB_EXISTS，在取消旧单之前",
+  );
+  ok(/return row \? isLegacyRunInFlight\(row, TENDER_WORKFORCE_ANALYSIS_VERSION\) : false;/.test(se) && /status: \{ in: \[\.\.\.LEGACY_IN_FLIGHT_STATUSES\] \}/.test(se), "生产查询 hasLegacyRunInFlight 用的就是纯判定 isLegacyRunInFlight 与同一个状态常量（A12）");
   ok(!/pg_advisory_xact_lock/.test(svc) && !/db\.\$transaction/.test(svc), "trigger-service 不自己开事务拿锁（锁都经 single-entry.ts，带 lock_timeout）");
   ok(/findActiveTenderJob\(tx,/.test(startFn), "一键分析发起：锁内查本项目作业走事务连接");
 
@@ -377,12 +484,13 @@ async function main() {
   const stmts = txCb.slice(1).trim().split(";").map((s) => s.trim());
   ok(stmts[0] === "await tx.$executeRaw`SET LOCAL lock_timeout = '10s'`", "共享锁：事务第一条语句是 SET LOCAL lock_timeout = '10s'（没有 lock_timeout 即失败）", stmts[0]);
   ok(/^await tx\.\$executeRaw`SELECT pg_advisory_xact_lock\(hashtext\(\$\{lockKey\}\)\)`$/.test(stmts[1] ?? ""), "共享锁：第二条语句拿 pg_advisory_xact_lock(hashtext(键))", stmts[1]);
-  ok(/\}, TENDER_START_TX_OPTIONS\)/.test(lockFn) && /TENDER_START_TX_OPTIONS = \{ maxWait: 5_000, timeout: 20_000 \}/.test(se), "共享锁：事务参数写明 maxWait 5 秒、timeout 20 秒");
-  ok(/catch \(e\) \{ if \(isLockTimeoutError\(e\)\) return \{ ok: false, reason: "lock_timeout" \}; throw e; \}/.test(lockFn) && /55P03/.test(se), "共享锁：55P03 转成「正在启动」，其余错误原样抛出");
+  ok(/\},\s*TENDER_START_TX_OPTIONS\s*\)/.test(lockFn) && /TENDER_START_TX_OPTIONS = \{\s*maxWait:\s*5_?000,\s*timeout:\s*20_?000\s*\}/.test(se), "共享锁：事务参数写明 maxWait 5 秒、timeout 20 秒");
+  ok(/catch \((\w+)\) \{\s*if \(isLockTimeoutError\(\1\)\) return \{ ok: false, reason: "lock_timeout" \};\s*throw \1;\s*\}/.test(lockFn) && /55P03/.test(se), "共享锁：55P03 转成「正在启动」，其余错误原样抛出");
   ok(/`tender-workforce-start:\$\{orgId\}:\$\{projectId\}`/.test(se), "锁的键沿用 tender-workforce-start:<组织>:<项目>");
   ok((enq.match(/runWithTenderStartLock\(/g) ?? []).length === 2 && !/db\.\$transaction\(/.test(enq), "旧管线入队与重新分析都经共享锁（enqueue-package.ts 不再自己开事务）");
   const enqLockBodies = [...enq.matchAll(/runWithTenderStartLock\(/g)].map((m) => block(enq, m.index ?? -1));
   ok(enqLockBodies.length === 2 && enqLockBodies.every((b) => b.length > 50 && !/\bdb\./.test(b)), "旧管线持锁段里没有 db. 调用（全走事务连接）");
+  ok(enqLockBodies.length > 0, "找到了旧管线的持锁段（下面两条不是空转）");
   ok(
     enqLockBodies.some((b) => /^\{ await tx\.\$executeRaw` SELECT id FROM "Project" WHERE id = \$\{input\.projectId\} FOR UPDATE `;/.test(b)),
     "旧管线重新分析：先拿共享锁，再锁 Project 行（持锁回调的第一条语句）",
