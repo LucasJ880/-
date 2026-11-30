@@ -77,6 +77,7 @@
   - 合入 `a0b13e53` 后重跑相关测试、typecheck、CI 子集与门禁，全过（报告 §5.5）。
   - 多维审查修订（合入 `75445b29` 后，报告 §5.6 与 §12）：新测试与新用例先在改前代码上确认会失败；I01 / I02 / I04 / M01 / M02 / C04 / A05 / P15 / P06b 九个变异在副本里都被抓住；相关测试、FIX-17 / FIX-21 守卫、FIX-20 隔离库测试、`research-branches-db`、typecheck、`lint:baseline`、测试注册、runtime-architecture、`validate --strict`、归档演练、CI 子集（`CI unit subset PASS`）与全量（重建的新库 `qy_full_fix19`：773/783 通过，10 项失败与基线逐条相同）重跑。
   - `git diff origin/main -- prisma/ package.json package-lock.json vercel.json openspec/config.yaml openspec/specs .claude/launch.json` 为空（`origin/main` = `a0b13e53`）。
+  - 挑错复核第二轮修订（协调会话合入 main `8566742c` 后的快照 `04c5a44b`，报告 §5.7、§12.7）：新用例先在快照上确认会失败；SQ1 变异被新夹具抓住；`typecheck`、`validate --strict` / `--specs --strict`（172）、归档演练（173）、测试注册、相关测试、CI 子集与全量重跑。
 
 ## 7. 报告与 TASKFLOW
 

@@ -25,6 +25,7 @@
 - **WHEN** 项目里有一份来源为「外部链接」的旧文件，它有存储地址与内容指纹，存储地址不在系统生成目录下；另有一份来源为「外部链接」、只有内容指纹、文件链接不在系统生成目录下的旧文件
 - **THEN** 两份都进文件包，与上传文件走相同的纳入规则
 - **AND** 覆盖清单把它们计入「上传 N」，agent「标书分析」技能把它们照上传文件纳入
+- **AND** 测试 `NODE_ENV=test DATABASE_ENVIRONMENT=isolated npx tsx src/lib/tender-auto-analysis/__tests__/package-source-db.isolated.test.ts` 通过（第 2 组「旧数据兜底」）
 
 #### Scenario: 兜底不纳入系统生成目录下的文件与没有内容的外部链接
 - **WHEN** 项目里有一份来源为「外部链接」、存储在 `/generated/` 下的文件（没有内容指纹、存储里真有这个文件），以及一份来源为「外部链接」、既没有存储地址也没有内容指纹的外部链接
@@ -33,22 +34,29 @@
 
 ### Requirement: 系统生成的文件与没有内容的外部链接不进文件包
 
-以下文件 SHALL NOT 进入文件包：「一键生成文档」与其它生成入口产出的文件（投标分析师备忘录、供应商询价单、内部项目分析、同事执行任务单、RFI 问题清单、投标文件起草，以及已停用的国内供应商简报、供应商技术确认表留下的旧文件）；客户报价 PDF；投标准备清单；报价工具导入的供应商报价；外部系统建项带来的没有存储内容的外部链接；存储在系统生成目录下的文件；来源既不是「用户上传」、也不是没有值或「外部链接」的任何文件。文件包为空时，「重新分析当前投标文件包」SHALL 提示先在「项目文件」上传招标文件，SHALL NOT 只回「需 parse 完成且有内容指纹」。
+以下文件 SHALL NOT 进入文件包：「一键生成文档」与其它生成入口产出的文件（投标分析师备忘录、供应商询价单、内部项目分析、同事执行任务单、RFI 问题清单、投标文件起草，以及已停用的国内供应商简报、供应商技术确认表留下的旧文件）；客户报价 PDF；投标准备清单；报价工具导入的供应商报价；外部系统建项带来的没有存储内容的外部链接；存储在系统生成目录下的文件；来源既不是「用户上传」、也不是没有值或「外部链接」的任何文件。文件包为空时，「重新分析当前投标文件包」SHALL 提示先看文件清单里「未纳入」的原因、还没上传的再上传招标文件，SHALL NOT 预设项目「还没有」上传，也 SHALL NOT 只回「需 parse 完成且有内容指纹」。
 
 #### Scenario: 报价导入的供应商报价不进文件包
 - **WHEN** 项目里有一份经报价工具导入的供应商报价表（xlsx、已解析、有内容指纹）和一份上传的招标 PDF
 - **THEN** 文件包只有上传的招标 PDF
+- **AND** 测试 `NODE_ENV=test DATABASE_ENVIRONMENT=isolated npx tsx src/lib/tender-auto-analysis/__tests__/package-source-db.isolated.test.ts` 通过（第 1 组「12-3 复现」）
 
 #### Scenario: 外部链接文件不再让整次分析失败
 - **WHEN** 外部系统建项时带来一份文件类型为 pdf 的外部链接（没有存储内容、没有内容指纹、待解析），项目另有一份上传的招标 PDF（已解析、有内容指纹）
 - **THEN** 在要求「不缺内容指纹」的入口（一键 AI 分析、分析投标文件、重新分析、上传后与就绪后的自动入队）上，文件包只有上传的那份，不因「缺少内容指纹」失败
-- **AND** 改动前，同一项目在要求「不缺内容指纹」时确定文件包，报「投标 PDF 缺少内容指纹」（同一隔离库测试断言改动前失败）
+- **AND** 改动前，同一项目在要求「不缺内容指纹」时确定文件包，报「投标 PDF 缺少内容指纹」
+- **AND** 测试 `NODE_ENV=test DATABASE_ENVIRONMENT=isolated npx tsx src/lib/tender-auto-analysis/__tests__/package-source-db.isolated.test.ts` 通过（第 1 组；同一测试在改动前的代码上失败）
 
 #### Scenario: 项目里只有系统生成的文件
 - **WHEN** 项目里只有生成文件和投标准备清单，没有上传文件
 - **THEN** 文件包为空，系统不建分析记录
-- **AND** 各入口给出「没有可分析的投标文件」一类的结果：旧流程入队原因为「没有文件包」；一键 AI 分析在校验输入这一步以「项目内没有可分析的投标文件」结束；「重新分析当前投标文件包」返回「这个项目还没有可以分析的招标文件：请先在右上角「项目文件」上传招标文件（系统生成的文件、报价导入、外部链接不算）。」
+- **AND** 各入口给出「没有可分析的投标文件」一类的结果：旧流程入队原因为「没有文件包」；一键 AI 分析在校验输入这一步以「项目内没有可分析的投标文件」结束；「重新分析当前投标文件包」返回「没有能纳入分析的招标文件：请先看分析面板文件清单里「未纳入」的原因（超过页数上限、解析失败、格式不支持等）；还没上传的，请在右上角「项目文件」上传招标文件（系统生成的文件、报价导入、外部链接不算）。」
 - **AND** 测试 `NODE_ENV=test DATABASE_ENVIRONMENT=isolated npx tsx src/lib/tender-auto-analysis/__tests__/package-source-db.isolated.test.ts` 通过
+
+#### Scenario: 上传了招标文件、但全被排除
+- **WHEN** 项目里唯一一份上传的文件超过包分析的单文件页数上限、解析失败，或格式不支持（如 jpg），对它点「重新分析当前投标文件包」
+- **THEN** 返回「没有能纳入分析的招标文件：请先看分析面板文件清单里「未纳入」的原因（超过页数上限、解析失败、格式不支持等）；还没上传的，请在右上角「项目文件」上传招标文件（系统生成的文件、报价导入、外部链接不算）。」，不说「还没有」；覆盖清单把这份文件列为未纳入并写明原因
+- **AND** 测试 `NODE_ENV=test DATABASE_ENVIRONMENT=isolated npx tsx src/lib/tender-auto-analysis/__tests__/package-source-db.isolated.test.ts` 通过（第 3 组）
 
 #### Scenario: 判定的真值表
 - **WHEN** 对来源、存储地址、文件链接、内容指纹的各种组合做判定（四种系统来源、未知来源、大小写不同的「Upload」、兜底的各种组合）
@@ -67,6 +75,7 @@
 #### Scenario: 分析完成之后再生成文件
 - **WHEN** 一份分析完成之后，在「一键生成文档」里生成一份文件
 - **THEN** 当前文件包的内容指纹仍等于这份分析的指纹，执行摘要不把它显示为过期
+- **AND** 测试 `NODE_ENV=test DATABASE_ENVIRONMENT=isolated npx tsx src/lib/tender-auto-analysis/__tests__/package-source-db.isolated.test.ts` 通过（第 1 组）
 
 #### Scenario: 不给生成文件补写内容指纹
 - **WHEN** 一份生成文件没有内容指纹、有存储地址且存储里真有这个文件
@@ -74,7 +83,7 @@
 - **AND** 测试 `NODE_ENV=test DATABASE_ENVIRONMENT=isolated npx tsx src/lib/tender-auto-analysis/__tests__/package-source-db.isolated.test.ts` 通过
 
 #### Scenario: 已经纳入生成文件的旧分析显示为过期
-- **WHEN** 项目的最新一份分析处在等待审核或已批准，它的文件清单里有生成文件，项目的上传文件没有变
+- **WHEN** 项目的最新一份分析处在等待审核或已批准，它的文件清单里有生成文件，项目的上传文件没有变，且项目里至少有一份文件包认的文件
 - **THEN** 当前文件包的内容指纹与这份分析的指纹不同，执行摘要把这份分析显示为过期（等待审核与已批准两种都是）
 - **AND** 测试 `NODE_ENV=test DATABASE_ENVIRONMENT=isolated npx tsx src/lib/tender-auto-analysis/__tests__/package-source-db.isolated.test.ts` 通过
 
@@ -98,7 +107,7 @@
 
 ### Requirement: 读招标全文的其它地方用同一口径
 
-以下读取 SHALL 只取文件包认的文件：生成项目情报时交给模型的文件（先按同一口径过滤，再取前 10 份）；分析师备忘录（v2）的全文语料；agent「标书分析」技能交给模型分析的文件；调研树条款员读的招标页（经同一技能的文件包取页）。在技能的文件清单里，系统生成的文件（四种系统来源，或存在系统生成目录下的）SHALL 标排除、原因为 `SYSTEM_GENERATED`；没有存储内容的外部链接 SHALL 标排除、原因照旧按角色与解析状态给出；文件包认的文件的判定 SHALL 与改动前相同。业主回复匹配 SHALL 只在来源为「用户上传」的文件里找候选，与改动前相同。
+以下读取 SHALL 只取文件包认的文件：生成项目情报时交给模型的文件（先按同一口径过滤，再取前 10 份）；分析师备忘录（v2）的全文语料；agent「标书分析」技能交给模型分析的文件；调研树条款员读的招标页（经同一技能的文件包取页）。在技能的文件清单里，系统生成的文件（四种系统来源，或存在系统生成目录下的）与来源是别的值（空串、大小写不同、未知值）的文件 SHALL 标排除、原因为 `SYSTEM_GENERATED`；没有存储内容的外部链接 SHALL 标排除、原因照旧按角色与解析状态给出；文件包认的文件的判定 SHALL 与改动前相同。业主回复匹配 SHALL 只在来源为「用户上传」的文件里找候选，与改动前相同。
 
 #### Scenario: agent 标书分析技能排除生成文件与报价导入
 - **WHEN** 技能的文件清单里有一份上传的招标文件、一份生成文件、一份报价导入文件、一份投标准备清单、一份没有内容的外部链接
@@ -118,7 +127,7 @@
 
 ### Requirement: agent「标书分析」技能的完整性判定不计系统生成的文件
 
-agent「标书分析」技能判定文件包是否完整时，系统生成的文件（排除原因为 `SYSTEM_GENERATED` 的）SHALL NOT 计入相关文档数与补遗数，SHALL NOT 让完整性结论变成「不完整」，SHALL NOT 出现在「不完整」的原因里；它们 SHALL 照旧列在交给模型的文件清单里、标为排除，总文件数与排除数照实计入。没有存储内容的外部链接 SHALL 照旧计入相关文档与补遗，与改动前相同。只有上传文件时，完整性判定 SHALL 与改动前相同。没有可分析的文件、且判定为完整时，技能 SHALL 回复先在「项目文件」上传招标文件。
+agent「标书分析」技能判定文件包是否完整时，系统生成的文件（排除原因为 `SYSTEM_GENERATED` 的）SHALL NOT 计入相关文档数与补遗数，SHALL NOT 让完整性结论变成「不完整」，SHALL NOT 出现在「不完整」的原因里；它们 SHALL 照旧列在交给模型的文件清单里、标为排除，总文件数与排除数照实计入。没有存储内容的外部链接 SHALL 照旧计入相关文档与补遗，与改动前相同。只有上传文件时，完整性判定 SHALL 与改动前相同。没有可分析的文件、且判定为完整时，技能 SHALL 说明已上传的文件可能读不出文字或不是招标文件，并提示在「项目文件」上传招标文件，SHALL NOT 预设项目还没上传。
 
 #### Scenario: 上传文件齐全、另有系统文件时判为完整
 - **WHEN** 技能的文件清单里有一份上传的招标 PDF（有正文）、一份被页级解析过的生成文件「China Supplier Sourcing Brief v1」（有正文）、一份被页级解析过的报价导入表（正文含单价）、一份投标准备清单
@@ -134,12 +143,17 @@ agent「标书分析」技能判定文件包是否完整时，系统生成的文
 #### Scenario: 外部系统建项的项目照旧提示不完整
 - **WHEN** 项目里有一份上传的 RFP，另有两份外部系统建项带来、待解析的外部链接 PDF「Tender Notice.pdf」「Addendum No. 2.pdf」；或者项目里只有这类外部链接
 - **THEN** 完整性结论为不完整，补遗覆盖率为 0（与改动前相同）；只有外部链接时技能回复「不完整」那一条（未找到可分析的招标正文，见清单排除原因）
-- **AND** 测试 `npx tsx src/lib/tender-understanding/__tests__/input-completeness.test.ts` 通过
+- **AND** 测试 `npx tsx src/lib/tender-understanding/__tests__/input-completeness.test.ts` 通过（完整性结论）；技能回复那半条由 `NODE_ENV=test DATABASE_ENVIRONMENT=isolated npx tsx src/lib/tender-auto-analysis/__tests__/package-source-db.isolated.test.ts` 第 3 组「只有外部链接」断言
 
 #### Scenario: 项目里只有系统文件
 - **WHEN** 技能的文件清单里只有生成文件与投标准备清单
-- **THEN** 完整性结论为完整、纳入分析的文档数为 0，技能回复「未找到可分析的标书/招标文档：请先在「项目文件」上传招标文件（系统生成的文件、报价导入、外部链接不算）」，不写「不完整」
+- **THEN** 完整性结论为完整、纳入分析的文档数为 0，技能回复「未找到可分析的标书/招标文档：已上传的文件可能读不出文字（如扫描件）或不是招标文件；请在「项目文件」上传招标文件（系统生成的文件、报价导入、外部链接不算）」，不写「不完整」
 - **AND** 测试 `NODE_ENV=test DATABASE_ENVIRONMENT=isolated npx tsx src/lib/tender-auto-analysis/__tests__/package-source-db.isolated.test.ts` 通过
+
+#### Scenario: 上传的扫描件读不出文字
+- **WHEN** 项目里唯一一份上传的 PDF 是没有文字层的扫描件（已解析、没有正文）
+- **THEN** 技能回复同上一条，说明已上传的文件可能读不出文字，不预设还没上传
+- **AND** 测试 `NODE_ENV=test DATABASE_ENVIRONMENT=isolated npx tsx src/lib/tender-auto-analysis/__tests__/package-source-db.isolated.test.ts` 通过（第 3 组）
 
 ### Requirement: 旧分析里不该纳入的文件写明
 
