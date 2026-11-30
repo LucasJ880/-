@@ -6,7 +6,7 @@
 | 任务书 | `docs/QINGYAN_BIDPAGE_BID_QUOTE_REDESIGN_TASKBRIEF.md` 的「BIDPAGE-7」、验收 1 / 8 / 9、附录 A、附录 C 决定 A / C 与判断 G；另收 BIDPAGE-2 proposal 出入 8 |
 | OpenSpec change | `openspec/changes/bid-page-documents-step/`：新能力 `tender/bid-page-documents`（17 条）；改 `tender/bid-page` 3 条（「下一步」是确定性的查表、新页面上刷新汇总、③ 对没有编辑权限的人说明） |
 | 合并 | （待填） |
-| 基线 | 开工时 origin/main 是 `25b98d7d`（#618，FIX-19 归档合并后）。审查修改后合入 main `cb5f912b`（TREE-6 #617 代码与 #619 / #620 文档，研究树一键送页，与本 change 不交叉），合并提交 `5d69bf17` |
+| 基线 | 开工时 origin/main 是 `25b98d7d`（#618，FIX-19 归档合并后）。之后合入 main 两次（都用合并，不变基、不强推）：`5d69bf17` 合入 `cb5f912b`（TREE-6 #617 代码与 #619 / #620 文档，研究树一键送页）；`cebc1060` 合入 `a4844014`（FIX-15 #614，数字员工一次调用守截止时间；本 change 没有走数字员工队列的作业）。两次都没有冲突、都不碰本 change 的文件 |
 | 开关 | `TENDER_BID_PAGE_V2_ENABLED` + `TENDER_BID_PAGE_V2_ORG_ALLOWLIST`，默认关，与 BIDPAGE-1 ～ 6 同一组 |
 
 ## 1. 做了什么
@@ -42,12 +42,12 @@
 
 | 项 | 结果 |
 |---|---|
-| 纯逻辑 `src/lib/bid-page-v2/__tests__/documents.test.ts` | 91 / 0 |
-| 页面 `src/components/bid-page-v2/__tests__/documents-step.test.tsx`（静态渲染 + 源码断言；改版前菜单的静态渲染 sha256 在 main 上录下，RFQ-PDF-2 分支上的菜单首屏也是同一个 sha256） | 66 / 0 |
+| 纯逻辑 `src/lib/bid-page-v2/__tests__/documents.test.ts` | 92 / 0 |
+| 页面 `src/components/bid-page-v2/__tests__/documents-step.test.tsx`（静态渲染 + 源码断言；改版前菜单的静态渲染 sha256 在 main 上录下，RFQ-PDF-2 分支上的菜单首屏也是同一个 sha256） | 68 / 0 |
 | 隔离库 `src/lib/bid-page-v2/__tests__/documents-db.isolated.test.ts`（新接口经真实路由） | 24 / 0 |
 | 改过的既有测试：`next-step.test.ts`、`bid-page-summary-db.isolated.test.ts`、`bid-page-v2.test.tsx`、`quote-step.test.tsx`、`quote-actions.test.tsx`、`quote-line.test.ts` | 154 / 62 / 112 / 69 / 46 / 96，全过 |
 | 其余读到改动文件的既有测试（lump-sum-editor、margin-advice、sourcing-step、quote-confirm、sourcing、web-next-step、web-progress） | 全过 |
-| 全量门禁 `npm test`（隔离库，单独的工作区，提交 `5d69bf17`） | **786 / 796，10 项失败与 main 基线逐项相同**；`test:ci` 通过；`lint:baseline` 通过；注册校验 753（历史欠账 66） |
+| 全量门禁 `npm test`（隔离库，单独的工作区） | 审查修改后 `5d69bf17`：786 / 796；交叉验证自己在 `1a63b2b3` 上跑：786 / 796；最终 `9cddc203`（合入 FIX-15 与交叉验证的处理之后）：（待填）。每次 10 项失败都与 main 基线逐项相同；`test:ci`、`lint:baseline`、注册校验都过 |
 | 第一次全量门禁（`6ba92057`） | 作废：跑的时候在同一目录改文件，测到改到一半的状态；它顺带暴露了 `quote-actions.test.tsx` 里一条没跟上的源码断言（已改） |
 | `npm run typecheck`、ESLint（改动与新增的文件）、`openspec validate bid-page-documents-step --strict` | 通过 |
 | `next build --webpack` | 通过（在 `5d69bf17` 上；新接口 `ƒ /api/projects/[id]/bid-page/documents` 在路由表里；警告只有既有的 Sentry / OpenTelemetry 依赖告警）。第一次构建与审查 ④ 的开发服务器同时跑，被容器的内存上限停掉，单独重跑通过 |
@@ -70,7 +70,14 @@
 
 ### 4.2 交叉验证
 
-（待填）
+交叉验证（1 个独立子代理，在 `1a63b2b3` 上；与实现者意见不一致时以更保守的一方为准）：**可以合并，没有阻断**。它亲自跑了：全量门禁（786 / 796，10 项与基线相同；`test:ci` 19554 ✓ 0 ✗）；开关关的静态首屏 10 组、浏览器 6 组（负责人 / 项目管理员 / 企业范围持财务查看权的只读成员 × 两个项目）、真实路由 636 个响应（三种关法 × 起草提醒开关开 / 关），main 与 PR 逐字节相同（只去掉每次随机的 `x-request-id`），新接口开关关时 84 次调用对生成记录的查询是 0 次；导入图里生成 / 起草 / 项目文件 / 项目接口与改版前菜单都不含本 PR 改过的文件；开关开的真实路由与浏览器抽检（③ 下载的价格表 36.78 × 100 = 3678.00、220.69 × 20 = 4413.80，合计 8091.80，与逐行表一致）；变异检验 32 处抓到 30 处；`typecheck`、`next build`、归档预演（新增 17 条、修改 3 条，主规格 strict 176 / 176，没丢既有场景）。意见与去向：
+
+- 应改：报告与交接还停在旧状态 → 改了（本报告表头、§3、§4.2；交接当前 main）。
+- 可选：没有测试证明「开关关时新接口不读生成记录」（变异 M04 没被抓）→ 改了（`documents.test.ts` 源码断言 404 在算金额门、读记录之前，变异核过）。
+- 可选：页面只靠「地址为空」挡住以前做法的那一版（变异 M19 没被抓）→ 改了（页面测试补「带着地址也不出打开、下载」，变异核过）。
+- 可选：No-Go 改写的夹具与线上格式不同（线上是「2026年11月19日定的」）→ 改了（规格示例与夹具改成线上写法，去掉对线上数据永远不生效的加空格）。
+- 可选：③ 自己也读起草接口（响应里有模型写的内部注）→ 不改代码（页面只用 `gates`；改版前菜单读同一个接口），交接 §5 3e 写明。
+- 可选：以前做法的记录仍带 `id` → 不改（文件路径带毫秒时间戳猜不出来；旧列表接口本来就把整行给同一批人）。
 
 ## 5. 没验证到的
 
