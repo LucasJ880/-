@@ -5,5 +5,5 @@
 - [x] 3. 读取接口 `view.ts` 往期同标一支加 `buyerQuestion`；卡片 `research-tree-card.tsx` 往期同标那一行旁写「· 可问采购方」，网格下方通栏「直接问采购方（往期同标）」（问题、英文问题、邮件草稿、两个复制按钮、说明）。verify：`npx tsx src/components/tender-intel/__tests__/research-tree-card.test.tsx` 全过（含新用例）。
 - [x] 4. 隔离库测试 `research-buyer-question-db.isolated.test.ts`（读取、验收 13 原样、改截止日、导出 HTML、三种关法逐字一致、满 20 条留位置、翻译请求里没有这一条、整库无出站）。verify：用隔离库跑通过。
 - [x] 5. 测试注册：两个新测试进 `scripts/test-all.sh` 与 `scripts/test-ci-unit.sh`（隔离库测试没有库时跳过）。verify：`bash scripts/check-test-registry.sh` 通过。
-- [ ] 6. 全量门禁（新库）：`npm test`、`npm run test:ci`、`npm run typecheck`、`npm run lint:baseline`、`bash scripts/test-runtime-architecture.sh`、`openspec validate research-buyer-question --strict`、`openspec validate --specs --strict`。verify：失败项逐条在 main 新库基线的失败项里，新增测试全过。
-- [ ] 7. 写 `docs/QINGYAN_TREE-8_REPORT.md` + TASKFLOW 状态列（TREE-8 → `[~]`）+ 更新 `docs/QINGYAN_TREE_HANDOFF.md`。verify：`git diff --stat` 里有这三份文档。
+- [x] 6. 全量门禁（新库）：`npm test`、`npm run test:ci`、`npm run typecheck`、`npm run lint:baseline`、`bash scripts/test-runtime-architecture.sh`、`openspec validate research-buyer-question --strict`、`openspec validate --specs --strict`。verify：失败项逐条在 main 新库基线的失败项里，新增测试全过。
+- [x] 7. 写 `docs/QINGYAN_TREE-8_REPORT.md` + TASKFLOW 状态列（TREE-8 → `[~]`）+ 更新 `docs/QINGYAN_TREE_HANDOFF.md`。verify：`git diff --stat` 里有这三份文档。

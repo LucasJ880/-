@@ -30,7 +30,15 @@ TREE-2 ～ TREE-5 的既有测试照旧全过（变基到 TREE-5 最终 3d6cb1fb
 
 ## 4. 门禁
 
-（全量门禁由主会话在新库上跑，结果补在这里。）
+在干净 worktree、新建空库上跑；比法按交接 D-27。
+
+| 一遍 | 提交 | 基于 main | `npm test` | 失败项 | 其余各项 |
+|---|---|---|---|---|---|
+| 全量 | `3886c765` | `cb5f912b` + TREE-7 分支 `fcd16b80`（叠在 TREE-7 上） | 787/797 | 10（与 main 原有的 10 项逐条相同） | `test:ci`、typecheck、`lint:baseline`、测试注册、运行时架构、openspec 与主规格严格全过 |
+| 全量 | `f9751541` | `25dc14e8`（TREE-7 #625 合并后；其前 FIX-15 动过任务运行时、`tender-workforce`） | 794/804 | 10（同上） | 全过；主规格严格 177/177 |
+| 快检查（D-26） | `7d02fac2` | `2db5d0f4`（TREE-7 归档 #626，只动文档与规格） | — | — | 代码与 `f9751541` 逐字相同；openspec 本 change 与主规格严格 178/178、对 main 归档演练 179/179、测试注册 761 / 66、运行时架构、typecheck 全过；纯函数 125、卡片 132 |
+
+「同一 main」：这 10 项在 main 上逐个单独跑（`9b7ad503` 与 `2db5d0f4` 两次），9 项也失败，Autopilot A2-P0 单独跑能过、只在整遍里失败（与之前几次一样）。10 项都是 main 上原有的（Autopilot A2-P0、Phase3A-3、Phase3A-4 ×2、Phase3A-5、报价 PDF 分页、Sunny 工艺单 DB、T4 授标矩阵、RFQ-AUTO-2、MAIL-2），与本 change 无关。
 
 本机已跑（挑错改完后）：`npm run typecheck` 通过；`npm run lint:baseline` 通过（没有新增 error）；改动文件的 `npx eslint` 无输出；隔离库测试在新建的库上、`gate.lock` 里跑；`bash scripts/check-test-registry.sh` 通过；`bash scripts/test-runtime-architecture.sh` 通过；`openspec validate research-buyer-question --strict` 通过。
 
