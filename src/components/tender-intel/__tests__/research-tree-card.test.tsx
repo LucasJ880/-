@@ -32,6 +32,8 @@ import {
   waitedOut,
 } from "../research-tree-card";
 import { SCOPE_BASIS_ZH } from "@/lib/tender-research-tree/awards";
+import { BUYER_QUESTION_TEXT, buyerDeadlineLineZh, buyerEmailTextOf } from "../research-buyer-question";
+import { BUYER_QUESTION_EN, BUYER_QUESTION_ZH, buyerEmailDraftOf, type ResearchBuyerQuestionView } from "@/lib/tender-research-tree/buyer-question";
 import { RESEARCH_HANDOFF_VERSION } from "@/lib/tender-research-tree/types";
 import { BRANCH_ROW_KEYS, branchRowOf } from "@/lib/tender-research-tree/trunk-view";
 import type { ResearchRecordView, ResearchTreeView } from "@/lib/tender-research-tree/view";
@@ -414,6 +416,66 @@ console.log("没有内部说法");
     !/research_|recordId|branchKey|not_needed|flag_off|verified|excluded|TREE-|子代理|核对员|条款员|模型|交接单|Job|外发闸|分叉|null|undefined/.test(all),
     all.match(/research_|recordId|branchKey|not_needed|flag_off|verified|excluded|TREE-|子代理|核对员|条款员|模型|交接单|Job|外发闸|分叉|null|undefined/g),
   );
+}
+
+console.log("直接问采购方（TREE-8）");
+{
+  const mail = buyerEmailDraftOf({ tenderNumber: "24062-27-057", projectName: "Waste Bins Supply" });
+  const q: ResearchBuyerQuestionView = {
+    questionZh: BUYER_QUESTION_ZH,
+    questionEn: BUYER_QUESTION_EN,
+    emailSubject: mail.subject,
+    emailBody: mail.body,
+    tenderNumber: "24062-27-057",
+    deadline: { date: "2026-12-05", source: "project" },
+  };
+  const withQ = (bq: ResearchBuyerQuestionView | null): ResearchTreeView => ({
+    ...doneView,
+    // 读取接口只在有这一条时带这个键（不触发时没有这个键）
+    branches: doneView.branches.map((r) => (r.key === "research_prior_awards" && bq ? { ...r, buyerQuestion: bq } : r)),
+  });
+  const m = html(withQ(q), true);
+  const t = text(m);
+  const rowOf = (mm: string, key: string) => mm.split(`data-testid="research-branch-${key}"`)[1]?.split("</li>")[0] ?? "";
+  const priorRow = rowOf(m, "research_prior_awards");
+  okc((m.match(/data-testid="research-buyer-question"/g) ?? []).length === 1 && !priorRow.includes('data-testid="research-buyer-question"'), "「直接问采购方」只显示一处，不在分支列里");
+  const boxAt = m.indexOf('data-testid="research-buyer-question"');
+  okc(boxAt > m.lastIndexOf('data-testid="research-evidence-row"') && boxAt > m.lastIndexOf('data-testid="research-branch-') && boxAt < m.indexOf("这次调研用了"), "放在卡片网格下方通栏（证据表与各支之后、用量之前）");
+  const summaryOf = (row: string) => text(/<summary[^>]*>([\s\S]*?)<\/summary>/.exec(row)?.[1] ?? "");
+  okc(summaryOf(priorRow).includes(BUYER_QUESTION_TEXT.rowTag) && BRANCH_ROW_KEYS.filter((k) => k !== "research_prior_awards").every((k) => !rowOf(m, k).includes(BUYER_QUESTION_TEXT.rowTag)), "往期同标那一行的状态旁写「· 可问采购方」，别的行没有", summaryOf(priorRow));
+  okc(t.includes(BUYER_QUESTION_TEXT.title) && t.includes("往期同标还缺能用的中标方或合同额（缺一项、或没过核对的都算）") && t.includes(BUYER_QUESTION_ZH), "标题、开头句与中文问题");
+  const enOnly = /data-testid="research-buyer-question-en">([^<]*)</.exec(m)?.[1] ?? "";
+  okc(enOnly === BUYER_QUESTION_EN && m.includes(`>${BUYER_QUESTION_TEXT.copyQuestion}</button>`), "单独显示英文问题，有「复制英文问题」");
+  okc(t.includes(BUYER_QUESTION_TEXT.emailTitle) && t.includes("Subject: Clarification request – 24062-27-057") && t.includes("Dear Contracting Authority,") && t.includes("Thank you.") && t.includes("Kind regards,"), "英文邮件草稿：主题与正文（Thank you. / Kind regards,）");
+  okc(m.includes(`>${BUYER_QUESTION_TEXT.copy}</button>`) && t.includes(BUYER_QUESTION_TEXT.signature), "有「复制邮件」，并提示发出前补上落款");
+  okc((m.match(/role="status"/g) ?? []).length === 2, "两个复制按钮的结果提示都在 role=\"status\" 里");
+  okc(t.includes("收件人没有填：请按标书规定的提问方式（门户或指定邮箱）发出"), "收件人那一句");
+  okc(t.includes("这一条不在分析的澄清问题与 AI 推荐里；要用系统发，可在「正式澄清（RFI）」新建一条贴进去"), "写明不在分析的澄清问题与 AI 推荐里、怎么用系统发");
+  okc(t.includes("提问有截止日（2026-12-05，具体时刻以标书为准），过了就不显示这一条") && !t.includes(BUYER_QUESTION_TEXT.fromAnalysis) && t.includes("采购方的答复通常会以补遗形式发给所有投标人"), "两句说明：截止日（带日期、时刻以标书为准）与补遗");
+  okc(t.includes(BUYER_QUESTION_TEXT.asked), "写明 RFI 问题清单里也有、问过了可以忽略");
+  okc(!t.includes(BUYER_QUESTION_TEXT.noTenderNumber), "认出了招标编号：不提示补编号");
+  const pre = /data-testid="research-buyer-email">([\s\S]*?)<\/pre>/.exec(m)?.[1] ?? "";
+  okc(pre.includes("\n1. The name of the successful supplier;\n") && text(pre) === buyerEmailTextOf(q), "邮件草稿原样按纯文本显示（换行保留，与复制的文字一致）", pre);
+  const fromAnalysis = text(html(withQ({ ...q, deadline: { date: "2026-12-05", source: "analysis" } }), true));
+  okc(fromAnalysis.includes("提问有截止日（2026-12-05，具体时刻以标书为准），过了就不显示这一条（取自文件分析）"), "截止日取自分析时注明");
+  const unknown = text(html(withQ({ ...q, deadline: { date: null, source: null } }), true));
+  okc(unknown.includes("没认出截止日，这一条会一直显示，请按标书核对") && !unknown.includes("提问有截止日（"), "认不出截止日：写会一直显示、请按标书核对");
+  const noNum = buyerEmailDraftOf({ tenderNumber: null, projectName: "Waste Bins Supply" });
+  const noNumT = text(html(withQ({ ...q, tenderNumber: null, emailSubject: noNum.subject, emailBody: noNum.body }), true));
+  okc(noNumT.includes("没认出招标编号，发出前请在主题与正文里补上") && noNumT.includes("Subject: Clarification request\n"), "没认出招标编号：提示发出前补上");
+  okc(buyerDeadlineLineZh(q) === "提问有截止日（2026-12-05，具体时刻以标书为准），过了就不显示这一条" && buyerEmailTextOf(q) === `Subject: ${mail.subject}\n\n${mail.body}`, "截止日那一句与放进剪贴板的文字");
+  const evil = html(withQ({ ...q, emailSubject: "Clarification request – <img src=x onerror=alert(1)>", emailBody: "Dear <script>alert(1)</script>" }), true);
+  okc(!evil.includes("<img") && !evil.includes("<script>") && evil.includes("&lt;img src=x onerror=alert(1)&gt;") && evil.includes("&lt;script&gt;alert(1)&lt;/script&gt;"), "邮件里的外来文字按纯文本显示");
+  okc(!/<a [^>]*>[^<]*(Clarification|24062)/.test(evil) && !/<a [^>]*>[^<]*24062/.test(m), "邮件里不出链接");
+  const ro = html(withQ(q), false);
+  const roButtons = ro.match(/<button[^>]*>[^<]*<\/button>/g) ?? [];
+  okc(roButtons.length === 2 && roButtons.some((b) => b.includes(BUYER_QUESTION_TEXT.copyQuestion)) && roButtons.some((b) => b.includes(BUYER_QUESTION_TEXT.copy)), "只能看的人也能复制（只有两个复制按钮）", roButtons);
+  const noKey = withQ(null);
+  okc(noKey.branches.every((r) => !("buyerQuestion" in r)), "（夹具：不触发时往期同标那一行没有这个键）");
+  okc(!html(noKey, true).includes('data-testid="research-buyer-question"') && !html(doneView, true).includes('data-testid="research-buyer-question"') && !text(html(noKey, true)).includes(BUYER_QUESTION_TEXT.rowTag), "没有这个键（不触发 / 过了截止日）：不显示，也不写「可问采购方」");
+  okc(html(noKey, true) === html(doneView, true) && html(noKey, false) === html(doneView, false), "没有这个键时卡片与没有本功能时逐字一致");
+  const all = [m, ro, html(withQ({ ...q, deadline: { date: null, source: null }, tenderNumber: null }), true)].map(text).join("\n");
+  okc(!/research_|recordId|branchKey|buyerQuestion|emailSubject|tenderNumber|TREE-|模型|Job|null|undefined|project|analysis/.test(all), "不出现英文代码、字段名或内部说法", all.match(/research_|recordId|branchKey|buyerQuestion|emailSubject|tenderNumber|TREE-|模型|Job|null|undefined|project|analysis/g));
 }
 
 console.log(`\n结果: ${passed} 通过, 0 失败`);
