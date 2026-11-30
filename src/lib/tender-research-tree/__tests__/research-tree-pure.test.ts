@@ -209,16 +209,24 @@ console.log("\n[图由服务端写死]");
   const ids = plan.tasks.map((t) => t.id);
   ok(
     JSON.stringify(ids) ===
-      JSON.stringify(["research_clauses", "research_prior_awards", "research_similar", "research_wave2_full", "research_wave2_relaxed", "research_trunk"]),
-    "六步、顺序固定",
+      JSON.stringify(["research_clauses", "research_prior_awards", "research_similar", "research_wave2_full", "research_wave2_relaxed", "research_verify", "research_trunk"]),
+    "七步、顺序固定（TREE-4 在树干前加核对）",
     ids,
   );
   ok(plan.tasks.every((t) => t.workerKey === "tender_worker" && t.executionMode === "analysis" && t.requiresApproval === false && t.taskKind === "work"), "每步显式 tender_worker、analysis、不需审批");
-  ok(plan.tasks.slice(0, 5).every((t) => t.preferredTool === "tender_research_branch") && plan.tasks[5]!.preferredTool === "tender_research_trunk", "分支用分支工具、树干用树干工具");
+  ok(plan.tasks.slice(0, 6).every((t) => t.preferredTool === "tender_research_branch") && plan.tasks[6]!.preferredTool === "tender_research_trunk", "分支与核对用分支工具、树干用树干工具");
   ok(
     JSON.stringify(plan.tasks.map((t) => t.dependsOn)) ===
-      JSON.stringify([[], [], [], ["research_clauses", "research_prior_awards", "research_similar"], ["research_clauses", "research_prior_awards", "research_similar", "research_wave2_full"], [...BRANCH_STEP_IDS]]),
-    "依赖固定：第二波依赖第一波（乙还依赖甲），树干依赖全部五支",
+      JSON.stringify([
+        [],
+        [],
+        [],
+        ["research_clauses", "research_prior_awards", "research_similar"],
+        ["research_clauses", "research_prior_awards", "research_similar", "research_wave2_full"],
+        [...BRANCH_STEP_IDS],
+        [...BRANCH_STEP_IDS, "research_verify"],
+      ]),
+    "依赖固定：第二波依赖第一波（乙还依赖甲），核对依赖全部五支，树干依赖五支与核对",
   );
   ok(plan.completionCriteria.length === 1 && plan.completionCriteria[0]!.verificationType === "tool_result" && plan.completionCriteria[0]!.evidenceStepIds?.[0] === "research_trunk", "完成条件只看树干的工具结果（验证器不调模型）");
   ok(JSON.stringify(buildResearchTreePlan()) === JSON.stringify(plan), "同输入同输出");

@@ -59,7 +59,8 @@ import { mergeOpenDataLines } from "./cursor";
 import { sanitizeUntrusted } from "./prompt";
 import { createHash } from "node:crypto";
 import { runClausesBranch } from "./clauses-run";
-import { branchDone as done, branchYield as yieldSlice } from "./results";
+import { runVerifyStep } from "./verify-run";
+import { branchDone as done, branchYield as yieldSlice, modelOfLogs } from "./results";
 import { allowReadableUrl, checkFact, internalNumberTokens, outboundBlockReason, OUTBOUND_BLOCK_ZH, urlBlockReason } from "./guards";
 import { RESEARCH_TREE_LIMITS, RESEARCH_TREE_TIMING, effectiveBranchLimits, effectiveTreeLimits, type BranchLimits } from "./limits";
 import {
@@ -167,6 +168,11 @@ export function comparabilityContextOf(p: ResearchProjectRow, req: RequirementFa
   };
 }
 
+/** 出错停下时给人看的一句：核对一步不是「一支」 */
+function internalErrorZh(def: BranchDef): string {
+  return def.kind === "verify" ? TEXT_ZH.verifyInternalError : TEXT_ZH.internalError;
+}
+
 /* ───────────────────────────── 入口 ───────────────────────────── */
 
 export async function handleResearchBranch(ctx: AdapterContext): Promise<AdapterResult> {
@@ -189,7 +195,7 @@ export async function runResearchBranch(ctx: AdapterContext, deps: BranchRunDeps
     job = await store.loadJob(ctx.runId);
   } catch {
     // 读库出错：这一支以「出错停下了」收尾，不连累别的支与树干（还没有发出任何请求）
-    return done(staticHandoff(def, "unavailable", TEXT_ZH.internalError));
+    return done(staticHandoff(def, "unavailable", internalErrorZh(def)));
   }
   const jc = checkResearchJob(job, ctx.orgId);
   if (!jc.ok) return { ok: false, error: jc.error };
@@ -213,7 +219,7 @@ export async function runResearchBranch(ctx: AdapterContext, deps: BranchRunDeps
   }
 
   const fence = ctx.runFence;
-  if (!fence) return done(staticHandoff(def, "unavailable", TEXT_ZH.internalError));
+  if (!fence) return done(staticHandoff(def, "unavailable", internalErrorZh(def)));
   let project: ResearchProjectRow | null;
   let settings: unknown;
   let rows: Awaited<ReturnType<ResearchStore["loadCursorRows"]>>;
@@ -222,15 +228,41 @@ export async function runResearchBranch(ctx: AdapterContext, deps: BranchRunDeps
     settings = await store.loadOrgSettings(ctx.orgId);
     rows = await store.loadCursorRows(ctx.orgId, ctx.runId, CURSOR_TAKE);
   } catch {
-    return done(staticHandoff(def, "unavailable", TEXT_ZH.internalError));
+    return done(staticHandoff(def, "unavailable", internalErrorZh(def)));
   }
   if (!project || project.orgId !== ctx.orgId || project.workDomain !== "tender") {
     return done(staticHandoff(def, "unavailable", TEXT_ZH.projectMissing));
   }
 
+  // 核对（TREE-4）：不是分支，不受「每棵树几支、最深几层」的限制；额度按一支满额、再受核对自己的常量上限
+  if (def.kind === "verify") {
+    const state = restoreCursorState(rows, def.stepId);
+    const rec = cursorRecorder({ ctx, def, store, fence, initiatedByUserId: jc.initiatedByUserId, state, now: ext.now });
+    const budgetDeadline = ctx.executionBudget?.deadlineAt;
+    try {
+      return await runVerifyStep({
+        ctx,
+        def,
+        ext,
+        initiatedByUserId: jc.initiatedByUserId,
+        limits: effectiveBranchLimits("full", settings),
+        state,
+        internalNumbers: internalNumberTokens([project.estimatedValue, project.ourBidPrice, project.winningBidPrice]),
+        historyOverflow: rows.length > RESEARCH_TREE_LIMITS.CURSOR_MAX_ROWS,
+        record: rec,
+        sliceDeadline:
+          typeof budgetDeadline === "number" && Number.isFinite(budgetDeadline) ? budgetDeadline : ext.now() + RESEARCH_TREE_TIMING.DEFAULT_SLICE_MS,
+      });
+    } catch (err) {
+      if (err instanceof LostLeaseError) throw err;
+      const h = staticHandoff(def, "unavailable", TEXT_ZH.verifyInternalError);
+      return done({ ...h, usage: { ...h.usage, modelCalls: state.modelCalls, reads: state.reads, searches: state.searches } });
+    }
+  }
+
   // 组织把每棵树的分支数或深度调低了：超出的支不跑（交「到上限」）
   const tree = effectiveTreeLimits(settings);
-  const index = BRANCH_STEP_IDS.indexOf(def.stepId) + 1;
+  const index = BRANCH_STEP_IDS.indexOf(def.stepId as (typeof BRANCH_STEP_IDS)[number]) + 1;
   if (index > tree.maxBranches || def.depth > tree.maxDepth) {
     const h = staticHandoff(def, "unavailable", TEXT_ZH.limit);
     return done({
@@ -718,6 +750,8 @@ class BranchLoop {
       suggestions,
       ...(page ? { pageUrl: page.url } : {}),
       ...(res.logs.some((l) => l.fallbackUsed) ? { fallbackUsed: true } : {}),
+      // 实际用的模型（TREE-4 核对员据此换另一个模型）
+      ...(modelOfLogs(res.logs) ? { model: modelOfLogs(res.logs) } : {}),
     };
     if (blockedZh) decision.blocked = true;
     else if (next.action === "search") decision.query = next.query.trim();
@@ -728,6 +762,8 @@ class BranchLoop {
       else decision.urlNotAllowed = true;
     }
     await this.record("decision", decision);
+    const usedModel = modelOfLogs(res.logs);
+    if (usedModel && !this.st.models.includes(usedModel)) this.st.models.push(usedModel);
     this.st.facts.push(...fresh);
     this.st.rejectedFacts += rejected;
     this.st.suggestions.push(...suggestions);
@@ -966,6 +1002,7 @@ class BranchLoop {
         modelCalls: this.st.modelCalls,
         blockedSites: this.st.blockedSites.size,
         elapsedMs: Math.max(0, this.i.ext.now() - since),
+        models: [...this.st.models],
       },
       blockedSites: [...this.st.blockedSites].slice(0, 24).map(([site, messageZh]) => ({ site, messageZh })),
       rejectedFacts: this.st.rejectedFacts,

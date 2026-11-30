@@ -27,3 +27,10 @@ export function branchDone(handoff: ResearchHandoffV1): AdapterResult {
 export function branchYield(branchKey: string, ticks: number): AdapterResult {
   return { ok: true, continuation: { reason: "TIME_BUDGET_YIELD", phase: `branch:${branchKey}`, ticks } };
 }
+
+/** 一次结构化请求实际交回结果的模型（日志里最后一条成功的；没有就最后一条） */
+export function modelOfLogs(logs: ReadonlyArray<{ model: string; ok: boolean }>): string | null {
+  const okLog = [...logs].reverse().find((l) => l.ok && l.model);
+  const any = okLog ?? [...logs].reverse().find((l) => l.model);
+  return any?.model ? String(any.model).slice(0, 80) : null;
+}
