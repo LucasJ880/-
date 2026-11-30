@@ -69,6 +69,7 @@
     - `openspec validate workforce-invocation-deadline --strict` valid；归档演练后 `openspec validate --specs --strict` 全过；
     - `git diff origin/main -- prisma/ vercel.json` 为空。
   - 结果：`npm test` 773 / 783，10 项失败与既有失败清单逐条相同（报告 §5）；CI 环境变量下 `npm run test:ci` 末行 `CI unit subset PASS`、退出码 0；`npm run lint:baseline` PASS；`bash scripts/test-runtime-architecture.sh` PASS；`npm run typecheck` 退出码 0；`openspec validate workforce-invocation-deadline --strict` valid；`openspec validate --specs --strict` 170 / 170，归档演练后 171 / 171；`git diff origin/main...HEAD -- prisma/ vercel.json` 为空。
+  - 修订后（`b213fc47`，main 合到 `8566742c`）：`npm test` 777 / 787，10 项失败与既有失败清单逐条相同；CI 环境变量下 `npm run test:ci` 末行 `CI unit subset PASS`、退出码 0；`npm run typecheck` 退出码 0；`npm run lint:baseline` PASS；`bash scripts/test-runtime-architecture.sh` PASS（架构清单修订前后逐项相同）；`openspec validate workforce-invocation-deadline --strict` valid；`openspec validate --specs --strict` 172 / 172，归档演练后 173 / 173；变异复核 24 个全部被抓住（报告 §4.3）。
   - 合并后（不是合并前提）：把 `docs/acceptance/fix-15/prod-check.sql`（不改它）交给有生产库只读权限的人跑一次，A、B 两段结果原样补进报告 §1；B1 里 t8 或风险旧分支成功那一行的 `p95_s` 超过 180 秒就另开小 change 调值（只改常量与一条测试，同步改规格里写这个数的要求与场景）；规划看 B3（上界），某个域 `p90_s` 超过 90 秒时先另写只读 SELECT 看 `job.claimed` → `plan.created` 再定。规则见 design Migration Plan「合并后」。
 - [x] 3.2 写 `docs/QINGYAN_FIX-15_REPORT.md`，并更新 TASKFLOW 状态列。
   - 报告写：
