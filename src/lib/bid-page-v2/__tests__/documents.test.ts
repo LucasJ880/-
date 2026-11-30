@@ -272,6 +272,14 @@ async function main() {
     ok(imports.join() === "@/lib/bid-workflow/pdf-doc-types,@/lib/projects/generate/legacy-doc-filter,@/lib/bid-page-v2/quote-line/contract" && /^import type \{ ExportAvailability \}/m.test(src), "只引停用类型表、乱码件判定（都是纯函数、没有引用）与一个类型：能进浏览器", imports);
     ok(!/^import /m.test(read("src/lib/projects/generate/legacy-doc-filter.ts")) && !/^import /m.test(read("src/lib/bid-workflow/pdf-doc-types.ts")), "那两个模块自己不引任何东西");
     ok(!/server-only|@\/lib\/db|node:/.test(stripComments(src)), "不引服务端模块");
+    // 新接口：开关 / 名单 / 招投标项目的 404 在读任何生成记录、算金额门之前（审查交叉验证 M04：隔离库测试抓不到「先读后判」）
+    const route = stripComments(read("src/app/api/projects/[id]/bid-page/documents/route.ts"));
+    const iGuard = route.indexOf("const access = await requireProjectWriteAccess(request, projectId);");
+    const iCheck = route.indexOf("if (access instanceof NextResponse) return access;");
+    const i404 = route.indexOf("status: 404");
+    const iAmounts = route.indexOf("canViewSourcingAmounts(access, orgId)");
+    const iLoad = route.indexOf("loadDocumentsList(");
+    ok(iGuard > 0 && iCheck > iGuard && i404 > iCheck && iAmounts > i404 && iLoad > iAmounts && (route.match(/loadDocumentsList\(/g) ?? []).length === 1 && (route.match(/db\./g) ?? []).length === 0, "新接口：先项目写权限并紧接着判结果 → 开关 / 名单 / 招投标项目 404 → 才算金额门、读记录（只读一处，路由里不直接碰库）", { iGuard, iCheck, i404, iAmounts, iLoad });
     const step = stripComments(read("src/components/bid-page-v2/documents-step.tsx"));
     ok(!/ProjectGenerateMenu|project-generate-menu/.test(step) && /<BidDraftGateNotes gates=\{props\.gates\} \/>/.test(step), "③ 的组件不挂改版前的菜单；投标文件起草的提醒用既有的同一个组件");
     ok(/generateThenRefresh\(\{ projectId, docType, fetchImpl: apiFetch/.test(step) && /loadGeneratedDocs\(projectId, apiFetch\)/.test(step), "组件的生成与读列表用这里测过的函数（带 401 跳登录的 apiFetch）");
@@ -290,9 +298,10 @@ async function main() {
     const fb = await runGenerate("p1", "teammate_tasks", async () => ({ status: 200, ok: true, json: async () => ({ document: { id: "z", metaJson: JSON.stringify({ renderMode: "html_fallback:x" }), blobUrl: "/f.html" }, notices: ["另一句。"] }) }));
     ok(fb.ok && fb.notice === `${DOCUMENTS_TEXT.fallbackHidden} 另一句。`, "存成了网页文件：成功，但那一行写明这一份不在列表里、再生成一次（提醒排在前面）", fb);
     ok(!/[A-Za-z]{3,}/.test(DOCUMENTS_TEXT.fallbackHidden.replace(/PDF/g, "")), "这句没有英文");
-    const g1 = bidDraftGatesZh({ noGoZh: "投标决定是不投（No-Go，2026-11-20定的）：照常可以起草，请确认是否还要准备投标文件", pendingAnalysisZh: null });
+    // 线上的写法：日期是 zh-CN 的「年月日」（tender-decision-gates/gates.ts 的 dayInZone）
+    const g1 = bidDraftGatesZh({ noGoZh: "投标决定是不投（No-Go，2026年11月19日定的）：照常可以起草，请确认是否还要准备投标文件", pendingAnalysisZh: null });
     const g2 = bidDraftGatesZh({ noGoZh: "投标决定是不投（No-Go）：照常可以起草，请确认是否还要准备投标文件", pendingAnalysisZh: "当前分析还没批准，起草会基于未确认的要求" });
-    ok(g1?.noGoZh === "投标决定是不投（2026-11-20 定的）：照常可以起草，请确认是否还要准备投标文件" && g2?.noGoZh === "投标决定是不投：照常可以起草，请确认是否还要准备投标文件" && g2?.pendingAnalysisZh === "当前分析还没批准，起草会基于未确认的要求", "起草提醒在 ③ 不写「No-Go」（有日期 / 没日期），另一条原样", [g1, g2]);
+    ok(g1?.noGoZh === "投标决定是不投（2026年11月19日定的）：照常可以起草，请确认是否还要准备投标文件" && g2?.noGoZh === "投标决定是不投：照常可以起草，请确认是否还要准备投标文件" && g2?.pendingAnalysisZh === "当前分析还没批准，起草会基于未确认的要求", "起草提醒在 ③ 不写「No-Go」（有日期 / 没日期），另一条原样", [g1, g2]);
     ok(bidDraftGatesZh(undefined) === undefined && bidDraftGatesZh({ noGoZh: null, pendingAnalysisZh: null })?.noGoZh === null, "没有提醒时原样");
     const restricted = parseGeneratedDocs({ documents: [{ id: "r", docType: "bid_draft", version: 1, createdAt: "2026-11-20T00:00:00.000Z", restricted: true, title: "", fileUrl: "/should-not-keep", blobUrl: "/x" }] });
     ok(restricted?.[0]?.restricted === true && restricted[0]!.fileUrl === null && restricted[0]!.blobUrl === null, "以前做法生成、只给类型与时间的那份：解析后没有地址（就算接口给了也不留）", restricted);

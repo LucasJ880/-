@@ -179,8 +179,8 @@ console.log("\n━━━ 8. 读取中与读取失败（规格「文件列表的�
 
 console.log("\n━━━ 8b. 审查后补的：No-Go 改写、价格表时间与去处、旧版与只给负责人和财务查看的文件、下载名、不能编辑的人的导出行 ━━━");
 {
-  const nogo = render({ initial: { docs: [], gates: { noGoZh: "投标决定是不投（No-Go，2026-11-20定的）：照常可以起草，请确认是否还要准备投标文件", pendingAnalysisZh: null } } });
-  ok(rowOf(nogo, "bid_draft").includes("投标决定是不投（2026-11-20 定的）：照常可以起草") && !/No-Go/.test(nogo), "起草提醒在 ③ 不写「No-Go」（共用的说法不改）");
+  const nogo = render({ initial: { docs: [], gates: { noGoZh: "投标决定是不投（No-Go，2026年11月19日定的）：照常可以起草，请确认是否还要准备投标文件", pendingAnalysisZh: null } } });
+  ok(rowOf(nogo, "bid_draft").includes("投标决定是不投（2026年11月19日定的）：照常可以起草") && !/No-Go/.test(nogo), "起草提醒在 ③ 不写「No-Go」（共用的说法不改；日期是线上的「年月日」写法）");
   const lockedTime = (ps: PriceExportState, amounts = true) => rowOf(render({ canViewAmounts: amounts, priceExport: ps }), "price_schedule").includes("documents-row-time");
   ok(lockedTime(READY_LINE) && !lockedTime({ kind: "loading" }) && !lockedTime({ kind: "disabled" }) && !lockedTime({ kind: "error" }) && !lockedTime({ kind: "ready", availability: { available: false, reasonZh: "x" } }) && !lockedTime(READY_LINE, false), "价格表一行的时间一栏只在能导出时写");
   const reason = rowOf(render({ priceExport: { kind: "ready", availability: { available: false, reasonZh: "我方报价有新版还没定：新版定为我方报价后才能导出" } } }), "price_schedule");
@@ -205,6 +205,11 @@ console.log("\n━━━ 8b. 审查后补的：No-Go 改写、价格表时间与
   const rhist = rh.slice(rh.indexOf('data-testid="documents-history"'));
   ok(textOf(rhist).includes("澄清问题清单 第 1 版") && rhist.includes("只给负责人和财务查看") && !/documents-open|documents-download/.test(rhist), "以前生成的文件里的这类：标「只给负责人和财务查看」，没有打开、下载", textOf(rhist));
   ok(rowOf(rh, "owner_clarification").includes("rfi2.pdf") && !rowOf(rh, "owner_clarification").includes("documents-row-restricted"), "新做法生成的那一版照常");
+  // 纵深一层：就算记录带着地址（服务端与解析都会清掉），页面也不给打开、下载（审查交叉验证 M19）
+  const leaky: GeneratedDoc = { id: "leak", docType: "bid_draft", version: 1, title: "x", stale: false, createdAt: "2026-11-20T01:00:00.000Z", fileUrl: "/api/files/projects/p1/generated/leak.pdf", blobUrl: "/api/files/projects/p1/generated/leak.pdf", restricted: true };
+  const leakyOld: GeneratedDoc = { ...leaky, id: "leak0", version: 0, createdAt: "2026-11-19T01:00:00.000Z" };
+  const lh = render({ canViewAmounts: false, priceExport: { kind: "loading" }, initial: { docs: [leaky, leakyOld] } });
+  ok(!lh.includes("leak.pdf") && !/documents-open|documents-download/.test(rowOf(lh, "bid_draft")), "以前做法的那一版就算带着地址，那一行与以前生成的文件里都不出打开、下载", lh.match(/leak\.pdf/g));
 
   const only = renderToStaticMarkup(<PriceExportOnly projectId="p1" priceExport={READY_LINE} />);
   ok(only.includes("交给招标方") && only.includes('href="/api/projects/p1/bid-page/quotes/q_line/export"') && (only.match(/<li[^>]*data-testid="documents-row-/g) ?? []).length === 1 && only.includes('data-testid="documents-row-price_schedule"') && !/documents-generate|还没生成/.test(only), "看得到金额、不能编辑的人：③ 只有价格表导出这一行（导出照常），没有生成按钮");

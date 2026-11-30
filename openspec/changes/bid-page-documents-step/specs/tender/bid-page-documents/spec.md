@@ -60,15 +60,15 @@
 「投标文件起草」一行 SHALL 显示既有起草接口给的两条提醒（投标决定是不投、当前分析还没批准），只提醒，SHALL NOT 让生成按钮不可点。「投标决定是不投」那条在 ③ 上 SHALL NOT 写「No-Go」。起草接口没给提醒或读取失败时 SHALL NOT 显示。
 
 #### Scenario: 有提醒
-- **WHEN** 起草接口给了「投标决定是不投（No-Go，2026-11-20定的）：…」与「当前分析还没批准，起草会基于未确认的要求」
-- **THEN** 「投标文件起草」一行下方是「投标决定是不投（2026-11-20 定的）：…」与第二句，页面上没有「No-Go」，「生成」仍可点；起草接口没给时没有这两句（`npx tsx src/components/bid-page-v2/__tests__/documents-step.test.tsx`；改写另由 `npx tsx src/lib/bid-page-v2/__tests__/documents.test.ts` 断言）
+- **WHEN** 起草接口给了「投标决定是不投（No-Go，2026年11月19日定的）：…」与「当前分析还没批准，起草会基于未确认的要求」
+- **THEN** 「投标文件起草」一行下方是「投标决定是不投（2026年11月19日定的）：…」与第二句，页面上没有「No-Go」，「生成」仍可点；起草接口没给时没有这两句（`npx tsx src/components/bid-page-v2/__tests__/documents-step.test.tsx`；改写另由 `npx tsx src/lib/bid-page-v2/__tests__/documents.test.ts` 断言）
 
 ### Requirement: ③ 的文件列表接口
 系统 SHALL 提供只读接口 `GET /api/projects/{id}/bid-page/documents`。第一步 SHALL 检查项目写权限（与改版前的生成文件列表同一个守卫）；之后开关关、组织不在名单里、项目没有组织或不是招投标项目时 SHALL 返回 404，且 SHALL NOT 读任何生成记录。它 SHALL 返回本项目的全部生成记录（至多 500 份，新的在前，乱码时代的文件照旧滤掉），每份只有类型、第几版、标题、是否过期、生成时间与文件地址；SHALL NOT 返回 `metaJson`。它 SHALL NOT 写任何东西。改版前的生成文件列表接口 SHALL NOT 因此改变。
 
 #### Scenario: 守卫与开关
 - **WHEN** 开关未设时负责人调用；没登录；组织不在名单里；项目只读成员；别的组织的人；不是招投标项目
-- **THEN** 依次是 404、401、404、403、被拒、404，响应里都没有记录（`NODE_ENV=test DATABASE_ENVIRONMENT=isolated npx tsx src/lib/bid-page-v2/__tests__/documents-db.isolated.test.ts`）
+- **THEN** 依次是 404、401、404、403、被拒、404，响应里都没有记录（`NODE_ENV=test DATABASE_ENVIRONMENT=isolated npx tsx src/lib/bid-page-v2/__tests__/documents-db.isolated.test.ts`）；404 在算金额门、读记录之前（`npx tsx src/lib/bid-page-v2/__tests__/documents.test.ts` 源码断言）
 
 #### Scenario: 不只最近 30 份
 - **WHEN** 项目先生成过一份同事任务单，之后又生成了 35 份供应商询价单

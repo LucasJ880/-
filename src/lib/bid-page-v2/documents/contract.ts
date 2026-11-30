@@ -258,7 +258,7 @@ export function generateErrorZh(status: number | null, body: unknown): string {
 /** 起草接口给的「投标决定是不投（No-Go，日期定的）…」在新页面上不写「No-Go」（共用的说法不改，只在 ③ 改写） */
 export function bidDraftGatesZh<T extends { noGoZh: string | null; pendingAnalysisZh: string | null }>(gates: T | undefined): T | undefined {
   if (!gates?.noGoZh) return gates;
-  const noGoZh = gates.noGoZh.replace(/（No-Go，\s*/g, "（").replace(/（No-Go）/g, "").replace(/No-Go/g, "不投").replace(/(\d)定的/g, "$1 定的");
+  const noGoZh = gates.noGoZh.replace(/（No-Go，\s*/g, "（").replace(/（No-Go）/g, "").replace(/No-Go/g, "不投");
   return { ...gates, noGoZh };
 }
 

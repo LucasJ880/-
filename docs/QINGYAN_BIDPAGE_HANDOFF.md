@@ -173,7 +173,7 @@
 3a. **FIX-26 的审计裁剪先合**（BIDPAGE-6）：新页面「另起新版」沿用既有修订审计，`beforeData` 里有原版的估算成本与毛利率（`sourceCost` / `sourceMargin`），没有财务查看权的组织管理员、项目管理员能在审计详情里读到（审查 ③ 实测）。FIX-26 计划写入侧去掉、读取侧裁剪。**BIDPAGE-5 起还包括「采用 AI 建议」的审计**：`QUOTE_UPDATED` 的 `beforeData` / `afterData` 里有 `sellingPrice` 与 `targetMarginPct`（`afterData.via = "ai_margin_advice"`），两数相乘就是成本（审查 ③ 实测）。
 3b. 生产上已有的待批准、已批准报价与负责人在职情况：跑 `docs/acceptance/bidpage-6/prod-check.sql`（只读）。负责人不是在职成员的项目，「提交给负责人」没人收到。
 3c. ~~「下一步」那句「这一步要项目负责人或有财务查看权的同事来做」改掉~~：BIDPAGE-7 已改（分支上，合并后生效）——添加供应商、起草询价只对不能在 ① 编辑的人写「这一步要本组织在职的项目负责人或项目管理员来做」，等批准写「批准要由审批中心里的审批人来做」，录报价 / 做报价 / 定报价三步照旧看金额。
-3e. **BIDPAGE-7 的金额门只管新页面**（design D4）：同一批人经 `GET/POST /api/projects/{id}/generate-pdf`（项目写权限；整行记录含给客户的报价单 `metaJson` 合计；能生成内部项目分析）、`GET /api/projects/{id}/files` 里生成时建的 `ProjectDocument` 镜像与 `/api/files/projects/…` 文件代理（项目读权限，能读到内部项目分析正文里的我方报价）、`GET /api/projects/{id}`（`ourBidPrice` / `winningBidPrice`）、`GET /api/projects/{id}/bid-draft`（模型写的内部注，模型看过我方报价）仍拿得到同样的东西。打开开关前由 Lucas / Evan 明确接受，或另起一个 change 五处一起封（BIDPAGE-7 审查 ③ 实测）。
+3e. **BIDPAGE-7 的金额门只管新页面**（design D4）：同一批人经 `GET/POST /api/projects/{id}/generate-pdf`（项目写权限；整行记录含给客户的报价单 `metaJson` 合计；能生成内部项目分析）、`GET /api/projects/{id}/files` 里生成时建的 `ProjectDocument` 镜像与 `/api/files/projects/…` 文件代理（项目读权限，能读到内部项目分析正文里的我方报价）、`GET /api/projects/{id}`（`ourBidPrice` / `winningBidPrice`）、`GET /api/projects/{id}/bid-draft`（模型写的内部注，模型看过我方报价；③ 自己为起草提醒也读这个接口，页面只用 `gates`，但浏览器网络面板里看得到整份响应）仍拿得到同样的东西。打开开关前由 Lucas / Evan 明确接受，或另起一个 change 五处一起封（BIDPAGE-7 审查 ③ 实测）。
 3f. **以前做法生成、可能带金额的文件**（BIDPAGE-7 审查 ③1）：新页面已对看不到金额的人挡住；生产上有多少请跑（只读）：
     ```sql
     SELECT "docType", count(*) FROM "ProjectGeneratedDocument"
