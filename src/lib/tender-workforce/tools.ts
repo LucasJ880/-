@@ -27,6 +27,13 @@ import type {
   AdapterResult,
 } from "@/lib/agent-runtime-v2/adapters";
 import type { ToolDescriptor } from "@/lib/agent-runtime-v2/schemas";
+import {
+  INVOCATION_DEADLINE_PHASE_CUT,
+  INVOCATION_DEADLINE_PHASE_SKIP,
+  INVOCATION_DEADLINE_REASON,
+  planInvocationModelCall,
+} from "@/lib/agent-runtime-v2/flags";
+import { isInvocationAbortError } from "@/lib/ai/abort-error";
 import { parseDocumentPagesAndStore } from "@/lib/tender-auto-analysis/page-parse";
 import { MAX_TENDER_PACKAGE_PAGES } from "@/lib/tender-auto-analysis/package";
 import {
@@ -517,6 +524,8 @@ async function computeComplianceAggregate(analysisRunId: string): Promise<{
 type RiskModelInvoke = (input: {
   systemPrompt: string;
   userPrompt: string;
+  /** FIX-15：这次请求的超时（不带时间预算时为 undefined）；既有注入口不读它即可 */
+  timeoutMs?: number;
 }) => Promise<string>;
 
 /**
@@ -913,11 +922,21 @@ async function handleRiskAnalysis(ctx: AdapterContext): Promise<AdapterResult> {
     },
   });
 
+  // FIX-15 D4：旧分支调模型前用工具上下文里的时间预算（server-only）定下发不发、超时多少；
+  // 没发出或被整次调用的截止中止 → 让出（同 t3 让出的形状），下一次调用重做（前面只读库，重做不重复写入）
+  const call = planInvocationModelCall("risk_legacy", ctx.executionBudget);
+  if (!call.send) {
+    return {
+      ok: true,
+      continuation: { reason: INVOCATION_DEADLINE_REASON, phase: INVOCATION_DEADLINE_PHASE_SKIP },
+    };
+  }
+
   let raw: string;
   try {
     const stub = riskModelOverrideForTests();
     if (stub) {
-      raw = await stub({ systemPrompt, userPrompt });
+      raw = await stub({ systemPrompt, userPrompt, timeoutMs: call.timeoutMs });
     } else {
       raw = await createCompletion({
         systemPrompt,
@@ -926,9 +945,16 @@ async function handleRiskAnalysis(ctx: AdapterContext): Promise<AdapterResult> {
         maxTokens: 4000,
         orgId: ctx.orgId,
         userId: ctx.userId,
+        ...(call.timeoutMs !== undefined ? { timeoutMs: call.timeoutMs } : {}),
       });
     }
   } catch (err) {
+    if (call.deadlineBound && isInvocationAbortError(err)) {
+      return {
+        ok: true,
+        continuation: { reason: INVOCATION_DEADLINE_REASON, phase: INVOCATION_DEADLINE_PHASE_CUT },
+      };
+    }
     return {
       ok: false,
       error: `MODEL_FAILED: 风险分析模型调用失败（${err instanceof Error ? err.message : String(err)}）`,

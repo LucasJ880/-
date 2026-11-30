@@ -17,8 +17,10 @@
  * （qingyan.ai / VERCEL_URL）对生产 cron 自调用分别是错域与 SSO 302 陷阱。
  *
  * 防风暴（与 route 层合计五层）：
- * 1. 仅本批 yieldedContinuations > 0 才触发（让出必然发生在真实工作
- *    + checkpoint 之后，链式节拍被真实进度限速）；
+ * 1. 仅本批有让出（yieldedContinuations > 0），或有因时间不足留下的工作
+ *    （FIX-15，G2 = A：deadlineLeftovers = 因整次调用剩余不足 80 秒未认领 + 因截止交还）才触发。
+ *    让出必然发生在真实工作 + checkpoint 之后；留下工作必然发生在这次调用已真实用掉
+ *    至少 160 秒（认领门槛）/ 180 秒（开轮门槛）之后——链式节拍仍被真实耗时限速；
  * 2. 每 invocation 至多触发一次（route 层单点调用）；
  * 3. depth 硬上限 WORKFORCE_CONTINUATION_MAX_DEPTH（超限退回 cron 节拍）；
  * 4. env 未配置默认 OFF；
@@ -46,14 +48,36 @@ export function resolveSelfTriggerBaseUrl(
   return raw.replace(/\/+$/, "");
 }
 
+/**
+ * 路由用（T6）：从本批数字员工队列的处理结果算出自触发判定的两项输入——
+ * 让出数原样；「留下的工作」= 因整次调用剩余不足 80 秒没认领的 + 因整次调用截止交还的（FIX-15，G2 = A）。
+ */
+export function continuationTriggerInputFrom(workforce: {
+  yieldedContinuations: number;
+  skippedForBudget: number;
+  deadlineContinuations: number;
+}): { yieldedContinuations: number; deadlineLeftovers: number } {
+  return {
+    yieldedContinuations: workforce.yieldedContinuations,
+    deadlineLeftovers: workforce.skippedForBudget + workforce.deadlineContinuations,
+  };
+}
+
 /** 是否应链式自触发下一 tick（纯判定，零副作用） */
 export function shouldFireContinuationTrigger(input: {
   yieldedContinuations: number;
+  /** FIX-15：因时间不足未认领 + 因整次调用截止交还的数（可选；不传 = 只看让出，与以前相同） */
+  deadlineLeftovers?: number;
   depth: number;
   env?: SelfTriggerEnv;
 }): boolean {
-  if (!Number.isInteger(input.yieldedContinuations)) return false;
-  if (input.yieldedContinuations <= 0) return false;
+  const yielded =
+    Number.isInteger(input.yieldedContinuations) && input.yieldedContinuations > 0;
+  const leftovers =
+    typeof input.deadlineLeftovers === "number" &&
+    Number.isInteger(input.deadlineLeftovers) &&
+    input.deadlineLeftovers > 0;
+  if (!yielded && !leftovers) return false;
   if (!Number.isInteger(input.depth) || input.depth < 0) return false;
   if (input.depth >= WORKFORCE_CONTINUATION_MAX_DEPTH) return false;
   const env = input.env ?? process.env;
