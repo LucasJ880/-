@@ -17,6 +17,11 @@
  * 失败语义（§20）：模型失败 / 输出不合 schema → fail closed（返回
  * ok:false，走既有 step 重试→failed 路径）。禁止字符串拼接冒充综合。
  *
+ * 整次调用的截止（FIX-15 D2）：带时间预算时请求带超时（min(180 秒, 截止 − 15 秒 − 现在)），
+ * 可用时间不足 60 秒不发；被整次调用的截止中止或没有发出时返回 continuation
+ * （INVOCATION_DEADLINE，ok 为 true），由批路径既有的让出分支放回待执行、不消耗尝试次数。
+ * 180 秒上限到点、模型报错（含 429 余额不足）、输出不合格照旧返回错误。
+ *
  * 授权边界（§22/§44）：synthesis 不调用业务工具、不读业务表；
  * 上游 Handoff 本身不含授权语义（2B-1 契约保证）。模型调用经统一
  * Model Runtime（内部含租户配额预检与 recordAiCall 遥测）。
@@ -24,6 +29,14 @@
 
 import { z } from "zod";
 import { createCompletion } from "@/lib/ai/client";
+import {
+  INVOCATION_DEADLINE_PHASE_CUT,
+  INVOCATION_DEADLINE_PHASE_SKIP,
+  INVOCATION_DEADLINE_REASON,
+  isInvocationAbortError,
+  planInvocationModelCall,
+} from "@/lib/agent-runtime-v2/flags";
+import type { RuntimeExecutionBudget, ToolContinuation } from "@/lib/agent-runtime-v2/adapters";
 import type { UpstreamHandoff } from "./handoff";
 
 /** 事件/审计中的 synthesis 执行标签（runtime 内部执行模式，非工具，
@@ -85,6 +98,8 @@ export type SynthesisExecutionResult = {
   error?: string;
   pendingActionId?: string;
   requiresApproval?: boolean;
+  /** FIX-15：被整次调用的截止中止或没有发出（只在批路径带时间预算时出现） */
+  continuation?: ToolContinuation;
 };
 
 function utf8Bytes(value: string): number {
@@ -161,6 +176,8 @@ export function buildBoundedSynthesisInput(upstream: UpstreamHandoff[]): {
 type SynthesisModelInvoke = (input: {
   systemPrompt: string;
   userPrompt: string;
+  /** FIX-15：这次请求的超时（不带时间预算时为 undefined）；既有注入口不读它即可 */
+  timeoutMs?: number;
 }) => Promise<string>;
 
 /**
@@ -190,6 +207,8 @@ export type ExecuteSynthesisTaskInput = {
   expectedOutput?: string;
   /** validated 上游 Handoff（collectUpstreamHandoffs 产物，声明序） */
   upstreamHandoffs: UpstreamHandoff[];
+  /** FIX-15：本次 serverless 调用的时间预算（server-only，只由批路径传入；不传 = 不带超时，与以前相同） */
+  executionBudget?: RuntimeExecutionBudget;
 };
 
 /**
@@ -230,10 +249,19 @@ export async function executeWorkforceSynthesisTask(
     upstreams: entries,
   });
 
+  // FIX-15 D2：开工时就定下发不发、超时多少、截止是否起作用（不在中止时再量剩余时间）
+  const call = planInvocationModelCall("synthesis", input.executionBudget);
+  if (!call.send) {
+    return {
+      ok: true,
+      continuation: { reason: INVOCATION_DEADLINE_REASON, phase: INVOCATION_DEADLINE_PHASE_SKIP },
+    };
+  }
+
   let raw: string;
   try {
     if (synthesisModelOverrideForTests) {
-      raw = await synthesisModelOverrideForTests({ systemPrompt, userPrompt });
+      raw = await synthesisModelOverrideForTests({ systemPrompt, userPrompt, timeoutMs: call.timeoutMs });
     } else {
       // §20：唯一模型出口 = 统一 Model Runtime（配额预检 + 遥测内建）
       raw = await createCompletion({
@@ -243,9 +271,18 @@ export async function executeWorkforceSynthesisTask(
         maxTokens: WORKFORCE_SYNTHESIS_LIMITS.maxModelOutputTokens,
         orgId: input.orgId,
         userId: input.userId,
+        ...(call.timeoutMs !== undefined ? { timeoutMs: call.timeoutMs } : {}),
       });
     }
   } catch (err) {
+    // 被整次调用的截止中止（只按错误类型判定）→ 让出，下一次调用从这一步重新发请求；
+    // 180 秒上限到点被中止（截止不起作用）与其它一切错误照旧按失败计次
+    if (call.deadlineBound && isInvocationAbortError(err)) {
+      return {
+        ok: true,
+        continuation: { reason: INVOCATION_DEADLINE_REASON, phase: INVOCATION_DEADLINE_PHASE_CUT },
+      };
+    }
     return {
       ok: false,
       error: `SYNTHESIS_MODEL_FAILED: ${

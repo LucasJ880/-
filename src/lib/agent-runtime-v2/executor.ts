@@ -17,7 +17,12 @@ import {
   type ToolContinuation,
 } from "./adapters";
 import { emitRuntimeV2Event } from "./events";
-import { getRuntimeV2Limits } from "./flags";
+import {
+  getRuntimeV2Limits,
+  INVOCATION_DEADLINE_REPEATED_ERROR,
+  nextInvocationDeadlineCuts,
+  readInvocationDeadlineCuts,
+} from "./flags";
 import { buildStepOperationKey } from "./idempotency";
 import { refreshReadySteps } from "./persist";
 import { WORKFORCE_JOB_RUN_TYPE } from "@/lib/workforce-runtime/constants";
@@ -1594,6 +1599,8 @@ async function executeClaimedWorkforceStep(input: {
         objective: context!.objective,
         expectedOutput: context!.spec.expectedOutput,
         upstreamHandoffs: context!.upstreamHandoffs,
+        // FIX-15 D2：综合汇总的模型请求不越过整次调用的截止（server-only，不进任何持久化字段）
+        executionBudget: input.executionBudget,
       });
     } else {
       result = await executeRuntimeV2Tool(toolName!, {
@@ -1633,6 +1640,16 @@ async function executeClaimedWorkforceStep(input: {
   // 错误码，让出之后仍显示「正在第 N 次重试」；第一次执行让出照旧清掉。
   // 值在让出分支之外算好，块内只写短变量名（P11-CONT-06 的 600 字符窗口不变）。
   const yieldErrorCode = row.attemptCount >= 2 ? row.errorCode : null;
+  // FIX-15 D6：被整次调用截止中止的累计次数——从认领后的行读出已有次数，这次是截断就 +1；
+  // 已满 3 次再被截止就不走让出，转入下方既有失败分支计一次尝试。任何让出都原样带上次数（不清零）。
+  const deadlineCuts = nextInvocationDeadlineCuts({
+    prior: readInvocationDeadlineCuts(row.evidenceJson),
+    reason: (result as { continuation?: ToolContinuation }).continuation?.reason,
+    phase: (result as { continuation?: ToolContinuation }).continuation?.phase,
+  });
+  if (deadlineCuts.fail) {
+    result = { ok: false as const, error: INVOCATION_DEADLINE_REPEATED_ERROR };
+  }
   // ── T5-P1.1 §15：并行批路径同样先处理正常让出 ──
   const batchContinuation = (result as { continuation?: ToolContinuation })
     .continuation;
@@ -1657,6 +1674,7 @@ async function executeClaimedWorkforceStep(input: {
               reason: batchContinuation.reason,
               phase: batchContinuation.phase ?? null,
               ticks: batchContinuation.ticks ?? null,
+              deadlineCuts: deadlineCuts.cuts,
             },
           }),
         },

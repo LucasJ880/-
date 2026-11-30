@@ -100,8 +100,12 @@ export type RuntimeExecutionBudget = {
  * 那些都会消耗重试预算或把进展伪装成失败/审批。
  */
 export type ToolContinuation = {
-  /** 让出原因（当前只有时间预算） */
-  reason: "TIME_BUDGET_YIELD";
+  /**
+   * 让出原因：TIME_BUDGET_YIELD = 可续跑长工具在本次预算内做不完（已 checkpoint）；
+   * INVOCATION_DEADLINE = FIX-15，单次模型请求被整次调用的截止中止或因可用时间不够没有发出
+   * （综合汇总、风险分析旧分支；阶段 deadline_cut / deadline_skip），下一次调用从这一步重做。
+   */
+  reason: "TIME_BUDGET_YIELD" | "INVOCATION_DEADLINE";
   /** 让出时所处阶段（域自定义，仅可观测用） */
   phase?: string;
   /** 已推进的 tick 数（仅可观测用） */

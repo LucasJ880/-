@@ -2,28 +2,33 @@
 
 ## Context
 
-动机见 proposal.md「Why」。来源：FIX-12 报告 §7 第 1 条（其「另记」已把不带超时的调用更正为四处）、#540 合并前的第二轮独立审计、本 change 草稿的逐条代码核对与独立审查（2026-11-22）、Evan 2026-11-22「t8 的模型调用纳入 FIX-15 的整次调用截止时间（synthesis.ts 现在不带超时）」。下面的行号都按 main `2ef4f9c8`（已含 FIX-12）核对过。FIX-13（#546，按 `/home/user/wt/fix13` HEAD `f8cc2bdb` 核对）改的源文件在 `src/lib/files/**`、`src/lib/tender-auto-analysis/**`、`src/components/**`，与本 change 改的源文件不重叠；相邻处只有 `scripts/test-all.sh`、`scripts/test-ci-unit.sh` 各加两行注册、TASKFLOW「情报串联」表在 FIX-12 后加一行。FIX-17（`project-files-access-guard`）同样只在这两份注册脚本与 TASKFLOW 相邻。FIX-21、FIX-19 的 proposal 列出的改动文件也不含本 change 要改的文件，相邻处同样只有两份注册脚本与 TASKFLOW。
+动机见 proposal.md「Why」。来源：FIX-12 报告 §7 第 1 条（其「另记」已把不带超时的调用更正为四处）、#540 合并前的第二轮独立审计、本 change 草稿的逐条代码核对与独立审查（2026-11-22）、Evan 2026-11-22「t8 的模型调用纳入 FIX-15 的整次调用截止时间（synthesis.ts 现在不带超时）」。下面的行号按合入 main `ddedf833`（已含 FIX-12、FIX-20）之后、本 change 改动之前的代码重新核对过（2026-11-30；第一版按 `2ef4f9c8`）。FIX-13（#546，按 `/home/user/wt/fix13` HEAD `f8cc2bdb` 核对）改的源文件在 `src/lib/files/**`、`src/lib/tender-auto-analysis/**`、`src/components/**`，与本 change 改的源文件不重叠；相邻处只有 `scripts/test-all.sh`、`scripts/test-ci-unit.sh` 各加两行注册、TASKFLOW「情报串联」表在 FIX-12 后加一行。FIX-17（`project-files-access-guard`）同样只在这两份注册脚本与 TASKFLOW 相邻。FIX-21、FIX-19 的 proposal 列出的改动文件也不含本 change 要改的文件，相邻处同样只有两份注册脚本与 TASKFLOW；按 FIX-19 分支头 `153261e3`（#610，审查中）核对：它另给 `src/lib/tender-workforce/__tests__/t1b-integration.test.ts` 加了用例，本 change 只把这个测试当回归跑、不改它。
 
-开工前提：合并顺序是 FIX-17 → FIX-21 → FIX-19 → …，FIX-15 排在 FIX-19 之后。FIX-19 合并后，先把 main 合入本分支再开工；合入后按新的 main 重新核对本文引用的行号，行号有出入只改行号，结论不变。
+合并顺序与开工：合并顺序是 FIX-17 → FIX-21 → FIX-19 → …，FIX-15 的**合并**排在 FIX-19 之后；**实现**不等 FIX-19（协调会话 2026-11-29，Lucas「按照你的推荐来做」），已在合入 main `ddedf833` 之后做完，并按新的 main 重新核对了本文引用的行号（只改行号，结论不变）。FIX-19 合并后由协调会话再把 main 合入本分支一次。
+
+与 FIX-20（#607，2026-11-30 合并）合并后代码的交互（FIX-20 报告 §8）：
+- 处理器轮次循环：FIX-20 在续租事件之后、调用执行器之前加了降级调用（`processor.ts:576–581`），并给 `processAgentRuntimeV2Run` 传 `classifyStepFailure`（`:594–595`）。本 change 的开轮门槛加在每轮开头、续租之前（与既有的 45 秒判断相邻），这两处原样保留，`step-failure-visibility.test.ts` 的「每轮驱动执行器之前做降级」断言不变。
+- 批路径让出分支：FIX-20 在块外算好 `yieldErrorCode`（`executor.ts:1635`），块内写 `errorCode: yieldErrorCode`，`if (batchContinuation)` 到 `completedAt: null` 是 560 字符。本 change 的累计次数也在块外算，块内只在 `ticks` 之后加 `deadlineCuts`（在 600 / 900 字符窗口的终点之后），三条让出分支断言不变。
+- 失败分支：错误码由注入的归类回调给出。`INVOCATION_DEADLINE_REPEATED` 的文字不含余额不足 / 费用上限的字面量，第 8 步归为 `synthesis_failed`，按 FIX-20 照样降级为「已跳过」、第 9 步照常收尾（隔离库测试 [4] 覆盖）。执行器从 `workforce-runtime/constants` 仍只取 `WORKFORCE_JOB_RUN_TYPE`。
 
 ### 现在的调用链
 
 1. 路由：`src/app/api/cron/agent-runs/route.ts:38–42` 从请求开始算 `executionBudget = { deadlineAt: 开始 + 240 秒, tickBudgetMs: 240 秒 }`；`:56–58` 定时触发先跑没有上限的 `processQueuedAgentRuns(2)`（`:45` 注释记着它实测约 48 秒），链式自触发的调用跳过它；`:59` 把预算交给 `processQueuedWorkforceJobs(2, …)`；`:67–77` 只在 `yieldedContinuations > 0` 时安排自触发。
-2. 队列循环：`src/lib/workforce-runtime/processor.ts:763–781` 一次查出候选（`createdAt` 升序，最多 limit 个），`:785–791` 逐个调用 `processWorkforceJobSlice`，认领前不看截止。任务尝试次数只在认领时 +1（`src/lib/agent-runtime/lease.ts:79–81`）。
-3. 时间片：`processor.ts:213–215` 认领后读出任务行与 metadata；`:317` 记 `processingStartedAt`（认领、清扫回收、身份校验之后），`:472–474` 每轮前只判断「本任务已用时 > 45 秒」（`:50`）。首个时间片的规划在轮次循环之前（`:323–373`），不受轮次门约束；规划失败在 `:407` 抛错，由 `:643–660` 走任务级重试（上限 5 次，`:48`；退避 15 / 60 / 180 / 600 秒，`:53`）。
-4. 每一轮：`processor.ts:500–509` → `src/lib/agent-runtime-v2/process.ts:176–237` → 数字员工一律走批路径（`src/lib/agent-runtime-v2/executor.ts:312–331`）→ `executeClaimedWorkforceStep`（`:1494`）。工具调用带预算（`:1595`）；**综合调用 `:1569–1577` 不带预算**；`ExecuteSynthesisTaskInput`（`src/lib/workforce-runtime/synthesis.ts:183–193`）没有这个字段，结果类型（`:82–88`）没有 continuation，`executor.ts:643` 的注释写明「不给它开让出能力」。
-5. 让出：批路径 `executor.ts:1612–1658` 把步骤放回 ready、尝试次数回滚到认领前（`row.attemptCount − 1`），并把 `evidenceJson` **整块改写**为 `{ continuation: { reason, phase, ticks } }`（`:1631–1637`）；`processor.ts:520–523` 记 `sawYield` 并结束轮次；`:621–642` 交还队列（任务尝试次数置 0、2 秒后可再认领），事件 payload 带 `yielded`。失败分支（`executor.ts:1661–1689`）可重试时只写 `status` 与 `errorMessage`，不动 `evidenceJson`。
-6. 核验：`process.ts:220–225`、`:259–264` 调 `verifyRuntimeV2Run` 不带预算；`src/lib/agent-runtime-v2/verifier.ts:317–323` 全部完成标准都是 tool_result 且带 evidenceStepIds 时不调模型；`:229–263` 模型复核只在确定性结论为 PASS 时发生，出任何错都退回确定性结论；确定性核验对不是 tool_result 的完成标准直接跳过（`:149`）。
-7. 四处不带超时的模型调用：规划 `planner.ts:326`、核验 `verifier.ts:231`、综合 `synthesis.ts:239`、风险分析旧分支 `src/lib/tender-workforce/tools.ts:871`。`createCompletion` 不传 `timeoutMs` 时不设计时器（`src/lib/ai/client.ts:191–194`），费用预检在计时器之前（`:173–186`）；openai 6.32.0 默认每次 10 分钟、重试 2 次（`node_modules/openai/client.js:138、148`），对 300 秒等于没有上限。
+2. 队列循环：`src/lib/workforce-runtime/processor.ts:850–868` 一次查出候选（`createdAt` 升序，最多 limit 个），`:872–878` 逐个调用 `processWorkforceJobSlice`，认领前不看截止。任务尝试次数只在认领时 +1（`src/lib/agent-runtime/lease.ts:79–81`）。
+3. 时间片：`processor.ts:275–277` 认领后读出任务行与 metadata；`:395` 记 `processingStartedAt`（认领、清扫回收、身份校验之后），`:550–552` 每轮前只判断「本任务已用时 > 45 秒」（`:55`）。首个时间片的规划在轮次循环之前（`:401–540`），不受轮次门约束；规划失败在 `:485` 抛错，由 `:730–748` 走任务级重试（上限 5 次，`:53`；退避 15 / 60 / 180 / 600 秒，`:58`）。
+4. 每一轮：`processor.ts:585–596`（FIX-20 起在它之前先做降级，`:579–581`）→ `src/lib/agent-runtime-v2/process.ts:176–240` → 数字员工一律走批路径（`src/lib/agent-runtime-v2/executor.ts:326–346`）→ `executeClaimedWorkforceStep`（`:1512`）。工具调用带预算（`:1615`）；**综合调用 `:1589–1597` 不带预算**；`ExecuteSynthesisTaskInput`（`src/lib/workforce-runtime/synthesis.ts:183–193`）没有这个字段，结果类型（`:82–88`）没有 continuation，`executor.ts:658` 的注释写明「不给它开让出能力」。
+5. 让出：批路径 `executor.ts:1637–1683` 把步骤放回 ready、尝试次数回滚到认领前（`row.attemptCount − 1`），并把 `evidenceJson` **整块改写**为 `{ continuation: { reason, phase, ticks } }`（`:1655–1661`）；`processor.ts:607–610` 记 `sawYield` 并结束轮次；`:703–729` 交还队列（任务尝试次数置 0、2 秒后可再认领），事件 payload 带 `yielded`。失败分支（`executor.ts:1685–1722`）可重试时只写 `status`、`errorCode`（FIX-20 起由归类回调给出）与 `errorMessage`，不动 `evidenceJson`。
+6. 核验：`process.ts:221–227`、`:261–267` 调 `verifyRuntimeV2Run` 不带预算；`src/lib/agent-runtime-v2/verifier.ts:317–323` 全部完成标准都是 tool_result 且带 evidenceStepIds 时不调模型；`:229–263` 模型复核只在确定性结论为 PASS 时发生，出任何错都退回确定性结论；确定性核验对不是 tool_result 的完成标准直接跳过（`:149`）。
+7. 四处不带超时的模型调用：规划 `planner.ts:326`、核验 `verifier.ts:231`、综合 `synthesis.ts:239`、风险分析旧分支 `src/lib/tender-workforce/tools.ts:922`。`createCompletion` 不传 `timeoutMs` 时不设计时器（`src/lib/ai/client.ts:191–194`），费用预检在计时器之前（`:173–186`）；openai 6.32.0 默认每次 10 分钟、重试 2 次（`node_modules/openai/client.js:138、148`），对 300 秒等于没有上限。
 8. 本方计时器到点时 SDK 抛 `APIUserAbortError`（`node_modules/openai/client.js:293–302`）；这个类没有设置 `name`（`node_modules/openai/core/error.js:72–76`），只能按类判断。已经收到响应头、正在读响应体时被中止，抛出的是名为 `AbortError` 的 DOMException，不是 SDK 的类。
-9. 被强制结束两次就失败：步骤尝试上限 2（`src/lib/agent-runtime-v2/flags.ts:74`、`persist.ts:70`）；步骤认领时 +1（`executor.ts:1273–1283`）；下一次认领时的回收（`processor.ts:241–277`）把用尽的步骤记为 `stale_running_exhausted`。
-10. 耗时在生产库里有：每次工具 / 综合执行都写 `tool.started`（`executor.ts:1550–1555`）与 `tool.completed`（`:1812`）/ `tool.failed`（`:1680`）/ `tool.yielded`（`:1644`），载荷里的 `toolCallId = 步骤:第几次` 能配对，事件有 `createdAt`；规划可用 `job.claimed` → `plan.created`（`persist.ts:113`），核验可用 `verification.started`（`verifier.ts:302`）→ `verification.passed` 等。合并前用 `docs/acceptance/fix-15/prod-check.sql` B 段算（B1 t8 与 t5 每次尝试按结果分组的耗时分布，t5 分「只读投影」与「旧分支调模型」；B2 最长的 20 次；B3 规划；B4 规划失败后走任务级重试的 Job 数），用法见 Migration Plan「合并前」。B3 用「第一次 `job.claimed` → 第一条步骤行写入」近似规划耗时，是上界。
+9. 被强制结束两次就失败：步骤尝试上限 2（`src/lib/agent-runtime-v2/flags.ts:74`、`persist.ts:70`）；步骤认领时 +1（`executor.ts:1289–1305`）；下一次认领时的回收（`processor.ts:303–354`）把用尽的步骤记为 `stale_running_exhausted`（还能重试的，FIX-20 起记 `stale_running_recovered`）。
+10. 耗时在生产库里有：每次工具 / 综合执行都写 `tool.started`（`executor.ts:1569–1575`）与 `tool.completed`（`:1843`）/ `tool.failed`（`:1711`）/ `tool.yielded`（`:1668`），载荷里的 `toolCallId = 步骤:第几次` 能配对，事件有 `createdAt`；规划可用 `job.claimed` → `plan.created`（`persist.ts:113`），核验可用 `verification.started`（`verifier.ts:302`）→ `verification.passed` 等。合并后用 `docs/acceptance/fix-15/prod-check.sql` B 段核对一次（B1 t8 与 t5 每次尝试按结果分组的耗时分布，t5 分「只读投影」与「旧分支调模型」；B2 最长的 20 次；B3 规划；B4 规划失败后走任务级重试的 Job 数），用法见 Migration Plan「合并后」。B3 用「第一次 `job.claimed` → 第一条步骤行写入」近似规划耗时，是上界。
 
 ### 现行一键分析路径上谁会调模型
 
-- 一键分析用服务端固定的 9 步确定性计划（`src/lib/tender-workforce/deterministic-plan.ts`）。计划在入队前就写好（`src/lib/workforce-runtime/job.ts:68–69、271–283`），所以 `processor.ts:323` 跳过规划；三条完成标准都是 tool_result 且带 evidenceStepIds（`deterministic-plan.ts:239–260`），所以核验不调模型；t5 风险分析走投影分支（`tools.ts:750–797`）。**四处里只有 t8 综合汇总（`deterministic-plan.ts:184–208`）在现行路径上调模型**，所以它是本 change 的首要场景。同一路径上另有两处调模型、不在这四处之内：t3 的 canonical V2 分析（FIX-12 已限时）与 t9 收尾的外部情报（受开关控制，`tools.ts:1093–1100`、`:1250–1257`，见 proposal「Out of scope」）。
+- 一键分析用服务端固定的 9 步确定性计划（`src/lib/tender-workforce/deterministic-plan.ts`）。计划在入队前就写好（`src/lib/workforce-runtime/job.ts:68–69、271–283`），所以 `processor.ts:401` 跳过规划；三条完成标准都是 tool_result 且带 evidenceStepIds（`deterministic-plan.ts:239–260`），所以核验不调模型；t5 风险分析走投影分支（`tools.ts:801–848`）。**四处里只有 t8 综合汇总（`deterministic-plan.ts:184–208`）在现行路径上调模型**，所以它是本 change 的首要场景。同一路径上另有两处调模型、不在这四处之内：t3 的 canonical V2 分析（FIX-12 已限时）与 t9 收尾的外部情报（受开关控制，`tools.ts:1151–1161`、`:1320–1330`，见 proposal「Out of scope」）。
 - 规划、模型复核、风险旧分支只出现在 LLM 规划的任务上（确定性计划开关关着的招标任务、销售等其它域）。
-- 「生产开着确定性计划」是推断：2026-11-20 出事的「第 3 步」是 canonical V2 切片（FIX-12 报告 §1），而 `tender_analyze_package_v2` 只在确定性计划的工具集里（`tools.ts:110–119`；LLM 规划可见的工具集 `:87–95` 不含它）。开关的生产值本身没有核对。
+- 「生产开着确定性计划」是推断：2026-11-20 出事的「第 3 步」是 canonical V2 切片（FIX-12 报告 §1），而 `tender_analyze_package_v2` 只在确定性计划的工具集里（`tools.ts:120–129`；LLM 规划可见的工具集 `:100–108` 不含它）。开关的生产值本身没有核对。
 
 ### 2026-11-22 生产上 t8 失败的原因：模型账户余额不足，归 FIX-20
 
@@ -45,7 +50,7 @@
 - `src/lib/workforce-runtime/constants.ts` 的 `AGENT_RUNS_INVOCATION_BUDGET_MS`、`WORKFORCE_CONTINUATION_MAX_DEPTH`；`processor.ts` 的 `WORKFORCE_SLICE_BUDGET_MS`、`WORKFORCE_MAX_ROUNDS_PER_SLICE`、`WORKFORCE_LEASE_MS`、`WORKFORCE_MAX_ATTEMPTS`、`CONTINUATION_DELAY_MS`：数值不改。
 - `src/lib/agent-runtime/lease.ts`（认领、续租、防栅栏）、`src/lib/agent-runtime/run.ts`（`mergeAgentRunMetadata`）、`processor.ts` 的清扫（`stale_running_exhausted`）与候选查询：不改。
 - `processor.ts` 的 `kickQueuedWorkforceJobSlice` 预算起点、`src/lib/agent-runtime/queue.ts`（`processQueuedAgentRuns`）、`src/lib/tender-intel/orchestrate.ts`（t9 外部情报）、`src/lib/tender-workforce/v2-persist-workforce.ts`（落库事务）、`src/lib/tender-auto-analysis/page-parse.ts`（t2 解析）：不改。
-- `executor.ts` 的单步路径（`:333` 起，其中综合调用在 `:596`；只有不带预算的旧 runtime_v2 走）：不改。
+- `executor.ts` 的单步路径（`:348` 起，其中综合调用在 `:611`；只有不带预算的旧 runtime_v2 走）：不改。
 - 新文件不放进 `src/lib/agent-runtime-v2/`（冻结区），`agent-runtime-v2` 不新增对 `workforce-runtime` 的引用（见 D1）。
 - `vercel.json`、`prisma/**`、`src/lib/runtime-architecture/runtime-architecture-baseline.json`：不改。
 
@@ -71,10 +76,10 @@
 ### D2 t8 综合汇总：带超时，被截止中止就交还队列（首要场景）
 
 - 可用时间 = 截止 − 15 秒 − 现在。可用时间不足 60 秒（预算 − 15 秒小于 60 秒时用 10 秒）：不发请求，返回 continuation（理由 `INVOCATION_DEADLINE`，阶段 `deadline_skip`）。否则超时 = min(180 秒, 可用时间)；开工时记下「可用时间 < 180 秒」（截止在起作用）。
-- 请求以「被中止」结束（D1 的判定）且开工时截止在起作用：返回 continuation（理由 `INVOCATION_DEADLINE`，阶段 `deadline_cut`，`ok` 为 true，与 t3 让出 `tools.ts:1348–1363` 同形），不返回错误。批路径既有的让出分支（`executor.ts:1612–1658`）把步骤放回 ready、尝试次数不变；处理器按既有的「有让出」交还队列、自触发。下一次调用从这一步重新发请求。
+- 请求以「被中止」结束（D1 的判定）且开工时截止在起作用：返回 continuation（理由 `INVOCATION_DEADLINE`，阶段 `deadline_cut`，`ok` 为 true，与 t3 让出 `tools.ts:1422–1437` 同形），不返回错误。批路径既有的让出分支（`executor.ts:1637–1683`）把步骤放回 ready、尝试次数不变；处理器按既有的「有让出」交还队列、自触发。下一次调用从这一步重新发请求。
 - 180 秒上限在起作用时被中止、模型返回错误、输出不合格：照旧返回 `SYNTHESIS_MODEL_FAILED` / `SYNTHESIS_INVALID_OUTPUT`（`synthesis.ts:248–282`），按既有失败规则计次。
 - 判定「截止在起作用」在开工时就定下，不在中止时再量剩余时间（避免上限与可用时间相近时误判）。
-- 数值依据：唯一的实测是 T1B 端到端（15 页文件、旧模型）综合 19.7 秒（`docs/QINGYAN_TENDER_T1B_WORKFORCE_INTEGRATION_REPORT.md:202–204`）。180 秒约为它的 9 倍，60 秒约 3 倍。合并前用 `prod-check.sql` B 段的生产耗时按 G3 已定的规则确认（Migration Plan「合并前」）；按规则要调时，本节与 Risks 里由 180 秒推出的数（「开工时剩余 195 秒以上」「180 到约 285 秒」）一并改。上线一周后再用 B 段复核一次。
+- 数值依据：唯一的实测是 T1B 端到端（15 页文件、旧模型）综合 19.7 秒（`docs/QINGYAN_TENDER_T1B_WORKFORCE_INTEGRATION_REPORT.md:202–204`）。180 秒约为它的 9 倍，60 秒约 3 倍。G3 = A 不等生产数据（协调会话 2026-11-29）；合并后用 `prod-check.sql` B 段核对一次（Migration Plan「合并后」）：B1 里 t8 成功那一行的 p95 超过 180 秒时另开小 change 调值（只改常量与一条测试），本节与 Risks 里由 180 秒推出的数（「开工时剩余 195 秒以上」「180 到约 285 秒」）随那个 change 一并改。上线一周后再用 B 段复核一次。
 - 结果类型加可选 continuation（与工具的 `ToolContinuation` 同一个类型）；`adapters.ts` 的理由多一个取值 `INVOCATION_DEADLINE`，原有 `TIME_BUDGET_YIELD` 字样保留（`t5-p11-resumability.test.ts:65–68` 的断言不变）。
 - 后果：截止在起作用要求开工时剩余不到 195 秒。开工早（剩余 195 秒以上）的 t8 模型一直不返回，被 180 秒上限按失败计次；开工晚的按截断记，不按失败记。定时触发的调用先跑 `processQueuedAgentRuns`：旧队列为空时只是两次查询（`src/lib/agent-runtime/queue.ts:288–323`）；有任务时路由注释记着实测约 48 秒（`route.ts:45`），那时首个任务的 t8 开工时剩余已不到 195 秒，模型一直不返回只会按截断记。
 - 否决：只靠认领 / 开轮门槛，不给综合加超时。门槛只保证开工时有 60 秒以上，综合本身没有上限。
@@ -83,20 +88,21 @@
 
 ### D3 规划：被截止中止时走处理器里的正常交还队列
 
-- 处理器在 `processor.ts:363` 把预算传给规划；上限 90 秒，可用时间不足 40 秒（预算 − 15 秒小于 40 秒时用 10 秒）不发。没有发出或被截止中止时，规划返回带「截止」标记的失败；处理器不在 `:407` 抛错，跳过轮次循环，改走 `:621–642` 那段既有的交还队列（任务尝试次数置 0、2 秒后可再认领、不写计划），事件 payload 加 `invocationDeadline: true`。其它失败照旧走 `:643–660` 的任务级重试。
-- 累计次数 `plannerDeadlineCuts` 写进这同一次带防栅栏的交还写入：以 `processor.ts:213–215` 认领后读到的 metadata 为底，加上新的次数一起写回；不另调 `mergeAgentRunMetadata`（它不过防栅栏，`src/lib/agent-runtime/run.ts:269–285`）。规划被截止时任务还没有计划、步骤与审批，审批时记审批人的那处 metadata 写入（`src/lib/agent-runtime-v2/principal.ts:111–136`）不会发生；以认领后的读数为底，丢别人写入的窗口只剩这一次时间片之内。
-- 数值依据：T1B 规划 20.1 秒（同一报告 `:201`）。合并前用 `prod-check.sql` B3 按 G3 已定的规则确认。
+- 处理器在 `processor.ts:441–450` 把预算传给规划；上限 90 秒，可用时间不足 40 秒（预算 − 15 秒小于 40 秒时用 10 秒）不发。没有发出或被截止中止时，规划返回带「截止」标记的失败；处理器不在 `:485` 抛错，跳过轮次循环，改走 `:703–729` 那段既有的交还队列（任务尝试次数置 0、2 秒后可再认领、不写计划），事件 payload 加 `invocationDeadline: true`。其它失败照旧走 `:730–748` 的任务级重试。
+- 实现：把 `:703–729` 那段交还队列收成时间片内的一个局部函数，时间片结尾与规划被截止两处调用同一段带防栅栏的写入（OBS-P1 断言的 `status: "queued" … attempts: 0` 与 `yielded: sawYield` 原样在）。
+- 累计次数 `plannerDeadlineCuts` 写进这同一次带防栅栏的交还写入：以 `processor.ts:275–277` 认领后读到的 metadata 为底，加上新的次数一起写回；不另调 `mergeAgentRunMetadata`（它不过防栅栏，`src/lib/agent-runtime/run.ts:269–285`）。规划被截止时任务还没有计划、步骤与审批，审批时记审批人的那处 metadata 写入（`src/lib/agent-runtime-v2/principal.ts:111–136`）不会发生；以认领后的读数为底，丢别人写入的窗口只剩这一次时间片之内。
+- 数值依据：T1B 规划 20.1 秒（同一报告 `:201`）。合并后用 `prod-check.sql` B3 核对一次，结果写进报告（B3 是从第一次认领算起的上界，做法见 Migration Plan「合并后」）。
 - 后果：
-  - 这类任务没有计划也没有步骤，任务列表按既有规则显示为「排队中」（`src/lib/workforce-runtime/read-model/projection.ts:99–104` 投影为 QUEUED，`src/app/(main)/workforce/presentation.ts:39` 显示为「排队中」），与尚未开始的任务相同。
+  - 这类任务没有计划也没有步骤，任务列表按既有规则显示为「排队中」（`src/lib/workforce-runtime/read-model/projection.ts:107–111` 投影为 QUEUED：交还时尝试次数置 0、没有计划与步骤，不算重试也不算续跑，`src/app/(main)/workforce/presentation.ts:39` 显示为「排队中」），与尚未开始的任务相同。
   - 开工时剩余 105 秒以上的规划（例如一次调用里第一个被认领的任务），耗时 90 秒以上今天能成功，本 change 之后按失败走任务级重试（G3）。
 - 否决：按既有失败走任务级重试。每次截止都累计任务尝试次数（上限 5）并退避 15 秒起。
 - 否决：不给规划加超时。认领门槛只保证开工时有 80 秒，规划本身没有上限。
 
 ### D4 风险分析旧分支：直接用 `ctx.executionBudget`
 
-- `tools.ts:799` 之后的旧分支从 `ctx.executionBudget` 取预算（工具上下文已经带着，`executor.ts:1595`），上限 180 秒，可用时间不足 60 秒（预算 − 15 秒小于 60 秒时用 10 秒）不发；没发出或被截止中止时返回 continuation（同 D2，`ok` 为 true，与 t3 让出 `tools.ts:1348–1363` 同形）。投影分支（`:750–797`）不调模型，不变。
-- 旧分支在模型调用之前只读库（`:799–832`），中止后重做不会重复写入。
-- 数值依据：T1B 风险分析 12.1 秒。合并前用 `prod-check.sql` B1 的 `t5_legacy_or_unknown` 按 G3 已定的规则确认。
+- `tools.ts:850` 之后的旧分支从 `ctx.executionBudget` 取预算（工具上下文已经带着，`executor.ts:1615`），上限 180 秒，可用时间不足 60 秒（预算 − 15 秒小于 60 秒时用 10 秒）不发；没发出或被截止中止时返回 continuation（同 D2，`ok` 为 true，与 t3 让出 `tools.ts:1422–1437` 同形）。投影分支（`:801–848`）不调模型，不变。
+- 旧分支在模型调用之前只读库（`:850–883`），中止后重做不会重复写入。
+- 数值依据：T1B 风险分析 12.1 秒。合并后用 `prod-check.sql` B1 的 `t5_legacy_or_unknown` 核对，规则同 D2（p95 超过 180 秒另开小 change）。
 - 否决：删掉旧分支。确定性计划开关关上时（回滚路径）仍要用，不在本次范围。
 
 ### D5 核验：保持既有的确定性回退，不新增让出信号
@@ -115,9 +121,9 @@
 - 步骤：批路径在 `if (batchContinuation)` 之前，从认领后的行 `row.evidenceJson.continuation.deadlineCuts` 读出已有次数，交给 D1 的累计函数：
   - 理由为 `INVOCATION_DEADLINE`、阶段为 `deadline_cut`：已有不足 3 次就 +1，走让出；已有 3 次就不走让出，改成失败（错误以 `INVOCATION_DEADLINE_REPEATED` 开头），进既有失败分支计一次尝试。
   - 其它任何让出（`deadline_skip`、`TIME_BUDGET_YIELD`）：次数不变。
-- **所有让出写 `evidenceJson.continuation` 时都原样带上已有的 `deadlineCuts`**：让出分支会整块改写 `evidenceJson`（`executor.ts:1631–1637`），不带上就会把次数清零，「截断 → 没发出 → 截断」交替出现时上限会被反复绕过。失败分支不动 `evidenceJson`（`:1661–1689`），按失败计次之后次数仍是 3，下一次再被截止仍按失败计次。
+- **所有让出写 `evidenceJson.continuation` 时都原样带上已有的 `deadlineCuts`**：让出分支会整块改写 `evidenceJson`（`executor.ts:1655–1661`），不带上就会把次数清零，「截断 → 没发出 → 截断」交替出现时上限会被反复绕过。失败分支不动 `evidenceJson`（`:1685–1722`），按失败计次之后次数仍是 3，下一次再被截止仍按失败计次。
 - 规划：次数记在任务的 `metadata.plannerDeadlineCuts`（写法见 D3）；没发出不计；满 3 次后再被截止就走既有任务级重试。
-- 与既有源码断言共存：计数放在 `if (batchContinuation)` 之前，块内回滚尝试次数、不写 completedAt 的写法与位置不变（`t5-p11-resumability.test.ts:73–112` 的 600 / 900 字符窗口）；`deadlineCuts` 加在 `continuation` 对象里 `ticks` 之后，在两个窗口的终点之后；执行器里不出现 `ok: false, continuation` 字样（`:69–71`）。
+- 与既有源码断言共存：计数放在 `if (batchContinuation)` 之前，块内回滚尝试次数、不写 completedAt 的写法与位置不变（`t5-p11-resumability.test.ts:73–112` 的 600 / 900 字符窗口）；`deadlineCuts` 加在 `continuation` 对象里 `ticks` 之后，在两个窗口的终点之后；执行器里不出现 `ok: false, continuation` 字样（`:69–71`）。FIX-20 的 `step-failure-visibility.test.ts` 另看让出分支三处（块外 `yieldErrorCode`、块内 `errorCode: yieldErrorCode`、600 字符窗口），同样不变。转为失败的写法：在读 `batchContinuation` 之前把这次结果换成 `{ ok: false, error: INVOCATION_DEADLINE_REPEATED… }`，于是走的就是既有失败分支本身（错误码由 FIX-20 的归类回调给出）。
 - 否决：把次数并进既有的步骤尝试次数（G1 的 C）。步骤尝试上限是 2，两次截止就失败。
 - 否决：给步骤或任务加一个专门的计数字段。违反硬纪律第 1 条；既有的 `evidenceJson` / `metadata` 已经够用。
 - 否决：只在 `deadline_cut` 时写次数、其它让出照旧整块改写。会清零，见上。
@@ -125,12 +131,12 @@
 
 ### D7 认领门槛 80 秒、开轮门槛 60 秒，预算不足时退为 10 秒
 
-- 认领：`processor.ts:785–791` 的循环里，每次调用 `processWorkforceJobSlice` 之前判断；不足 80 秒就停止循环，这个任务和其后的都不认领，计 `skippedForBudget`；不写任何状态或事件。
-- 开轮：`processor.ts:474` 既有的 45 秒判断旁边加一条；不足 60 秒就结束时间片，走 `:621–642` 的交还队列（任务尝试次数置 0），事件 payload 加 `invocationDeadline: true`，时间片结果标 `deadlineRequeued`。
+- 认领：`processor.ts:872–878` 的循环里，每次调用 `processWorkforceJobSlice` 之前判断；不足 80 秒就停止循环，这个任务和其后的都不认领，计 `skippedForBudget`；不写任何状态或事件。
+- 开轮：`processor.ts:552` 既有的 45 秒判断旁边加一条（在续租与 FIX-20 的降级调用之前）；不足 60 秒就结束时间片，走 `:703–729` 的交还队列（任务尝试次数置 0），事件 payload 加 `invocationDeadline: true`，时间片结果标 `deadlineRequeued`。
 - 80 秒与 FIX-12 的窗口开批门槛对齐（`src/lib/tender-auto-analysis/v2-cursor.ts:217`），并高于开轮门槛：认领到第 0 轮之间还有身份校验、清扫回收、事件写入，刚过门槛的认领不会在第 0 轮前就被打回。80 − 15 = 65 秒也够 t8 的 60 秒开工门槛。
 - 退化：预算本身小于门槛时门槛退为 10 秒，与 FIX-12 的阶段门槛同一做法（`v2-cursor.ts:229–251` 的 `HARD_MIN_PHASE_MS`、`canStartPhase`），预算很小的测试或脚本不会永远不认领。四类调用的开工门槛同样退化（预算 − 15 秒小于开工门槛时用 10 秒），规格四条调用要求各有一个场景。
 - 与 FIX-12 门槛的关系：开轮门槛 60 秒低于 t3 的窗口开批 80 秒、Analyst 第一遍 180 秒，在剩 60–80 秒时开的 t3 轮会立刻以 `TIME_BUDGET_YIELD` 让出，不发请求；与 PERSIST 的 60 秒相同，PERSIST 自身的越界见 proposal「Out of scope」。
-- 即时推进（`kickQueuedWorkforceJobSlice`，`processor.ts:688–697`）只推进一个任务，不经认领循环；它带预算，所以开轮门槛与四类调用的超时对它同样生效。
+- 即时推进（`kickQueuedWorkforceJobSlice`，`processor.ts:763–784`）只推进一个任务，不经认领循环；它带预算，所以开轮门槛与四类调用的超时对它同样生效。
 - 否决：沿用旧管线的 45 秒（`src/lib/tender-auto-analysis/worker.ts:1019`）。低于窗口开批的 80 秒，招标任务认领后会立刻让出（FIX-12 报告 §7「另记」已记）。
 - 否决：认领与开轮同为 60 秒。刚过门槛的认领可能在第 0 轮前就被打回，白占一次认领与一组事件。
 - 否决：把 `sliceBudgetMs` 改成按整次调用算。会改变不带预算的调用方（同步入口、脚本）。
@@ -157,15 +163,15 @@
   - 风险分析旧分支要整套招标夹具，不进这个测试：它与 t8 共用批路径的让出分支（隔离库里由 t8 覆盖），自己的那一段由 CI 单测的纯函数与源码断言覆盖。
 - 不注入时钟：用 `executionBudget.deadlineAt = Date.now() + N` 造出临近截止；开工时就定下「截止是否起作用」，注入口立刻抛错即可，不用真等。处理器与认领都直接用 `Date.now()` / `new Date()`，注入时钟要改的地方太多。
 - 注入口：
-  - 综合（`synthesis.ts:160–181`）与风险（`tools.ts:466–489`）的注入口参数加 `timeoutMs`，既有注入口不读它就行（`p0-execution-alignment`、`t1b-integration` 不变）。
-  - 规划、核验各加一个仅 `NODE_ENV=test` 生效的注入口（仿 `synthesis.ts:170–181`）。
+  - 综合（`synthesis.ts:160–181`）与风险（`tools.ts:517–541`）的注入口参数加 `timeoutMs`，既有注入口不读它就行（`p0-execution-alignment`、`t1b-integration` 不变）。
+  - 规划、核验各加一个仅 `NODE_ENV=test` 生效的注入口（与风险分析的注入口同一做法：存在 `globalThis` 的 Symbol 键上，tsx 下两个模块实例也看得见；非测试环境调用即抛错）。
   - 注入口拿不到 signal：`createCompletion` 自己建 AbortController（`client.ts:191–194`），`client.ts` 不改；注入口用「抛出名为 `AbortError` 的错误」模拟被计时器中止。
 - 否决：全部用隔离库。工作队列的夹具（`helpers.ts:15–32`）只在没有 `DATABASE_URL` 时跳过，CI 给了占位连接串（`.github/workflows/ci.yml:26–30`）却不起数据库，注册进 CI 子集会连库失败。
 - 否决：注入时钟。见上。
 
 ## 与八条硬纪律的关系
 
-1. 零 schema：遵守——不加模型、字段、迁移；截断次数记在既有 JSON 位（步骤 `evidenceJson`、任务 `metadata`），这两处已有同类写法（`evidenceJson.continuation` 由 T5-P1.1 引入，`metadata.plannerLlmCalls` 在 `processor.ts:435–442`）。
+1. 零 schema：遵守——不加模型、字段、迁移；截断次数记在既有 JSON 位（步骤 `evidenceJson`、任务 `metadata`），这两处已有同类写法（`evidenceJson.continuation` 由 T5-P1.1 引入，`metadata.plannerLlmCalls` 在 `processor.ts:513–520`）。
 2. 出站先审批：不涉及（没有对外发送）。
 3. 禁止第三套队列：遵守——只在既有的 workforce runtime 里加判断，复用既有的交还队列、让出与链式自触发；不新增队列、调度、租约、worker 注册。自触发第 1 层的含义变了（见 G2），仍是同一个触发器、同一个深度上限与开关。
 4. 脱敏：不涉及——不新增面向 Muse 的输出；时间预算本身不写进计划、步骤输出、交接、事件负载或任务元数据（沿用 `t5-p11-resumability.test.ts:353–360` 的纪律）。
@@ -183,7 +189,8 @@
 - 既有测试通过数不变：
   - CI 子集里的 `obs-p1-latency-self-trigger.test.ts`；
   - `src/lib/tender-workforce/__tests__/t5-p11-resumability.test.ts`；
-  - 隔离库上的 `phase2a-*.test.ts`、`p0-execution-alignment.test.ts`、`phase2b2-final-gate.test.ts`、`src/lib/tender-workforce/__tests__/t1b-integration.test.ts`。
+  - 隔离库上的 `phase2a-*.test.ts`、`p0-execution-alignment.test.ts`、`phase2b2-final-gate.test.ts`、`src/lib/tender-workforce/__tests__/t1b-integration.test.ts`；
+  - FIX-20 的 `step-failure-visibility.test.ts`（CI 子集）、`synthesis-degrade-db.isolated.test.ts`、`job-failure-surfacing.test.ts`、`job-failure-surfacing-db.isolated.test.ts`。
   - 这些 DB 测试在没有 DATABASE_URL 时会直接跳过，要在隔离库上跑才算数。
 - 门禁：
   - `npm run typecheck`、`npm run lint:baseline`；
@@ -195,10 +202,10 @@
 
 ## Risks / Trade-offs
 
-- [180 秒上限把一部分今天的成功变成失败] → 只在开工时剩余 195 秒以上时起作用（调用一开始就轮到 t8 的情形，例如链式自触发的调用、旧队列为空的定时调用）：耗时 180 到约 285 秒的综合与风险旧分支请求今天能在 300 秒内返回，本 change 之后按失败计次，两次就以 `synthesis_failed` 失败；耗时 90 秒以上的规划改走任务级重试。上限现在只依据一次 T1B 测量；合并前按 G3 已定的规则用 `prod-check.sql` B 段的生产耗时确认，要调就在合并前调（Migration Plan「合并前」）。
+- [180 秒上限把一部分今天的成功变成失败] → 只在开工时剩余 195 秒以上时起作用（调用一开始就轮到 t8 的情形，例如链式自触发的调用、旧队列为空的定时调用）：耗时 180 到约 285 秒的综合与风险旧分支请求今天能在 300 秒内返回，本 change 之后按失败计次，两次就以 `synthesis_failed` 失败；耗时 90 秒以上的规划改走任务级重试。上限现在只依据一次 T1B 测量；G3 = A 不等生产数据（协调会话 2026-11-29），合并后用 `prod-check.sql` B 段核对一次，t8 或风险旧分支的 p95 超过 180 秒就另开小 change 调值（Migration Plan「合并后」）。
 - [被截止中止的请求多调一次] → 今天在 t+225 到 t+300 秒之间返回的请求，本 change 之后被中止、下一次重发；已经产生的输出照常计费。开工门槛与 D6 的上限限制了次数。
 - [旧队列有任务时，定时触发里的 t8 多按截断记] → 路由先跑 `processQueuedAgentRuns`，有任务时实测约 48 秒，首个任务的 t8 开工时剩余不到 195 秒，模型一直慢时按截断记、不按失败记；没有链式自触发时，要先截断 3 次才开始按失败计次（G1）。旧队列为空时这一段只有两次查询，与链式调用相同。
-- [排队头阻塞] → 候选按 `createdAt` 升序（`processor.ts:778`）。较老的任务每次都用满 160 秒以上时，第二个任务在这些调用里一直排第二、不被认领。最坏情况：第二个任务要等第一个任务整个跑完才开始。两个项目可以同时发起，实际仍按先后一个一个跑。
+- [排队头阻塞] → 候选按 `createdAt` 升序（`processor.ts:865`）。较老的任务每次都用满 160 秒以上时，第二个任务在这些调用里一直排第二、不被认领。最坏情况：第二个任务要等第一个任务整个跑完才开始。两个项目可以同时发起，实际仍按先后一个一个跑。
   - 补充：第二个任务可能更早被认领。老任务持租期间，重叠的定时触发拿不到老任务，会先认领它；自触发的子调用若在老任务 2 秒的回队延迟内启动，也会先拿到它。这两种情形都不保证出现。
 - [没发出的请求不计次数] → 一个任务若每次都在剩余 80 秒左右被认领、下一步恰好是综合，每次都可能因门槛不发而让出、不前进。条件是它每次都排第二、而第一个任务每次都恰好用掉约 160 秒，概率低。另有一种必然出现的情形：开轮门槛 60 秒低于 t8 与风险旧分支实际需要的 75 秒（60 + 15），在剩 60–75 秒时开的这一轮必然 `deadline_skip`，不发请求、无害，下一次调用接着做。上线后看 `tool.yielded` 里同一步连续 `deadline_skip` 超过 2 次的情况，前一种情形才算异常。
 - [核验在晚到时跳过模型复核] → D5 的后果，只影响 LLM 规划的任务；要模型判断的完成标准这一次没人看过。
@@ -209,27 +216,27 @@
 
 无数据迁移；**没有开关，合并部署即在生产生效**；回滚 = 回退本 PR。
 
-开工前：FIX-19 合并后把 main 合入本分支再开工（合并顺序 FIX-17 → FIX-21 → FIX-19 → …，FIX-15 排在 FIX-19 之后），见 Context「开工前提」。
+合并顺序：FIX-15 的合并排在 FIX-19 之后（FIX-17 → FIX-21 → FIX-19 → …）；实现不等 FIX-19，见 Context「合并顺序与开工」。FIX-19 合并后由协调会话再把 main 合入本分支一次，重跑两个新测试与 `t5-p11-resumability`、`step-failure-visibility`、`obs-p1-latency-self-trigger`、隔离库上的 `t1b-integration`。
 
-合并前（G3 已定的前提，tasks 3.1 的必做项）：
+G3 不等数据（协调会话 2026-11-29 按推荐定，Lucas「按照你的推荐来做」授权）：上限与开工门槛按 180 / 60 秒（规划 90 / 40、核验 60 / 20 秒）直接实施。原因：生产只读查询一直拿不到结果；等数据期间 t8 的模型请求继续不带超时留在生产上；180 秒约为唯一实测（T1B 19.7 秒）的 9 倍，由成功变失败只发生在开工时剩余 195 秒以上的那一次。原定「合并前跑 B 段、按写死规则确认再合并」的前提取消。
 
-1. 把 `docs/acceptance/fix-15/prod-check.sql` 交给有生产库只读权限的人跑（本会话没有生产库权限）。全文在 `BEGIN READ ONLY; … ROLLBACK;` 里，只有 SELECT。A、B 两段结果原样贴回，写进报告。
-2. 按 B 段确认上限，规则写死：
-   - t8 综合：B1 里 `kind = t8_synthesis`、`outcome = completed` 那一行的 `max_s`（已成功的最长一次）≤ 150 秒 → 维持 180 / 60；超过 → 上限调到「这个 `max_s` + 30 秒」，不超过 225 秒。
-   - 风险旧分支：与 t8 同为 180 / 60，按同一条规则看 B1 里 `kind = t5_legacy_or_unknown`、`outcome = completed` 那一行；没有这一行就维持 180 / 60，报告写明「生产上没有风险旧分支的成功记录」。
-   - 规划：B3 各域 `max_s` 中最大的那个 ≤ 75 秒 → 维持 90 / 40；超过 → 上限调到「这个值 + 30 秒」，不超过 225 秒。B3 是上界：从第一次认领算起，规划前被交还或重试过的 Job 还含等待时间。超过 75 秒时，先另写一条只读 SELECT 看那个 Job 的 `job.claimed` → `plan.created`（`persist.ts:113`），确认是一次规划的耗时，再按规则定；SELECT 原文写进报告。
-   - 「已成功的最长一次」只取 B1 / B3，不取 B2：B2 的配对不把下一次 `tool.started` 当作结束，被强制结束的那次会和下一次尝试的结束事件配成一对，耗时跨了两次尝试。
-   - 要调时：改 `flags.ts` 的常量，同步改规格里写这个数的要求与场景、本文 D2–D4 与 Risks、proposal「调用次数与今天比」里由上限推出的数，报告写明依据（B 段原样数字与按规则算出的值），然后再合并。
+合并后（只读，由有生产库只读权限的人跑；本会话没有生产库权限）：
+
+1. 跑一次 `docs/acceptance/fix-15/prod-check.sql`（不改它；全文在 `BEGIN READ ONLY; … ROLLBACK;` 里，只有 SELECT），A、B 两段结果原样贴回，补进 FIX-15 报告。
+2. B 段核对规则：
+   - B1 里 `kind = t8_synthesis`、`outcome = completed` 那一行，或 `kind = t5_legacy_or_unknown`、`outcome = completed` 那一行的 `p95_s` 超过 180 秒 → 另开小 change 调值（只改 `flags.ts` 的常量与一条测试，同步改规格里写这个数的要求与场景）；不超过 → 维持。没有 `t5_legacy_or_unknown` 成功行时，报告写明「生产上没有风险旧分支的成功记录」。
+   - 规划：B3 结果照写进报告。B3 是上界（从第一次认领算起，规划前被交还或重试过的 Job 还含等待时间），某个域的 `p90_s` 超过 90 秒时，先另写一条只读 SELECT 看那个 Job 的 `job.claimed` → `plan.created`（`persist.ts:113`），确认是一次规划的耗时，再决定要不要另开 change；SELECT 原文写进报告。
+   - B2 只用来看最长的 20 次落在哪些 Job、哪几天，不用来定上限。
 3. A 段：确认「12-3」那次 t8 的失败原因（预期见 Context「2026-11-22 生产上 t8 失败的原因」），写进报告；与预期不同时照实更正原因。
 
 上线后观察：
 - `/api/cron/agent-runs` 不再出现 300 秒的 504；
 - 一次调用里 t+160 秒之后没有新的 `job.claimed`，t+180 秒之后没有新的 `job.lease_renewed`（每轮开头一条）；
 - t8 被截止时有理由为 `INVOCATION_DEADLINE` 的 `tool.yielded`，下一次调用接着做完；
-- 上线一周后再跑一次 `prod-check.sql` B 段（只读），对照合并前的结果复核四类上限（G3）；要调就另开小 change。
+- 上线一周后再跑一次 `prod-check.sql` B 段（只读），对照合并后那一次的结果复核四类上限（G3）；要调就另开小 change。
 
 合并后要人做的事（报告照写，tasks 3.2）：
-- 上线一周后，由有生产库只读权限的人再跑一次 `prod-check.sql` B 段。
+- 合并部署后跑一次 `prod-check.sql`（A、B 两段，见上「合并后」）；上线一周后再跑一次 B 段。
 - 本 change 不重跑已经失败的分析。要重新分析的项目名单来自 `prod-check.sql`：A1 的「12-3」，加上 B1 里 t8 有 `no_end_event` 时、B2 里 t8 `end_type` 为空的 Job 所属、当前分析仍失败的项目。「12-3」要先确认 OpenAI 账户余额已补上，否则会以同样的原因再失败。
 - Lucas 在项目页「AI 数字员工 · 投标分析」卡片上点「重新分析」。
 
@@ -261,7 +268,7 @@ FIX-12 报告 §6 让「两个项目一个一个地重新分析」。本 change 
 
 ### G3 四类调用的上限与开工门槛取值
 
-**已定（Lucas 2026-11-22）：A，但有前提：合并前跑 `docs/acceptance/fix-15/prod-check.sql` B 段，把 t8（以及风险旧分支、规划）的真实耗时分布写进报告，再确认 180 / 60 秒（规划 90 / 40 秒）。确认规则写死：已成功的 t8 最长一次 ≤ 150 秒 → 维持 180 / 60；超过 → 按数据把上限调到「最长成功耗时 + 30 秒」（不超过 225 秒），写明依据后再合并；规划同理（最长成功 ≤ 75 秒维持 90 / 40）。做法见 Migration Plan「合并前」，tasks 3.1。**
+**已定：A（协调会话 2026-11-29 按推荐定，Lucas「按照你的推荐来做」授权）。** Lucas 2026-11-22 定的前提（合并前跑 `docs/acceptance/fix-15/prod-check.sql` B 段、按写死的规则确认 180 / 60 秒与规划 90 / 40 秒再合并）取消：生产只读查询拿不到结果，不再等。改为合并后跑一次 `prod-check.sql`（A、B 两段）核对；B 段显示 t8 或风险分析旧分支的 p95 超过 180 秒时，另开小 change 调值（只改常量与一条测试）。做法见 Migration Plan「合并后」，tasks 3.1。
 
 - 本稿取值（上限 / 开工最少）：综合 180 / 60 秒、风险旧分支 180 / 60 秒、规划 90 / 40 秒、核验 60 / 20 秒。
 - 共同的后果：上限只在开工时剩余「上限 + 15 秒」以上时起作用。综合与风险旧分支耗时 180 到约 285 秒、规划耗时 90 秒以上的请求，今天能在 300 秒内成功，本 change 之后按失败计次。

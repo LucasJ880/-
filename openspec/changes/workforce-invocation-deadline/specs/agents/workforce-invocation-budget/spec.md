@@ -23,6 +23,7 @@
 #### Scenario: 模型返回 400
 - **WHEN** 综合汇总的模型请求返回 400
 - **THEN** 按既有失败规则计一次尝试，与没有时间预算时相同
+- **AND** 测试 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline.test.ts` 通过（综合返回错误、不返回 continuation）
 
 #### Scenario: 模型账户余额不足
 - **WHEN** 整次调用还剩 100 秒时开始综合，模型请求因模型账户余额不足返回 429（2026-11-22「12-3」那次的情形）
@@ -46,6 +47,7 @@
 #### Scenario: 剩余时间不够开工
 - **WHEN** 时间预算为 240 秒，整次调用还剩 70 秒时轮到综合汇总
 - **THEN** 不发出模型请求；这一步回到待执行、尝试次数不变，任务交还队列，工具让出事件的阶段为 `deadline_skip`
+- **AND** 测试 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline.test.ts` 通过；隔离库上 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline-db.isolated.test.ts` 通过
 
 #### Scenario: 读响应时被中止
 - **WHEN** 整次调用还剩 100 秒时开始综合，模型已开始返回、读响应的途中到了 85 秒的超时
@@ -64,6 +66,7 @@
 #### Scenario: 剩余时间不够规划
 - **WHEN** 时间预算为 240 秒，规划开始时整次调用还剩 50 秒
 - **THEN** 不发出规划的模型请求，任务交还队列、任务尝试次数为 0
+- **AND** 测试 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline.test.ts` 通过；隔离库上 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline-db.isolated.test.ts` 通过
 
 #### Scenario: 时间预算本身很小时规划
 - **WHEN** 时间预算只有 50 秒，规划开始时还剩 40 秒
@@ -91,7 +94,7 @@
 #### Scenario: 剩余 30 秒时需要模型复核
 - **WHEN** 时间预算为 240 秒，一个 LLM 规划的任务最后一步完成时整次调用还剩 30 秒，核验需要模型复核
 - **THEN** 不发出复核请求，按确定性核验的结论收尾
-- **AND** 测试 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline.test.ts` 通过
+- **AND** 测试 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline.test.ts` 通过；隔离库上 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline-db.isolated.test.ts` 通过
 
 #### Scenario: 时间预算本身很小时需要模型复核
 - **WHEN** 时间预算只有 30 秒，核验需要模型复核时还剩 28 秒
@@ -104,7 +107,7 @@
 
 #### Scenario: 综合第 4 次被截止中止
 - **WHEN** 一个任务的综合汇总已经被截止中止 3 次，这一次又被截止中止
-- **THEN** 这一步按既有失败规则计一次尝试，错误信息以 `INVOCATION_DEADLINE_REPEATED` 开头
+- **THEN** 这一步按既有失败规则计一次尝试，错误信息以 `INVOCATION_DEADLINE_REPEATED` 开头；尝试用尽后这一步以 `synthesis_failed` 失败（在招投标确定性计划里，与其它执行失败一样按既有规则降级为「综合汇总未生成」）
 - **AND** 隔离库上 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline-db.isolated.test.ts` 通过
 
 #### Scenario: 截断 2 次、没发出 1 次、再截断
@@ -124,6 +127,7 @@
 #### Scenario: 时间充裕
 - **WHEN** 轮到认领时整次调用还剩 240 秒
 - **THEN** 任务照常被认领
+- **AND** 测试 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline.test.ts` 通过
 
 #### Scenario: 预算本身很小
 - **WHEN** 一次处理的时间预算只有 50 秒，轮到认领时还剩 45 秒
@@ -160,6 +164,7 @@
 #### Scenario: 已到深度上限
 - **WHEN** 同样留下了未认领的任务，但本次调用已在深度上限
 - **THEN** 不安排自触发，留下的任务等下一次定时触发
+- **AND** 测试 `NODE_ENV=test npx tsx src/lib/workforce-runtime/__tests__/invocation-deadline.test.ts` 通过
 
 ### Requirement: 不带时间预算的调用方行为不变
 
