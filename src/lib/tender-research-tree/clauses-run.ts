@@ -28,7 +28,7 @@ import type { BranchCursorState, CursorKind } from "./cursor";
 import type { ResearchExternalDeps, ResearchStore, TenderPagesRow } from "./deps";
 import { TEXT_ZH, statusLineZh, type BranchDef } from "./fork-rules";
 import { RESEARCH_TREE_LIMITS, RESEARCH_TREE_TIMING, type BranchLimits } from "./limits";
-import { branchDone, branchYield } from "./results";
+import { branchDone, branchYield, modelOfLogs } from "./results";
 import {
   RESEARCH_HANDOFF_VERSION,
   type BranchStatus,
@@ -89,7 +89,7 @@ export async function runClausesBranch(i: ClausesRunInput): Promise<AdapterResul
     clauses,
     notFound,
     suggestedBranches: [],
-    usage: { searches: 0, reads: 0, modelCalls: st.modelCalls, blockedSites: 0, elapsedMs: Math.max(0, i.ext.now() - (st.firstAt ?? started)) },
+    usage: { searches: 0, reads: 0, modelCalls: st.modelCalls, blockedSites: 0, elapsedMs: Math.max(0, i.ext.now() - (st.firstAt ?? started)), models: [...st.models] },
     blockedSites: [],
     rejectedFacts: 0,
   });
@@ -164,7 +164,10 @@ export async function runClausesBranch(i: ClausesRunInput): Promise<AdapterResul
     findings: f,
     downgraded: f.questions.filter((q) => q.downgraded).map((q) => q.key),
     ...(res.logs.some((l) => l.fallbackUsed) ? { fallbackUsed: true } : {}),
+    ...(modelOfLogs(res.logs) ? { model: modelOfLogs(res.logs) } : {}),
   });
+  const usedModel = modelOfLogs(res.logs);
+  if (usedModel && !st.models.includes(usedModel)) st.models.push(usedModel);
   return finishFound(f);
 
   function finishFound(found: ClauseFindingsV1): Promise<AdapterResult> {

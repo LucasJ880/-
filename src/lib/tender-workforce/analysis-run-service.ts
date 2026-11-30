@@ -324,6 +324,8 @@ export async function finalizeWorkforceTenderCanonicalV2Run(input: {
   orgId: string;
   projectId: string;
   analysisRunId: string;
+  /** FIX-20：AI 数字员工的综合汇总没做出来时，完成通知正文末尾接上的那一句（固定中文） */
+  synthesisNoteZh?: string;
 }): Promise<{ ok: true } | { ok: false; error: string }> {
   const updated = await db.tenderAnalysisRun.updateMany({
     where: {
@@ -353,7 +355,10 @@ export async function finalizeWorkforceTenderCanonicalV2Run(input: {
     const { notifyTenderRunSucceeded } = await import(
       "@/lib/tender-auto-analysis/alerts"
     );
-    await notifyTenderRunSucceeded(input.analysisRunId);
+    await notifyTenderRunSucceeded(
+      input.analysisRunId,
+      input.synthesisNoteZh ? { synthesisNoteZh: input.synthesisNoteZh } : undefined,
+    );
   } catch {
     /* 通知失败不影响终态化 */
   }

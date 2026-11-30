@@ -42,6 +42,7 @@ npx tsx src/lib/files/__tests__/extracted-text-other-paths.test.ts
 # FIX-19（openspec change tender-package-exclude-generated）：招标文件包只认上传（含旧数据兜底）——纯函数与写入 / 读取接线
 npx tsx src/lib/files/__tests__/document-source.test.ts
 npx tsx src/lib/tender-auto-analysis/__tests__/page-parse.test.ts
+npx tsx src/lib/workforce-runtime/__tests__/step-failure-visibility.test.ts
 npx tsx src/lib/tender-auto-analysis/__tests__/tender-identity.test.ts
 npx tsx src/lib/tender-analyst/__tests__/analyst-synthesis.test.ts
 npx tsx src/lib/projects/generate/__tests__/tender-doc-html.test.ts
@@ -396,6 +397,8 @@ npx tsx src/lib/project-finance/__tests__/finance-access.test.ts
 # CHAIN-2c：更换项目负责人（纯判定 + 四个入口与卡片的源码断言；DB 用例无隔离库时跳过）
 npx tsx src/lib/projects/__tests__/owner-change.test.ts
 NODE_ENV=test npx tsx src/lib/projects/__tests__/owner-change-db.isolated.test.ts
+# CHAIN-2e：比价落地价与报价引擎按财务查看权（隔离库执行，CI 无隔离库时跳过）
+NODE_ENV=test npx tsx src/lib/project-finance/__tests__/finance-view-compare-quote-db.isolated.test.ts
 npx tsx scripts/wave15-smoke-readonly.ts --self-check-only
 
 npx tsx src/lib/ai/__tests__/client-tuning.test.ts
@@ -485,6 +488,8 @@ NODE_ENV=test npx tsx src/lib/procurement-records/__tests__/closing-tz-db.isolat
 npx tsx src/lib/procurement-records/__tests__/disclosure-analysis-pure.test.ts
 
 # P1-6G：比价解读数字校验（纯逻辑，无 DB / 无 AI）
+# CHAIN-2e：比价矩阵财务查看权裁剪、无金额结论、模型输入，以及两条比价接口与追踪页的接线（源码断言）
+npx tsx src/lib/tender-rfq/__tests__/compare.test.ts
 npx tsx src/lib/tender-rfq/__tests__/interpretation-guard.test.ts
 
 # FIX-24：报价备注自动段防冒充——附件文件名 / 证据 / 币种不能变成回读字段（纯逻辑，无 DB / 无 AI）
@@ -543,6 +548,9 @@ NODE_ENV=test npx tsx src/lib/web-reader/__tests__/tree2-research-tree-job-db.is
 npx tsx src/lib/tender-research-tree/__tests__/research-branches-pure.test.ts
 npx tsx src/lib/web-reader/__tests__/tree3-research-branches.test.ts
 NODE_ENV=test npx tsx src/lib/tender-research-tree/__tests__/research-branches-db.isolated.test.ts
+npx tsx src/lib/tender-research-tree/__tests__/research-verify-pure.test.ts
+npx tsx src/lib/web-reader/__tests__/tree4-research-verify.test.ts
+NODE_ENV=test npx tsx src/lib/tender-research-tree/__tests__/research-verify-db.isolated.test.ts
 npx tsx src/components/tender-analysis/__tests__/research-clauses-card.test.tsx
 npx tsx src/lib/tender-rfq/__tests__/tracker-pure.test.tsx
 NODE_ENV=test npx tsx src/lib/tender-rfq/__tests__/tracker-db.isolated.test.ts

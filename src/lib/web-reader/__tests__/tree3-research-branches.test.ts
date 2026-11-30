@@ -198,6 +198,7 @@ async function main() {
     ok(ho.clauses?.proof?.excerpt.includes("data sheets") === true, "等效证明");
     ok(ho.clauses!.questions.filter((q) => q.clarification).length === 2, "另两问未写明，各一条澄清草稿");
     ok(h.prompts.length === 1 && h.invokerVersions[0] === RESEARCH_CLAUSES_PROMPT_VERSION && ho.usage.modelCalls === 1, "一次模型请求（条款员的提示词版本）", { p: h.prompts.length, v: h.invokerVersions });
+    ok(JSON.stringify(ho.usage.models) === JSON.stringify(["fake-model"]) && h.rows.some((x) => x.kind === "decision" && x.data.model === "fake-model"), "条款员的用量与决定行记下实际用的模型（TREE-4）", ho.usage);
     ok(h.searches.length + h.openDataQueries.length + h.world.log.length === 0 && ho.usage.searches === 0 && ho.usage.reads === 0, "不联网：搜索、联邦数据、读页都是 0");
     ok(JSON.stringify(h.rows.map((x) => x.kind)) === JSON.stringify(["model_call", "decision", "finish"]), "游标：先记请求、再记结论、交单", h.rows.map((x) => x.kind));
     ok(/<untrusted>/.test(h.prompts[0]!.userPrompt) && h.prompts[0]!.userPrompt.includes("Equivalent products will be considered") && !h.prompts[0]!.userPrompt.includes("第 7 页"), "段落放在不可信块里，提示里不给页码");

@@ -193,7 +193,8 @@ async function main() {
       const view = [await advice(P0, Q0, b, VIEWER), await adopt(P0, Q0, { ...b, marginPct: 12 }, VIEWER)];
       ok(view.every((r) => r.status === 403), "只读成员（有财务查看权）：两个接口都 403（编辑权限的守卫）", view.map((r) => [r.status, r.body.error]));
       const op = [await advice(P0, Q0, b, OPERATOR), await adopt(P0, Q0, { ...b, marginPct: 12 }, OPERATOR)];
-      ok(op.every((r) => r.status === 403 && String(r.body.error).includes("财务查看权")), "没有财务查看权的项目操作员：两个接口都 403（金额门）", op.map((r) => [r.status, r.body.error]));
+      // CHAIN-2e 起「能编辑」也要财务查看权（GATE ①），没有财务查看权的项目操作员先被编辑权限的守卫拦下，到不了金额门
+      ok(op.every((r) => r.status === 403 && r.body.error === "无权执行该报价操作"), "没有财务查看权的项目操作员：两个接口都 403（CHAIN-2e 起在编辑权限的守卫就被拒）", op.map((r) => [r.status, r.body.error]));
       const Pother = await mkProject();
       const cross = [await advice(Pother, Q0, b), await adopt(Pother, Q0, { ...b, marginPct: 12 })];
       ok(cross.every((r) => r.status === 404 && !String(r.text).includes("900")), "用别的项目的报价 id：两个接口都 404，不带内容", cross.map((r) => [r.status, r.text]));
