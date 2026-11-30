@@ -12,6 +12,7 @@ TASKFLOW：BIDPAGE-8b（「标书与报价」页改版 BIDPAGE-1 ～ 8 都合并
 - 改 `quoteDisplayName`（`src/lib/bid-page-v2/quote-line/contract.ts`）：名称整串就是本报价业务类型的系统标题（`{quoteType} v{n}`）时按没起名字处理，写「{业务类型}报价 · {报价编号}」。专业模式读接口在名称为空时把标题当名称给页面、专业模式页保存时原样写回，所以库里的名称也会是这个标题；列表、一行、确认框、改选后的说明、编辑器标题与提交通知都经这个函数，一起改对。
 - 把 `isAutoQuoteTitle` 挪进 `quote-line/contract.ts`，`zh-copy/rewrite.ts` 改为转出它（避免 `quote-line/contract` → `zh-copy/rewrite` → `zh-copy/labels` → `quote-line/contract` 的循环引用），专业模式页的用法不变。
 - 加 `tender/quote-one-step-confirm` 一条要求「我方报价一行与确认框里的报价名称」。
+- 改 `tender/quote-line-mode`「报价列表」：名称整串就是系统标题时也按没有名称显示。
 - 改 `tender/quote-margin-advice`「专业模式的毛利建议照旧」，写明开关开着时建议卡标题与报错按 `tender/bid-page-chinese-ui` 写中文是唯一例外。
 - 补测试：隔离库 `quote-confirm-db.isolated.test.ts` 三条（没起名字的、经专业模式读写接口把名称存成标题的、起了名字的）；`quote-line.test.ts` 一条单元断言；`pro-mode-zh.test.tsx` 两条（建议卡中文标题；建议接口不把开关传给模型调用）。
 
@@ -25,12 +26,13 @@ TASKFLOW：BIDPAGE-8b（「标书与报价」页改版 BIDPAGE-1 ～ 8 都合并
 
 - `tender/quote-one-step-confirm`：加「我方报价一行与确认框里的报价名称」。
 - `tender/quote-margin-advice`：改「专业模式的毛利建议照旧」，补开关开着时的中文显示例外。
+- `tender/quote-line-mode`：改「报价列表」，写明名称是系统标题时也按没有名称显示。
 
 ## Impact
 
 - 代码：`src/lib/bid-page-v2/quote-confirm/service.ts`（`buildOurBidLine` 多 select 一个 `name`）、`src/lib/bid-page-v2/quote-line/contract.ts`（`isAutoQuoteTitle`、`quoteDisplayName`）、`src/lib/bid-page-v2/zh-copy/rewrite.ts`（改为转出）。
 - 测试（都已在 `scripts/test-all.sh` 注册）：`src/lib/bid-page-v2/__tests__/quote-confirm-db.isolated.test.ts`、`src/lib/bid-page-v2/__tests__/quote-line.test.ts`、`src/components/quote-engine/__tests__/pro-mode-zh.test.tsx`。
-- 规格：上面两份主规格的增量。
+- 规格：上面三份主规格的增量。
 - 开关关着：`buildOurBidLine` 与 `quoteDisplayName` 只在新页面里用（列表 / 提交接口在开关后面，开关关返回 404；页面组件只挂在开关开着才渲染的新页面里）；`isAutoQuoteTitle` 搬家不改它的结果。开关关着时零变化。
 - 零 schema；不碰 `computeQuote` / `QUOTE_ENGINE_CALC_VERSION`；不碰 muse-bridge；没有新的模型调用、队列或外发。
 - 合并：本 PR 是 BIDPAGE-1 ～ 8 之外的第九个 PR，不在任务书「实现者可以自行合并……授权只覆盖这八个」之内，由 Lucas / Evan 拍板合并。

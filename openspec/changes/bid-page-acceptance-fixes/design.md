@@ -6,7 +6,7 @@
 
 1. **新页面显示报价的系统标题**。专业模式建的报价、以及新页面选「供货加安装 / 长期供货协议」新建的报价（经 `createEngineQuote`），没起名字时 `name` 为空、`title` 是 `` `${quoteType} v1` ``（`src/lib/quote-engine/service.ts:161`）。两条路会把这个标题带上新页面：
    - `resolveTenderBid` 的 `summarize`（`src/lib/quote-engine/tender-bid.ts:83`）给出 `name: q.name ?? q.title`，`buildOurBidLine`（`src/lib/bid-page-v2/quote-confirm/service.ts`）把它交给 `quoteDisplayName`，后者只要名称不空就原样返回 → 「我方报价」一行写「我方报价：「PROJECT_SUPPLY_INSTALL v1」第 1 版…」。
-   - 专业模式读接口（`src/app/api/projects/[id]/quote-engine/[quoteId]/route.ts:14`）同样给 `name: q.name ?? q.title`，专业模式页把它放进名称框的状态（`pricing-control-center.tsx:81`），保存时原样发回（`:96`），服务端写进 `ProjectQuote.name`（`service.ts:197`）；另起新版时名称照抄（`service.ts:350`）。专业模式的报价要填成本就得保存，所以生产上能批准的这类报价库里的名称几乎都是标题 → 报价列表（`quote-step.tsx:115`）、一行、确认框（`confirmPromptZh`，经 `otherOurBidOf`）、改选后的说明（`confirmedNoteZh`）、编辑器标题、提交通知都显示它。
+   - 专业模式读接口（`src/app/api/projects/[id]/quote-engine/[quoteId]/route.ts:14`）同样给 `name: q.name ?? q.title`，专业模式页把它放进名称框的状态（`pricing-control-center.tsx:81`），保存时原样发回（`:96`），服务端写进 `ProjectQuote.name`（`service.ts:197`）；另起新版时名称照抄（`service.ts:350`）。专业模式的报价要填成本就得保存，所以生产上能批准的这类报价库里的名称几乎都是标题 → 报价列表（`quote-step.tsx:115`）、一行、确认框（`confirmPromptZh`，经 `otherOurBidOf`）、改选后的说明（`confirmedNoteZh`）都显示它。编辑器标题与提交通知也经 `quoteDisplayName`，但只处理新页面的逐行 / 总价报价（默认标题是中文「逐行报价」「只报总价」），只有名称恰好是系统标题时才受影响。
 2. **规格矛盾**。`tender/quote-margin-advice`「专业模式的毛利建议照旧」写「开关开着也 SHALL 不变」；BIDPAGE-8 在开关开着时把专业模式建议卡标题换成中文、建议接口的报错过中文改写（`tender/bid-page-chinese-ui`），但 BIDPAGE-8 的增量没有改 `tender/quote-margin-advice`。
 
 ## Goals / Non-Goals
@@ -21,6 +21,8 @@
 
 `buildOurBidLine` 已经为同一份报价查了一行 `projectQuote`（取批准人、做法），在同一个 `select` 里多取 `name`，交给 `quoteDisplayName({ name: row?.name ?? null, quoteNumber, quoteType })`。查不到这一行时（理论上不会：`resolveTenderBid` 刚读到它）按没起名字写，不退回标题。
 
+备选：给 `TenderBidQuoteSummary` 另加一个原始名称字段、由 `summarize` 一并给出——要改报价引擎的公共类型与改版前我方报价卡共用的取数，牵动面大于多 select 一个字段，不采用。
+
 ### D2 显示时认出系统标题
 
 `quoteDisplayName` 把「名称整串就是本报价业务类型的系统标题」（`^${quoteType} v\d+$`）当没起名字。只认与本报价业务类型相同的类型码，人起的名字里含类型码但不整串相同的照旧显示。这样已经被写脏的旧数据与以后保存的都盖住，列表、一行、确认框、改选后的说明、编辑器标题、提交通知一起对齐。
@@ -29,9 +31,10 @@
 
 备选：在 `summarize` 或专业模式读接口里改 `name`——会改变开关关着时改版前我方报价卡与专业模式的显示，违反「开关关 = 零变化」，不采用；改专业模式页保存时不写回标题——只能管以后，库里已有的脏数据照旧出错，且动专业模式写库行为，不采用。
 
-### D3 规格：加一条、改一条
+### D3 规格：加一条、改两条
 
 - `tender/quote-one-step-confirm` 加「我方报价一行与确认框里的报价名称」，不改原来那条「我方报价一行」（正文已接近 500 字上限，单列一条更清楚）。场景用「自动成为我方报价」「在专业模式里选为我方报价」，与主规格里「定为我方报价」专指新页面一次定价的用法区分开。
+- `tender/quote-line-mode` 改「报价列表」：把「名称是系统标题时也按没有名称显示」写进列表那条，加一个场景，原来两个场景逐字保留——否则归档后单看 `tender/quote-line-mode` 会以为名称是系统标题时原样显示（交叉验证指出）。
 - `tender/quote-margin-advice` 改「专业模式的毛利建议照旧」：写明开关开着、招投标项目时建议卡标题与报错写中文是唯一例外，提示词、输入、范围、返回形状与不检索仍不变；加一个场景，并用源码断言钉住「建议接口不把开关或中文标记传给 `adviseMargin`、建议器不引开关与中文文案」。
 
 ## 验证方式
