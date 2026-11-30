@@ -273,6 +273,17 @@ async function main() {
       const wj = await jobsOf(fxA.orgId, pn);
       ok(wj.length === 1 && wj[0].id === waiting && wj[0].status === "needs_human", "1：等人处理的作业没被取消、没有新建作业", wj);
       await resetProject(fxA.orgId, pn);
+
+      // 作业在排队、旧管线也有一单 PENDING（部署前就在并行的那种）：「开始」也 409，不是「复用那张作业」返回 200
+      // （锁内第一次查旧管线在查本项目作业之前；第二轮修订复跑变异 M32b 时补）
+      const pq = await mkProject(fxA.orgId, ownerA.id, "g1c");
+      const queuedJob = await mkJob(fxA.orgId, ownerA.id, pq, "queued");
+      await mkLegacyRun(fxA.orgId, pq, "PENDING");
+      const sq = await agentPost(ownerA, pq, { action: "start", requestId: randomUUID() });
+      ok(sq.status === 409 && sq.body.code === "ACTIVE_JOB_EXISTS" && sq.body.error === TEXT.blockedByLegacy && sq.body.jobId === undefined, "1：作业排队、旧管线 PENDING 时「开始」返回 409（不复用那张作业）", sq.body);
+      const qj = await jobsOf(fxA.orgId, pq);
+      ok(qj.length === 1 && qj[0].id === queuedJob && qj[0].status === "queued", "1：排队的作业没被取消、没有新建作业", qj);
+      await resetProject(fxA.orgId, pq);
     }
 
     /* ══════════ 2. 旧管线 FAILED 待重试：标为已被替代再发起 ══════════ */

@@ -650,7 +650,8 @@ async function main() {
   const iStop = startFn.indexOf("supersedeLegacyRetryPending(tx");
   const iCancel = startFn.indexOf("cancelAgentRun(");
   ok(iCan > -1 && iLock > iCan, "一键分析发起：拿锁之前先判能不能用卡片发起（过不了 403、不碰记录）", { iCan, iLock });
-  ok(iLegacy > iLock && iLegacy < iCancel, "一键分析发起时先查旧管线在不在跑，再取消旧单（发起时没有查旧管线即失败）", { iLegacy, iCancel });
+  const iActive = startFn.indexOf("findActiveTenderJob(tx,");
+  ok(iLegacy > iLock && iLegacy < iActive && iLegacy < iCancel, "一键分析发起时锁内第一件事是查旧管线在不在跑：在查本项目作业（复用）之前、取消旧单之前（发起时没有查旧管线即失败）", { iLock, iLegacy, iActive, iCancel });
   ok(iStop > iLock && iStop < iCancel, "一键分析发起：停掉旧管线失败待重试在取消旧单之前");
   const iRecheck = startFn.indexOf("if (await hasLegacyRunInFlight(tx", iStop);
   ok(
