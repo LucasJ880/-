@@ -8,6 +8,10 @@
  *
  * TREE-3：条款一支交给条款员（clauses-run.ts）；往期同标在第一轮模型请求之前先查联邦合同公开数据；授标支的事实
  * 由代码组装成授标记录（awards.ts），单价、口径、币种与可比度都由代码算。
+ *
+ * TREE-6：授标四支开跑时（含续跑）读本项目给这一支的有效人工补页（最多 5 页，最新的优先），在查联邦数据与第一次模型请求
+ * 之前一页一页当成刚读到的页交给模型（每页占一次模型请求，不占读页次数、不经读网页层、不进读页缓存；那一轮只提取事实，
+ * 模型给的下一步不执行），收下的事实与记录来源记 manual、带补页的出处。第二波的一支有补页时分叉规则本来不跑也照跑。
  */
 
 import type { AdapterContext, AdapterResult } from "@/lib/agent-runtime-v2/adapters";
@@ -37,6 +41,7 @@ import {
   dedupeFacts,
   factKey,
   handoffFromOutput,
+  withIntakePages,
   recordsOf,
   staticHandoff,
   statusLineZh,
@@ -57,6 +62,7 @@ import {
 import { openDataLinesOf, openDataPlanFor, type OpenDataPlanEntry } from "./federal";
 import { mergeOpenDataLines } from "./cursor";
 import { sanitizeUntrusted } from "./prompt";
+import { INTAKE_LIMITS, isIntakeBranchKey } from "./intake-pure";
 import { createHash } from "node:crypto";
 import { runClausesBranch } from "./clauses-run";
 import { runVerifyStep } from "./verify-run";
@@ -78,12 +84,13 @@ import {
   CURSOR_TAKE,
   externalDeps,
   productionStore,
+  type BranchIntakePage,
   type RequirementFactsRow,
   type ResearchExternalDeps,
   type ResearchProjectRow,
   type ResearchStore,
 } from "./deps";
-import { RESEARCH_HANDOFF_VERSION, type FoundFact, type ResearchAwardRecordV1, type ResearchHandoffV1 } from "./types";
+import { RESEARCH_HANDOFF_VERSION, type FoundFact, type IntakeRef, type ResearchAwardRecordV1, type ResearchHandoffV1 } from "./types";
 
 export type BranchRunDeps = { external: ResearchExternalDeps; store: ResearchStore };
 
@@ -213,22 +220,41 @@ export async function runResearchBranch(ctx: AdapterContext, deps: BranchRunDeps
 
   if (def.notWired) return done(staticHandoff(def, "unavailable", TEXT_ZH.notWired));
 
-  // 第二波：按分叉规则决定跑不跑
-  let alreadyCovered: string[] = [];
-  let reasonZh: string | null = null;
-  if (def.wave === 2) {
-    // 人已经标成「这条不对」的记录（本项目任何一棵树里）不算查到了：不让它压住第二波
-    let excluded: (record: ResearchAwardRecordV1) => boolean = () => false;
+  // 人工补页（TREE-6）：授标四支读本项目给这一支的有效补页（读不出来的当不存在；读库出错这一支以「出错停下了」收尾）
+  let intakes: BranchIntakePage[] = [];
+  let intakeValidCount = 0;
+  if (isIntakeBranchKey(def.stepId) && store.loadBranchIntakes) {
     try {
-      if (store.loadExclusionCheck) excluded = await store.loadExclusionCheck(ctx.orgId, jc.projectId);
+      const set = await store.loadBranchIntakes(ctx.orgId, jc.projectId, def.stepId);
+      intakes = set.pages.slice(0, INTAKE_LIMITS.PAGES_PER_BRANCH_RUN);
+      intakeValidCount = Math.max(0, set.validCount);
     } catch {
       return done(staticHandoff(def, "unavailable", internalErrorZh(def)));
     }
-    const up = (key: string) => withoutExcluded(handoffFromOutput(ctx.priorEvidence?.[key]), excluded);
-    const d =
+  }
+
+  // 第二波：按分叉规则决定跑不跑（有人工补页的照跑）
+  let alreadyCovered: string[] = [];
+  let reasonZh: string | null = null;
+  if (def.wave === 2) {
+    // 人已经标成「这条不对」的记录（本项目任何一棵树里）不算查到了：不让它压住第二波；来自撤回了的补页的记录同样不算（TREE-6）
+    let excluded: (record: ResearchAwardRecordV1) => boolean = () => false;
+    let withdrawnIntakes: ReadonlySet<string> = new Set();
+    try {
+      if (store.loadExclusionCheck) excluded = await store.loadExclusionCheck(ctx.orgId, jc.projectId);
+      if (store.loadWithdrawnIntakeIds) withdrawnIntakes = await store.loadWithdrawnIntakeIds(ctx.orgId, jc.projectId);
+    } catch {
+      return done(staticHandoff(def, "unavailable", internalErrorZh(def)));
+    }
+    const notCounted = (r: ResearchAwardRecordV1) => excluded(r) || (r.source === "manual" && Boolean(r.intake) && withdrawnIntakes.has(r.intake!.intakeId));
+    const up = (key: string) => withoutExcluded(handoffFromOutput(ctx.priorEvidence?.[key]), notCounted);
+    const d = withIntakePages(
       def.stepId === RESEARCH_STEP_IDS.wave2Full
         ? decideWave2Full(up(RESEARCH_STEP_IDS.priorAwards))
-        : decideWave2Relaxed([up(RESEARCH_STEP_IDS.similar), up(RESEARCH_STEP_IDS.wave2Full)]);
+        : decideWave2Relaxed([up(RESEARCH_STEP_IDS.similar), up(RESEARCH_STEP_IDS.wave2Full)]),
+      // 按审计索引里的有效页数判（续跑时某一页正文偶尔读不出来，也不改这一支跑不跑）
+      intakeValidCount,
+    );
     if (!d.run) return done(staticHandoff(def, "not_needed", d.reasonZh));
     reasonZh = d.reasonZh;
     alreadyCovered = coveredFrom(
@@ -282,6 +308,8 @@ export async function runResearchBranch(ctx: AdapterContext, deps: BranchRunDeps
         record: rec,
         sliceDeadline:
           typeof budgetDeadline === "number" && Number.isFinite(budgetDeadline) ? budgetDeadline : ext.now() + RESEARCH_TREE_TIMING.DEFAULT_SLICE_MS,
+        // 人工补页的记录（TREE-6）：在补页的正文里核对（只读本项目的补页；不重读网址）
+        loadIntakeTexts: store.loadIntakeTexts ? (ids) => store.loadIntakeTexts!(ctx.orgId, jc.projectId, ids) : undefined,
       });
     } catch (err) {
       if (err instanceof LostLeaseError) throw err;
@@ -356,6 +384,7 @@ export async function runResearchBranch(ctx: AdapterContext, deps: BranchRunDeps
     treeReads: treeReadIndex([...rows, ...inheritedRows], def.stepId),
     inheritedBlocked,
     historyOverflow: rows.length > RESEARCH_TREE_LIMITS.CURSOR_MAX_ROWS,
+    intakes,
   });
   return loop.run();
 }
@@ -366,14 +395,14 @@ function withoutExcluded(h: ResearchHandoffV1 | null, excluded: (record: Researc
   return { ...h, records: h.records.filter((r) => r && !excluded(r)) };
 }
 
-/** 第二波的「已经查过的」：上游收下的事实（类型与值）、记录的网址与读过的网址 */
+/** 第二波的「已经查过的」：上游收下的事实（类型与值）、记录的网址与读过的网址（人工补页的网址系统没读过，不算读过） */
 function coveredFrom(handoffs: ReadonlyArray<ResearchHandoffV1 | null>): string[] {
   const out: string[] = [];
   const urls = new Set<string>();
   for (const h of handoffs) {
     for (const f of h?.found ?? []) {
       out.push(`${f.factType}：${f.value}`);
-      urls.add(f.url);
+      if (f.source !== "manual" && f.url) urls.add(f.url);
     }
     for (const r of recordsOf(h)) if (r.source === "web") urls.add(r.url);
   }
@@ -443,12 +472,17 @@ type LoopInput = {
   /** 重查树：上一次被挡过的站（这一支不再读） */
   inheritedBlocked: readonly string[];
   historyOverflow: boolean;
+  /** 人工补页（TREE-6）：本项目给这一支的有效补页（最新的优先） */
+  intakes: readonly BranchIntakePage[];
 };
 
 type Latest = BranchPromptInput["latest"];
 
-/** 本片里刚读到、还没交给模型提取的页 */
-type FreshPage = { url: string; requestedUrl: string; text: string; fetchedAt: string; truncated: boolean; factsAllowed: boolean };
+/** 本片里刚读到、还没交给模型提取的页（人工补页时带补页的出处） */
+type FreshPage = { url: string; requestedUrl: string; text: string; fetchedAt: string; truncated: boolean; factsAllowed: boolean; intake?: IntakeRef };
+
+/** 人工补页交给模型之后给模型的说明（代码写的） */
+const INTAKE_DONE_NOTE = "上面那一页是人工补的；能核对上原文的事实已经收下。接着按目标查。";
 
 /** 主机名去掉开头的 www.：用来判断跳转有没有换站 */
 function siteHostOf(u: string): string {
@@ -562,9 +596,12 @@ class BranchLoop {
     return this.recordCursor(kind, data);
   }
 
-  /** 往期同标：还没查的联邦数据检索词（第一轮模型请求之前；已经请求过模型就不再查；按序号与检索词文字都比） */
+  /**
+   * 往期同标：还没查的联邦数据检索词（第一轮模型请求之前；已经请求过模型就不再查——人工补页那几轮不算；按序号与检索词
+   * 文字都比）
+   */
   private nextOpenData(): OpenDataPlanEntry | null {
-    if (this.st.modelCalls > 0) return null;
+    if (this.st.modelCalls - this.st.intakeTurns > 0) return null;
     for (const e of this.openDataPlan) {
       if (e.blocked || this.st.openDataSent.has(e.index) || this.st.openDataSentQueries.has(e.query)) continue;
       return e;
@@ -629,6 +666,22 @@ class BranchLoop {
         return await this.finish();
       }
       for (;;) {
+        // 人工补页（TREE-6）：在查联邦数据与第一次模型请求之前，一页一页当成刚读到的页交给模型（每页一次模型请求）
+        const ik = this.nextIntake();
+        if (ik) {
+          if (this.st.consecutiveModelFailures >= RESEARCH_TREE_LIMITS.MAX_CONSECUTIVE_MODEL_FAILURES) {
+            this.unavailableZh = TEXT_ZH.modelUnavailable;
+            return await this.finish();
+          }
+          if (this.st.modelCalls >= this.i.limits.modelCalls) {
+            this.limitHit = true;
+            return await this.finish();
+          }
+          if (this.remainingMs() < RESEARCH_TREE_TIMING.MIN_TURN_MS) return yieldSlice(this.i.def.stepId, this.ticks);
+          const outcome = await this.doIntake(ik);
+          if (outcome === "yield") return yieldSlice(this.i.def.stepId, this.ticks);
+          continue;
+        }
         // 往期同标：第一轮模型请求之前先查联邦合同公开数据（每次算一次搜索）
         const od = this.nextOpenData();
         if (od) {
@@ -681,12 +734,34 @@ class BranchLoop {
     }
   }
 
-  /** 一轮：一次模型请求 → 执行它选的动作 */
-  private async turn(): Promise<"continue" | "yield"> {
+  /** 人工补页（TREE-6）：还没交给模型、或交了而模型没交回决定的第一页（按最新的优先） */
+  private nextIntake(): BranchIntakePage | null {
+    for (const p of this.i.intakes) if (!this.st.intakeDone.has(p.intakeId)) return p;
+    return null;
+  }
+
+  /**
+   * 人工补的一页当成刚读到的页交给模型（D3）：先记一行「补页」（补页号与字数，不记正文），不经读网页层、不占读页次数、不进
+   * 读页缓存；网址是补页的网址（没有网址的写「人工上传的文件」），正文照样截到给模型的上限。
+   */
+  private async doIntake(p: BranchIntakePage): Promise<"continue" | "yield"> {
+    await this.record("intake_page", { intakeId: p.intakeId, chars: p.text.length });
+    this.st.history.push(`看了一页人工补的页（${p.text.length} 字）`);
+    const truncated = p.text.length > RESEARCH_TREE_LIMITS.PAGE_CHARS_FOR_MODEL;
+    const intake: IntakeRef = { intakeId: p.intakeId, kind: p.kind, byUserId: p.byUserId, byName: p.byName, at: p.at };
+    this.page = { url: p.url ?? "", requestedUrl: p.url ?? "", text: p.text, fetchedAt: p.at, truncated, factsAllowed: true, intake };
+    this.latest = { kind: "page", url: p.url ?? "（人工上传的文件，没有网址）", text: p.text, truncated };
+    return this.turn(p);
+  }
+
+  /** 一轮：一次模型请求 → 执行它选的动作（人工补页那一轮只提取事实，下一步不执行） */
+  private async turn(intakePage?: BranchIntakePage): Promise<"continue" | "yield"> {
     this.ticks += 1;
     const turn = this.st.modelCalls + 1;
-    await this.record("model_call", { turn });
+    const intakeTag = intakePage ? { intakeId: intakePage.intakeId } : {};
+    await this.record("model_call", { turn, ...intakeTag });
     this.st.modelCalls += 1;
+    if (intakePage) this.st.intakeTurns += 1;
     const page = this.page;
     this.invoker ??= this.i.ext.invokerFor({ orgId: this.i.ctx.orgId, userId: this.i.initiatedByUserId });
     const callDeadline = Math.max(this.i.ext.now() + 1_000, this.sliceDeadline - RESEARCH_TREE_TIMING.CALL_MARGIN_MS);
@@ -706,7 +781,7 @@ class BranchLoop {
       { maxAttempts: 2 },
     );
     if (!res.ok) {
-      await this.record("decision", { turn, ok: false, errorCode: res.errorCode });
+      await this.record("decision", { turn, ok: false, errorCode: res.errorCode, ...intakeTag });
       this.st.history.push(`（第 ${turn} 次模型请求没有交回可用的结果）`);
       // 刚读到的页留着，下一轮还能提取（同一片里）；没有页时提示重新给出下一步（联邦数据的行还没看过就一并留着）
       if (!page) {
@@ -744,7 +819,7 @@ class BranchLoop {
       }
       // 组名归一成组键（「Lot 1」→「lot-1」；清完是空的用原文的哈希），不同的组名不会被并成一组
       const group = groupKeyOf(c.group);
-      const candidate = { url: page.url, factType: chk.factType, value: chk.value, group };
+      const candidate = { url: page.url, factType: chk.factType, value: chk.value, group, intake: page.intake };
       // 先去重（重复的不占名额、也不算丢弃），再按名额截
       if (known.has(factKey(candidate))) continue;
       if (accepted.length >= room) {
@@ -759,8 +834,10 @@ class BranchLoop {
         ...(page.requestedUrl !== page.url ? { requestedUrl: page.requestedUrl } : {}),
         excerpt: chk.excerpt,
         fetchedAt: page.fetchedAt,
-        source: "web",
+        // 人工补页（TREE-6）：来源 manual，带补页号与提交人
+        source: page.intake ? "manual" : "web",
         ...(group ? { group } : {}),
+        ...(page.intake ? { intake: { ...page.intake } } : {}),
       });
     }
     rejected += Math.max(0, v.facts.length - RESEARCH_TREE_LIMITS.MAX_FACTS_PER_TURN);
@@ -769,6 +846,31 @@ class BranchLoop {
       .slice(0, RESEARCH_TREE_LIMITS.MAX_SUGGESTIONS_PER_TURN)
       .map((s) => ({ kind: s.kind.trim().slice(0, 40), reasonZh: s.reason.trim().slice(0, 200) }))
       .filter((s) => s.kind && s.reasonZh);
+
+    if (intakePage) {
+      // 人工补页那一轮（TREE-6）：只认这一页的事实；模型给的下一步不执行、不记搜索词与网址（续跑时这一页不再交）
+      await this.record("decision", {
+        turn,
+        ok: true,
+        action: v.next.action,
+        facts: fresh,
+        rejected,
+        suggestions,
+        intakeId: intakePage.intakeId,
+        ...(res.logs.some((l) => l.fallbackUsed) ? { fallbackUsed: true } : {}),
+        ...(modelOfLogs(res.logs) ? { model: modelOfLogs(res.logs) } : {}),
+      });
+      const used = modelOfLogs(res.logs);
+      if (used && !this.st.models.includes(used)) this.st.models.push(used);
+      this.st.intakeDone.add(intakePage.intakeId);
+      this.st.facts.push(...fresh);
+      this.st.rejectedFacts += rejected;
+      this.st.suggestions.push(...suggestions);
+      if (fresh.length) this.st.history.push(`收下 ${fresh.length} 条事实`);
+      if (rejected) this.st.history.push(`另有 ${rejected} 条对不上原文，没收`);
+      this.latest = { kind: "note", text: INTAKE_DONE_NOTE };
+      return "continue";
+    }
 
     // 外发闸在记决定之前：被拦的搜索词与网址不进审计
     const next = v.next;

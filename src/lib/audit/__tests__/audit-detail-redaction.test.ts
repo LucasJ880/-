@@ -180,6 +180,8 @@ const VARIABLE_CALLS: Record<string, number> = {
   // TREE-4（#594，归档 #605）调研记录排除 / 恢复：只展开 `{ reason }`（排除原因，已清洗），另有 recordId；不带成本与毛利。
   // TREE-5 另展开 `{ fingerprint }`（来源网址 + 公开授标的合同额 + 数量 + 中标方归一后的 sha256 前 32 位，不可还原），也不带成本与毛利
   "src/lib/tender-research-tree/exclusions.ts afterData 展开": 2,
+  // TREE-6 人工补页 research.page_intake：afterData 是 IntakeAuditData（版本、补页号、支、方式、网址、标题、字数、正文 sha256、文件路径、原文件名、页数），不含正文、成本与毛利
+  "src/lib/tender-research-tree/intake-store.ts afterData 变量": 1,
   "src/lib/tender-rfq/auto-draft-service.ts afterData 变量": 1,
   "src/lib/tender-rfq/chase-service.ts afterData 嵌套变量": 1,
   "src/lib/tender-rfq/followup-service.ts afterData 嵌套变量": 1,

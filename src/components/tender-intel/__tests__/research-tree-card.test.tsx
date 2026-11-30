@@ -286,8 +286,8 @@ console.log("没有内部说法");
   const all = [html(doneView, true), html(doneView, false), html({ job: null, clauses: null, verify: null, branches: [], summary: null }, true)].map(text).join("\n");
   ok(
     "不出现英文代码、字段名或内部说法",
-    !/research_|recordId|branchKey|not_needed|flag_off|verified|excluded|TREE-|子代理|核对员|条款员|模型|交接单|Job|外发闸|null|undefined/.test(all),
-    all.match(/research_|recordId|branchKey|not_needed|flag_off|verified|excluded|TREE-|子代理|核对员|条款员|模型|交接单|Job|外发闸|null|undefined/g),
+    !/research_|recordId|branchKey|not_needed|flag_off|verified|excluded|TREE-|子代理|核对员|条款员|模型|交接单|Job|外发闸|分叉|null|undefined/.test(all),
+    all.match(/research_|recordId|branchKey|not_needed|flag_off|verified|excluded|TREE-|子代理|核对员|条款员|模型|交接单|Job|外发闸|分叉|null|undefined/g),
   );
 }
 

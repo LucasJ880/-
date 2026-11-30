@@ -13,6 +13,9 @@
  *
  * 游标行数超过上限（续跑恢复可能不全）→ 不再发任何请求，全部记「未能核对」。任何问题都交单、正常完成步骤；租约丢了
  * 原样抛出。设计见 openspec/changes/research-cross-verify/design.md。
+ *
+ * TREE-6：人工补页的记录（来源 manual）不重读网址，在那一页补页的正文里用同一套规则逐字回查（不占读页、不发请求）；补页
+ * 撤回了或正文读不出来 → 未能核对。对得上的与网页记录一样交给模型那一次请求（原文段取自补页正文，放在它自己的不可信块里）。
  */
 
 import type { AdapterContext, AdapterResult } from "@/lib/agent-runtime-v2/adapters";
@@ -20,7 +23,7 @@ import { LostLeaseError } from "@/lib/agent-runtime/lease";
 import { callStructured } from "@/lib/tender-understanding/llm";
 import { normalizeReadableUrl, type PageReadResult, type ResearchReadContext } from "@/lib/web-reader";
 import type { BranchCursorState, CursorKind, VerifyCheckRow } from "./cursor";
-import type { ResearchExternalDeps } from "./deps";
+import type { IntakeTextResult, ResearchExternalDeps } from "./deps";
 import { BRANCH_STEP_IDS, handoffFromOutput, statusLineZh, type BranchDef } from "./fork-rules";
 import { OUTBOUND_BLOCK_ZH, outboundBlockReason, urlBlockReason } from "./guards";
 import { RESEARCH_TREE_LIMITS, RESEARCH_TREE_TIMING, type BranchLimits } from "./limits";
@@ -34,7 +37,9 @@ import {
   type VerifyHandoffV1,
 } from "./types";
 import {
+  MANUAL_VERIFY_ZH,
   applyModelVerdicts,
+  checkManualText,
   checkOpenDataRows,
   checkRereadText,
   finalVerdicts,
@@ -49,13 +54,14 @@ import {
 } from "./verify";
 import {
   RESEARCH_VERIFY_PROMPT_NAME,
-  RESEARCH_VERIFY_PROMPT_VERSION,
+  RESEARCH_VERIFY_PROMPT_VERSION_MANUAL,
   VERIFY_MODEL_MAX_TOKENS,
   VerifyDecisionSchema,
   buildVerifySystemPrompt,
   buildVerifyUserPrompt,
   verdictsByRecord,
   verifyPromptEntries,
+  verifyPromptVersionOf,
 } from "./verify-prompt";
 
 export type VerifyRunInput = {
@@ -75,6 +81,8 @@ export type VerifyRunInput = {
   preferBranches?: readonly string[];
   /** 重查树：上一次被挡过的站（不再读） */
   inheritedBlockedSites?: readonly string[];
+  /** 人工补页（TREE-6）：按补页号读正文（本项目的）；没给 → 补页的记录都记「未能核对」 */
+  loadIntakeTexts?: (intakeIds: ReadonlyArray<string>) => Promise<Map<string, IntakeTextResult>>;
 };
 
 /** 核对的一次模型请求至少要留这么多时间（模型超时 + 余量）：不够就先让出 */
@@ -210,6 +218,30 @@ export async function runVerifyStep(i: VerifyRunInput): Promise<AdapterResult> {
     const all = items.map((it) => checks.get(it.recordId) ?? unverifiable(it, VERIFY_TEXT_ZH.historyOverflow));
     const adjusted = all.map((c) => (c.outcome === "ok" ? { ...c, outcome: "unverifiable" as const, reasonZh: VERIFY_TEXT_ZH.historyOverflow, windows: [] } : c));
     return finishWith(adjusted, st.verifyModel ? { ...st.verifyModel } : null);
+  }
+
+  // ② 人工补页的记录（TREE-6）：不重读网址，在补页的正文里逐字回查（不占读页、不发请求）
+  const manualPending = items.filter((it) => it.source === "manual" && !checks.has(it.recordId));
+  if (manualPending.length > 0) {
+    const ids = [...new Set(manualPending.map((it) => it.intake?.intakeId).filter((x): x is string => Boolean(x)))];
+    let texts: Map<string, IntakeTextResult> | null = null;
+    try {
+      texts = ids.length && i.loadIntakeTexts ? await i.loadIntakeTexts(ids) : new Map();
+    } catch {
+      texts = null;
+    }
+    const noRef = manualPending.filter((it) => !it.intake?.intakeId);
+    if (noRef.length) await setChecks(noRef.map((it) => unverifiable(it, MANUAL_VERIFY_ZH.noIntake)), { intakeId: null });
+    for (const id of ids) {
+      const its = manualPending.filter((it) => it.intake?.intakeId === id);
+      const t = texts?.get(id);
+      const cs =
+        t?.status === "ok"
+          ? its.map((it) => checkManualText(it, t.text))
+          : its.map((it) => unverifiable(it, t?.status === "withdrawn" ? MANUAL_VERIFY_ZH.withdrawn : MANUAL_VERIFY_ZH.unreadable));
+      // 游标里只记结果与 ≤200 字的原文段（不记补页正文）
+      await setChecks(cs, { intakeId: id });
+    }
   }
 
   // ② 网页记录重读
@@ -378,11 +410,13 @@ export async function runVerifyStep(i: VerifyRunInput): Promise<AdapterResult> {
     } else {
       if (remainingMs() < VERIFY_MIN_CALL_MS) return branchYield(i.def.stepId, st.modelCalls + 1);
       const finderModels = upstream.flatMap((h) => h?.usage.models ?? []);
+      // 有人工补页的项才用 v3（系统提示多一句、项头注明）；没有的与 TREE-4 一字不差（v2）
+      const promptVersion = verifyPromptVersionOf(entries);
       const { invoker, choice } = i.ext.verifierInvokerFor({
         orgId: i.ctx.orgId,
         userId: i.initiatedByUserId,
         finderModels,
-        promptVersion: RESEARCH_VERIFY_PROMPT_VERSION,
+        promptVersion,
       });
       await i.record("model_call", { turn: 1, entries: entries.length, model: choice.model });
       st.modelCalls += 1;
@@ -390,8 +424,8 @@ export async function runVerifyStep(i: VerifyRunInput): Promise<AdapterResult> {
         invoker,
         {
           promptName: RESEARCH_VERIFY_PROMPT_NAME,
-          promptVersion: RESEARCH_VERIFY_PROMPT_VERSION,
-          systemPrompt: buildVerifySystemPrompt(),
+          promptVersion,
+          systemPrompt: buildVerifySystemPrompt({ manual: promptVersion === RESEARCH_VERIFY_PROMPT_VERSION_MANUAL }),
           userPrompt: buildVerifyUserPrompt(entries),
           maxTokens: VERIFY_MODEL_MAX_TOKENS,
           timeoutMs: RESEARCH_TREE_TIMING.MODEL_TIMEOUT_MS,
@@ -429,11 +463,11 @@ export async function runVerifyStep(i: VerifyRunInput): Promise<AdapterResult> {
     }
   }
 
-  // 重读通过、却没交给模型的网页记录：未能核对（写明为什么没交）
+  // 重读通过、却没交给模型的网页记录与人工补页的记录：未能核对（写明为什么没交）
   const itemById = new Map(items.map((it) => [it.recordId, it]));
   const gated = all.map((c) => {
     const it = itemById.get(c.recordId)!;
-    if (c.outcome !== "ok" || it.source !== "web" || sentToModel.has(c.recordId)) return c;
+    if (c.outcome !== "ok" || it.source === "open_data" || sentToModel.has(c.recordId)) return c;
     return unverifiable(it, notSent.get(c.recordId) ?? VERIFY_TEXT_ZH.notSentToModel);
   });
   // 交给了模型、却没有请求成（次数为 0、请求过没结论、请求失败）：未能核对，原因写这一句

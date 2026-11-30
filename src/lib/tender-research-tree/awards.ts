@@ -13,6 +13,7 @@ import type {
   AwardRecordField,
   CurrencyBasis,
   FoundFact,
+  IntakeRef,
   RecordFieldKey,
   ResearchAwardRecordV1,
   ScopeBasisTag,
@@ -515,11 +516,16 @@ function recordIdOf(parts: string[]): string {
 }
 
 export type RecordDraft = {
-  /** 记录号的组成（网页：来源 + 网址 + 组；联邦数据：来源 + 合同编号，没有编号用 中标方 | 金额 | 日期） */
+  /**
+   * 记录号的组成（网页：来源 + 网址 + 组；联邦数据：来源 + 合同编号，没有编号用 中标方 | 金额 | 日期；人工补页（TREE-6）：
+   * 来源 + 补页号 + 组）
+   */
   idParts: string[];
   kind: RecordKind;
   source: ResearchAwardRecordV1["source"];
   url: string;
+  /** 人工补页：哪一页 */
+  intake?: IntakeRef;
   requestedUrl?: string;
   fetchedAt: string;
   referenceNumber: string | null;
@@ -575,6 +581,7 @@ export function finishRecord(d: RecordDraft, ctx: ComparabilityContext): Researc
     source: d.source,
     url: d.url,
     ...(d.requestedUrl ? { requestedUrl: d.requestedUrl } : {}),
+    ...(d.source === "manual" && d.intake ? { intake: { ...d.intake } } : {}),
     fetchedAt: d.fetchedAt,
     referenceNumber: d.referenceNumber,
     fields: f,
@@ -600,20 +607,25 @@ const PAGE_LEVEL_FIELDS: readonly RecordFieldKey[] = ["buyer", "currency"];
  * 网页上已核对的事实 → 授标记录：同一网址、同一组（组名；没给就按页）的事实成一条；每个字段取先出现的那条；口径收
  * 全部标签。同一页没写组名的采购方与币种，补到这一页写了组名、却缺这一项的记录上。保留条件：往期同标要有中标方、
  * 合同额或往期标名之一；同类要有合同额或中标方之一。
+ * TREE-6：人工补页的事实按补页号成页（不按网址），记录来源 manual、记录号按补页号 + 组算、带补页的出处。
  */
 export function assembleRecords(facts: ReadonlyArray<FoundFact>, kind: RecordKind, ctx: ComparabilityContext): ResearchAwardRecordV1[] {
   const drafts = new Map<string, RecordDraft>();
+  const pageOf = new Map<RecordDraft, string>();
   for (const fact of facts) {
     const groupKey = (fact.group ?? "").trim().toLowerCase();
-    const key = `${fact.url}\u0000${groupKey}`;
+    const manual = fact.source === "manual" && fact.intake ? fact.intake : null;
+    const pageKey = manual ? `intake:${manual.intakeId}` : fact.url;
+    const key = `${pageKey}\u0000${groupKey}`;
     let d = drafts.get(key);
     if (!d) {
       d = {
-        idParts: ["web", fact.url, groupKey],
+        idParts: manual ? ["manual", manual.intakeId, groupKey] : ["web", fact.url, groupKey],
         kind,
-        source: "web",
+        source: manual ? "manual" : "web",
         url: fact.url,
-        ...(fact.requestedUrl ? { requestedUrl: fact.requestedUrl } : {}),
+        ...(manual ? { intake: { ...manual } } : {}),
+        ...(fact.requestedUrl && !manual ? { requestedUrl: fact.requestedUrl } : {}),
         fetchedAt: fact.fetchedAt,
         referenceNumber: null,
         fields: {},
@@ -621,6 +633,7 @@ export function assembleRecords(facts: ReadonlyArray<FoundFact>, kind: RecordKin
         datasetCurrency: null,
       };
       drafts.set(key, d);
+      pageOf.set(d, pageKey);
     }
     if (fact.factType === "scope_basis") {
       const tag = fact.value.trim().toLowerCase();
@@ -630,10 +643,10 @@ export function assembleRecords(facts: ReadonlyArray<FoundFact>, kind: RecordKin
     const field = FACT_TYPE_TO_FIELD[fact.factType];
     if (field && !d.fields[field]) d.fields[field] = { value: fact.value, excerpt: fact.excerpt };
   }
-  // 页级缺省：同一网址没写组名的那一组里的采购方、币种
+  // 页级缺省：同一网址（人工补页：同一页补页）没写组名的那一组里的采购方、币种
   for (const d of drafts.values()) {
     if (d.idParts[2] === "") continue;
-    const page = drafts.get(`${d.url}\u0000`);
+    const page = drafts.get(`${pageOf.get(d) ?? d.url}\u0000`);
     if (!page) continue;
     for (const k of PAGE_LEVEL_FIELDS) if (!d.fields[k] && page.fields[k]) d.fields[k] = page.fields[k];
   }

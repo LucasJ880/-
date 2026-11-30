@@ -6,11 +6,37 @@
 import { SCOPE_BASIS_ZH } from "./awards";
 import { BRANCH_DEFS, BRANCH_STEP_IDS, RESEARCH_STEP_IDS, handoffFromOutput, recordsOf, statusLineZh } from "./fork-rules";
 import type { PriceRange } from "./range";
-import type { BranchStatus, ResearchHandoffV1 } from "./types";
+import type { BranchStatus, IntakeKind, ResearchHandoffV1 } from "./types";
+import { isIntakeBranchKey } from "./intake-pure";
 
 /* ───────────────────────────── 每支一行 ───────────────────────────── */
 
 export type BranchRowStatus = BranchStatus | "pending" | "stopped" | "not_checked";
+
+/** 一支的一页人工补页（TREE-6；读取接口给的样子，不含正文与抄录） */
+export type ResearchIntakeView = {
+  intakeId: string;
+  kind: IntakeKind;
+  /** 粘贴 / 截图 / PDF / 书签小工具带来的 */
+  kindZh: string;
+  /** 只给 http / https 的网址；没有或别的协议为 null */
+  url: string | null;
+  title: string | null;
+  /** 提交人的名字（没填名字为 null） */
+  byZh: string | null;
+  at: string;
+  chars: number;
+  /** PDF 取了几页（别的为 null） */
+  pages: number | null;
+  withdrawn: boolean;
+  withdrawnAt: string | null;
+  /** 网址里像登录凭证的部分去掉过 */
+  urlCleaned: boolean;
+  /** 截图与 PDF 的原文件（经 /api/files 读，要项目读权限）；粘贴为 null */
+  fileUrl: string | null;
+  /** 比这一支当前显示的结果新、还没用上时的小标（intakeUnusedZh）；用上了或没算为 null / 没有这一项 */
+  unusedZh?: string | null;
+};
 
 export type BranchRowView = {
   key: string;
@@ -29,6 +55,10 @@ export type BranchRowView = {
   recordIds: string[];
   /** 能不能重新查（无需追查与核对一行不能） */
   rerunnable: boolean;
+  /** 这一支收不收人工补页（TREE-6：授标四支收，条款与核对不收） */
+  acceptsIntake: boolean;
+  /** 本项目给这一支的人工补页（有效的与撤回的；读取接口填，没有为 []） */
+  intakes: ResearchIntakeView[];
 };
 
 const STEP_STOPPED: ReadonlySet<string> = new Set(["failed", "skipped", "cancelled", "blocked"]);
@@ -66,6 +96,8 @@ export function branchRowOf(input: {
     usage: { searches: 0, reads: 0, modelCalls: 0 },
     inherited: input.inherited === true,
     recordIds: [] as string[],
+    acceptsIntake: isIntakeBranchKey(input.key),
+    intakes: [] as ResearchIntakeView[],
   };
   if (input.absent) return { ...base, status: "not_checked", statusZh: "未核对", rerunnable: false };
   const h: ResearchHandoffV1 | null = input.step && input.step.status === "completed" ? handoffFromOutput(input.step.outputJson) : null;
