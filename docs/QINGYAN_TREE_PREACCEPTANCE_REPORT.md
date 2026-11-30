@@ -69,7 +69,18 @@
 
 ## 3. 最终 main 的全量门禁
 
-（全量门禁在最终 main `e3070641` 上运行中，结果补在下一个提交。）
+实现者在干净 worktree + 新建空库上跑最终 main 的代码 `e3070641`（2026-11-30 15:33–16:2x UTC，期间五个子 agent 同时在跑各自的测试）：
+
+| 项 | 结果 |
+|---|---|
+| `npx prisma migrate deploy` | 通过 |
+| `npm test` | 794/804；10 项失败与之前每次合并前在 main 上的 10 项逐条相同（Autopilot A2-P0 只在整遍里失败、单独跑能过；Phase3A-3、Phase3A-4 两项、Phase3A-5、报价 PDF 分页、Sunny 工艺单 DB、T4 授标矩阵、RFQ-AUTO-2、MAIL-2），没有新增失败 |
+| `npm run test:ci` | 通过 |
+| `npm run typecheck` | 通过 |
+| `npm run lint:baseline` | 通过（比基线少 15 处 error） |
+| `scripts/check-test-registry.sh` / `scripts/test-runtime-architecture.sh` | 都通过 |
+| `openspec validate --specs --strict` | 178/178（`e3070641` 上 TREE-8 还没归档）；归档后的 `3192bd39` 上 179/179 |
+| `prisma/`、`vercel.json`、`src/lib/workforce-runtime/`、`.claude/launch.json` | 与 main 无差异 |
 
 ## 4. 预发要设的环境变量（由 Evan / Lucas 设，实现者不碰）
 
