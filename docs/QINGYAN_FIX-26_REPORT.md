@@ -10,7 +10,7 @@
 | GATE | 协调会话 2026-11-23 定（Lucas 2026-11-22 授权按推荐；① 例外，移出为 FIX-26b），见 §7 |
 | OpenSpec change | `openspec/changes/legacy-quote-finance-gate/`（新能力 `projects/legacy-quote-finance-view`，17 条 Requirement、23 个场景） |
 | 基线 | 四件套写于 main `9ff1b29e` / 核对 `c376be86`；实现基线 = CHAIN-2e 分支合入 main `c339cb40` 后的 `534049a3` + 四件套 `7445a6f8`；多维审查快照 `97f357aa`；修订前合入 CHAIN-2e 分支最新 `7333e95c`（已含 main `8a866cd8` 的 BIDPAGE-6 #587）；挑错交叉验证对 `4a36d284`（协调会话在 `0c63d847` 之上合入 CHAIN-2e `1b8ea807`，带进 main `5f3570c9`：TREE-3、CHAIN-4d），本轮按 X1–X12 在它之上改 |
-| 分支 / PR | `claude/zen-turing-azudvx-fix26-impl`；Draft PR #588（base 为 CHAIN-2e 分支 `claude/inspiring-johnson-o54xbt-chain-2e`，CHAIN-2e 合并后再合） |
+| 分支 / PR | `claude/zen-turing-azudvx-fix26-impl`；PR #588（先叠在 CHAIN-2e 上，CHAIN-2e #556 合并后 base 改为 main；2026-11-30 合并，合并提交 `ddedf833`）；archive `2026-11-30-legacy-quote-finance-gate`（归档小 PR 见 TASKFLOW FIX-26 行） |
 | 开关 | 没有；合并即生效 |
 
 ## 1. 合并后谁会发现什么变了
