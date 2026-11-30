@@ -350,8 +350,8 @@ function callBlocks(src: string, re: RegExp): string[] {
   );
   const skill = code("src/lib/agent/skills/tender-analysis.ts");
   ok(
-    skill.includes("未找到可分析的标书/招标文档：请先在「项目文件」上传招标文件（系统生成的文件、报价导入、外部链接不算）") && !skill.includes("无需分析"),
-    "agent「标书分析」技能：没有可分析的招标文件时提示先上传（不再说「无需分析」）",
+    skill.includes("未找到可分析的标书/招标文档：已上传的文件可能读不出文字（如扫描件）或不是招标文件；请在「项目文件」上传招标文件（系统生成的文件、报价导入、外部链接不算）") && !skill.includes("无需分析"),
+    "agent「标书分析」技能：没有可分析的招标文件时说明可能的原因（读不出文字或不是招标文件）并提示上传（不再说「无需分析」）",
   );
 }
 

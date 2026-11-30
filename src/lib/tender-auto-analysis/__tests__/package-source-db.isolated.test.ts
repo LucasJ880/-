@@ -243,13 +243,16 @@ async function main() {
     const L5url = await putReal(`projects/${p2}/1750000000000_Old_RFP.pdf`, "old rfp only blob");
     const L5 = await titled(p2, { title: "Old RFP Appendix.pdf", blobUrl: L5url, contentHash: null, pageText: "APPENDIX A. Specifications. Bidders shall comply." });
     const L6 = await titled(p2, { title: "Old customer quote.pdf", contentHash: `h_l6_${stamp}`, blobUrl: generatedUrl(p2, "customer-quotation-old-v1-1750000000000.pdf"), pageText: "QUOTATION. Total 99,000 CAD." });
+    // 存储地址是空串、指纹只有空格：判定算「没有存储内容」，SQL 第 2 段也不能列（抓 NULLIF / btrim 被去掉）
+    const L7 = await titled(p2, { title: "Blank blob link.pdf", blobUrl: "", contentHash: null, url: "https://blob.test/legacy/blank-blob.pdf" });
+    const L8 = await titled(p2, { title: "Blank hash link.pdf", blobUrl: null, contentHash: "  ", url: "https://blob.test/legacy/blank-hash.pdf" });
     const srcRows = await db.projectDocument.findMany({ where: { projectId: p2 }, select: { source: true } });
-    ok(srcRows.length === 6 && srcRows.every((r) => r.source === "external_link"), "夹具不写来源 → 落库默认 external_link", srcRows);
+    ok(srcRows.length === 8 && srcRows.every((r) => r.source === "external_link"), "夹具不写来源 → 落库默认 external_link", srcRows);
 
     let strictErr2: unknown = null;
     let pkg2: Awaited<ReturnType<typeof getTenderPackageDocuments>> = [];
     try { pkg2 = await getTenderPackageDocuments(p2, { failOnMissingHash: true }); } catch (e) { strictErr2 = e instanceof Error ? e.message : String(e); }
-    ok(strictErr2 === null && sameSet(pkg2.map((d) => d.documentId), [L1, L4, L5]), "兜底：external_link + 有存储地址或指纹 + 不在系统目录 → 进包；没有存储内容的外部链接、/generated/ 下的不进，也不报缺指纹", { strictErr2, got: pkg2.map((d) => d.documentId), L1, L2, L3, L4, L5, L6 });
+    ok(strictErr2 === null && sameSet(pkg2.map((d) => d.documentId), [L1, L4, L5]), "兜底：external_link + 有存储地址或指纹 + 不在系统目录 → 进包；没有存储内容的外部链接（含存储地址为空串、指纹只有空格的）、/generated/ 下的不进，也不报缺指纹", { strictErr2, got: pkg2.map((d) => d.documentId), L1, L2, L3, L4, L5, L6, L7, L8 });
     const after2 = new Map((await db.projectDocument.findMany({ where: { id: { in: [L2, L5] } }, select: { id: true, contentHash: true } })).map((r) => [r.id, r.contentHash] as const));
     ok(after2.get(L2) === null, "兜底：/generated/ 下的 external_link 不读存储、不补写指纹", Object.fromEntries(after2));
     ok(!!after2.get(L5), "兜底：只有存储地址（不在系统目录）、没有指纹的旧行 → 从存储补写了指纹（与上传文件同样处理）", Object.fromEntries(after2));
@@ -285,10 +288,10 @@ async function main() {
     ok(pkg3.length === 0 && !ready3.ready && ready3.code === "NO_PACKAGE_DOCUMENTS", "只有生成文件和投标准备清单：文件包为空，就绪为「没有文件包」", { pkg3: pkg3.length, ready3 });
     ok(enq3.enqueued === false && enq3.reason === "no_package_documents", "只有系统文件：旧流程入队原因为「没有文件包」", enq3);
     ok(!wf3.ok && wf3.code === "INPUT_MISSING" && wf3.error.includes("项目内没有可分析的投标文件"), "只有系统文件：一键 AI 分析校验输入以「项目内没有可分析的投标文件」结束", wf3);
-    ok(!re3.ok && re3.code === "NO_PACKAGE_DOCUMENTS" && re3.message === "这个项目还没有可以分析的招标文件：请先在右上角「项目文件」上传招标文件（系统生成的文件、报价导入、外部链接不算）。", "只有系统文件：点「重新分析当前投标文件包」提示先在「项目文件」上传招标文件", re3);
+    ok(!re3.ok && re3.code === "NO_PACKAGE_DOCUMENTS" && re3.message === "没有能纳入分析的招标文件：请先看分析面板文件清单里「未纳入」的原因（超过页数上限、解析失败、格式不支持等）；还没上传的，请在右上角「项目文件」上传招标文件（系统生成的文件、报价导入、外部链接不算）。" && !re3.message.includes("还没有"), "只有系统文件：点「重新分析当前投标文件包」提示先看「未纳入」的原因、没上传的再上传招标文件", re3);
     ok(runs3 === 0, "只有系统文件：三个入口都不建分析记录", runs3);
     const skill3 = await runSkill(p3);
-    ok(skill3.success && skill3.summary === "未找到可分析的标书/招标文档：请先在「项目文件」上传招标文件（系统生成的文件、报价导入、外部链接不算）", "只有系统文件：agent「标书分析」技能提示先上传，不写「不完整」", skill3.summary);
+    ok(skill3.success && skill3.summary === "未找到可分析的标书/招标文档：已上传的文件可能读不出文字（如扫描件）或不是招标文件；请在「项目文件」上传招标文件（系统生成的文件、报价导入、外部链接不算）", "只有系统文件：agent「标书分析」技能说明可能的原因并提示上传，不写「不完整」", skill3.summary);
 
     const p3b = await mkProject("links-only");
     await titled(p3b, { title: "RFP Office Chairs.pdf", source: "external_link", parseStatus: "pending", url: "https://bidtogo.example/rfp.pdf" });
@@ -296,6 +299,25 @@ async function main() {
     const skill3b = await runSkill(p3b);
     const comp3b = (skill3b.data as { completeness?: { status?: string } }).completeness;
     ok(skill3b.success && comp3b?.status === TENDER_PACKAGE_INCOMPLETE && (skill3b.summary ?? "").startsWith(TENDER_PACKAGE_INCOMPLETE), "只有外部链接（外部系统建项）：agent 技能照旧判不完整，回复「未找到可分析的招标正文（见清单排除原因）」那一条", skill3b.summary);
+
+    // 已上传、但全被排除（超过包分析页数上限 / 解析失败 / 格式不支持）或读不出文字：提示不能预设「还没上传」
+    for (const [label, over] of [
+      ["over-page-limit", { pageCount: 120 }],
+      ["parse-failed", { parseStatus: "failed" }],
+      ["jpg", { fileType: "jpg" }],
+    ] as const) {
+      const pX = await mkProject(`uploaded-${label}`);
+      const xUrl = uploadUrl(pX, "RFP.pdf");
+      await db.projectDocument.create({ data: { projectId: pX, title: "RFP Big.pdf", url: xUrl, blobUrl: xUrl, fileType: "pdf", parseStatus: "done", source: "upload", contentHash: `h_x_${label}_${stamp}`, uploadedById: OWNER, ...over } });
+      fixtureTitles.add("RFP Big.pdf");
+      const reX = normalizeReanalyzeResult(await reanalyzeTenderPackage({ projectId: pX, orgId: ORG, actorUserId: OWNER }));
+      const covX = await getPackageCoverage(pX, null);
+      ok(!reX.ok && reX.code === "NO_PACKAGE_DOCUMENTS" && reX.message === "没有能纳入分析的招标文件：请先看分析面板文件清单里「未纳入」的原因（超过页数上限、解析失败、格式不支持等）；还没上传的，请在右上角「项目文件」上传招标文件（系统生成的文件、报价导入、外部链接不算）。" && !reX.message.includes("还没有") && covX.uploaded === 1 && covX.excludedFiles.length === 1, `已上传但被排除（${label}）：重新分析提示先看「未纳入」的原因，不说「还没有」；覆盖清单把这份列为未纳入`, { reX, excluded: covX.excludedFiles.map((f) => f.exclusionReason) });
+    }
+    const pScan = await mkProject("uploaded-scan");
+    await titled(pScan, { title: "scan001.pdf", source: "upload", contentHash: `h_scan_${stamp}`, blobUrl: uploadUrl(pScan, "scan001.pdf") });
+    const skillScan = await runSkill(pScan);
+    ok(skillScan.success && skillScan.summary === "未找到可分析的标书/招标文档：已上传的文件可能读不出文字（如扫描件）或不是招标文件；请在「项目文件」上传招标文件（系统生成的文件、报价导入、外部链接不算）", "已上传但读不出文字的扫描件：agent 技能说明可能读不出文字或不是招标文件，不预设「还没上传」", skillScan.summary);
 
     // ══════ 4. 已经纳入生成文件的旧分析：标签、过期、旧流程自动入队只多建一份 ══════
     console.log("\n[4. 旧分析]");
@@ -377,7 +399,7 @@ async function main() {
       const rows = out.split("\n").map((l) => l.split("\t")).filter((f) => ["1", "2", "3", "4"].includes(f[0]));
       const mine = projectIds;
       const sec2 = rows.filter((f) => f[0] === "2" && mine.includes(f[2]));
-      ok(sameSet(sec2.map((f) => f[1]), [L1, L4, L5, (await db.projectDocument.findFirst({ where: { projectId: pM, title: "Legacy RFP Memo.pdf" }, select: { id: true } }))!.id]), "第 2 条恰好列出被兜底纳入的旧行（与判定函数同一口径：/generated/ 下的、没有存储内容的外部链接不列）", sec2);
+      ok(sameSet(sec2.map((f) => f[1]), [L1, L4, L5, (await db.projectDocument.findFirst({ where: { projectId: pM, title: "Legacy RFP Memo.pdf" }, select: { id: true } }))!.id]) && !sec2.some((f) => f[1] === L7 || f[1] === L8), "第 2 条恰好列出被兜底纳入的旧行（与判定函数同一口径：/generated/ 下的、没有存储内容的外部链接不列，存储地址为空串、指纹只有空格的也不列）", sec2);
       const sec3 = rows.filter((f) => f[0] === "3" && mine.includes(f[2]));
       const sec3ByProject = new Map(sec3.map((f) => [f[2], f] as const));
       ok(sec3ByProject.has(p4) && sec3ByProject.get(p4)![6] === "1" && sec3ByProject.get(p4)![7] === "generated/PRIMARY" && sec3ByProject.get(p4)![8] === P4G, "第 3 条列出旧分析纳入生成简报的项目：1 份、「generated/PRIMARY」、文件编号", sec3ByProject.get(p4));
