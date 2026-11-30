@@ -44,7 +44,7 @@ export const QUOTE_AMOUNTS_HIDDEN_ZH = "报价的金额与成本只给项目负�
 export const DOCUMENTS_NO_EDIT_ZH = DOCUMENTS_TEXT.noPermission;
 
 /** 「更多」里的旧版报价单（附录 A：legacy 报价单 → 旧版报价单） */
-export const LEGACY_QUOTES_ZH = { menu: "旧版报价单", title: "旧版报价单", note: "改版前的外贸标准报价，只在这里查看与修改。" } as const;
+export const LEGACY_QUOTES_ZH = { menu: "旧版报价单", title: "旧版报价单", note: "改版前的外贸标准报价（旧版报价单）在这里查看、修改与新建。" } as const;
 
 /** 打开时展开哪个：#位置 落在某个分区 → 它；否则「下一步」指向的那个 */
 export function initialOpenSection(hash: string | null | undefined, view: BidPageView): BidPageSection {
@@ -179,7 +179,7 @@ export function BidPageV2({ projectId, orgId, canManage, view, onRefresh }: BidP
         </StepSection>
       ))}
 
-      {showAmounts ? <VersionHistoryDrawer projectId={projectId} open={versionsOpen} onClose={() => setVersionsOpen(false)} /> : null}
+      {showAmounts ? <VersionHistoryDrawer projectId={projectId} open={versionsOpen} onClose={() => setVersionsOpen(false)} zh /> : null}
       {hasLegacyQuotes ? <LegacyQuotesDrawer projectId={projectId} open={legacyOpen} onClose={() => setLegacyOpen(false)} /> : null}
     </div>
   );

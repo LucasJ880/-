@@ -11,6 +11,7 @@ import { FileText, Loader2, Wand2 } from "lucide-react";
 import { apiFetch, apiJson } from "@/lib/api-fetch";
 import type { CustomerQuoteView } from "@/lib/quote-engine/customer-view";
 import { BUILDER_HEADER_ZH, BUILDER_SECTION_ZH, BUILDER_TERMS_ZH, BUILDER_ZH } from "@/lib/bid-page-v2/zh-copy/pro-mode";
+import { detailsZh } from "@/lib/bid-page-v2/zh-copy/rewrite";
 
 type Header = Record<string, string | null | undefined>;
 type Terms = { paymentTerms?: string | null; delivery?: string | null; leadTime?: string | null; warranty?: string | null; validity?: string | null; exclusions?: string[]; assumptions?: string[]; notes?: string | null };
@@ -67,7 +68,7 @@ export function CustomerQuoteBuilder({ projectId, quoteId, editable, currency, o
     try {
       const res = await apiFetch(`${base}/customer-quote`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ header, terms, lines: lines.map((l, i) => ({ ...l, sortOrder: (i + 1) * 10, amount: amountOf(l) })) }) });
       const json = (await res.json()) as Payload & { error?: string; code?: string; details?: unknown };
-      if (!res.ok) { setMsg(zh ? `${json.error ?? BUILDER_ZH.saveFailed}${json.details ? "：" + JSON.stringify(json.details).slice(0, 200) : ""}` : `${json.code ?? ""} ${json.error ?? "保存失败"}${json.details ? "：" + JSON.stringify(json.details).slice(0, 200) : ""}`); return; }
+      if (!res.ok) { setMsg(zh ? `${json.error === "输入校验失败" ? BUILDER_ZH.validationFailed : json.error ?? BUILDER_ZH.saveFailed}${detailsZh(json.details)}` : `${json.code ?? ""} ${json.error ?? "保存失败"}${json.details ? "：" + JSON.stringify(json.details).slice(0, 200) : ""}`); return; }
       setData(json); setHeader(json.header); setTerms(json.terms); setLines(json.lines); setDraft(null); setMsg("客户报价已保存"); onChanged();
     } finally { setBusy(null); }
   };
@@ -102,7 +103,7 @@ export function CustomerQuoteBuilder({ projectId, quoteId, editable, currency, o
   return (
     <div className="space-y-3 rounded-xl border border-border bg-card-bg p-4" data-testid="customer-quote-builder">
       <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold">{zh ? BUILDER_ZH.title : "Customer Quote · 客户报价（公开行 ≠ 内部成本）"}</h3>
-        <div className="flex gap-2 text-[11px]">{canEdit ? <button type="button" disabled={busy !== null} onClick={() => void generateDraft()} className="inline-flex items-center gap-1 rounded border border-border px-2 py-1"><Wand2 size={12} />由内部成本生成草稿</button> : null}{canEdit ? <button type="button" disabled={busy !== null} onClick={() => void save()} className="rounded border border-accent bg-accent/10 px-2 py-1 font-medium">保存客户报价</button> : null}<button type="button" disabled={busy !== null || lines.length === 0} onClick={() => void generatePdf()} className="inline-flex items-center gap-1 rounded border border-border px-2 py-1"><FileText size={12} />生成客户报价 PDF</button></div></div>
+        <div className="flex gap-2 text-[11px]">{canEdit ? <button type="button" disabled={busy !== null} onClick={() => void generateDraft()} className="inline-flex items-center gap-1 rounded border border-border px-2 py-1"><Wand2 size={12} />由内部成本生成草稿</button> : null}{canEdit ? <button type="button" disabled={busy !== null} onClick={() => void save()} className="rounded border border-accent bg-accent/10 px-2 py-1 font-medium">{zh ? BUILDER_ZH.save : "保存客户报价"}</button> : null}<button type="button" disabled={busy !== null || lines.length === 0} onClick={() => void generatePdf()} className="inline-flex items-center gap-1 rounded border border-border px-2 py-1"><FileText size={12} />{zh ? BUILDER_ZH.generatePdf : "生成客户报价 PDF"}</button></div></div>
       {data.frozen ? <p className="text-[11px] text-muted">{zh ? BUILDER_ZH.frozen : "报价已冻结（approved/superseded/awarded/cancelled）：客户行 / 抬头 / 条款不可改，修订请创建新版本；PDF 可继续生成。"}</p> : null}
       {draft ? (
         <div className="rounded-lg border border-accent/40 bg-accent/5 p-3 text-[11px]" data-testid="customer-draft">
@@ -113,7 +114,7 @@ export function CustomerQuoteBuilder({ projectId, quoteId, editable, currency, o
       ) : null}
       <details open className="text-[11px]"><summary className="cursor-pointer font-medium">{zh ? BUILDER_ZH.headerSummary : "Quote header（客户 / 项目 / 编号）"}</summary>
         <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">{HEADER_FIELDS.map((f) => <label key={f.key} className="text-muted">{zh ? BUILDER_HEADER_ZH[f.key] ?? f.label : f.label}<br /><input type={f.type ?? "text"} disabled={!canEdit} value={header[f.key] ?? ""} onChange={(e) => setHeader((h) => ({ ...h, [f.key]: e.target.value || null }))} className="mt-0.5 w-full rounded border border-border bg-transparent px-2 py-1 text-foreground" /></label>)}</div>
-        {canEdit ? <button type="button" onClick={() => setHeader((h) => ({ ...data.defaults.header, preparedBy: data.defaults.terms.preparedBy ?? null, ...Object.fromEntries(Object.entries(h).filter(([, v]) => v)) }))} className="mt-2 rounded border border-border px-2 py-1">填入项目默认值（采购方 / 项目名 / 招标编号）</button> : null}
+        {canEdit ? <button type="button" onClick={() => setHeader((h) => ({ ...data.defaults.header, preparedBy: data.defaults.terms.preparedBy ?? null, ...Object.fromEntries(Object.entries(h).filter(([, v]) => v)) }))} className="mt-2 rounded border border-border px-2 py-1">{zh ? BUILDER_ZH.fillDefaults : "填入项目默认值（采购方 / 项目名 / 招标编号）"}</button> : null}
       </details>
       <details className="text-[11px]">{zh ? <summary className="cursor-pointer font-medium">{BUILDER_ZH.termsSummary}</summary> : <summary className="cursor-pointer font-medium">Terms &amp; Conditions（自由文本 + 组织模板）</summary>}
         <div className="mt-2 grid gap-2 sm:grid-cols-2">
@@ -148,7 +149,7 @@ export function CustomerQuoteBuilder({ projectId, quoteId, editable, currency, o
           <p className="mt-1 text-[10px] text-muted">抬头：{pv.company.name ?? "（组织报价抬头未配置：运营 → 投标档案）"} → {pv.header.clientCompany ?? "（客户未填）"} · {pv.header.revision} · 税按客户可见应税小计计算</p>
         </div>
       ) : data.leaks.length > 0 ? <p className="text-[11px] text-danger">客户视图泄露自检命中：{data.leaks.join(", ")}</p> : null}
-      {pdfs.length > 0 ? <div className="text-[11px]"><span className="font-medium">客户 PDF（按报价版本绑定，旧版保留）：</span><ul className="mt-1 list-disc pl-4">{pdfs.map((p) => <li key={p.id}>{p.fileUrl ? <a href={p.fileUrl} target="_blank" rel="noreferrer" className="text-accent underline">{p.title}</a> : p.title}{zh ? ` · ${BUILDER_ZH.pdfQuoteVersion(p.meta.quoteVersion)} · ` : <> · Quote V{p.meta.quoteVersion} · </>}{money(p.meta.total ?? null, p.meta.currency ?? currency)} · {new Date(p.createdAt).toLocaleString("zh-CN")}{p.stale ? "（已被新 PDF 取代）" : ""}</li>)}</ul></div> : null}
+      {pdfs.length > 0 ? <div className="text-[11px]"><span className="font-medium">客户 PDF（按报价版本绑定，旧版保留）：</span><ul className="mt-1 list-disc pl-4">{pdfs.map((p) => <li key={p.id}>{p.fileUrl ? <a href={p.fileUrl} target="_blank" rel="noreferrer" className="text-accent underline">{zh ? BUILDER_ZH.pdfTitle(p.version) : p.title}</a> : zh ? BUILDER_ZH.pdfTitle(p.version) : p.title}{zh ? ` · ${BUILDER_ZH.pdfQuoteVersion(p.meta.quoteVersion)} · ` : <> · Quote V{p.meta.quoteVersion} · </>}{money(p.meta.total ?? null, p.meta.currency ?? currency)} · {new Date(p.createdAt).toLocaleString("zh-CN")}{p.stale ? "（已被新 PDF 取代）" : ""}</li>)}</ul></div> : null}
       {msg ? <p className="text-[11px] text-muted">{msg}</p> : null}
       {busy ? <p className="text-[11px] text-muted"><Loader2 size={12} className="inline animate-spin" /> 处理中…</p> : null}
     </div>

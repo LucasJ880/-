@@ -36,8 +36,10 @@ function scanComponent(file: string, source: string): { seen: number; hits: Hit[
   return { seen: ui.length, hits };
 }
 function scanConstants(file: string, source: string): { seen: number; hits: Hit[] } {
-  const strs = collectConstStrings(file, source, isZhCopy(file) ? { all: true } : { varName: /(_TEXT|_ZH)$/, fnName: /Zh$/ });
-  const hits = strs.flatMap((u) => { const w = englishLeftover(u.text, { codeOk: true }); return w ? [{ file, line: u.line, where: u.where, text: u.text, word: w }] : []; });
+  // zh-copy 的文案模块整份扫、不放过像代码的整串（「failed」「LOW」这类写进文案会被拦）；zh-copy/server.ts 只有判定、没有文案，按常量规则扫
+  const all = isZhCopy(file) && !file.endsWith("/zh-copy/server.ts");
+  const strs = collectConstStrings(file, source, all ? { all: true } : { varName: /(_TEXT|_ZH)$/, fnName: /Zh$/ });
+  const hits = strs.flatMap((u) => { const w = englishLeftover(u.text, { codeOk: !all }); return w ? [{ file, line: u.line, where: u.where, text: u.text, word: w }] : []; });
   return { seen: strs.length, hits };
 }
 
@@ -88,9 +90,11 @@ console.log("\n━━━ 3. 守卫自己会抓（临时副本，只在内存里�
 console.log("\n━━━ 4. 白名单与短写法 ━━━");
 {
   ok(EN_WHITELIST.every((w) => w.why.length > 6) && EN_WHITELIST.length <= 9, "白名单每项都写了来源，条数受控", EN_WHITELIST.map((w) => w.why));
-  const allowed = ["CAD 与 CNY", "FOB 或 DAP", "HS ≈ 9403", "HST / GST / PST", "单位 Each、Box、sqft", "导出 Excel、PDF、CSV", "连接 Gmail", "AI 建议毛利率", "ISO 代码", "Section B — Optional"];
+  const pm = readFileSync(`${LIB_DIR}/zh-copy/pro-mode.ts`, "utf8");
+  ok(scanConstants(`${LIB_DIR}/zh-copy/pro-mode.ts`, pm.replace('failed: "失败",', 'failed: "failed",')).hits.some((h) => h.text === "failed"), "zh-copy 里写成小写英文单词（「failed」）也被拦");
+  const allowed = ["CAD 与 CNY", "FOB 或 DAP", "HS ≈ 9403", "HST / GST / PST", "单位 Each（个）、Box（盒）", "导出 Excel、PDF、CSV", "连接 Gmail", "AI 建议毛利率", "Section B — Optional"];
   ok(allowed.every((t) => englishLeftover(t) === null), "白名单里的写法放行（币种、贸易术语、海关编码、税名、价格表单位、文件格式、品牌、给客户的分组名）", allowed.filter((t) => englishLeftover(t) !== null));
-  const blocked = ["Pricing Method", "目标 Margin", "Approved Quote V2", "提交 review", "RFQ 草稿", "投标决定是不投（No-Go）", "Go/No-Go", "Customer Quote"];
+  const blocked = ["Pricing Method", "目标 Margin", "Approved Quote V2", "提交 review", "RFQ 草稿", "投标决定是不投（No-Go）", "Go/No-Go", "Customer Quote", "按 Box 计", "ISO 代码"];
   ok(blocked.every((t) => englishLeftover(t) !== null), "附录 A 左列的写法、RFQ、No-Go 都拦下", blocked.filter((t) => englishLeftover(t) === null));
   ok(BANNED_SHORT.some((re) => re.test("No-Go")) && BANNED_SHORT.some((re) => re.test("RFQ")), "短写法单列（No-Go、RFQ）");
   ok(englishLeftover("PROCUREMENT", { codeOk: true }) === null && englishLeftover("PROCUREMENT") === "PROCUREMENT", "像代码的整串只在取值的位置放行（[…].map 里的取值）；界面位置照样拦");

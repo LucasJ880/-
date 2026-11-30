@@ -186,7 +186,7 @@ async function main() {
     const putOn = await put();
     v2Off();
     const putOff = await put();
-    ok(putOff.body.error === "状态 cancelled 的报价内容已冻结，请创建修订版本" && putOn.body.error === "这份报价已是「已作废」，内容不能再改；要改请先建修订版本", "冻结的报价保存：关着照旧，开着写中文", [putOff.body.error, putOn.body.error]);
+    ok(putOff.body.error === "状态 cancelled 的报价内容已冻结，请创建修订版本" && putOn.body.error === "这份报价已是「已作废」，内容不能再改；要改请先另起新版", "冻结的报价保存：关着照旧，开着写中文", [putOff.body.error, putOn.body.error]);
     // 只给程序看的参数错误不变
     v2On(ORG);
     const bad = await asRes(await statusRoute.POST(await mkReq(`/api/projects/${P}/quote-engine/${draft.id}/status`, OWNER, { method: "POST", body: { to: "nope" } }), q2(P, draft.id)));

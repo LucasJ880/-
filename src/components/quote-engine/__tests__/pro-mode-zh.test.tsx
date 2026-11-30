@@ -40,6 +40,10 @@ const MAIN_OFF: Record<string, string> = {
   "tender-our-bid.tsx": "2e550505ef419c7cdbdc73030338f53ecb5c73981ef9234c573bbb9aba9241d4",
   "award-project-panel.tsx": "9b9c9a6585f3c9118bcff971b7dd067d83f84bf4bc2c7efbd5d92db783c53d20",
 };
+/** 新页面「更多」里的版本历史抽屉（共用组件，改版前的页签也挂）：同样只加了 zh 分支，main 9b7ad503 上录下 */
+const MAIN_OFF_SHARED: Record<string, string> = {
+  "src/components/project-detail/version-history-drawer.tsx": "e5a86ba2d624ae06a0c90916618c872867cef0276e3a6458338d5c2cb480638e",
+};
 /** main be7f6ebb 上录下的第一屏静态渲染 sha256 */
 const MAIN_RENDER = {
   pcc: "485e2214fb2c7d9734d1d5cac728abf5bcb5089b7ddc07585226c38810e6bde2",
@@ -51,6 +55,15 @@ const MAIN_RENDER = {
 console.log("━━━ 1. 开关关：源码关投影与 main 相同 ━━━");
 for (const [f, main] of Object.entries(MAIN_OFF)) {
   ok(offFingerprint(f, read(f)) === main, `${f}：不传 zh 时与 main 逐个结构相同`);
+}
+for (const [f, main] of Object.entries(MAIN_OFF_SHARED)) {
+  ok(offFingerprint(f, readFileSync(f, "utf8")) === main, `${f}：不传 zh 时与 main 逐个结构相同（改版前的页签照旧）`);
+}
+{
+  const bp = readFileSync("src/components/bid-page-v2/bid-page-v2.tsx", "utf8");
+  ok(/<VersionHistoryDrawer projectId=\{projectId\} open=\{versionsOpen\} onClose=\{\(\) => setVersionsOpen\(false\)\} zh \/>/.test(bp) && !/<VersionHistoryDrawer[^>]*zh/.test(readFileSync("src/components/project-detail/tabs/bid-tab.tsx", "utf8")), "新页面「更多」里的版本历史传 zh（生成文件写中文名）；改版前的页签不传");
+  const vh = readFileSync("src/components/project-detail/version-history-drawer.tsx", "utf8");
+  ok(/\{zh \? docNameZh\(d\) : d\.title\}/.test(vh), "版本历史：中文模式下生成文件写 ③ 同一个中文名（存储的「RFI 问题清单」「Quotation …」不上页面）");
 }
 {
   // 投影确实敏感：改原文一个字就对不上；只改中文那一边不影响
@@ -98,7 +111,7 @@ console.log("\n━━━ 2. 开关关：第一屏静态渲染与 main 相同 ━
   for (const k of Object.keys(MAIN_RENDER) as Array<keyof typeof MAIN_RENDER>) ok(sha(r[k]) === MAIN_RENDER[k], `${k}：不传 zh 的第一屏与 main 相同`);
   const zhImport = renderToStaticMarkup(<CostImportPanel projectId="p1" quoteId="q1" editable currency="CAD" onApplied={() => {}} zh />);
   const text = zhImport.replace(/<[^>]+>/g, " ");
-  ok(zhImport.includes("导入成本 · 来源文件") && !zhImport.includes("Source Documents") && !zhImport.includes("Upload →") && zhImport.includes("人民币（CNY）（明确选定）"), "传 zh：导入成本的第一屏是中文，币种写「人民币（CNY）」", text.slice(0, 300));
+  ok(zhImport.includes("导入成本 · 来源文件") && !zhImport.includes("Source Documents") && !zhImport.includes("Upload →") && zhImport.includes("人民币（CNY） · 明确选定"), "传 zh：导入成本的第一屏是中文，币种写「人民币（CNY）」", text.slice(0, 300));
   ok(text.split(/\s{2,}/).every((t) => englishLeftover(t) === null), "传 zh：导入成本第一屏的文字没有英文界面词", text.split(/\s{2,}/).filter((t) => englishLeftover(t) !== null));
 }
 
@@ -128,7 +141,7 @@ console.log("\n━━━ 4. 给客户的报价单保留英文；旧行说明的�
   const tStart = pcc.indexOf("function CustomerPreviewTable");
   const table = pcc.slice(tStart, pcc.indexOf("\n}\n", tStart) + 2);
   ok(!/\bzh\b/.test(table) && ["Item", "Description", "Qty", "Unit", "Unit Price", "Amount", "Subtotal", "Total", "（Optional）", "（Allowance）", ">HST<", ">GST<", ">PST<"].every((w) => table.includes(w)), "客户预览表：没有中文分支，表头、可选 / 暂列标记、小计、税名、合计照旧英文");
-  ok(PCC_ZH.customerPreviewTitle === "给客户的报价单预览（只含公开字段；没有成本、佣金、利润）" && (pcc.match(/\{zh \? PCC_ZH\.customerPreviewTitle : "Customer Quote Preview（仅公开字段；无成本\/佣金\/利润）"\}/g) ?? []).length === 2, "预览外面的标题写中文（两处：整页客户视图与内部的预览切换）");
+  ok(PCC_ZH.customerPreviewTitle === "给客户的报价单预览（只含公开字段；没有成本、销售提成、利润）" && (pcc.match(/\{zh \? PCC_ZH\.customerPreviewTitle : "Customer Quote Preview（仅公开字段；无成本\/佣金\/利润）"\}/g) ?? []).length === 2, "预览外面的标题写中文（两处：整页客户视图与内部的预览切换）");
   const cqb = read("customer-quote-builder.tsx");
   const totals = cqb.slice(cqb.indexOf('data-testid="customer-preview-totals"'), cqb.indexOf("</div>", cqb.indexOf('data-testid="customer-preview-totals"')));
   ok(!/\bzh\b/.test(totals) && ["Subtotal", "Taxable", "Total"].every((w) => totals.includes(w)), "给客户的报价单编辑区下面的合计一行：照旧英文（客户看的）");

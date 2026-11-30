@@ -20,7 +20,7 @@ export const CALCULATION_TYPE_LABELS_ZH: Readonly<Record<string, string>> = {
   PCT_ANNUALIZED_ON_COST: "资金使用（年化百分比 × 月数）",
   PCT_SELF_INCLUSIVE_ON_COST: "管理费（自含百分比）",
   PCT_ON_COST_SUBTOTAL: "成本小计的百分比（现金备用金）",
-  PCT_OF_GROSS_PROFIT: "提成（毛利的百分比）",
+  PCT_OF_GROSS_PROFIT: "销售提成（毛利的百分比）",
   TIER_BASED: "分级（长期供货协议）",
   CUSTOM_FORMULA: "自定义公式（停用）",
 } satisfies Record<CalculationType, string>;
@@ -94,12 +94,12 @@ export const subcategoryZh = (s: string | null | undefined): string | null => (s
 export const CALC_BASE_LABELS_ZH: Readonly<Record<string, string>> = {
   DIRECT_COST: "直接成本",
   PROCUREMENT: "材料与货品",
-  LANDED: "到岸成本",
+  LANDED: "到手成本",
   CAPITAL: "资本占用",
   REVENUE: "售价",
 };
 
-/** 成本导入的状态（与 cost-import-panel.tsx 原有的中文一致；报错改写也用） */
+/** 成本导入的状态（中文模式下列表、详情与报错改写都用；APPLIED 写「已写入」，与按钮「确认并写入」一致） */
 export const IMPORT_STATUS_LABELS_ZH: Readonly<Record<string, string>> = {
   UPLOADED: "已上传",
   EXTRACTING: "抽取中",

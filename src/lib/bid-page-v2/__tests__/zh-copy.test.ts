@@ -6,7 +6,7 @@
  * 纯函数与常量；「改动前」的指纹在 main be7f6ebb 上用同一算法录下（原标签表、三个模板函数不传参数的输出、两份合成算例的英文分析）。
  */
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { CALCULATION_TYPES, CALCULATION_TYPE_LABELS, COST_CATEGORIES, DEFAULT_SCENARIOS, PRICING_METHODS, PRICING_METHOD_LABELS, QUOTE_STATUSES, QUOTE_TYPES } from "@/lib/quote-engine/contract";
 import { computeQuote } from "@/lib/quote-engine/calc";
 import { analyzeQuote } from "@/lib/quote-engine/analyze";
@@ -14,7 +14,7 @@ import { demoStandingOffer, demoSupplyInstall, templateStandingOfferLines, templ
 import { noGoRfqReminderZh } from "@/lib/tender-decision-gates/gates";
 import { CALC_BASE_LABELS_ZH, CALCULATION_TYPE_LABELS_ZH, COST_CATEGORY_LABELS_ZH, IMPORT_STATUS_LABELS_ZH, LEVEL_LABELS_ZH, PRICING_METHOD_LABELS_ZH, QUOTE_STATUS_LABELS_ZH, QUOTE_TYPE_LABELS_ZH, SUBCATEGORY_LABELS_ZH, currencyLabelZh, subcategoryZh } from "../zh-copy/labels";
 import { TEMPLATE_DESCRIPTION_ZH, templateDescriptionZh } from "../zh-copy/templates";
-import { approvedQuoteZh, budgetNoteZh, calcMessageZh, draftRfqZh, importNoteZh, nextStepTextZh, nextStepViewZh, noGoZh, quoteEngineErrorZh, scenarioLabelZh } from "../zh-copy/rewrite";
+import { approvedQuoteZh, budgetErrorZh, budgetNoteZh, calcMessageZh, detailsZh, draftRfqZh, importNoteZh, isAutoQuoteTitle, nextStepTextZh, nextStepViewZh, noGoZh, quoteEngineErrorZh, quoteTitleZh, scenarioLabelZh } from "../zh-copy/rewrite";
 import { nextStepCopyForOrg, proModeZhFor, quoteEngineErrorForProject } from "../zh-copy/server";
 import { englishLeftover } from "./zh-scan";
 
@@ -91,9 +91,14 @@ console.log("\n━━━ 3. 改写 ━━━");
   const v = nextStepViewZh(view);
   ok(!JSON.stringify(v).includes("问供应商要价") && !JSON.stringify(v).includes("No-Go") && v.rule === "no_rfq" && v.action.target === view.action.target && v.closesAt === null && v.urgencyZh === null, "整张卡过一遍：文字换了，规则、位置等字段原样", v);
   const errs: Array<[string, string]> = [
-    ["状态 approved 的报价内容已冻结，请创建修订版本", "这份报价已是「已批准」，内容不能再改；要改请先建修订版本"],
-    ["状态 awarded 的报价已冻结（含客户报价行/抬头/条款），请创建修订版本", "这份报价已是「已中标」，给客户的报价单（行、抬头、条款）不能再改；要改请先建修订版本"],
-    ["状态 cancelled 的报价已冻结，不能导入成本；请先创建修订版本", "这份报价已是「已作废」，不能再导入成本；要改请先建修订版本"],
+    ["状态 approved 的报价内容已冻结，请创建修订版本", "这份报价已是「已批准」，内容不能再改；要改请先另起新版"],
+    ["状态 awarded 的报价已冻结（含客户报价行/抬头/条款），请创建修订版本", "这份报价已是「已中标」，给客户的报价单（行、抬头、条款）不能再改；要改请先另起新版"],
+    ["状态 cancelled 的报价已冻结，不能导入成本；请先创建修订版本", "这份报价已是「已作废」，不能再导入成本；要改请先另起新版"],
+    ["已应用的导入不能取消（请在成本行中删除对应行）", "已写入成本的导入不能取消（请在成本明细里删掉对应的行）"],
+    ["未配置 Web 检索（TAVILY_API_KEY），拒绝凭空猜税率", "没有配置网络检索，不凭空猜税率；请人工查关税"],
+    ["检索无结果，无法给出有依据的税率建议（请人工查 CBSA 关税表）", "检索没有结果，给不出有依据的税率；请人工查加拿大边境服务局的关税表"],
+    ["模型未输出 JSON", "AI 返回的内容读不懂，请再点一次"],
+    ["模型 JSON 解析失败", "AI 返回的内容读不懂，请再点一次"],
     ["不允许 draft → awarded", "不能从「草稿」改成「已中标」"],
     ["Standing Offer 分级/单位经济存在错误", "长期供货协议的分级或单位经济有错，请先改正"],
     ["只有 approved 报价可以 award", "只有已批准的报价才能标记中标"],
@@ -112,7 +117,15 @@ console.log("\n━━━ 3. 改写 ━━━");
   ok(calcMessageZh("缺 rate") === "缺百分比" && calcMessageZh("「Bond」未定价（缺 rate），当前按 0 计") === "「Bond」未定价（缺百分比），当前按 0 计" && calcMessageZh("毛利为负") === "毛利为负", "「缺 rate」写成「缺百分比」（句子里的也换）；其余原样（行说明是用户数据，不动）");
   ok(importNoteZh("RECONCILIATION_MISMATCH：Sheet「Q1」抽取合计 10 与工作簿参考总计 12（第 9 行）相差 2（容差 0.50）——请逐行核对金额") === "对账不符：工作表「Q1」抽取合计 10 与工作簿参考总计 12（第 9 行）相差 2（容差 0.50）——请逐行核对金额" && importNoteZh("3 页无可抽取文本（扫描件需 OCR，本版本不支持）") === "3 页无可抽取文本（扫描件要先做文字识别，这一版不支持）", "导入说明：对账不符、工作表、扫描件三处写中文");
   ok(budgetNoteZh("Quote Q-2026-0001-AB12 v2 award") === "报价 Q-2026-0001-AB12 v2 中标" && budgetNoteZh("手动新建") === "手动新建", "预算版本备注：标记中标时写的那句换中文；人写的原样");
-  ok(approvedQuoteZh("已跟随修订版本 Approved Quote V3") === "已跟随修订版本 已批准的报价 V3", "我方报价的说明：Approved Quote → 已批准的报价");
+  ok(approvedQuoteZh("已跟随修订版本 Approved Quote V3") === "已跟随修订版本 已批准的报价 V3" && approvedQuoteZh("所选报价已取消，请重新选择") === "所选报价已作废，请重新选择", "我方报价的说明：Approved Quote → 已批准的报价；「已取消」→「已作废」（与状态名一致）");
+  ok(["rate 非法", "rate 不得为负", "SUBCAT 基数需要标签", "PERCENT_OF_COST 不能以 REVENUE 为基数（请用 PERCENT_OF_REVENUE）", "TIER_BASED 由 Standing Offer 分级承载，不作为成本行", "Phase 1 不开放自定义公式（禁 eval）"].every((m) => calcMessageZh(m) !== m && englishLeftover(calcMessageZh(m)) === null), "试算的其余几句英文提示也写中文（比例、标记组、成本百分比的基数、分级、自定义公式）");
+  ok(importNoteZh("Sheet「A」未识别表头，且数值列结构不一致（候选列：C、D）——金额无法判定，相关行标 AMBIGUOUS_AMOUNT_COLUMN，需人工填写金额") === "工作表「A」未识别表头，且数值列结构不一致（候选列：C、D）——金额无法判定，相关行标成「金额列不明」，要人工填写金额", "导入说明「相关行标 …」那种写法也换");
+  ok(detailsZh([{ code: "RATE_NEGATIVE", message: "rate 不得为负", lineId: "x" }, { code: "SO_X", message: "供应商单件成本无效" }]) === "：比例不能是负数；供应商单件成本无效" && detailsZh([{ code: "too_small", path: ["description"], message: "Too small" }]) === "" && detailsZh(null) === "" && detailsZh("x") === "", "报错明细：试算 / 长期供货协议的说明过中文写法连起来；输入校验的原始明细不写（不再拼 JSON）");
+  ok(budgetErrorZh("AWARD_BASELINE 版本不可再改为 ACTIVE；如需新预算请创建新版本") === "中标基线不能再改成当前预算；要新预算请新建一个版本" && budgetErrorZh("项目尚无预算，无法冻结 baseline") === "项目还没有预算，不能冻结中标基线" && budgetErrorZh("别的") === "别的", "项目预算接口的英文报错写中文");
+  ok(quoteTitleZh("PROJECT_SUPPLY_INSTALL v1") === "供货加安装 v1" && quoteTitleZh("STANDING_OFFER v3") === "长期供货协议 v3" && quoteTitleZh("我们的报价") === "我们的报价" && quoteTitleZh("FOO v1") === "FOO v1" && isAutoQuoteTitle("SUPPLY_ONLY v2", "SUPPLY_ONLY") && !isAutoQuoteTitle("SUPPLY_ONLY v2", "STANDING_OFFER") && !isAutoQuoteTitle("合成报价", "SUPPLY_ONLY"), "系统拼的默认标题只在显示时换中文；人起的名字原样");
+  ok(draftRfqZh("到供应商询价：能直接发就点「问供应商要价」；不能发时那里会写明原因") === "到供应商询价：能发就点「起草询价」（批准后才发出）；不能发时那里会写明原因", "「能直接发就点…」那句写成「能发就点「起草询价」（批准后才发出）」");
+  const museFiles = ["src/lib/tender-decision-gates/gates.ts", ...readdirSync("src/lib/muse-bridge", { recursive: true }).map(String).filter((f) => f.endsWith(".ts")).map((f) => `src/lib/muse-bridge/${f}`)];
+  ok(museFiles.length > 5 && museFiles.every((f) => !/zh-copy/.test(readFileSync(f, "utf8"))), "Muse 与投标决定共用模块不引 zh-copy：开关开着时 Muse 的说法也不变");
   ok(DEFAULT_SCENARIOS.map((x) => scenarioLabelZh(x.labelZh)).join("/") === "进攻/推荐/目标" && scenarioLabelZh("我们自己定的情景") === "我们自己定的情景", "情景对比：默认三个情景名换中文（与 contract.ts 的默认表对得上）；自定义的原样");
 }
 

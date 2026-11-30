@@ -9,7 +9,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { apiFetch, apiJson } from "@/lib/api-fetch";
 import { AWARD_ZH } from "@/lib/bid-page-v2/zh-copy/pro-mode";
-import { budgetNoteZh } from "@/lib/bid-page-v2/zh-copy/rewrite";
+import { budgetErrorZh, budgetNoteZh } from "@/lib/bid-page-v2/zh-copy/rewrite";
 
 type Version = { id: string; versionNumber: number; status: string; totalBudgetAmount: string; note: string | null };
 type Payload = { versions?: Version[]; canManage?: boolean; summary?: { hasActiveBudget?: boolean; hasBaseline?: boolean } };
@@ -37,7 +37,7 @@ export function AwardProjectPanel({ projectId, quoteId, quoteStatus, zh = false 
     try {
       const res = await apiFetch(`/api/projects/${projectId}/finance/budget`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const json = (await res.json()) as { error?: string };
-      setMsg(res.ok ? "已更新" : json.error ?? "操作失败");
+      setMsg(res.ok ? "已更新" : zh ? budgetErrorZh(json.error ?? AWARD_ZH.failed) : json.error ?? "操作失败");
       await load();
     } finally { setBusy(false); }
   };

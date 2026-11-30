@@ -58,7 +58,9 @@
 ### D6：服务端说明在出口按开关换
 - **做法**：`zh-copy/server.ts` 提供 `quoteEngineErrorForProject(project, message)`：中文模式（与 D1 同一判定 `proModeZhFor`）时按 `rewrite.ts` 的表把认得的几句换成中文（整句正则，括号里照抄的原因保留），其余原样；开关没开时不读库、原样。专业模式页会调的 12 个接口出口（`quote-engine/[quoteId]/*` 与 `tender-bid`）都过它；改版前的新建接口不过。
 - 确定性分析：`analyzeQuote` 加可选 `zh`（D2 同一写法，不传逐字不变），分析接口按 `proModeZhFor(access.project)` 传。
-- 只在显示时换的几句（组件中文分支里调 `rewrite.ts`）：试算的英文提示与「缺 rate」（`computeQuote` 不改）、导入记录里的英文说明、标记中标时写的预算备注、我方报价说明里的「Approved Quote」。存储都不改。
+- 只在显示时换的几句（组件中文分支里调 `rewrite.ts`）：试算的英文提示（「缺 rate」、比例、标记组、成本百分比的基数等；`computeQuote` 不改）、报错明细（`detailsZh`：试算类明细写成中文、输入校验的原始明细不写，不再拼 JSON）、导入记录里的英文说明、预算备注与预算接口的报错、我方报价说明里的「Approved Quote」、默认情景名（`DEFAULT_SCENARIOS` 的三个）、系统拼的默认标题（`PROJECT_SUPPLY_INSTALL v1` → 供货加安装 v1；名称输入框里不显示它）、版本历史与客户 PDF 列表里的生成文件标题（③ 同一个中文名）。存储都不改。
+- 「由内部成本生成草稿」的说明与 AI 建议接口的报错：服务端按 `proModeZhFor` 写中文（审查 ①⑥）。
+- 叫法与新页面对齐（审查 ⑥）：税前报价 / 成本合计 / 利润 / 到手成本 / 资金使用 / 另起新版 / 操作记录。
 - **否决：改 `QuoteEngineError` 的原文**：开关关着时会变；Muse 与别处也读这些错误。
 - 项目页「下一步」卡：`tender-next-step/service.ts` 组装好卡以后，开关开着时把「问供应商要价」替换成「起草询价」（只在网页卡上，纯函数 `nextStepCopyForOrg`）。
 - 网页询价入口：`tender-rfq/entry` 接口已有的开关开分支里，把提醒（`state.warnings` 与 `decisionNoGoZh`）里的「No-Go」改写、「问供应商要价」写成「起草询价」（这个接口只给网页）（与 BIDPAGE-7 的 `bidDraftGatesZh` 同一规则，挪到 `zh-copy/rewrite.ts` 共用）；Muse 不走这条路。
@@ -83,6 +85,7 @@
   - 白名单写成一张表（币种代码与 ISO、贸易术语、海关编码 HS、价格表单位、加拿大税名、Excel / CSV / PDF、品牌与产品名 Gmail / Muse / AI、给客户的报价单里的分组名），每项写来源；只在这一处加。
   - 另禁「No-Go」「Go/No-Go」「RFQ」「RFI」这类白名单之外的短写法。
   - 正则字面量、`import`、`className` 等不扫。
+- 共用组件（询价抽屉、询价区、审批面板、版本历史、旧报价单区）不扫：归别的轨道，它们在新页面上的写法由各自的测试管（BIDPAGE-2）；现扫一遍只有抽屉里的地名示例。
 - **否决：只靠渲染后的文字扫**：专业模式组件取数在挂载后，静态渲染只看得到「加载中」。
 - **否决：扫全部字符串字面量**：大量取值是代码（`"LINE"`、`"draft"`），会全是误报。
 

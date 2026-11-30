@@ -12,7 +12,7 @@ import { apiFetch, apiJson } from "@/lib/api-fetch";
 import { COST_CATEGORIES, QUOTE_CURRENCIES } from "@/lib/quote-engine/contract";
 import type { ImportRow } from "@/lib/quote-engine/import/contract";
 import { IMPORT_WARN_ZH, IMPORT_ZH } from "@/lib/bid-page-v2/zh-copy/pro-mode";
-import { CALCULATION_TYPE_LABELS_ZH, COST_CATEGORY_LABELS_ZH, currencyLabelZh } from "@/lib/bid-page-v2/zh-copy/labels";
+import { CALCULATION_TYPE_LABELS_ZH, COST_CATEGORY_LABELS_ZH, IMPORT_STATUS_LABELS_ZH, currencyLabelZh } from "@/lib/bid-page-v2/zh-copy/labels";
 import { importNoteZh } from "@/lib/bid-page-v2/zh-copy/rewrite";
 
 type Reconciliation = { status: "OK" | "MISMATCH" | "NO_REFERENCE"; referenceTotal: number | null; extractedTotal: number; difference: number | null; tolerance: number | null; sheets?: Array<{ sheet: string; referenceRow: number | null; status: string }> } | null;
@@ -88,7 +88,7 @@ export function CostImportPanel({ projectId, quoteId, editable, currency, onAppl
   const act = async (action: "confirm_apply" | "cancel") => {
     if (!detail) return;
     if (action === "confirm_apply") { const saved = await saveReview(); if (!saved) return; }
-    if (action === "cancel" && !window.confirm("取消本次导入？（已应用的导入不可取消）")) return;
+    if (action === "cancel" && !window.confirm(zh ? IMPORT_ZH.cancelConfirm : "取消本次导入？（已应用的导入不可取消）")) return;
     setBusy(action); setMsg(null);
     try {
       const res = await apiFetch(`${base}/${detail.id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) });
@@ -125,11 +125,11 @@ export function CostImportPanel({ projectId, quoteId, editable, currency, onAppl
       ) : null}
       {imports.length > 0 ? (
         <table className="w-full text-[11px]"><thead className="text-muted"><tr><th className="text-left">文件</th><th className="text-left">类型</th><th className="text-left">供应商</th><th className="text-left">状态</th><th className="text-right">行数</th><th className="text-left">时间</th><th /></tr></thead>
-          <tbody>{imports.map((i) => <tr key={i.id} className={`border-t border-border/40 ${detail?.id === i.id ? "bg-accent/5" : ""}`}><td>{i.sourceFilename}</td><td>{i.sourceType}</td><td>{i.supplierName ?? "—"}</td><td>{STATUS_ZH[i.status] ?? i.status}{i.applied?.count ? `（${i.applied.count} 行）` : ""}</td><td className="text-right">{i.rowCount ?? "—"}</td><td>{new Date(i.createdAt).toLocaleDateString("zh-CN")}</td><td><button type="button" onClick={() => void openDetail(i.id)} className="text-accent">查看</button></td></tr>)}</tbody></table>
+          <tbody>{imports.map((i) => <tr key={i.id} className={`border-t border-border/40 ${detail?.id === i.id ? "bg-accent/5" : ""}`}><td>{i.sourceFilename}</td><td>{i.sourceType}</td><td>{i.supplierName ?? "—"}</td><td>{(zh ? IMPORT_STATUS_LABELS_ZH : STATUS_ZH)[i.status] ?? i.status}{i.applied?.count ? `（${i.applied.count} 行）` : ""}</td><td className="text-right">{i.rowCount ?? "—"}</td><td>{new Date(i.createdAt).toLocaleDateString("zh-CN")}</td><td><button type="button" onClick={() => void openDetail(i.id)} className="text-accent">查看</button></td></tr>)}</tbody></table>
       ) : <p className="text-[11px] text-muted">尚无导入记录。</p>}
       {detail ? (
         <div className="space-y-2 rounded-lg border border-border/60 p-3" data-testid="cost-import-review">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]"><div><b>{detail.sourceFilename}</b> · {STATUS_ZH[detail.status] ?? detail.status} · 供应商 {detail.supplierName ?? "—"} · 币种 {detail.currencyMode === "CONFIRMED" ? `人工确认 ${detail.supplierCurrency}` : `自动识别${detail.detectedCurrency ? ` ${detail.detectedCurrency}` : "（无文档信号）"}`}{detail.aiUpdated ? ` · AI 补充 ${detail.aiUpdated} 行` : ""}</div>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]"><div><b>{detail.sourceFilename}</b> · {(zh ? IMPORT_STATUS_LABELS_ZH : STATUS_ZH)[detail.status] ?? detail.status} · 供应商 {detail.supplierName ?? "—"} · 币种 {detail.currencyMode === "CONFIRMED" ? `人工确认 ${detail.supplierCurrency}` : `自动识别${detail.detectedCurrency ? ` ${detail.detectedCurrency}` : "（无文档信号）"}`}{detail.aiUpdated ? ` · AI 补充 ${detail.aiUpdated} 行` : ""}</div>
             {reviewable ? <div className="flex gap-2"><button type="button" disabled={busy !== null} onClick={() => void saveReview()} className="rounded border border-border px-2 py-1">{zh ? IMPORT_ZH.saveReview : "保存 Review"}</button><button type="button" disabled={busy !== null || included.length === 0 || unresolved.length > 0 || ambiguousAmount.length > 0} title={unresolved.length > 0 ? `${unresolved.length} 行币种未确认，先选择供应商币种` : ambiguousAmount.length > 0 ? `${ambiguousAmount.length} 行金额列不明，请先填写金额` : ""} onClick={() => void act("confirm_apply")} className="rounded border border-accent bg-accent/10 px-2 py-1 font-medium disabled:opacity-50">确认并写入 {included.length} 行成本</button><button type="button" disabled={busy !== null} onClick={() => void act("cancel")} className="rounded border border-border px-2 py-1 text-danger">取消导入</button></div> : null}
           </div>
           {reviewable && unresolved.length > 0 ? (

@@ -36,8 +36,8 @@ export function analyzeQuote(input: { quoteType: string; calc: QuoteCalcResult; 
   const material = sum(["MATERIAL", "PROCUREMENT"]);
   const labourSite = sum(["LABOUR", "EQUIPMENT", "SITE_GENERAL"]);
   if (material > 0) summary.push(zh ? `材料与货品占售价的 ${material.toFixed(1)}%。` : `Material represents ${material.toFixed(1)}% of final bid.`);
-  if (labourSite > 0) summary.push(zh ? `人工与现场占 ${labourSite.toFixed(1)}%。` : `Labour/site operations represent ${labourSite.toFixed(1)}%.`);
-  summary.push(zh ? `售价 ${c.sellingPrice.toLocaleString("en-CA", { style: "currency", currency: "CAD" })}，毛利率 ${c.grossMarginPct.toFixed(1)}%（加成率 ${c.markupPct.toFixed(1)}%）。` : `Gross margin ${c.grossMarginPct.toFixed(1)}% (markup ${c.markupPct.toFixed(1)}%) on a bid of ${c.sellingPrice.toLocaleString("en-CA", { style: "currency", currency: "CAD" })}.`);
+  if (labourSite > 0) summary.push(zh ? `人工与现场占售价的 ${labourSite.toFixed(1)}%。` : `Labour/site operations represent ${labourSite.toFixed(1)}%.`);
+  summary.push(zh ? `税前报价 ${c.sellingPrice.toLocaleString("en-CA", { style: "currency", currency: "CAD" })}，毛利率 ${c.grossMarginPct.toFixed(1)}%（加成率 ${c.markupPct.toFixed(1)}%）。` : `Gross margin ${c.grossMarginPct.toFixed(1)}% (markup ${c.markupPct.toFixed(1)}%) on a bid of ${c.sellingPrice.toLocaleString("en-CA", { style: "currency", currency: "CAD" })}.`);
   const marginLevel: QuoteAnalysis["marginRisk"]["level"] = c.grossMarginPct < th.high ? "HIGH" : c.grossMarginPct < th.medium ? "MEDIUM" : "LOW";
   const missing: string[] = [];
   const has = (cat: string) => c.breakdown.some((b) => b.category === cat && b.amount > 0);
@@ -47,8 +47,8 @@ export function analyzeQuote(input: { quoteType: string; calc: QuoteCalcResult; 
   }
   const warnings = c.warnings.map((w) => (zh ? calcMessageZh(w.message) : w.message));
   const recommendations: string[] = [];
-  if (pct("COMMISSION") > 0) recommendations.push(zh ? "销售提成按售价计，会明显压低项目的实际毛利——请确认合同上确实要付。" : "Commission is revenue-based and materially reduces effective project margin — confirm it is contractual.");
-  if (c.financingCost > 0 && c.cashRequired > 0) recommendations.push(zh ? `资金占用 ${c.cashRequired.toLocaleString()}，资金成本 ${c.financingCost.toLocaleString()}——看看付款条件或预付款能不能减少占用。` : `Financing cost ${c.financingCost.toLocaleString()} on ${c.cashRequired.toLocaleString()} cash required — check payment terms / deposit to reduce capital deployed.`);
+  if (pct("COMMISSION") > 0) recommendations.push(zh ? "销售提成会明显压低项目的实际毛利——请确认合同上确实要付。" : "Commission is revenue-based and materially reduces effective project margin — confirm it is contractual.");
+  if (c.financingCost > 0 && c.cashRequired > 0) recommendations.push(zh ? `资金占用 ${c.cashRequired.toLocaleString()}，资金使用 ${c.financingCost.toLocaleString()}——看看付款条件或预付款能不能减少占用。` : `Financing cost ${c.financingCost.toLocaleString()} on ${c.cashRequired.toLocaleString()} cash required — check payment terms / deposit to reduce capital deployed.`);
   if (marginLevel === "HIGH") recommendations.push(zh ? `毛利率低于 ${th.high}%——提交前先看一下情景对比。` : `Gross margin below ${th.high}% — review scenarios before submission.`);
   if (input.quoteType === "STANDING_OFFER" && input.standingOffer?.tiers?.length) {
     const t = input.standingOffer.tiers;

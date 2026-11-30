@@ -227,11 +227,11 @@ export function collectUiStrings(fileName: string, source: string, opts: { only?
  * 匹配到的写法先从文字里去掉，剩下的再查「连续 3 个以上英文字母」。
  */
 export const EN_WHITELIST: ReadonlyArray<{ re: RegExp; why: string }> = [
-  { re: /\b(?:CAD|CNY|USD|EUR|GBP|ISO)\b/g, why: "币种代码（任务书：可以保留）；ISO 是币种代码的标准名" },
+  { re: /\b(?:CAD|CNY|USD|EUR|GBP)\b/g, why: "币种代码（任务书：可以保留）" },
   { re: /\b(?:FOB|DAP|DDP|EXW|CIF|CFR|FCA|CPT|CIP|DPU|Incoterms?)\b/g, why: "贸易术语（任务书：可以保留）" },
   { re: /\bHS\b/g, why: "海关编码（任务书：可以保留）" },
   { re: /\b(?:HST|GST|PST)\b/g, why: "加拿大税名（附录 A：保留原文）" },
-  { re: /\b(?:Each|Pack|Box|Roll|Pair|Set|Case|Bag|kg|ft|sqft)\b/g, why: "价格表单位（附录 A：保留原文，与招标方价格表一致）" },
+  { re: /\b(?:Each|Pack|Box|Roll|Pair|Set|Case|Bag|sqft)（/g, why: "价格表单位（附录 A：保留原文，下拉附中文：只放行「Each（个）」这种带中文的写法，单独出现的英文词照样拦）" },
   { re: /\b(?:Excel|CSV|PDF|xlsx|xls|csv|pdf)\b/g, why: "文件格式与软件名（品牌与软件名）" },
   { re: /\b(?:Gmail|Muse|AI)\b/g, why: "品牌与产品名（任务书：品牌可以保留）" },
   { re: /Section [ABC] — (?:Base Work|Optional|Allowances)/g, why: "给客户的报价单里的分组名：写进给客户的行，客户看的英文（任务书：给客户的报价单不在范围）" },
@@ -304,7 +304,7 @@ export function collectConstStrings(fileName: string, source: string, opts: { al
     if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
       const p = node.parent;
       const isKey = (ts.isPropertyAssignment(p) && p.name === node) || (ts.isElementAccessExpression(p) && p.argumentExpression === node);
-      const isCompare = ts.isBinaryExpression(p) && (p.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken || p.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken);
+      const isCompare = ts.isBinaryExpression(p) && (p.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken || p.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken || p.operatorToken.kind === ts.SyntaxKind.InKeyword);
       const isCase = ts.isCaseClause(p) && p.expression === node;
       if (scope && !isKey && !isCompare && !isCase && !inLocaleCall(node)) push(node.text, node, at);
       return;

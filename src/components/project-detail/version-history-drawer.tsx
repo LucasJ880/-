@@ -13,6 +13,7 @@ import { Drawer } from "@/components/ui/drawer";
 import { BodyPortal } from "@/components/project-detail/project-utility-drawers";
 import { apiFetch } from "@/lib/api-fetch";
 import { QUOTE_STATUS_LABELS, TEMPLATE_LABELS, type QuoteStatus, type TemplateType } from "@/lib/quote/types";
+import { docNameZh } from "@/lib/bid-page-v2/zh-copy/docs";
 
 interface QuoteVersion {
   id: string;
@@ -46,14 +47,17 @@ interface AnalysisRunVersion {
   approvedAt?: string | null;
 }
 
+/** `zh`（BIDPAGE-8）：新页面「更多」里打开时传，生成文件写中文名（存储的标题如「RFI 问题清单」「Quotation …」不上页面）；不传 = 与改动前逐字相同 */
 export function VersionHistoryDrawer({
   projectId,
   open,
   onClose,
+  zh = false,
 }: {
   projectId: string;
   open: boolean;
   onClose: () => void;
+  zh?: boolean;
 }) {
   const [loading, setLoading] = useState(false);
   const [quotes, setQuotes] = useState<QuoteVersion[]>([]);
@@ -154,7 +158,7 @@ export function VersionHistoryDrawer({
                     const row = (
                       <span className="flex w-full items-center justify-between gap-2">
                         <span className="min-w-0 flex-1 truncate">
-                          {d.title}
+                          {zh ? docNameZh(d) : d.title}
                           <span className="ml-2 text-[10px] text-muted">v{d.version}</span>
                           {d.stale ? (
                             <span className="ml-1 text-[10px] text-amber-600">可能过期</span>
