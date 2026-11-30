@@ -68,7 +68,14 @@ PR：（开 PR 后填）。任务书：`docs/QINGYAN_TREE_RESEARCH_TREE_TASKBRIE
 
 ## 4. 门禁
 
-（全量门禁由协调方在新库上跑，结果补在这里。）
+在干净 worktree、新建空库上跑；比法按交接 D-27。
+
+| 一遍 | 提交 | 基于 main | `npm test` | 失败项 | 其余各项 |
+|---|---|---|---|---|---|
+| 全量 | `0955d844` | `385da89c`（TREE-6 #617） | 785/795 | 10（与 TREE-6 合并前最后一遍全量 `473ebe41` 的 10 项逐条相同） | `test:ci`、typecheck、`lint:baseline`、测试注册、运行时架构、openspec 与主规格严格全过 |
+| 快检查（D-26） | `4a33d811` | `cb5f912b`（TREE-6 归档 #620 与别的轨道的交接文档，只动文档） | — | — | 代码与 `0955d844` 逐字相同；openspec 本 change 与主规格严格 175/175、对 main 归档演练 176/176、测试注册 753 / 66、运行时架构、typecheck 全过；纯函数 193、卡片 107、PROC-1 起草纯函数 180 |
+
+「同一 main」：这 10 项在 main `cb5f912b` 上逐个单独跑，9 项也失败，Autopilot A2-P0 单独跑能过、只在整遍里失败（main 与之前几个分支上都是这样）。10 项都是 main 上原有的（Autopilot A2-P0、Phase3A-3、Phase3A-4 ×2、Phase3A-5、报价 PDF 分页、Sunny 工艺单 DB、T4 授标矩阵、RFQ-AUTO-2、MAIL-2），与本 change 无关。
 
 本次实现者跑过：
 - `npm run typecheck` 通过（flock 里）；
@@ -193,7 +200,7 @@ PR：（开 PR 后填）。任务书：`docs/QINGYAN_TREE_RESEARCH_TREE_TASKBRIE
 - 生产上 `PROCUREMENT_RECORDS_SCHEMA_READY` 的现值**未核实**；验收 12 要先开它，且 PROC-1 迁移已跑。
 - 浏览器里点按钮、对话框、下拉、跳转都没跑过，只做了服务端静态渲染与隔离库接口测试（**未核实**）。
 - 读起草信息出错时接口回 500，这条只在函数层验证了（`withRecordsRequests` 的 strict）；接口层没法在隔离库里造出读错。
-- 与 TREE-6 合并：已变基到 TREE-6（`abca8cb8`）；`view.ts`、`research-tree-card.tsx`、读取路由三处有改动，都集中、标了 TREE-7。
+- 与 TREE-6 合并：已变基到 TREE-6 合并后的 main（先在 TREE-6 的 PR 头 `abca8cb8` 上解了冲突，TREE-6 合并后只重放本 change 的提交）；`view.ts`、`research-tree-card.tsx`、读取路由三处有改动，都集中、标了 TREE-7。
 
 ## 9. 回退办法
 
