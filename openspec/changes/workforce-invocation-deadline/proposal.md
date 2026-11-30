@@ -1,6 +1,6 @@
 # Proposal：数字员工的一次调用守住整次调用的截止时间（FIX-15）
 
-TASKFLOW：FIX-15（「Phase F（续）— 情报串联」表；2026-11-22）。合并顺序 FIX-17 → FIX-21 → FIX-19 → …，FIX-15 的**合并**排在 FIX-19 之后；**实现**已在合入 main `ddedf833`（含 FIX-12、FIX-20）之后做完（协调会话 2026-11-29，Lucas「按照你的推荐来做」）。FIX-19 合并后由协调会话再把 main 合入本分支一次。TASKFLOW 的行接在表里已有的最后一行之后。
+TASKFLOW：FIX-15（「Phase F（续）— 情报串联」表；2026-11-22）。合并顺序 FIX-17 → FIX-21 → FIX-19 → …，FIX-15 的**合并**排在 FIX-19 之后；**实现**已在合入 main `ddedf833`（含 FIX-12、FIX-20）之后做完（协调会话 2026-11-29，Lucas「按照你的推荐来做」）。FIX-19 已合并（#610 `51da1df7`，归档 #618）；本分支之后又合入 main 三次（`00bb313d` 带进 TREE-5、`f90bea6c` 带进 FIX-19、`fbb3aa1e` 带进 FIX-19 的归档）。TASKFLOW 的行接在表里已有的最后一行之后。
 
 ## Why
 
@@ -14,7 +14,7 @@ FIX-12（#540，已合并）只给招标分析切片里的模型请求加了截�
 - 限定规划（上限 90 秒、可用时间不足 40 秒不发）与风险分析旧分支（上限 180 秒、不足 60 秒不发）的模型请求，规则同上；规划被截止中止或没有发出时，任务交还队列、任务尝试次数回到认领前（不清零、不累计）、不写计划；同一个任务的规划请求最多 8 次（截断 3 次 + 任务级尝试 5 次）。
 - 限定核验的模型复核（上限 60 秒、不足 20 秒不发）：没有发出或被截止中止时，沿用既有的「退回确定性核验结论」。
 - 让四类请求的开工门槛在时间预算本身不够时退为 10 秒（预算 − 15 秒小于开工门槛时），与认领、开轮门槛同一做法。
-- 四类调用的上限与开工门槛按 180 / 60 秒（规划 90 / 40 秒、核验 60 / 20 秒）写成常量（G3 = A，协调会话 2026-11-29 按推荐定，Lucas 授权；不等生产耗时分布）。`docs/acceptance/fix-15/prod-check.sql` 改为合并后跑：一周后那一次把时间窗换成部署时刻之后，被 180 秒上限截掉的次数或 `INVOCATION_DEADLINE_REPEATED` 的次数大于 0，就由协调会话开小 change 调值（只改常量与一条测试），见 design Migration Plan「合并后」。
+- 四类调用的上限与开工门槛按 180 / 60 秒（规划 90 / 40 秒、核验 60 / 20 秒）写成常量（G3 = A，协调会话 2026-11-29 按推荐定，Lucas 授权；不等生产耗时分布）。`docs/acceptance/fix-15/prod-check.sql` 改为合并后跑：一周后那一次把时间窗换成部署时刻之后，被 180 秒上限截掉的次数或 `INVOCATION_DEADLINE_REPEATED` 的次数大于 0，就由协调会话开小 change 调值（只改常量与一条测试；新值取部署前 120 天历史里成功耗时的 p99，部署后的数据只用来判断要不要调），见 design Migration Plan「合并后」。
 - 记下同一步（以及同一个任务的规划）被截止中止的累计次数，中间任何一次让出都原样保留已有次数；满 3 次之后再被截止中止就按既有失败规则处理（G1 已定 A，Lucas 2026-11-22）。
 - 检查认领前的剩余时间：不足 80 秒不认领，任务原样留在队列里（不改状态、不计尝试次数）；预算本身小于 80 秒时门槛退为 10 秒。
 - 检查每一轮开始前的剩余时间（排在时间片 45 秒用满的判断之前）：不足 60 秒就结束本时间片，按既有的交还队列处理——这一时间片有进展时任务尝试次数置 0，第 0 轮之前就挡下时回到认领前；预算本身小于 60 秒时门槛退为 10 秒。
@@ -44,10 +44,10 @@ FIX-12（#540，已合并）只给招标分析切片里的模型请求加了截�
   - `src/lib/tender-workforce/tools.ts`：风险分析旧分支用 `ctx.executionBudget`。
   - `src/app/api/cron/agent-runs/route.ts`、`src/lib/workforce-runtime/self-trigger.ts`：报告两个计数；自触发条件加上这两类剩余工作（「留下的工作」由 self-trigger.ts 的纯函数算）。
   - `src/lib/tender-workforce/job-failure-surfacing.ts`：招投标停止原因的已知标记认 `INVOCATION_DEADLINE_REPEATED`，写「单次调用超时」。
-  - `docs/acceptance/fix-15/prod-check.sql`：时间窗可换成部署时刻之后；A3 不出错误原文；加 C 段（合并后观察用的现成查询）。
+  - `docs/acceptance/fix-15/prod-check.sql`：时间窗可换成部署时刻之后；A 段只出错误码与布尔列、全文件不出错误原文；B4 只数任务级重试与截止交还；加 C 段（合并后观察用的现成查询；C2 的认领归到这一次调用）。
 - 用户能看到的：两个项目可以同时发起一键分析，实际仍按先后一个一个跑；第二个最坏要等第一个整个跑完（design Risks「排队头阻塞」）。
 - 受影响的 Muse 意图：无（不碰 muse-bridge）。
-- 测试：新增 `src/lib/workforce-runtime/__tests__/invocation-deadline.test.ts` 与 `invocation-deadline-real-sdk.test.ts`（都注册进 `scripts/test-all.sh` 与 `scripts/test-ci-unit.sh`，带 `NODE_ENV=test` 前缀）、`src/lib/workforce-runtime/__tests__/invocation-deadline-db.isolated.test.ts`（只注册进 `scripts/test-all.sh`）；测试辅助 `__tests__/fake-model-server.ts`（只监听 127.0.0.1）。
+- 测试：新增 `src/lib/workforce-runtime/__tests__/invocation-deadline.test.ts` 与 `invocation-deadline-real-sdk.test.ts`（都注册进 `scripts/test-all.sh` 与 `scripts/test-ci-unit.sh`，带 `NODE_ENV=test` 前缀）、`src/lib/workforce-runtime/__tests__/invocation-deadline-db.isolated.test.ts` 与 `prod-check-fix15-db.isolated.test.ts`（`prod-check.sql` 在隔离库上放夹具逐段对行；都只注册进 `scripts/test-all.sh`）；测试辅助 `__tests__/fake-model-server.ts`（只监听 127.0.0.1）。
 - 无 schema、无新依赖、无新事件类型、无新调用点；**没有开关，合并即在生产生效**。不带时间预算的调用方（脚本、同步入口、旧 runtime_v2 审批后的同步续跑）行为不变；数字员工任务审批后经 `resumeWorkforceJob` 交还队列、由时间片接着跑，带 240 秒预算。
 - 与 FIX-20（#607，已合并）的关系：被截止截断满 3 次的第 8 步以 `INVOCATION_DEADLINE_REPEATED` 失败时，FIX-20 的归类规则把它记为 `synthesis_failed`，照样降级为「已跳过」、第 9 步照常收尾（隔离库测试覆盖）；让出分支 FIX-20 加的 `yieldErrorCode` 与字符窗口不变。
 - 调用次数与今天比：
