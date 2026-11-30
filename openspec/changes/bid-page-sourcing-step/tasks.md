@@ -5,14 +5,14 @@
   - 报价单元格、排序；
   - 「起草询价」的预先勾选，「向这家询价」的不可点原因；
   - 两个写接口的请求校验：邮箱复写 `EMAIL_RE`，加对照测试；
-  - 「回复截止」的三种写法、「让系统去找」结果的写法；
+  - 「回复截止」的几种写法、「让系统去找」结果的写法；
   - `requirementsTabCopyV2`；
   - 全部中文文案常量。
   - `src/lib/tender-intel/sourcing-suggestions.ts` 给 `loadAnalysisAndPool` 加 `export`，只加这个词。
 
   verify：`npx tsx src/lib/bid-page-v2/__tests__/sourcing.test.ts` 全过，覆盖：
   - spec `tender/bid-page-sourcing`「来源」的先后规则、「每家的询价状态」的纯函数部分、「让系统去找」的「不调用模型与搜完的写法」、「开关开着时询价说明里的「招标要求」」的「只换那四个字符」；
-  - spec `tender/rfq-web-entry`「新页面里的询价抽屉」的「回复截止的三种写法」；
+  - spec `tender/rfq-web-entry`「新页面里的询价抽屉」的「回复截止的几种写法」；
   - 邮箱规则与 `orderEntrySuppliers` 的 `ready` 逐例一致；
   - 源码断言：
     - `web-entry-pure.ts`、`attachment-view.ts`、`auto-draft-pure.ts` 的 sha256 与 main 相同；
