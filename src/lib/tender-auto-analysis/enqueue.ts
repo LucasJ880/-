@@ -14,6 +14,7 @@ import {
 } from "./enqueue-helpers";
 import { enqueueTenderPackageAnalysis } from "./enqueue-package";
 import { isTenderAutoPackageAnalysisEnabledWithEnv } from "./auto-flags";
+import { isTenderWorkforceAnalysisEnabled } from "@/lib/tender-workforce/flags";
 
 export type MaybeEnqueueInput = {
   projectId: string;
@@ -40,6 +41,7 @@ export type MaybeEnqueueResult = {
  * - 写 contentHash 后按 package 重建 FULL Run
  * - 门闸关闭时绝不改 workDomain
  * - 不再因第二份普通 PDF 创建 INCREMENTAL / 单文档 SUPERSEDE
+ * - FIX-18（做法 B）：组织开了一键分析时不发起任何分析（原因 agent_card_manual），内容指纹照写（一键分析第一步要用它）
  */
 export async function maybeEnqueueTenderAnalysisAfterUpload(
   input: MaybeEnqueueInput,
@@ -95,6 +97,11 @@ export async function maybeEnqueueTenderAnalysisAfterUpload(
   // 由 process-next 完成后的 Package Ready 门统一触发一次（见 enqueueTenderPackageIfReady）。
   if (isTenderAutoPackageAnalysisEnabledWithEnv({ orgId })) {
     return { enqueued: false, reason: "auto_deferred_to_ready_gate" };
+  }
+
+  // FIX-18（design D9 做法 B）：开了一键分析的组织上传后不自动发起，请人在卡片上点
+  if (isTenderWorkforceAnalysisEnabled({ orgId })) {
+    return { enqueued: false, reason: "agent_card_manual" };
   }
 
   const result = await enqueueTenderPackageAnalysis({

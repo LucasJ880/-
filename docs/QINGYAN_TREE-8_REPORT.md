@@ -1,6 +1,6 @@
 # TREE-8 报告 — 直接问采购方（`research-buyer-question`）
 
-PR：（开 PR 后填）。任务书：`docs/QINGYAN_TREE_RESEARCH_TREE_TASKBRIEF.md`「TREE-8」与「不确定处」第 10 条。四件套：`openspec/changes/research-buyer-question/`（新能力 `tender/research-buyer-question` 6 条 Requirement；不改既有能力；788618cf 与多维审查后两次修订）。开关沿用 `TENDER_RESEARCH_TREE_ENABLED`（默认关），**开关关时读取接口 404、RFI 问题清单导出与今天逐字一致**（三种关法都测过）。这一功能**不发任何东西**：不建 RFI 邮件记录（`ProjectQuestion`）、不调发送接口、不建待批卡、通知或邮件；问题与邮件是固定模板，不调模型。
+PR：[LucasJ880/-#628](https://github.com/LucasJ880/-/pull/628)，2026-11-30 合并（合并提交 `e3070641`，PR 头 `5fe25d61`）；四件套已归档到 `openspec/changes/archive/2026-11-30-research-buyer-question/`，规格进 `openspec/specs/tender/research-buyer-question/spec.md`（新，6 条）。任务书：`docs/QINGYAN_TREE_RESEARCH_TREE_TASKBRIEF.md`「TREE-8」与「不确定处」第 10 条。四件套（归档前的位置）：`openspec/changes/research-buyer-question/`（新能力 `tender/research-buyer-question` 6 条 Requirement；不改既有能力；788618cf 与多维审查后两次修订）。开关沿用 `TENDER_RESEARCH_TREE_ENABLED`（默认关），**开关关时读取接口 404、RFI 问题清单导出与今天逐字一致**（三种关法都测过）。这一功能**不发任何东西**：不建 RFI 邮件记录（`ProjectQuestion`）、不调发送接口、不建待批卡、通知或邮件；问题与邮件是固定模板，不调模型。
 
 ## 1. 做了什么
 
