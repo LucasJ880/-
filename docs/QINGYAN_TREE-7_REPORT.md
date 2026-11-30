@@ -1,6 +1,6 @@
 # TREE-7 报告 — 查不到金额就去申请公开（`research-records-request-draft`）
 
-PR：（开 PR 后填）。任务书：`docs/QINGYAN_TREE_RESEARCH_TREE_TASKBRIEF.md`「TREE-7」与「不确定处」第 9 条。四件套：`openspec/changes/research-records-request-draft/`（新能力 `tender/research-records-request` 9 条 Requirement；不改别的能力）。只在两个开关都开时出现：调研树开关 `TENDER_RESEARCH_TREE_ENABLED` 与采购记录申请的 `PROCUREMENT_RECORDS_SCHEMA_READY`；**任一个关着时情报页签、读取接口的既有字段与今天一样**（没有可显示的东西时读取接口不带 `recordsRequest` 这个键、只读提示一字不差，与没有本功能时逐字一致；PROC-1 关时对它的表零查询）。
+PR：[LucasJ880/-#625](https://github.com/LucasJ880/-/pull/625)，2026-11-30 合并（合并提交 `25dc14e8`，PR 头 `406ffd21`）；四件套已归档到 `openspec/changes/archive/2026-11-30-research-records-request-draft/`，规格进 `openspec/specs/tender/research-records-request/spec.md`（新，9 条）。任务书：`docs/QINGYAN_TREE_RESEARCH_TREE_TASKBRIEF.md`「TREE-7」与「不确定处」第 9 条。四件套：`openspec/changes/research-records-request-draft/`（新能力 `tender/research-records-request` 9 条 Requirement；不改别的能力）。只在两个开关都开时出现：调研树开关 `TENDER_RESEARCH_TREE_ENABLED` 与采购记录申请的 `PROCUREMENT_RECORDS_SCHEMA_READY`；**任一个关着时情报页签、读取接口的既有字段与今天一样**（没有可显示的东西时读取接口不带 `recordsRequest` 这个键、只读提示一字不差，与没有本功能时逐字一致；PROC-1 关时对它的表零查询）。
 
 经过四轮修改：
 1. **设计更正**（`950a18d5`）：原稿写「往期同标与补查两支」，第二波甲 `research_wave2_full` 其实是「同类项目（补查）」，找的是别家的合同——只看往期同标一支，接口只收 `research_prior_awards`。
@@ -74,6 +74,7 @@ PR：（开 PR 后填）。任务书：`docs/QINGYAN_TREE_RESEARCH_TREE_TASKBRIE
 |---|---|---|---|---|---|
 | 全量 | `0955d844` | `385da89c`（TREE-6 #617） | 785/795 | 10（与 TREE-6 合并前最后一遍全量 `473ebe41` 的 10 项逐条相同） | `test:ci`、typecheck、`lint:baseline`、测试注册、运行时架构、openspec 与主规格严格全过 |
 | 快检查（D-26） | `4a33d811` | `cb5f912b`（TREE-6 归档 #620 与别的轨道的交接文档，只动文档） | — | — | 代码与 `0955d844` 逐字相同；openspec 本 change 与主规格严格 175/175、对 main 归档演练 176/176、测试注册 753 / 66、运行时架构、typecheck 全过；纯函数 193、卡片 107、PROC-1 起草纯函数 180 |
+| 全量（合并前最后一遍） | `406ffd21` | `9b7ad503`（FIX-15 动过任务运行时、`tender-workforce`；BIDPAGE-7 与归档） | 792/802 | 10（与上两遍逐条相同） | `test:ci`、typecheck、`lint:baseline`、测试注册、运行时架构、openspec 与主规格严格 177/177 全过；这 10 项在 main `9b7ad503` 上逐个单独跑结果相同（9 项失败、A2-P0 单独跑能过）；CI 在 `406ffd21` 上 success |
 
 「同一 main」：这 10 项在 main `cb5f912b` 上逐个单独跑，9 项也失败，Autopilot A2-P0 单独跑能过、只在整遍里失败（main 与之前几个分支上都是这样）。10 项都是 main 上原有的（Autopilot A2-P0、Phase3A-3、Phase3A-4 ×2、Phase3A-5、报价 PDF 分页、Sunny 工艺单 DB、T4 授标矩阵、RFQ-AUTO-2、MAIL-2），与本 change 无关。
 
