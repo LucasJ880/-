@@ -4,7 +4,8 @@
  * BIDPAGE-1 改版后的「标书与报价」页：「更多」（版本历史）→「下一步」→ ① 找供应商、询价 → ② 定报价 → ③ 出文件。
  *
  * - 三个分区先挂既有组件（不改它们），由 BIDPAGE-2 / 3 / 4 / 6 / 7 替换；② 已由 BIDPAGE-3 换成新的报价区（`quote-step.tsx`），
- *   不再挂投标工作区面板与改版前的报价区。
+ *   不再挂投标工作区面板与改版前的报价区；① 已由 BIDPAGE-2 换成「本项目的供应商」表（`sourcing-step.tsx`），
+ *   不再挂采购工作台链接卡与关联供应商卡，询价区只在能看金额时挂在表下方（新页面模式）。
  * - 金额（任务书附录 C 决定 C）：带金额的区块（询价轮次里的供应商报价、我方报价一行与报价区、旧版报价单、
  *   「更多」里的版本历史）只给看得到金额的人挂；其余人在那里看到一句说明。新页面自己写的字只用汇总接口给的金额。
  *   这只是「不挂组件」，不是数据保护：旧接口的口径照旧（决定 C 留给 CHAIN-2e）。
@@ -16,10 +17,7 @@
 import { useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, ChevronDown, Compass, History, Lock, MoreHorizontal } from "lucide-react";
-import { ProjectInquirySection } from "@/components/inquiry/project-inquiry-section";
 import { ProjectGenerateMenu } from "@/components/project-generate/project-generate-menu";
-import { ProjectSupplierLinks } from "@/components/bid-workflow/project-supplier-links";
-import { TenderSourcingEntry } from "@/components/supplier-intel/tender-sourcing-entry";
 import { VersionHistoryDrawer } from "@/components/project-detail/version-history-drawer";
 import { ProjectQuoteSection } from "@/components/quote/project-quote-section";
 import type { BidTab } from "@/components/project-detail/tabs/bid-tab";
@@ -27,12 +25,15 @@ import { BID_PAGE_SECTIONS, BID_PAGE_SECTION_TITLES_ZH, type BidPageSection, typ
 import { cn } from "@/lib/utils";
 import { SECTION_ANCHOR, sectionForAnchor } from "./entry-mode";
 import { QuoteStep } from "./quote-step";
+import { SourcingStep } from "./sourcing-step";
 
 /** onRefresh：在 ② 里定为我方报价、提交、退回、另起新版之后，让入口再取一次汇总（BIDPAGE-6） */
 export type BidPageV2Props = ComponentProps<typeof BidTab> & { view: BidPageView; onRefresh?: () => void };
 
-/** 看不到金额的人在 ① 询价、② 报价的位置看到的说明；没有编辑权限的人在 ③ 看到的说明 */
-export const SOURCING_AMOUNTS_HIDDEN_ZH = "询价里会有供应商报价，所以询价区只给项目负责人和有财务查看权的同事看。要起草或查看询价，请找他们。";
+/**
+ * 看不到金额的人在 ② 报价的位置看到的说明；没有编辑权限的人在 ③ 看到的说明。
+ * ① 的那句在 `sourcing/contract.ts` 的 `SOURCING_TEXT.roundsHidden`（BIDPAGE-2：表人人可用，只藏轮次明细）
+ */
 export const QUOTE_AMOUNTS_HIDDEN_ZH = "报价的金额与成本只给项目负责人和有财务查看权的同事看。要做报价或查看金额，请找他们。";
 export const DOCUMENTS_NO_EDIT_ZH = "生成文件需要项目编辑权限，请找项目负责人。";
 
@@ -86,6 +87,12 @@ export function BidPageV2({ projectId, orgId, canManage, view, onRefresh }: BidP
     onRefresh?.();
   }, [onRefresh]);
 
+  // ① 里添加供应商、改状态、起草、批准 / 驳回之后刷新汇总；同样算自己开合过，不把 ① 收起（BIDPAGE-2）
+  const onSourcingChanged = useCallback(() => {
+    userTouched.current = true;
+    onRefresh?.();
+  }, [onRefresh]);
+
   const toggle = useCallback((section: BidPageSection) => {
     userTouched.current = true;
     setOpen((prev) => ({ ...prev, [section]: !prev[section] }));
@@ -107,13 +114,8 @@ export function BidPageV2({ projectId, orgId, canManage, view, onRefresh }: BidP
   );
 
   const content: Record<BidPageSection, ReactNode> = {
-    sourcing: (
-      <div className="space-y-6">
-        <TenderSourcingEntry projectId={projectId} />
-        {showAmounts ? <ProjectInquirySection projectId={projectId} orgId={orgId} canManage={canManage} /> : <AmountsHiddenNote textZh={SOURCING_AMOUNTS_HIDDEN_ZH} testId="bid-page-sourcing-hidden" />}
-        <ProjectSupplierLinks projectId={projectId} orgId={orgId} />
-      </div>
-    ),
+    // BIDPAGE-2：「本项目的供应商」表 + 起草询价 + 待批卡；能看金额时表下方挂询价区（新页面模式），看不到时一句说明
+    sourcing: <SourcingStep projectId={projectId} orgId={orgId} canManage={canManage} showAmounts={showAmounts} onChanged={onSourcingChanged} />,
     quote: showAmounts ? (
       <div className="space-y-6">
         {/* 改版前的我方报价卡并入 ② 最上面的「我方报价」一行（BIDPAGE-6，在 QuoteStep 里）；投标工作区面板与改版前的报价区不进新页面（BIDPAGE-3 design D10） */}
