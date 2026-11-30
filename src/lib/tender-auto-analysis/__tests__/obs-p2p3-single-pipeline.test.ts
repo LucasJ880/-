@@ -1,12 +1,12 @@
 /**
  * 观察期包2+包3 — 单管线与完成通知（纯平面，零 DB）
  *
- * 包3：auto-enqueue 命中 workforce flag → 改派 workforce（legacy 仅 fallback）
- *      + 活跃 workforce run 幂等兜底（双倍模型花费的根源）。
+ * 包3（FIX-18 改写）：开了一键分析的组织自动入队不发起任何分析（不再改派 workforce，做法 B）；
+ *      对方在跑由 single-entry 的共享判定挡住（入队与重新分析都查）；没开一键分析的组织照常走旧管线。
  * 包2：workforce 终态化接完成/失败通知（复用 alerts.ts；sourceKey 幂等；
  *      cancelled 不打扰；通知失败绝不回滚 canonical）。
  *
- * 反例守卫：legacy queue 不得 retire；auto 路径绝不 restart 取代已有分析；
+ * 反例守卫：legacy queue 不得 retire（P3-02「auto 路径绝不 restart」随改派一起删掉：自动路径不再发起一键分析）；
  * cancelled 不通知；成功通知门=REVIEW_REQUIRED（createNotification sourceKey 去重）。
  *
  * 运行：npx tsx src/lib/tender-auto-analysis/__tests__/obs-p2p3-single-pipeline.test.ts
@@ -28,29 +28,26 @@ const code = (rel: string) =>
 console.log("观察期包2+包3 — 单管线与完成通知");
 
 const enq = code("src/lib/tender-auto-analysis/enqueue-package.ts");
+const ifReady = enq.slice(enq.indexOf("export async function enqueueTenderPackageIfReady"));
 ok(
-  enq.includes("isTenderWorkforceAnalysisEnabled") &&
-    enq.includes("startTenderWorkforceAnalysis") &&
-    enq.includes('pipeline: "workforce"'),
-  "P3-01: auto-enqueue 命中 workforce flag 改派 workforce",
+  /isTenderWorkforceAnalysisEnabledWithEnv\(\s*\{\s*orgId: input\.orgId\s*\}[^)]*\)\s*\)\s*\{\s*return \{ enqueued: false, reason: "agent_card_manual" \};/.test(ifReady) &&
+    !enq.includes("startTenderWorkforceAnalysis"),
+  "P3-01（FIX-18）: 一键分析组织自动入队不发起（agent_card_manual），不再改派一键分析",
 );
 ok(
-  enq.includes("restart: false"),
-  "P3-02（反例守卫）: 自动路径绝不 restart 取代已有分析",
+  (enq.match(/findWorkforceBlocking\(tx,/g) ?? []).length === 2 &&
+    !enq.includes('TENDER_AGENT_RUN_STATUS') &&
+    !/reason: "workforce_active",\s*runId:/.test(enq),
+  "P3-03（FIX-18）: 对方在跑由 single-entry 的共享判定挡住（入队与重新分析都查；不再只看 AGENT_ANALYZING、不带对方记录号）",
 );
 ok(
-  enq.includes('reason: "workforce_active"') &&
-    enq.includes("TENDER_WORKFORCE_ANALYSIS_VERSION"),
-  "P3-03: 活跃 workforce run 幂等兜底（flag 中途关闭/竞态不再起 legacy）",
-);
-ok(
-  enq.includes("回落 legacy") &&
+  /return enqueueTenderPackageAnalysis\(\{\s*projectId: input\.projectId,\s*userId: input\.userId,\s*orgId: input\.orgId,\s*\}\);\s*\}\s*$/.test(ifReady.trim()) &&
     (enq.match(/enqueueTenderPackageAnalysis\(\{/g) ?? []).length >= 1,
-  "P3-04（反例守卫）: legacy 队列仍是 fallback（不 retire）",
+  "P3-04（反例守卫，FIX-18）: 旧管线不退役——没开一键分析的组织照常调用入队函数",
 );
 ok(
-  enq.includes('requestId: `auto-enqueue:'),
-  "P3-05: 稳定 requestId（双上传/重放收敛为 at-most-one Job）",
+  !enq.includes("auto-enqueue:") && !/requestId:/.test(enq),
+  "P3-05（FIX-18）: 源码里没有固定 requestId（auto-enqueue:<projectId> 已删除）",
 );
 
 const svc = code("src/lib/tender-workforce/analysis-run-service.ts");

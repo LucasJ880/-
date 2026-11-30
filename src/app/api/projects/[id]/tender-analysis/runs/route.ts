@@ -7,10 +7,12 @@ import {
   requireTenderAnalysisRead,
 } from "@/lib/tender-auto-analysis/api-access";
 import { serializeRunListItem } from "@/lib/tender-auto-analysis/serializers";
+import { isTenderWorkforceAnalysisEnabled } from "@/lib/tender-workforce/flags";
 
 /**
  * GET /api/projects/[id]/tender-analysis/runs
- * ?latest=1 → 仅最新一条（含页进度）
+ * ?latest=1 → 仅最新一条（含页进度）+ agentCardEnabled（FIX-18：组织开没开一键分析，
+ *   与卡片接口的 enabled 同一判定；只读环境变量，不反映用户级开关、岗位或权限）
  */
 export async function GET(
   request: NextRequest,
@@ -76,7 +78,9 @@ export async function GET(
   });
 
   if (latest) {
-    return NextResponse.json({ run: items[0] ?? null });
+    // FIX-18（design D2）：面板凭它决定旧按钮，没开一键分析的组织不用等卡片
+    const agentCardEnabled = isTenderWorkforceAnalysisEnabled({ orgId });
+    return NextResponse.json({ run: items[0] ?? null, agentCardEnabled });
   }
   return NextResponse.json({ runs: items });
 }

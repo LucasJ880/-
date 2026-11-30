@@ -12,6 +12,7 @@
  */
 
 import type { EnqueuePackageResult, ReanalyzePackageResult } from "./enqueue-package";
+import { AGENT_CARD_MANUAL_MESSAGE, SINGLE_ENTRY_TEXT } from "@/lib/tender-workforce/single-entry-rules";
 
 /** 稳定对外错误/结果码（任务书 §13） */
 export const ENQUEUE_OUTCOME_CODES = [
@@ -137,6 +138,18 @@ const REASON_TABLE: Record<string, ReasonMapping> = {
     httpStatus: 409,
     message: "已有进行中的分析，请等待其完成后再试",
   },
+  // FIX-18：一键分析在跑（入队结果自带组织开着 / 关着的那句，优先用它；这里是组织开着那句）
+  workforce_active: {
+    code: "ACTIVE_RUN_EXISTS",
+    httpStatus: 409,
+    message: SINGLE_ENTRY_TEXT.blockedByWorkforceOrgOn,
+  },
+  // FIX-18：等锁超过 10 秒
+  start_in_progress: {
+    code: "ACTIVE_RUN_EXISTS",
+    httpStatus: 409,
+    message: SINGLE_ENTRY_TEXT.startInProgress,
+  },
   rate_limited: {
     code: "RATE_LIMITED",
     httpStatus: 429,
@@ -167,6 +180,13 @@ const REASON_TABLE: Record<string, ReasonMapping> = {
     ok: true,
     message: "自动分析未启用",
   },
+  // FIX-18（做法 B）：开了一键分析的组织上传后不自动分析（benign no-op）
+  agent_card_manual: {
+    code: "AUTO_DISABLED",
+    httpStatus: 200,
+    ok: true,
+    message: AGENT_CARD_MANUAL_MESSAGE,
+  },
 };
 
 const UNKNOWN_MAPPING: ReasonMapping = {
@@ -191,11 +211,13 @@ export function normalizeEnqueueResult(
     ? mapReasonToOutcome(result.enqueued ? "enqueued" : "idempotent_reuse")
     : mapReasonToOutcome(result.reason);
   const ok = mapping.ok ?? false;
+  // FIX-18：入队没成、结果自带文案时优先用它（今天只有 workforce_active / start_in_progress 带）
+  const ownMessage = !ok && typeof result.message === "string" ? result.message.trim() : "";
   return {
     ok,
     httpStatus: mapping.httpStatus,
     code: mapping.code,
-    message: mapping.message,
+    message: ownMessage || mapping.message,
     reason: result.reason,
     suggestion: result.suggestion ?? mapping.suggestion,
     runId: result.runId,

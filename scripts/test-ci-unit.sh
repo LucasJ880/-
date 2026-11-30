@@ -64,6 +64,8 @@ npx tsx src/lib/workforce-runtime/read-model/__tests__/list-service.test.ts
 npx tsx src/lib/workforce-runtime/read-model/__tests__/stop-reason.test.ts
 npx tsx 'src/app/(main)/workforce/__tests__/operator-ux.test.ts'
 npx tsx src/lib/tender-workforce/__tests__/t1b-pure.test.ts
+# FIX-18（openspec change tender-analysis-single-entry）：招标分析只留一个入口——卡片与面板显示纯函数、在跑判定、卡片颜色与发起接线（无 DB）
+npx tsx src/lib/tender-workforce/__tests__/single-entry.test.ts
 npx tsx src/lib/workforce-runtime/__tests__/t5-plan-seam.test.ts
 npx tsx src/lib/workforce-runtime/__tests__/t5-execution-policy.test.ts
 npx tsx src/lib/tender-workforce/__tests__/t5-seg2-v2-spine.test.ts
