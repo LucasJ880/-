@@ -3,6 +3,9 @@
 前提：
 
 - 合并顺序：#548 FIX-17 → FIX-21 → FIX-19 → FIX-14 → FIX-20 → FIX-15 → FIX-18 → FIX-20b → FIX-22 → FIX-16（FIX-13 #546 已合并，main `13c7ed33`）。**FIX-20b 合并后把 main 合入本分支再开工**；合入后先核对 design 引用的行号（特别是 FIX-15 改过的 `src/lib/tender-workforce/tools.ts`），对不上的先改四件套再写代码。
+  - 已做（2026-11-30）：前八个都已合并并归档，main `9bed68c7` 已合入（`5e752146`）；四件套的行号、相邻 change、主规格冲突按它复核过，单独提交，改动列在报告第 1 节。
+- FIX-18 已合并：面板里两个旧按钮的显示条件（只有 `entry.showLegacyEntry`）、两处卡片挂载（各 `onCanStartChange={setCardCanStart}`）、列表接口失败时的状态处理由 `single-entry.test.ts`「接线」一节与 `single-entry-db.isolated.test.ts` 第 12 组按源码断言，一字不改（design D2、「相邻 change」FIX-18 一行）。
+- TREE-3 已合并：「标书条款（调研树）」卡片今天挂在矩阵与面板之间，本次改挂在面板之后（收起的分区之后），仍在矩阵之后（design D13）。
 - FIX-19 已合并：本 change 隔离库测试建 `ProjectDocument` 夹具一律写 `source: "upload"`；分析面板覆盖清单下带角色标签的文件列表一字不改。
 - FIX-21 已合并：本 change 改的 `src/app/api/projects/[id]/` 下四个接口（`bid-fit`、`bid-fit/translate`、`bid-draft`、`tender-analysis/runs`），每个处理函数第一步不带条件地调用项目级守卫、紧接着检查结果，其余改动都放在检查之后（design D21）。
 - 「留给 GATE」十二条已按推荐定为 A（Lucas 2026-11-22 授权），tasks 按此写。
@@ -99,14 +102,14 @@
     - 最新一条是旧管线「分析失败」时，分析状态那一栏显示 D13 的两句白话之一。
     - 覆盖清单（含带角色标签的文件列表）、FIX-18 的两个旧按钮与卡片回报、`id="tender-analysis"` 一字不动。
   - `analyst-synthesis-view.tsx`：「关键要求」不可见时，`:313`、`:488` 两个按钮改为「去投标合规矩阵逐条看」并滚到矩阵；其余不动。
-  - 页签：分区改为 `["risks","clarifications","report","sources"]`、初始 `risks`、默认收起；矩阵经插槽挂载，插槽对象原样展开成卡片属性。
+  - 页签：分区改为 `["risks","clarifications","report","sources"]`、初始 `risks`、默认收起；矩阵经插槽挂载，插槽对象原样展开成卡片属性；「标书条款（调研树）」卡片挂在面板之后、正式澄清之前。
   - 同步改：
     - `requirement-batch-confirm.test.ts` 的「面板源码」一段（读面板的 15 条改为「面板里已没有这些控件」；读 `review.ts` 与接口的几条、纯函数部分不动）；
     - `tender-detail-ia.test.ts` 的分区与「来源」两条。
   - verify：
     - `requirements-tab-converge.test.ts` 的面板部分通过；
     - `npx tsx src/lib/tender-auto-analysis/__tests__/requirement-batch-confirm.test.ts`、`npx tsx src/components/project-detail/__tests__/tender-detail-ia.test.ts` 通过；
-    - FIX-13 的 `npx tsx src/lib/tender-auto-analysis/__tests__/package-coverage.test.ts`、FIX-18 的 `npx tsx src/lib/tender-workforce/__tests__/single-entry.test.ts`、FIX-20b 的 `npx tsx src/lib/tender-workforce/__tests__/continue-eligibility.test.ts`、`npx tsx src/lib/tender-next-step/__tests__/web-next-step.test.ts`、`npx tsx src/lib/tender-submission-checklist/__tests__/checklist.test.ts` 不改断言即通过；
+    - FIX-13 的 `npx tsx src/lib/tender-auto-analysis/__tests__/package-coverage.test.ts`、FIX-18 的 `npx tsx src/lib/tender-workforce/__tests__/single-entry.test.ts` 与隔离库 `single-entry-db.isolated.test.ts`、FIX-19 的 `npx tsx src/lib/files/__tests__/document-source.test.ts`、FIX-20b 的 `npx tsx src/lib/tender-workforce/__tests__/continue-eligibility.test.ts`、TREE-3 的 `npx tsx src/components/tender-analysis/__tests__/research-clauses-card.test.tsx`、`npx tsx src/lib/tender-next-step/__tests__/web-next-step.test.ts`、`npx tsx src/lib/tender-submission-checklist/__tests__/checklist.test.ts` 不改断言即通过；
     - typecheck 退出码 0。
 
 ## 6. 验收
@@ -128,7 +131,7 @@
 - [ ] 7.1 写 `docs/QINGYAN_FIX-22_REPORT.md`，并在 `docs/QINGYAN_MUSE_BRIDGE_TASKFLOW.md` 的 FIX 序列里加 FIX-22 一行，状态 `[~]`。
   - 报告写：
     - 「没有开关，合并即在生产生效」；
-    - 「合并后要人做的事」（design Migration Plan）：附录 A–I 合并前全部跑一次作基线、合并后一周内再跑 C、D、F、H，由 Lucas 指定的有生产只读权限的人跑；合并当天通知招投标同事刷新开着的项目页；「把这 N 条一并确认」由各项目有写权限的人自己点，按附录 F 的名单逐个通知负责人；
+    - 「合并后要人做的事」（design Migration Plan）：附录 A–I 合并前全部跑一次作基线、合并后一周内再跑 C、D、F、H，由 Lucas 指定的有生产只读权限的人跑；合并当天通知招投标同事刷新开着的项目页；「把这 N 条一并确认」由各项目有写权限的人自己点，按附录 F 的名单逐个通知负责人；请 Evan 在 `openspec/config.yaml` 第 7 条加这句例外，原文照 design G8；
     - 73 与 54 的原因（design Context 2）与附录 A、B 的生产结果；
     - 五态推出确认状态的表与 Context 4 的读者表；
     - 上线前数据的四种显示与附录 C、F、G 的条数（F 按来源与供应商侧拆开，对应 G11 各做法让询价单多几条）；
@@ -139,10 +142,10 @@
   - 附录 SQL 由有生产只读权限的人跑；没跑的写明「未核对」。
   - `docs/QINGYAN_MUSE_BRIDGE_TASKFLOW.md`：开工时先记下 `grep -c "| 待定 |" docs/QINGYAN_MUSE_BRIDGE_TASKFLOW.md` 的条数 M。新增 FIX-22 一行，状态 `[~]`。同时登记 4 条后续任务，各一行，编号写「待定」，状态 `[ ]`：
     1. 「这不是要求」撤回之前写进组织合规记忆的那条立场（`src/lib/tender-compliance-memory/**`；proposal Out of scope、design D5）；
-    2. 摘要 JSON 的其它写入方 `src/app/api/projects/[id]/tender-benchmark/route.ts:158-170`、`src/lib/tender-auto-analysis/reply-resolution.ts:206-222` 改为「锁分析记录行 → 重读 → 只改自己的键」（design Risks）；
+    2. 摘要 JSON 的其它写入方 `src/app/api/projects/[id]/tender-benchmark/route.ts:158-170`、`src/lib/tender-auto-analysis/reply-resolution.ts:207-223` 改为「锁分析记录行 → 重读 → 只改自己的键」（design Risks）；
     3. 最新一条分析未完成时，询价、自动起草、提交清单、投标草稿统一取哪一份（G5）；
-    4. `openspec/config.yaml` 第 7 条写进「招标分析中文补翻的自动触发：只对项目最新一条分析，每次分析至多 2 次，只用既有补翻调用」（G8，由 Evan 改）。
-  - verify：报告文件存在、含上面各节；`grep -n "FIX-22" docs/QINGYAN_MUSE_BRIDGE_TASKFLOW.md` 有一行，状态为 `[~]`；`grep -c "| 待定 |" docs/QINGYAN_MUSE_BRIDGE_TASKFLOW.md` 不少于 M + 4；FIX-12 那一行不动（由归档 PR #545 修）。
+    4. `openspec/config.yaml` 第 7 条在例外二（TREE-0）之后写进「招标分析中文补翻的自动触发：只对项目最新一条分析，每次分析至多 2 次，只用既有补翻调用」（G8，由 Evan 改；报告「合并后要人做的事」里同样写明）。
+  - verify：报告文件存在、含上面各节；`grep -n "^| FIX-22 |" docs/QINGYAN_MUSE_BRIDGE_TASKFLOW.md` 有一行，状态为 `[~]`（后续任务行的「依赖」一列也写 FIX-22，所以按行首匹配；开工复核时 M = 86）；`grep -c "| 待定 |" docs/QINGYAN_MUSE_BRIDGE_TASKFLOW.md` 不少于 M + 4；FIX-12 那一行不动（由归档 PR #545 修）。
 
 ## Workflow follow-up
 

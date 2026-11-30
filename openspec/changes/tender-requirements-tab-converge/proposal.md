@@ -5,14 +5,15 @@ TASKFLOW：FIX-22（Phase F（续）— 生产实测修复）
 
 > 开工前提：
 > - 合并顺序：#548 FIX-17 → FIX-21 → FIX-19 → FIX-14 → FIX-20 → FIX-15 → FIX-18 → FIX-20b → FIX-22 → FIX-16（FIX-13 #546 已于 2026-11-22 合并，main `13c7ed33`）。FIX-20b 合并后把 main 合入本分支再开工。理由见 design「相邻 change 与合并顺序」。
-> - FIX-21 合并后有目录守卫测试：`src/app/api/projects/[id]/` 下每个接口第一步不带条件地调用项目级守卫、紧接着检查结果。本 change 改的四个接口（`bid-fit`、`bid-fit/translate`、`bid-draft`、`tender-analysis/runs`）照这个写法。
+>   - 执行情况（2026-11-30 开工复核）：本次之前的八个都已合并并归档（FIX-17 #548 / #549、FIX-21 #554 / #560、FIX-14 #569 / #577、FIX-20 #607 / #609、FIX-19 #610 / #618、FIX-15 #614 / #621、FIX-18 #629 / #631、FIX-20b #638 / #639）；main `9bed68c7` 已合入本分支（`5e752146`），四件套按它逐条复核过，改动列在报告第 1 节。
+> - FIX-21 已合并（主规格 `projects/route-access-guard`），有目录守卫测试：`src/app/api/projects/[id]/` 下每个接口第一步不带条件地调用项目级守卫、紧接着检查结果。本 change 改的四个接口（`bid-fit`、`bid-fit/translate`、`bid-draft`、`tender-analysis/runs`）照这个写法。
 > - 「留给 GATE」十二条已按推荐定（Lucas 2026-11-22 授权「都按照你的推荐来」），全部是 A。
-> - 行号以 main `13c7ed33` 为准；FIX-13 没改过的文件与 `2ef4f9c8` 相同。
+> - 行号以 main `9bed68c7` 为准（初稿按 `13c7ed33` 写，开工复核时重核）。
 > - FIX-19 先于本 change 合并：本 change 的隔离库测试建 `ProjectDocument` 夹具时一律写 `source: "upload"`；分析面板覆盖清单下带角色标签的文件列表原样保留（FIX-19 的新标签显示在那里）。
 
 ## Why
 
-同一页有两处要求列表，读的不是同一次分析：投标合规矩阵只取「等待审核 / 已批准」里最新的一条（`bid-fit/route.ts:23-29`），分析面板取最新的一条、不分状态（`tender-analysis/runs/route.ts:27-31`），于是 12-3 上较新的那份（54 条，按代码推断是「AI 分析未完成」，生产核对见 design 附录 A、B）和较早的待审或已批准那份（73 条）同时出现、各自能确认。中文化在落库前被截止时间跳过时什么也不记（`v2-resumable.ts:356-380`），只能靠人点「翻译成中文」补。
+同一页有两处要求列表，读的不是同一次分析：投标合规矩阵只取「等待审核 / 已批准」里最新的一条（`bid-fit/route.ts:23-29`），分析面板取最新的一条、不分状态（`tender-analysis/runs/route.ts:29-32`），于是 12-3 上较新的那份（54 条，按代码推断是「AI 分析未完成」，生产核对见 design 附录 A、B）和较早的待审或已批准那份（73 条）同时出现、各自能确认。中文化在落库前被截止时间跳过时什么也不记（`v2-resumable.ts:356-380`），只能靠人点「翻译成中文」补。
 
 ## 需求原文（Evan 2026-11-22）
 
@@ -38,7 +39,7 @@ TASKFLOW：FIX-22（Phase F（续）— 生产实测修复）
 
 - 去掉分析面板里的要求列表：`Requirement` / 「全部条款」页签、勾选框、逐条确认 / 驳回、批量确认，以及面板上的「批准分析」与它旁边的提示。面板继续显示一键分析卡片、分析状态、文件纳入情况（FIX-13 的覆盖清单与带角色标签的文件列表原样）、增量变更待确认与出错提示。
 - 把「风险」「澄清问题」「中文分析」「来源」四个页签收进矩阵下方一块默认收起的分区；分析带「项目解读」时是「项目解读」「风险与缺口」「澄清 / RFI」「来源」。「关键要求」页签也不在这里出现（GATE 第 3 条已定），「项目解读」里指向关键要求的两个按钮改为滚到矩阵。
-- 调整「招标要求」页签的排列：进度条 → 分析面板的进度部分 → 投标合规矩阵 → 收起的四个页签 → 正式澄清（RFI）。
+- 调整「招标要求」页签的排列：进度条 → 分析面板的进度部分 → 投标合规矩阵 → 收起的四个页签 → 「标书条款（调研树）」卡片（TREE-3，仍在矩阵之后，组件不改）→ 正式澄清（RFI）。
 
 **矩阵承接列表的动作（需求 2）**
 
@@ -111,7 +112,7 @@ TASKFLOW：FIX-22（Phase F（续）— 生产实测修复）
   - `src/components/tender-analysis/analyst-synthesis-view.tsx`：只改指向「关键要求」的两个按钮（G3 已定 A）；
   - `src/components/project-detail/tabs/requirements-tab.tsx`。
 - 测试与注册：`scripts/test-all.sh`、`scripts/test-ci-unit.sh`。
-- 依赖：FIX-13（覆盖清单的接线断言 `package-coverage.test.ts:260-288` 读面板源码，本 change 不碰那一块）；FIX-18（面板运行头部的两个旧按钮由它管，本 change 只去掉同一栏里的「批准分析」）；FIX-19（夹具写 `source: "upload"`）；FIX-20b（「AI 分析未完成」可以继续，D3 的文案按它写）。
+- 依赖（都已合并）：FIX-13（覆盖清单的接线断言 `package-coverage.test.ts:260-284` 读面板源码，本 change 不碰那一块）；FIX-18（面板运行头部的两个旧按钮、两处卡片挂载与 `buildPanelEntryView` 由它管，`single-entry.test.ts` 按源码断言，本 change 只去掉同一栏里的「批准分析」）；FIX-19（夹具写 `source: "upload"`；面板文件列表的琥珀色行由 `document-source.test.ts` 断言，不碰）；FIX-20b（「AI 分析未完成」可以继续，D3 的文案按它写）；TREE-3（「标书条款（调研树）」卡片挪到面板之后，仍在矩阵之后）。
 - 不涉及 schema、新开关、新定时任务、`vercel.json`、`src/lib/muse-bridge/**`。
 
 ## 受影响的 Muse 意图
@@ -140,6 +141,6 @@ TASKFLOW：FIX-22（Phase F（续）— 生产实测修复）
 - `requirement-batch-confirm.ts` 里选择、分批、提交的纯函数：保留，测试照跑。
 - 已存的旧数据：不迁移、不回填（G11 已定 A）。上线前标过五态但仍待确认的行由人点「把这 N 条一并确认」。
 - 「这不是要求」不撤回之前写进组织合规记忆的立场（`bid-fit/route.ts:152-169` 写入的那条），它照旧会推到别的项目；撤回登记为后续任务（tasks 7.1）。
-- 摘要 JSON 的其它写入方（`tender-benchmark/route.ts:158-170`、`reply-resolution.ts:206-222`）仍是「重读 → 整块写回」：不在本次改，登记为后续任务（tasks 7.1）。
+- 摘要 JSON 的其它写入方（`tender-benchmark/route.ts:158-170`、`reply-resolution.ts:207-223`）仍是「重读 → 整块写回」：不在本次改，登记为后续任务（tasks 7.1）。
 - 「AI 分析未完成」的失败原因：仍只由一键分析卡片显示（CHAIN-0c）；旧管线「分析失败」的内部错误文本仍不显示，只显示上面那句固定白话。
 - FIX-16 的「这次分析有几处没做完」与矩阵顶部「以下要求可能不全」：不在本次，由 FIX-16 经矩阵插槽加（G6 已定 A）。
