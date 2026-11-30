@@ -4,6 +4,10 @@
  * 只依赖数据：不连库、不读环境变量、不引 React，客户端组件直接引用；卡片 agent-card.tsx 与面板 analysis-panel.tsx 都只调用它。
  * FIX-20 加在卡片上的重试句、受阻句、「综合汇总未生成」那句逐字搬到这里：句子都由接口给（sentenceZh / blockedReason），
  * 这里只按状态挑出来，不自己拼原因文字。颜色类不在这里（只回语气），卡片按语气选主题里定义过的颜色。
+ *
+ * FIX-20b（openspec change tender-job-continue-from-failed，design D5）：接口说可继续时多一个主按钮「从失败的这一步继续」，
+ * 「重新分析」降为次按钮（startButton.secondary）；点继续走同一个 reduceCardStart。
+ * 「已经通知过结束」的记号由 reduceTerminalNotify 决定：同一张作业回到排队 / 分析中（被继续）就清掉，下次结束照常通知。
  */
 
 import { notYetAnalyzedHint } from "@/lib/tender-auto-analysis/exclusion-text";
@@ -47,6 +51,8 @@ export type AgentCardPayload = {
   starting?: boolean;
   /** FIX-18：文件提示 */
   packageHint?: null | { kind: "ready" } | { kind: "not_yet_analyzed"; count: number };
+  /** FIX-20b：最近一次分析可以从失败的这一步继续（只对能用卡片发起的人为 true；旧接口没有时按 false） */
+  continuable?: boolean;
 };
 
 /** 卡片与面板上的固定文案 */
@@ -67,6 +73,8 @@ export const AGENT_CARD_TEXT = {
   organizing: "正在整理分析记录…",
   start: "开始 AI 分析",
   restart: "重新分析",
+  /** FIX-20b */
+  continueFromFailed: "从失败的这一步继续",
   cancel: "取消",
 } as const;
 
@@ -112,8 +120,10 @@ export type AgentCardView = {
   tone: CardTone;
   notes: CardNote[];
   showCancel: boolean;
-  /** null = 不显示发起按钮 */
-  startButton: null | { label: string; disabled: boolean; restart: boolean };
+  /** null = 不显示发起按钮；secondary = 与「从失败的这一步继续」同时出现时的「重新分析」（次按钮，FIX-20b） */
+  startButton: null | { label: string; disabled: boolean; restart: boolean; secondary: boolean };
+  /** FIX-20b：「从失败的这一步继续」主按钮；null = 不显示 */
+  continueButton: null | { label: string; disabled: boolean };
   errorLine: string | null;
   footer: { reviewReady: boolean; synthesisNote: string | null; organizing: boolean };
   /** 是否每 8 秒重新读取 */
@@ -187,6 +197,20 @@ export function reduceCardStart(state: CardStartState, event: CardStartEvent): C
   }
 }
 
+/**
+ * 卡片「已经通知过结束」的记号（FIX-20b，design D5）。作业到了不再排队 / 分析中的状态，就通知一次「分析结束」（面板随之刷新），
+ * 同一张作业只通知一次；同一张作业又回到排队 / 分析中（被「从失败的这一步继续」）时清掉记号，这次分析结束时照常再通知。
+ */
+export function reduceTerminalNotify(
+  mark: string | null,
+  job: { jobId: string; status: string } | null | undefined,
+): { mark: string | null; notify: boolean } {
+  if (!job) return { mark, notify: false };
+  if (ACTIVE_JOB_STATUSES.has(job.status)) return { mark: mark === job.jobId ? null : mark, notify: false };
+  if (mark === job.jobId) return { mark, notify: false };
+  return { mark: job.jobId, notify: true };
+}
+
 /** 卡片上的文件提示句（「还没纳入」与面板是 FIX-13 的同一句、同一个 N） */
 export function packageHintText(hint: AgentCardPayload["packageHint"]): string | null {
   if (!hint) return null;
@@ -226,6 +250,7 @@ export function buildAgentCardView(input: AgentCardViewInput): AgentCardView {
     notes: [],
     showCancel: false,
     startButton: null,
+    continueButton: null,
     errorLine: null,
     footer: { reviewReady: false, synthesisNote: null, organizing: false },
     poll: false,
@@ -293,15 +318,21 @@ export function buildAgentCardView(input: AgentCardViewInput): AgentCardView {
   }
 
   let startButton: AgentCardView["startButton"] = null;
+  let continueButton: AgentCardView["continueButton"] = null;
   if (canStart) {
     if (starting) {
-      startButton = { label: AGENT_CARD_TEXT.starting, disabled: true, restart: hasHistory };
+      // 正在启动（含点了继续之后）：只剩一个不可点的「正在启动…」
+      startButton = { label: AGENT_CARD_TEXT.starting, disabled: true, restart: hasHistory, secondary: false };
     } else if (!isActive) {
+      // FIX-20b：可继续时「从失败的这一步继续」为主按钮、「重新分析」为次按钮
+      const canContinue = data.continuable === true && Boolean(job);
       startButton = {
         label: hasHistory ? AGENT_CARD_TEXT.restart : AGENT_CARD_TEXT.start,
         disabled: Boolean(input.busy),
         restart: hasHistory,
+        secondary: canContinue,
       };
+      if (canContinue) continueButton = { label: AGENT_CARD_TEXT.continueFromFailed, disabled: Boolean(input.busy) };
     }
   }
 
@@ -313,6 +344,7 @@ export function buildAgentCardView(input: AgentCardViewInput): AgentCardView {
     // 「取消」的显示条件不变（排队 / 分析中）；正在启动时不显示
     showCancel: isActive && !starting,
     startButton,
+    continueButton,
     errorLine: startError ?? input.actionError ?? null,
     footer: {
       reviewReady: run?.status === "REVIEW_REQUIRED",

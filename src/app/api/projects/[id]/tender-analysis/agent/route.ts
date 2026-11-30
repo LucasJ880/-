@@ -8,6 +8,7 @@ import {
 } from "@/lib/tender-auto-analysis/api-access";
 import {
   cancelTenderWorkforceAnalysis,
+  continueTenderWorkforceAnalysis,
   getTenderWorkforceAnalysisStatus,
   startTenderWorkforceAnalysis,
 } from "@/lib/tender-workforce/trigger-service";
@@ -16,8 +17,10 @@ import {
  * Tender T1B — 一键 AI 分析（Workforce 路径）
  *
  * GET  /api/projects/[id]/tender-analysis/agent    → 状态投影（Project Read）
- * POST /api/projects/[id]/tender-analysis/agent    → start / restart / cancel
+ * POST /api/projects/[id]/tender-analysis/agent    → start / restart / cancel / continue
  *      （Project Write/Manage —— 启动会产生 AI 成本并写分析结果，§9）
+ *      continue（FIX-20b）：从失败的这一步继续，带 jobId；先过 canStart（FIX-18），返回码见
+ *      openspec 规格 tender/analysis-continue-from-failed「继续接口的返回」。
  *
  * 授权复用 #95 同源 tender-analysis 门（requireTenderAnalysisRead/Write
  * → requireProjectReadAccess/WriteAccess），org 恒取自已授权项目。
@@ -81,6 +84,39 @@ export async function POST(
       );
     }
     return NextResponse.json({ cancelled: true, jobId: cancelled.jobId });
+  }
+
+  if (action === "continue") {
+    const jobId = (body.jobId ?? "").trim();
+    if (!jobId) {
+      return NextResponse.json({ error: "缺少 jobId" }, { status: 400 });
+    }
+    try {
+      const continued = await continueTenderWorkforceAnalysis({
+        orgId,
+        projectId,
+        jobId,
+        userId: access.user.id,
+        role: access.user.role,
+      });
+      if (!continued.ok) {
+        switch (continued.code) {
+          case "FEATURE_DISABLED":
+          case "WORKFORCE_DISABLED":
+            return NextResponse.json({ error: continued.error, code: continued.code }, { status: 403 });
+          case "NOT_FOUND":
+            return NextResponse.json({ error: continued.error }, { status: 404 });
+          case "ACTIVE_JOB_EXISTS":
+            // 旧管线在跑 / 等锁超时：与卡片发起此时的返回相同（FIX-18）
+            return NextResponse.json({ error: continued.error, code: continued.code }, { status: 409 });
+          default:
+            return NextResponse.json({ error: continued.error }, { status: 409 });
+        }
+      }
+      return NextResponse.json({ continued: true, jobId: continued.jobId });
+    } catch {
+      return NextResponse.json({ error: "继续失败，请稍后重试" }, { status: 500 });
+    }
   }
 
   if (action !== "start" && action !== "restart") {
