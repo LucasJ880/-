@@ -6,6 +6,7 @@
 |---|---|
 | TASKFLOW | CHAIN-2e（Phase F（续）— 情报串联；CHAIN-2b 报告 §6 第 4 条） |
 | 拍板 | Lucas 2026-11-20「532 统一」；GATE 三问 Evan 2026-11-22 已答（§6） |
+| PR | #556（2026-11-30 合并，合并提交 `ce5cb3bb`）；归档 archive `2026-11-30-finance-view-compare-quote-gate`（归档小 PR 见 TASKFLOW CHAIN-2e 行） |
 | OpenSpec change | `openspec/changes/finance-view-compare-quote-gate/`（`projects/finance-access` 改 1 条、加 5 条；`tender/rfq-compare` 改 1 条、加 3 条；`tender/rfq-tracker` 改 1 条、加 1 条；归档演练 + 9 ~ 3，`--specs --strict` 149 / 149） |
 | 基线 | origin/main `451bb0d3`（含 CHAIN-2b #532）；之后合入 `22a87fb7`（#552 CHAIN-2b 归档、#544 / #553 RFQ-PDF-1），与本 change 只在测试注册脚本上相邻，无冲突；再合入 `f332dd91`（#535 CHAIN-3b 与其归档），同样不重叠 |
 | 开关 | **没有开关，合并即在生产生效**：比价矩阵、AI 报价分析、询价追踪页。报价引擎部分随既有开关 `TENDER_QUOTE_ENGINE_ENABLED`（生产未设，见 `docs/QINGYAN_QUOTE_OPERATIONS_PHASE2_REPORT.md`），开关打开才有人看得到；**打开之前必须先修 legacy 报价接口**（§5「上线前提」） |
