@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireQuoteAccess } from "@/lib/quote-engine/access";
+import { quoteEngineErrorForProject } from "@/lib/bid-page-v2/zh-copy/server";
 import { QuoteEngineError } from "@/lib/quote-engine/service";
 import { createImportFromUpload, IMPORT_MAX_FILE_SIZE, listImports, serializeImport } from "@/lib/quote-engine/import/import-service";
 import { IMPORT_SUPPORTED_EXTENSIONS } from "@/lib/quote-engine/import/contract";
@@ -17,8 +18,8 @@ export const maxDuration = 60;
 
 type Ctx = { params: Promise<{ id: string; quoteId: string }> };
 
-function errorResponse(e: unknown) {
-  if (e instanceof QuoteEngineError) return NextResponse.json({ error: e.message, code: e.code, details: e.details ?? null }, { status: e.status });
+function errorResponse(e: unknown, project?: { orgId: string | null; workDomain: string | null }) {
+  if (e instanceof QuoteEngineError) return NextResponse.json({ error: quoteEngineErrorForProject(project, e.message), code: e.code, details: e.details ?? null }, { status: e.status });
   if (e && typeof e === "object" && "issues" in e) return NextResponse.json({ error: "输入校验失败", code: "VALIDATION", details: (e as { issues: unknown }).issues }, { status: 400 });
   throw e;
 }
@@ -31,7 +32,7 @@ export async function GET(request: NextRequest, ctx: Ctx) {
     const records = await listImports({ quoteId, projectId: id, orgId: access.orgId });
     return NextResponse.json({ imports: records.map((r) => serializeImport(r, { withRows: false })) });
   } catch (e) {
-    return errorResponse(e);
+    return errorResponse(e, access.project);
   }
 }
 
@@ -68,6 +69,6 @@ export async function POST(request: NextRequest, ctx: Ctx) {
     });
     return NextResponse.json({ import: serializeImport(record, { withRows: true }), extractionNotes: extraction?.notes ?? [] }, { status: record.status === "FAILED" ? 422 : 201 });
   } catch (e) {
-    return errorResponse(e);
+    return errorResponse(e, access.project);
   }
 }

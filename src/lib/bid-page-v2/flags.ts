@@ -23,6 +23,11 @@ export function isBidPageV2EnabledForOrgWithEnv(orgId: string | null | undefined
   return allowlist.length === 0 || allowlist.includes(orgId);
 }
 
+/** 只看总开关（不看组织）：没开时调用方可以不读库直接走改版前的样子（BIDPAGE-8 专业模式页的判定用） */
+export function isBidPageV2EnvOn(env: NodeJS.ProcessEnv = process.env): boolean {
+  return envBool(env.TENDER_BID_PAGE_V2_ENABLED);
+}
+
 export function isBidPageV2EnabledForOrg(orgId: string | null | undefined): boolean {
   return isBidPageV2EnabledForOrgWithEnv(orgId, process.env);
 }

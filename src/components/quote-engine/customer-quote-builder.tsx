@@ -10,6 +10,7 @@ import { useCallback, useEffect, useState } from "react";
 import { FileText, Loader2, Wand2 } from "lucide-react";
 import { apiFetch, apiJson } from "@/lib/api-fetch";
 import type { CustomerQuoteView } from "@/lib/quote-engine/customer-view";
+import { BUILDER_HEADER_ZH, BUILDER_SECTION_ZH, BUILDER_TERMS_ZH, BUILDER_ZH } from "@/lib/bid-page-v2/zh-copy/pro-mode";
 
 type Header = Record<string, string | null | undefined>;
 type Terms = { paymentTerms?: string | null; delivery?: string | null; leadTime?: string | null; warranty?: string | null; validity?: string | null; exclusions?: string[]; assumptions?: string[]; notes?: string | null };
@@ -24,7 +25,8 @@ const HEADER_FIELDS: Array<{ key: string; label: string; type?: string }> = [
 const money = (n: number | null | undefined, ccy: string) => (n == null || !Number.isFinite(n) ? "—" : n.toLocaleString("en-CA", { style: "currency", currency: ccy }));
 const amountOf = (l: Line) => (l.amount != null ? l.amount : l.quantity != null && l.unitPrice != null ? Math.round(l.quantity * l.unitPrice * 100) / 100 : 0);
 
-export function CustomerQuoteBuilder({ projectId, quoteId, editable, currency, onChanged }: { projectId: string; quoteId: string; editable: boolean; currency: string; onChanged: () => void }) {
+/** `zh`（BIDPAGE-8）：新页面开关开着时专业模式页的编辑区写中文（预览合计那一行是给客户看的，照旧英文）；不传 = 与改动前逐字相同 */
+export function CustomerQuoteBuilder({ projectId, quoteId, editable, currency, onChanged, zh = false }: { projectId: string; quoteId: string; editable: boolean; currency: string; onChanged: () => void; zh?: boolean }) {
   const [data, setData] = useState<Payload | null>(null);
   const [header, setHeader] = useState<Header>({});
   const [terms, setTerms] = useState<Terms>({});
@@ -65,7 +67,7 @@ export function CustomerQuoteBuilder({ projectId, quoteId, editable, currency, o
     try {
       const res = await apiFetch(`${base}/customer-quote`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ header, terms, lines: lines.map((l, i) => ({ ...l, sortOrder: (i + 1) * 10, amount: amountOf(l) })) }) });
       const json = (await res.json()) as Payload & { error?: string; code?: string; details?: unknown };
-      if (!res.ok) { setMsg(`${json.code ?? ""} ${json.error ?? "保存失败"}${json.details ? "：" + JSON.stringify(json.details).slice(0, 200) : ""}`); return; }
+      if (!res.ok) { setMsg(zh ? `${json.error ?? BUILDER_ZH.saveFailed}${json.details ? "：" + JSON.stringify(json.details).slice(0, 200) : ""}` : `${json.code ?? ""} ${json.error ?? "保存失败"}${json.details ? "：" + JSON.stringify(json.details).slice(0, 200) : ""}`); return; }
       setData(json); setHeader(json.header); setTerms(json.terms); setLines(json.lines); setDraft(null); setMsg("客户报价已保存"); onChanged();
     } finally { setBusy(null); }
   };
@@ -84,7 +86,7 @@ export function CustomerQuoteBuilder({ projectId, quoteId, editable, currency, o
     try {
       const res = await apiFetch(`${base}/pdf`, { method: "POST" });
       const json = (await res.json()) as { document?: { fileUrl: string | null; version: number }; error?: string; code?: string };
-      setMsg(res.ok ? `PDF #${json.document?.version} 已生成` : `${json.code ?? ""} ${json.error ?? "生成失败"}`);
+      setMsg(res.ok ? `PDF #${json.document?.version} 已生成` : zh ? json.error ?? BUILDER_ZH.pdfFailed : `${json.code ?? ""} ${json.error ?? "生成失败"}`);
       await load();
     } finally { setBusy(null); }
   };
@@ -99,9 +101,9 @@ export function CustomerQuoteBuilder({ projectId, quoteId, editable, currency, o
   const pv = data.preview;
   return (
     <div className="space-y-3 rounded-xl border border-border bg-card-bg p-4" data-testid="customer-quote-builder">
-      <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold">Customer Quote · 客户报价（公开行 ≠ 内部成本）</h3>
+      <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold">{zh ? BUILDER_ZH.title : "Customer Quote · 客户报价（公开行 ≠ 内部成本）"}</h3>
         <div className="flex gap-2 text-[11px]">{canEdit ? <button type="button" disabled={busy !== null} onClick={() => void generateDraft()} className="inline-flex items-center gap-1 rounded border border-border px-2 py-1"><Wand2 size={12} />由内部成本生成草稿</button> : null}{canEdit ? <button type="button" disabled={busy !== null} onClick={() => void save()} className="rounded border border-accent bg-accent/10 px-2 py-1 font-medium">保存客户报价</button> : null}<button type="button" disabled={busy !== null || lines.length === 0} onClick={() => void generatePdf()} className="inline-flex items-center gap-1 rounded border border-border px-2 py-1"><FileText size={12} />生成客户报价 PDF</button></div></div>
-      {data.frozen ? <p className="text-[11px] text-muted">报价已冻结（approved/superseded/awarded/cancelled）：客户行 / 抬头 / 条款不可改，修订请创建新版本；PDF 可继续生成。</p> : null}
+      {data.frozen ? <p className="text-[11px] text-muted">{zh ? BUILDER_ZH.frozen : "报价已冻结（approved/superseded/awarded/cancelled）：客户行 / 抬头 / 条款不可改，修订请创建新版本；PDF 可继续生成。"}</p> : null}
       {draft ? (
         <div className="rounded-lg border border-accent/40 bg-accent/5 p-3 text-[11px]" data-testid="customer-draft">
           <div className="flex items-center justify-between"><b>草稿建议（合计 {money(draft.sellingPrice, currency)}）— 必须人工确认</b><div className="flex gap-2"><button type="button" onClick={() => { setLines(draft.lines.map((l) => ({ ...l, amount: l.amount }))); setDraft(null); setMsg("草稿已填入客户行，请检查后保存"); }} className="rounded border border-accent px-2 py-1">采用草稿（替换客户行）</button><button type="button" onClick={() => setDraft(null)} className="rounded border border-border px-2 py-1">放弃</button></div></div>
@@ -109,21 +111,21 @@ export function CustomerQuoteBuilder({ projectId, quoteId, editable, currency, o
           <ul className="mt-1 list-disc pl-4">{draft.lines.map((l, i) => <li key={i}>{l.section ? `[${l.section}] ` : ""}{l.item} — {money(amountOf(l), currency)}</li>)}</ul>
         </div>
       ) : null}
-      <details open className="text-[11px]"><summary className="cursor-pointer font-medium">Quote header（客户 / 项目 / 编号）</summary>
-        <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">{HEADER_FIELDS.map((f) => <label key={f.key} className="text-muted">{f.label}<br /><input type={f.type ?? "text"} disabled={!canEdit} value={header[f.key] ?? ""} onChange={(e) => setHeader((h) => ({ ...h, [f.key]: e.target.value || null }))} className="mt-0.5 w-full rounded border border-border bg-transparent px-2 py-1 text-foreground" /></label>)}</div>
+      <details open className="text-[11px]"><summary className="cursor-pointer font-medium">{zh ? BUILDER_ZH.headerSummary : "Quote header（客户 / 项目 / 编号）"}</summary>
+        <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">{HEADER_FIELDS.map((f) => <label key={f.key} className="text-muted">{zh ? BUILDER_HEADER_ZH[f.key] ?? f.label : f.label}<br /><input type={f.type ?? "text"} disabled={!canEdit} value={header[f.key] ?? ""} onChange={(e) => setHeader((h) => ({ ...h, [f.key]: e.target.value || null }))} className="mt-0.5 w-full rounded border border-border bg-transparent px-2 py-1 text-foreground" /></label>)}</div>
         {canEdit ? <button type="button" onClick={() => setHeader((h) => ({ ...data.defaults.header, preparedBy: data.defaults.terms.preparedBy ?? null, ...Object.fromEntries(Object.entries(h).filter(([, v]) => v)) }))} className="mt-2 rounded border border-border px-2 py-1">填入项目默认值（采购方 / 项目名 / 招标编号）</button> : null}
       </details>
-      <details className="text-[11px]"><summary className="cursor-pointer font-medium">Terms &amp; Conditions（自由文本 + 组织模板）</summary>
+      <details className="text-[11px]">{zh ? <summary className="cursor-pointer font-medium">{BUILDER_ZH.termsSummary}</summary> : <summary className="cursor-pointer font-medium">Terms &amp; Conditions（自由文本 + 组织模板）</summary>}
         <div className="mt-2 grid gap-2 sm:grid-cols-2">
-          {(["paymentTerms", "delivery", "leadTime", "warranty", "validity", "notes"] as const).map((k) => <label key={k} className="text-muted">{k}<br /><textarea disabled={!canEdit} rows={2} value={(terms[k] as string | null | undefined) ?? ""} onChange={(e) => setTerms((t) => ({ ...t, [k]: e.target.value || null }))} className="mt-0.5 w-full rounded border border-border bg-transparent px-2 py-1 text-foreground" /></label>)}
-          <label className="text-muted">exclusions（每行一条）<br /><textarea disabled={!canEdit} rows={3} value={listText(terms.exclusions)} onChange={(e) => setTerms((t) => ({ ...t, exclusions: parseList(e.target.value) }))} className="mt-0.5 w-full rounded border border-border bg-transparent px-2 py-1 text-foreground" /></label>
-          <label className="text-muted">assumptions（每行一条）<br /><textarea disabled={!canEdit} rows={3} value={listText(terms.assumptions)} onChange={(e) => setTerms((t) => ({ ...t, assumptions: parseList(e.target.value) }))} className="mt-0.5 w-full rounded border border-border bg-transparent px-2 py-1 text-foreground" /></label>
+          {(["paymentTerms", "delivery", "leadTime", "warranty", "validity", "notes"] as const).map((k) => <label key={k} className="text-muted">{zh ? BUILDER_TERMS_ZH[k] ?? k : k}<br /><textarea disabled={!canEdit} rows={2} value={(terms[k] as string | null | undefined) ?? ""} onChange={(e) => setTerms((t) => ({ ...t, [k]: e.target.value || null }))} className="mt-0.5 w-full rounded border border-border bg-transparent px-2 py-1 text-foreground" /></label>)}
+          <label className="text-muted">{zh ? BUILDER_ZH.exclusions : "exclusions（每行一条）"}<br /><textarea disabled={!canEdit} rows={3} value={listText(terms.exclusions)} onChange={(e) => setTerms((t) => ({ ...t, exclusions: parseList(e.target.value) }))} className="mt-0.5 w-full rounded border border-border bg-transparent px-2 py-1 text-foreground" /></label>
+          <label className="text-muted">{zh ? BUILDER_ZH.assumptions : "assumptions（每行一条）"}<br /><textarea disabled={!canEdit} rows={3} value={listText(terms.assumptions)} onChange={(e) => setTerms((t) => ({ ...t, assumptions: parseList(e.target.value) }))} className="mt-0.5 w-full rounded border border-border bg-transparent px-2 py-1 text-foreground" /></label>
         </div>
         {canEdit ? <button type="button" onClick={() => setTerms((t) => ({ ...data.defaults.terms, ...Object.fromEntries(Object.entries(t).filter(([, v]) => (Array.isArray(v) ? v.length > 0 : !!v))) }))} className="mt-2 rounded border border-border px-2 py-1">套用组织默认条款</button> : null}
       </details>
       <div className="text-[11px]">
-        <div className="flex items-center justify-between"><span className="font-medium">Customer lines（分组 / Optional / Allowance / Taxable）</span>{canEdit ? <div className="flex gap-1">{["Section A — Base Work", "Section B — Optional", "Section C — Allowances"].map((s) => <button key={s} type="button" onClick={() => addLine(s)} className="rounded border border-border px-2 py-0.5">+ {s.split(" — ")[1]}</button>)}</div> : null}</div>
-        <table className="mt-1 w-full"><thead className="text-muted"><tr><th className="text-left">Section</th><th className="text-left">Item</th><th className="text-left">Description</th><th className="text-right">Qty</th><th>Unit</th><th className="text-right">Unit price</th><th className="text-right">Amount</th><th>Opt</th><th>Allow</th><th>Tax</th><th /></tr></thead>
+        <div className="flex items-center justify-between"><span className="font-medium">{zh ? BUILDER_ZH.linesTitle : "Customer lines（分组 / Optional / Allowance / Taxable）"}</span>{canEdit ? <div className="flex gap-1">{["Section A — Base Work", "Section B — Optional", "Section C — Allowances"].map((s) => <button key={s} type="button" onClick={() => addLine(s)} className="rounded border border-border px-2 py-0.5">+ {zh ? BUILDER_SECTION_ZH[s] ?? s.split(" — ")[1] : s.split(" — ")[1]}</button>)}</div> : null}</div>
+        <table className="mt-1 w-full"><thead className="text-muted">{zh ? <tr><th className="text-left">{BUILDER_ZH.th.section}</th><th className="text-left">{BUILDER_ZH.th.item}</th><th className="text-left">{BUILDER_ZH.th.description}</th><th className="text-right">{BUILDER_ZH.th.qty}</th><th>{BUILDER_ZH.th.unit}</th><th className="text-right">{BUILDER_ZH.th.unitPrice}</th><th className="text-right">{BUILDER_ZH.th.amount}</th><th>{BUILDER_ZH.th.optional}</th><th>{BUILDER_ZH.th.allowance}</th><th>{BUILDER_ZH.th.taxable}</th><th /></tr> : <tr><th className="text-left">Section</th><th className="text-left">Item</th><th className="text-left">Description</th><th className="text-right">Qty</th><th>Unit</th><th className="text-right">Unit price</th><th className="text-right">Amount</th><th>Opt</th><th>Allow</th><th>Tax</th><th /></tr>}</thead>
           <tbody>{lines.map((l, i) => <tr key={l.id ?? `n${i}`} className={`border-t border-border/30 ${l.optional ? "opacity-80" : ""}`}>
             <td><input disabled={!canEdit} value={l.section ?? ""} onChange={(e) => patchLine(i, { section: e.target.value || null })} className="w-32 rounded border border-border bg-transparent px-1 py-0.5 text-foreground" /></td>
             <td><input disabled={!canEdit} value={l.item} onChange={(e) => patchLine(i, { item: e.target.value })} className="w-40 rounded border border-border bg-transparent px-1 py-0.5 text-foreground" /></td>
@@ -146,7 +148,7 @@ export function CustomerQuoteBuilder({ projectId, quoteId, editable, currency, o
           <p className="mt-1 text-[10px] text-muted">抬头：{pv.company.name ?? "（组织报价抬头未配置：运营 → 投标档案）"} → {pv.header.clientCompany ?? "（客户未填）"} · {pv.header.revision} · 税按客户可见应税小计计算</p>
         </div>
       ) : data.leaks.length > 0 ? <p className="text-[11px] text-danger">客户视图泄露自检命中：{data.leaks.join(", ")}</p> : null}
-      {pdfs.length > 0 ? <div className="text-[11px]"><span className="font-medium">客户 PDF（按报价版本绑定，旧版保留）：</span><ul className="mt-1 list-disc pl-4">{pdfs.map((p) => <li key={p.id}>{p.fileUrl ? <a href={p.fileUrl} target="_blank" rel="noreferrer" className="text-accent underline">{p.title}</a> : p.title} · Quote V{p.meta.quoteVersion} · {money(p.meta.total ?? null, p.meta.currency ?? currency)} · {new Date(p.createdAt).toLocaleString("zh-CN")}{p.stale ? "（已被新 PDF 取代）" : ""}</li>)}</ul></div> : null}
+      {pdfs.length > 0 ? <div className="text-[11px]"><span className="font-medium">客户 PDF（按报价版本绑定，旧版保留）：</span><ul className="mt-1 list-disc pl-4">{pdfs.map((p) => <li key={p.id}>{p.fileUrl ? <a href={p.fileUrl} target="_blank" rel="noreferrer" className="text-accent underline">{p.title}</a> : p.title}{zh ? ` · ${BUILDER_ZH.pdfQuoteVersion(p.meta.quoteVersion)} · ` : <> · Quote V{p.meta.quoteVersion} · </>}{money(p.meta.total ?? null, p.meta.currency ?? currency)} · {new Date(p.createdAt).toLocaleString("zh-CN")}{p.stale ? "（已被新 PDF 取代）" : ""}</li>)}</ul></div> : null}
       {msg ? <p className="text-[11px] text-muted">{msg}</p> : null}
       {busy ? <p className="text-[11px] text-muted"><Loader2 size={12} className="inline animate-spin" /> 处理中…</p> : null}
     </div>

@@ -1,0 +1,154 @@
+/**
+ * BIDPAGE-8 专业模式报价页五块的中文模式（openspec change bid-page-zh-copy，spec tender/bid-page-chinese-ui
+ * 「专业模式报价页按组织开关写中文」「给客户的报价单保留英文」「旧英文行说明的中文兜底」「开关关着时逐字不变」）
+ *
+ * 运行：npx tsx src/components/quote-engine/__tests__/pro-mode-zh.test.tsx
+ *
+ * 开关关（不传 zh）怎么证（design D10）：五块都在挂载后才取数，静态渲染只看得到第一屏，所以
+ *  1) 源码关投影：把 `zh ? 甲 : 乙` 换成「乙」、去掉中文标记的接线，按 React 语义规整后与 main 源码逐个结构相同
+ *     （指纹在 main be7f6ebb 上用 `zh-scan.ts` 的 offFingerprint 录下）；
+ *  2) 第一屏静态渲染与 main 上录下的 sha256 相同；
+ *  3) 浏览器对比见报告 §3。
+ */
+import * as React from "react";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { renderToStaticMarkup } from "react-dom/server";
+import ts from "typescript";
+import { CostImportPanel } from "../cost-import-panel";
+import { CustomerQuoteBuilder } from "../customer-quote-builder";
+import { PricingControlCenter } from "../pricing-control-center";
+import { APPENDIX_A_LEFT, collectUiStrings, englishLeftover, offFingerprint, parseTsx } from "@/lib/bid-page-v2/__tests__/zh-scan";
+import { PCC_ZH } from "@/lib/bid-page-v2/zh-copy/pro-mode";
+
+void React;
+let pass = 0;
+let fail = 0;
+function ok(cond: boolean, name: string, detail?: unknown) {
+  if (cond) { pass++; console.log(`  ✓ ${name}`); }
+  else { fail++; console.error(`  ✗ ${name}`, detail !== undefined ? JSON.stringify(detail).slice(0, 1500) : ""); }
+}
+const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+const DIR = "src/components/quote-engine";
+const read = (f: string) => readFileSync(`${DIR}/${f}`, "utf8");
+
+/** main be7f6ebb 上录下的关投影指纹（五个文件改动前） */
+const MAIN_OFF: Record<string, string> = {
+  "pricing-control-center.tsx": "6b4f7cbfe5c75ea20dfbea1cc937e75ce45338136c538073b083e806d50ffc78",
+  "cost-import-panel.tsx": "2133ab89b9bc2d1aaa4f0d14abc1134e76cfbc0314abff61e3b980c708c3b48b",
+  "customer-quote-builder.tsx": "5e26d0cdd208b82b442e2fa1bcb6c533c67c3e7b4c21ea90114c937287d78cae",
+  "tender-our-bid.tsx": "2e550505ef419c7cdbdc73030338f53ecb5c73981ef9234c573bbb9aba9241d4",
+  "award-project-panel.tsx": "9b9c9a6585f3c9118bcff971b7dd067d83f84bf4bc2c7efbd5d92db783c53d20",
+};
+/** main be7f6ebb 上录下的第一屏静态渲染 sha256 */
+const MAIN_RENDER = {
+  pcc: "485e2214fb2c7d9734d1d5cac728abf5bcb5089b7ddc07585226c38810e6bde2",
+  importEditable: "bf25ca6c77ba5a51a0409105af882aa0da867eee8c619cfe635613f7e6791dcd",
+  importReadOnly: "01db101434c9cc03aea3f3c01650efee1574566d42eca17d873171ceb1d95950",
+  builder: "da8eb2e342d6cc704d6974e094abd5c1064ee960c56a9e55436fb35a6ad1723e",
+};
+
+console.log("━━━ 1. 开关关：源码关投影与 main 相同 ━━━");
+for (const [f, main] of Object.entries(MAIN_OFF)) {
+  ok(offFingerprint(f, read(f)) === main, `${f}：不传 zh 时与 main 逐个结构相同`);
+}
+{
+  // 投影确实敏感：改原文一个字就对不上；只改中文那一边不影响
+  const src = read("pricing-control-center.tsx");
+  const mutOff = src.replace('"Pricing（定价口径必须显式）"', '"Pricing（定价口径须显式）"');
+  const mutOn = src.replace("PCC_ZH.pricingTitle", "PCC_ZH.costBuilderTitle");
+  ok(mutOff !== src && offFingerprint("x.tsx", mutOff) !== MAIN_OFF["pricing-control-center.tsx"], "（自检）原文改一个字：指纹变了");
+  ok(mutOn !== src && offFingerprint("x.tsx", mutOn) === MAIN_OFF["pricing-control-center.tsx"], "（自检）只改中文那一边：指纹不变");
+  const mutAttr = src.replace(' zh={zh} />\n\n          <div className="rounded-xl border border-border bg-card-bg p-4" data-testid="cost-builder">', ' zh />\n\n          <div className="rounded-xl border border-border bg-card-bg p-4" data-testid="cost-builder">');
+  ok(mutAttr !== src && offFingerprint("x.tsx", mutAttr) === MAIN_OFF["pricing-control-center.tsx"], "（自检）给子组件的中文标记在关投影里去掉");
+  const mutExtra = src.replace("{msg ? <p className=\"text-[11px] text-muted\">{msg}</p> : null}", "{msg ? <p className=\"text-[11px] text-muted\">{msg}</p> : null}{\"多出来的\"}");
+  ok(mutExtra !== src && offFingerprint("x.tsx", mutExtra) !== MAIN_OFF["pricing-control-center.tsx"], "（自检）多写一句不在 zh 分支里的字：指纹变了");
+}
+{
+  // 组件里 zh 只出现在四种地方：条件 `zh ? … : …` 的判断、参数 `zh = false`、属性类型 `zh?: boolean`、传给子组件 `zh={zh}`
+  for (const f of Object.keys(MAIN_OFF)) {
+    const sf = parseTsx(f, read(f));
+    const bad: string[] = [];
+    const visit = (n: ts.Node) => {
+      if (ts.isIdentifier(n) && n.text === "zh") {
+        const p = n.parent;
+        const okUse =
+          (ts.isConditionalExpression(p) && p.condition === n) ||
+          (ts.isBindingElement(p) && p.name === n && !!p.initializer && p.initializer.kind === ts.SyntaxKind.FalseKeyword) ||
+          (ts.isPropertySignature(p) && p.name === n && !!p.questionToken) ||
+          (ts.isJsxAttribute(p) && p.name === n) ||
+          (ts.isJsxExpression(p) && ts.isJsxAttribute(p.parent) && ts.isIdentifier(p.parent.name) && p.parent.name.text === "zh");
+        if (!okUse) bad.push(`${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}`);
+      }
+      ts.forEachChild(n, visit);
+    };
+    visit(sf);
+    ok(bad.length === 0, `${f}：zh 只用作条件判断、默认 false 的参数、可选属性、往下传`, bad);
+  }
+}
+
+console.log("\n━━━ 2. 开关关：第一屏静态渲染与 main 相同 ━━━");
+{
+  const r = {
+    pcc: renderToStaticMarkup(<PricingControlCenter projectId="p1" quoteId="q1" />),
+    importEditable: renderToStaticMarkup(<CostImportPanel projectId="p1" quoteId="q1" editable currency="CAD" onApplied={() => {}} />),
+    importReadOnly: renderToStaticMarkup(<CostImportPanel projectId="p1" quoteId="q1" editable={false} currency="CAD" onApplied={() => {}} />),
+    builder: renderToStaticMarkup(<CustomerQuoteBuilder projectId="p1" quoteId="q1" editable currency="CAD" onChanged={() => {}} />),
+  };
+  for (const k of Object.keys(MAIN_RENDER) as Array<keyof typeof MAIN_RENDER>) ok(sha(r[k]) === MAIN_RENDER[k], `${k}：不传 zh 的第一屏与 main 相同`);
+  const zhImport = renderToStaticMarkup(<CostImportPanel projectId="p1" quoteId="q1" editable currency="CAD" onApplied={() => {}} zh />);
+  const text = zhImport.replace(/<[^>]+>/g, " ");
+  ok(zhImport.includes("导入成本 · 来源文件") && !zhImport.includes("Source Documents") && !zhImport.includes("Upload →") && zhImport.includes("人民币（CNY）（明确选定）"), "传 zh：导入成本的第一屏是中文，币种写「人民币（CNY）」", text.slice(0, 300));
+  ok(text.split(/\s{2,}/).every((t) => englishLeftover(t) === null), "传 zh：导入成本第一屏的文字没有英文界面词", text.split(/\s{2,}/).filter((t) => englishLeftover(t) !== null));
+}
+
+console.log("\n━━━ 3. 开关开：界面文字里没有英文与附录 A 左列 ━━━");
+{
+  const scans: Array<[string, Parameters<typeof collectUiStrings>[2]]> = [
+    ["pricing-control-center.tsx", { skip: ["CustomerPreviewTable"] }],
+    ["cost-import-panel.tsx", {}],
+    ["customer-quote-builder.tsx", { skipTestIds: ["customer-preview-totals"] }],
+    ["tender-our-bid.tsx", { only: ["TenderBidPanel"] }],
+    ["award-project-panel.tsx", {}],
+  ];
+  for (const [f, o] of scans) {
+    const ui = collectUiStrings(f, read(f), o);
+    const bad = ui.filter((u) => englishLeftover(u.text, { codeOk: u.codeOk }) !== null || APPENDIX_A_LEFT.some((w) => new RegExp(`\\b${w}\\b`).test(u.text)));
+    ok(ui.length > 0 && bad.length === 0, `${f}：开投影的界面文字（${ui.length} 句）没有英文界面词`, bad.map((b) => `${f}:${b.line} [${b.where}] ${b.text}`));
+  }
+  // 守卫自己会抓：往开投影里写进英文
+  const planted = read("award-project-panel.tsx").replace("{zh ? AWARD_ZH.title :", '{zh ? "Pricing Method" :');
+  const caught = collectUiStrings("award-project-panel.tsx", planted).filter((u) => englishLeftover(u.text) !== null);
+  ok(caught.length === 1 && caught[0].text === "Pricing Method" && caught[0].line > 0, "（自检）在中文那一边写进「Pricing Method」：被抓到并指出行号", caught);
+}
+
+console.log("\n━━━ 4. 给客户的报价单保留英文；旧行说明的中文兜底 ━━━");
+{
+  const pcc = read("pricing-control-center.tsx");
+  const tStart = pcc.indexOf("function CustomerPreviewTable");
+  const table = pcc.slice(tStart, pcc.indexOf("\n}\n", tStart) + 2);
+  ok(!/\bzh\b/.test(table) && ["Item", "Description", "Qty", "Unit", "Unit Price", "Amount", "Subtotal", "Total", "（Optional）", "（Allowance）", ">HST<", ">GST<", ">PST<"].every((w) => table.includes(w)), "客户预览表：没有中文分支，表头、可选 / 暂列标记、小计、税名、合计照旧英文");
+  ok(PCC_ZH.customerPreviewTitle === "给客户的报价单预览（只含公开字段；没有成本、佣金、利润）" && (pcc.match(/\{zh \? PCC_ZH\.customerPreviewTitle : "Customer Quote Preview（仅公开字段；无成本\/佣金\/利润）"\}/g) ?? []).length === 2, "预览外面的标题写中文（两处：整页客户视图与内部的预览切换）");
+  const cqb = read("customer-quote-builder.tsx");
+  const totals = cqb.slice(cqb.indexOf('data-testid="customer-preview-totals"'), cqb.indexOf("</div>", cqb.indexOf('data-testid="customer-preview-totals"')));
+  ok(!/\bzh\b/.test(totals) && ["Subtotal", "Taxable", "Total"].every((w) => totals.includes(w)), "给客户的报价单编辑区下面的合计一行：照旧英文（客户看的）");
+  ok(/\{zh \? <span className="shrink-0 text-\[10px\] text-muted" data-testid="cost-line-category-zh">\{COST_CATEGORY_LABELS_ZH\[l\.category\] \?\? l\.category\}<\/span> : null\}/.test(pcc), "中文模式下成本明细每行多一个中文类别名");
+  ok(/<input disabled=\{!editable\} value=\{l\.description\} onChange=\{\(e\) => updateLine\(l\.id, \{ description: e\.target\.value \}\)\}/.test(pcc) && !/description: zh/.test(pcc), "行说明照旧是输入框里的原文，不按中文模式改写（保存时不会写回中文）");
+}
+
+console.log("\n━━━ 5. 专业模式页的判定 ━━━");
+{
+  const page = readFileSync("src/app/(main)/projects/[id]/quote-engine/[quoteId]/page.tsx", "utf8");
+  const server = readFileSync("src/lib/bid-page-v2/zh-copy/server.ts", "utf8");
+  const fn = server.slice(server.indexOf("export async function resolveProModeZh"));
+  ok(/const zh = await resolveProModeZh\(id\);/.test(page) && fn.indexOf("if (!isBidPageV2EnvOn()) return false;") > 0 && fn.indexOf("if (!isBidPageV2EnvOn()) return false;") < fn.indexOf("db.project"), "page.tsx 调 resolveProModeZh；开关没设时先返回、不读库");
+  const pccSrc = read("pricing-control-center.tsx");
+  ok(["CostImportPanel", "CustomerQuoteBuilder", "TenderBidPanel", "AwardProjectPanel"].every((c) => new RegExp(`<${c} [^\\n]*zh=\\{zh\\} />`).test(pccSrc)), "报价测算把中文标记往下传给四个子块");
+  const bid = read("tender-our-bid.tsx");
+  const cStart = bid.indexOf("export function TenderOurBidCard");
+  const card = bid.slice(cStart, bid.indexOf("\n}\n", cStart) + 2);
+  ok(!/\bzh\b/.test(card) && card.includes("Our Bid · 我方报价"), "TenderOurBidCard（改版前页面与工作台用）不改");
+}
+
+console.log(`\n${pass} 通过，${fail} 失败`);
+if (fail > 0) process.exit(1);

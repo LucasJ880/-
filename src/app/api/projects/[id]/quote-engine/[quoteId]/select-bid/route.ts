@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireQuoteAccess } from "@/lib/quote-engine/access";
+import { quoteEngineErrorForProject } from "@/lib/bid-page-v2/zh-copy/server";
 import { QuoteEngineError } from "@/lib/quote-engine/service";
 import { selectQuoteAsTenderBid } from "@/lib/quote-engine/tender-bid";
 
@@ -13,7 +14,7 @@ export async function POST(request: NextRequest, ctx: { params: Promise<{ id: st
     const bid = await selectQuoteAsTenderBid({ projectId: id, quoteId, orgId: access.orgId, userId: access.user.id, reason: body.reason ?? null });
     return NextResponse.json({ bid });
   } catch (e) {
-    if (e instanceof QuoteEngineError) return NextResponse.json({ error: e.message, code: e.code, details: e.details ?? null }, { status: e.status });
+    if (e instanceof QuoteEngineError) return NextResponse.json({ error: quoteEngineErrorForProject(access.project, e.message), code: e.code, details: e.details ?? null }, { status: e.status });
     throw e;
   }
 }

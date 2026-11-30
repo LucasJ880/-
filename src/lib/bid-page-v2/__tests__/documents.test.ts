@@ -269,7 +269,11 @@ async function main() {
   {
     const src = read("src/lib/bid-page-v2/documents/contract.ts");
     const imports = [...src.matchAll(/^import .* from "([^"]+)";$/gm)].map((m) => m[1]);
-    ok(imports.join() === "@/lib/bid-workflow/pdf-doc-types,@/lib/projects/generate/legacy-doc-filter,@/lib/bid-page-v2/quote-line/contract" && /^import type \{ ExportAvailability \}/m.test(src), "只引停用类型表、乱码件判定（都是纯函数、没有引用）与一个类型：能进浏览器", imports);
+    ok(imports.join() === "@/lib/bid-workflow/pdf-doc-types,@/lib/projects/generate/legacy-doc-filter,@/lib/bid-page-v2/quote-line/contract,@/lib/bid-page-v2/zh-copy/rewrite" && /^import type \{ ExportAvailability \}/m.test(src), "只引停用类型表、乱码件判定（都是纯函数、没有引用）、一个类型与 No-Go 改写（BIDPAGE-8 挪到 zh-copy 共用）：能进浏览器", imports);
+    const rw = read("src/lib/bid-page-v2/zh-copy/rewrite.ts");
+    const rwImports = [...rw.matchAll(/^import .* from "([^"]+)";$/gm)].map((m) => m[1]);
+    const lb = read("src/lib/bid-page-v2/zh-copy/labels.ts");
+    ok(rwImports.join() === "./labels" && [...lb.matchAll(/^import (type )?.* from "([^"]+)";$/gm)].every((m) => m[1] === "type ") && [...lb.matchAll(/^export \{[^}]*\} from "([^"]+)";$/gm)].map((m) => m[1]).join() === "../quote-line/contract", "No-Go 改写所在的模块只引中文标签表；标签表只引类型、转出 quote-line/contract 的币种写法（② 的前端本来就在用）：能进浏览器", rwImports);
     ok(!/^import /m.test(read("src/lib/projects/generate/legacy-doc-filter.ts")) && !/^import /m.test(read("src/lib/bid-workflow/pdf-doc-types.ts")), "那两个模块自己不引任何东西");
     ok(!/server-only|@\/lib\/db|node:/.test(stripComments(src)), "不引服务端模块");
     // 新接口：开关 / 名单 / 招投标项目的 404 在读任何生成记录、算金额门之前（审查交叉验证 M04：隔离库测试抓不到「先读后判」）

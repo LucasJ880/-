@@ -31,6 +31,7 @@ import {
   type TierPayload,
 } from "./contract";
 import { defaultEngineConfig, templateStandingOfferLines, templateSupplyInstallLines, templateSupplyOnlyLines } from "./templates";
+import { QUOTE_TYPE_LABELS_ZH } from "@/lib/bid-page-v2/zh-copy/labels";
 
 export const QUOTE_AUDIT_ACTIONS = {
   QUOTE_CREATED: "quote_created",
@@ -133,12 +134,14 @@ export async function nextQuoteNumber(orgId: string, projectId: string): Promise
   return `Q-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}-${projectId.slice(-4).toUpperCase()}`;
 }
 
-export async function createEngineQuote(input: { projectId: string; orgId: string; userId: string; quoteType: string; name?: string | null; currency?: string; seedTemplate?: boolean; demo?: "A" | "B" | null }): Promise<QuoteRecord> {
+/** `templateZh`（BIDPAGE-8）：只有新页面的新建传 true，模板行说明写中文；不传 = 与改动前相同 */
+export async function createEngineQuote(input: { projectId: string; orgId: string; userId: string; quoteType: string; name?: string | null; currency?: string; seedTemplate?: boolean; demo?: "A" | "B" | null; templateZh?: boolean }): Promise<QuoteRecord> {
   if (!(QUOTE_TYPES as readonly string[]).includes(input.quoteType)) throw new QuoteEngineError("INVALID_QUOTE_TYPE", "无效报价类型");
   // 引擎报价版本按谱系（V1/V2/V3），新谱系恒 v1；legacy 报价（旧 POST 路由）仍按项目计数，不受影响
   const existing = 0;
   const engine = defaultEngineConfig(input.quoteType);
-    let lines = input.seedTemplate === false ? [] : input.quoteType === "STANDING_OFFER" ? templateStandingOfferLines() : input.quoteType === "PROJECT_SUPPLY_INSTALL" ? templateSupplyInstallLines() : input.quoteType === "SUPPLY_ONLY" ? templateSupplyOnlyLines() : [];
+  const tpl = input.templateZh ? { zh: true } : undefined;
+    let lines = input.seedTemplate === false ? [] : input.quoteType === "STANDING_OFFER" ? templateStandingOfferLines(tpl) : input.quoteType === "PROJECT_SUPPLY_INSTALL" ? templateSupplyInstallLines(tpl) : input.quoteType === "SUPPLY_ONLY" ? templateSupplyOnlyLines(tpl) : [];
   let pricing: { method: string; rate: number | null } = ["PROJECT_SUPPLY_INSTALL", "SUPPLY_ONLY"].includes(input.quoteType) ? { method: "MARGIN_ON_REVENUE", rate: null } : { method: "MARKUP_ON_COST", rate: null };
   let tiers: Omit<TierPayload, "id">[] = [];
   let engineFinal: EngineConfig = engine;
@@ -156,7 +159,7 @@ export async function createEngineQuote(input: { projectId: string; orgId: strin
       quoteNumber: await nextQuoteNumber(input.orgId, input.projectId),
       name: input.name ?? null,
       version: existing + 1,
-      title: input.name ?? `${input.quoteType} v${existing + 1}`,
+      title: input.name ?? (input.templateZh ? `${QUOTE_TYPE_LABELS_ZH[input.quoteType] ?? input.quoteType} v${existing + 1}` : `${input.quoteType} v${existing + 1}`),
       currency: input.currency ?? "CAD",
       status: "draft",
       pricingMethod: pricing.method,

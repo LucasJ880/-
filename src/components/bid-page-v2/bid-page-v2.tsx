@@ -14,11 +14,15 @@
  * - 打开时展开哪个分区：地址里的 #位置 落在哪个分区就展开哪个（优先）；否则展开「下一步」指向的那个。
  * - 「下一步」按钮只导航：展开分区并滚过去，或切到「招标要求」页签。不起草、不批准、不发送、不保存、不生成。
  * - 不放国内供应商简报面板（去向以 #544 为准）。
+ * - 旧版报价单（BIDPAGE-8，判断点 4）：不再折叠挂在 ② 下面；项目有旧报价单时（汇总接口的 viewer.hasLegacyQuotes）「更多」里多一项
+ *   「旧版报价单」，点开是同一个 `ProjectQuoteSection`（抽屉里，打开时才挂）；没有时不出现。只给看得到金额的人（「更多」本来就只给他们）。
  */
 import { useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, ChevronDown, Compass, History, Lock, MoreHorizontal } from "lucide-react";
+import { ArrowRight, ChevronDown, Compass, FileText, History, Lock, MoreHorizontal } from "lucide-react";
 import { VersionHistoryDrawer } from "@/components/project-detail/version-history-drawer";
+import { BodyPortal } from "@/components/project-detail/project-utility-drawers";
+import { Drawer } from "@/components/ui/drawer";
 import { ProjectQuoteSection } from "@/components/quote/project-quote-section";
 import type { BidTab } from "@/components/project-detail/tabs/bid-tab";
 import { BID_PAGE_SECTIONS, BID_PAGE_SECTION_TITLES_ZH, type BidPageSection, type BidPageTarget, type BidPageView } from "@/lib/bid-page-v2/next-step";
@@ -39,6 +43,9 @@ export type BidPageV2Props = ComponentProps<typeof BidTab> & { view: BidPageView
 export const QUOTE_AMOUNTS_HIDDEN_ZH = "报价的金额与成本只给项目负责人和有财务查看权的同事看。要做报价或查看金额，请找他们。";
 export const DOCUMENTS_NO_EDIT_ZH = DOCUMENTS_TEXT.noPermission;
 
+/** 「更多」里的旧版报价单（附录 A：legacy 报价单 → 旧版报价单） */
+export const LEGACY_QUOTES_ZH = { menu: "旧版报价单", title: "旧版报价单", note: "改版前的外贸标准报价，只在这里查看与修改。" } as const;
+
 /** 打开时展开哪个：#位置 落在某个分区 → 它；否则「下一步」指向的那个 */
 export function initialOpenSection(hash: string | null | undefined, view: BidPageView): BidPageSection {
   return sectionForAnchor(hash) ?? view.expanded;
@@ -54,6 +61,9 @@ export function BidPageV2({ projectId, orgId, canManage, view, onRefresh }: BidP
   const showAmounts = view.viewer.canViewAmounts;
   // ② 报来的价格表导出状态，③ 用同一份（BIDPAGE-7 design D5）；看不到金额的人不挂 ②，③ 也不看它
   const [priceExport, setPriceExport] = useState<PriceExportState>({ kind: "loading" });
+  // BIDPAGE-8：项目有旧报价单时汇总接口给 viewer.hasLegacyQuotes（只给看得到金额的人算），「更多」里才列「旧版报价单」
+  const hasLegacyQuotes = showAmounts && view.viewer.hasLegacyQuotes === true;
+  const [legacyOpen, setLegacyOpen] = useState(false);
 
   // 「下一步」换了指向（如回到页面时刷新了状态），人还没自己开合过、地址里也没有 #位置 → 跟着展开
   useEffect(() => {
@@ -133,12 +143,6 @@ export function BidPageV2({ projectId, orgId, canManage, view, onRefresh }: BidP
         <div id="bid-quote-area" className="scroll-mt-4">
           <QuoteStep projectId={projectId} onBidChanged={onBidChanged} onExportChange={setPriceExport} />
         </div>
-        <details className="rounded-xl border border-border/60 bg-card-bg/60" data-testid="bid-page-legacy-quote">
-          <summary className="cursor-pointer px-4 py-2 text-xs text-muted">旧版报价单（外贸标准报价，点开查看）</summary>
-          <div className="px-1 pb-2">
-            <ProjectQuoteSection projectId={projectId} />
-          </div>
-        </details>
       </div>
     ) : (
       // 位置照样留着，项目页「下一步」卡跳过来落在这句说明上
@@ -163,7 +167,7 @@ export function BidPageV2({ projectId, orgId, canManage, view, onRefresh }: BidP
       {/* 「更多」里的版本历史会带出报价金额与毛利率（旧接口）：只给看得到金额的人 */}
       {showAmounts ? (
         <div className="flex items-center justify-end">
-          <MoreMenu onOpenVersions={() => setVersionsOpen(true)} />
+          <MoreMenu onOpenVersions={() => setVersionsOpen(true)} onOpenLegacyQuotes={hasLegacyQuotes ? () => setLegacyOpen(true) : undefined} />
         </div>
       ) : null}
 
@@ -176,7 +180,22 @@ export function BidPageV2({ projectId, orgId, canManage, view, onRefresh }: BidP
       ))}
 
       {showAmounts ? <VersionHistoryDrawer projectId={projectId} open={versionsOpen} onClose={() => setVersionsOpen(false)} /> : null}
+      {hasLegacyQuotes ? <LegacyQuotesDrawer projectId={projectId} open={legacyOpen} onClose={() => setLegacyOpen(false)} /> : null}
     </div>
+  );
+}
+
+/** 「更多」→「旧版报价单」：改版前的报价单区块原样放进抽屉（打开时才挂，取数照旧走它自己的接口） */
+function LegacyQuotesDrawer({ projectId, open, onClose }: { projectId: string; open: boolean; onClose: () => void }) {
+  return (
+    <BodyPortal>
+      <Drawer open={open} onClose={onClose} title={LEGACY_QUOTES_ZH.title} width="w-[720px]">
+        <div className="space-y-3 p-4" data-testid="bid-page-legacy-quote">
+          <p className="text-xs text-muted">{LEGACY_QUOTES_ZH.note}</p>
+          {open ? <ProjectQuoteSection projectId={projectId} /> : null}
+        </div>
+      </Drawer>
+    </BodyPortal>
   );
 }
 
@@ -202,8 +221,8 @@ function openOnly(section: BidPageSection): Record<BidPageSection, boolean> {
   return { sourcing: section === "sourcing", quote: section === "quote", documents: section === "documents" };
 }
 
-/** 右上角「更多」：目前只有「版本历史」 */
-export function MoreMenu({ onOpenVersions, initialOpen = false }: { onOpenVersions: () => void; initialOpen?: boolean }) {
+/** 右上角「更多」：「版本历史」；项目有旧报价单时（给了 onOpenLegacyQuotes）多一项「旧版报价单」 */
+export function MoreMenu({ onOpenVersions, onOpenLegacyQuotes, initialOpen = false }: { onOpenVersions: () => void; onOpenLegacyQuotes?: () => void; initialOpen?: boolean }) {
   const [open, setOpen] = useState(initialOpen);
   const ref = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -249,6 +268,21 @@ export function MoreMenu({ onOpenVersions, initialOpen = false }: { onOpenVersio
             <History size={12} />
             版本历史
           </button>
+          {onOpenLegacyQuotes ? (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                onOpenLegacyQuotes();
+              }}
+              className="flex w-full items-center gap-1.5 rounded-md px-2.5 py-1.5 text-left text-xs text-foreground hover:bg-accent-soft"
+              data-testid="open-legacy-quotes"
+            >
+              <FileText size={12} />
+              {LEGACY_QUOTES_ZH.menu}
+            </button>
+          ) : null}
         </div>
       )}
     </div>

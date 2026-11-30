@@ -8,6 +8,7 @@
 import { RETIRED_PROJECT_PDF_DOC_TYPES, type ProjectPdfDocType } from "@/lib/bid-workflow/pdf-doc-types";
 import { isLegacyGarbledGeneratedDoc } from "@/lib/projects/generate/legacy-doc-filter";
 import type { ExportAvailability } from "@/lib/bid-page-v2/quote-line/contract";
+import { noGoZh as noGoZhRewrite } from "@/lib/bid-page-v2/zh-copy/rewrite";
 
 /* ---------------------------------- 分组与七行 ---------------------------------- */
 
@@ -255,11 +256,10 @@ export function generateErrorZh(status: number | null, body: unknown): string {
   return DOCUMENTS_TEXT.genericError;
 }
 
-/** 起草接口给的「投标决定是不投（No-Go，日期定的）…」在新页面上不写「No-Go」（共用的说法不改，只在 ③ 改写） */
+/** 起草接口给的「投标决定是不投（No-Go，日期定的）…」在新页面上不写「No-Go」（共用的说法不改，只在 ③ 改写；规则与询价入口共用，BIDPAGE-8 挪到 zh-copy） */
 export function bidDraftGatesZh<T extends { noGoZh: string | null; pendingAnalysisZh: string | null }>(gates: T | undefined): T | undefined {
   if (!gates?.noGoZh) return gates;
-  const noGoZh = gates.noGoZh.replace(/（No-Go，\s*/g, "（").replace(/（No-Go）/g, "").replace(/No-Go/g, "不投");
-  return { ...gates, noGoZh };
+  return { ...gates, noGoZh: noGoZhRewrite(gates.noGoZh) };
 }
 
 /** 成功响应里带回的提醒（RFQ-PDF-2 会加 `notices`）：是一组字符串才写，空的去掉；不是就没有 */

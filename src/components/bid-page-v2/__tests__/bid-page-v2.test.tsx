@@ -217,6 +217,12 @@ async function entryFlow() {
   const shown = render(<BidPageV2 projectId="p1" orgId="o1" canManage view={decideBidPageNextStep(facts({ canViewAmounts: true }))} />);
   const hidden = render(<BidPageV2 projectId="p1" orgId="o1" canManage view={decideBidPageNextStep(facts({ canViewAmounts: false }))} />);
   for (const [name, h] of legacyPieces) {
+    if (name === "报价区") {
+      // BIDPAGE-8：旧版报价单（报价区第一次渲染就是它）不再挂在 ② 下面，挪进「更多」的抽屉、打开时才挂
+      const shownLegacy = render(<BidPageV2 projectId="p1" orgId="o1" canManage view={{ ...decideBidPageNextStep(facts({ canViewAmounts: true })), viewer: { canViewAmounts: true, quoteAvailable: true, canGenerate: true, hasLegacyQuotes: true } }} />);
+      ok(!shown.includes(h) && !hidden.includes(h) && !shownLegacy.includes(h), "旧版报价单不再直接挂在新页面上（有旧报价单时也只在「更多」里打开）");
+      continue;
+    }
     ok(shown.includes(h), `看得到金额：新页面挂着${name}`);
     ok(!hidden.includes(h), `看不到金额：新页面不挂${name}`);
   }
@@ -233,7 +239,10 @@ async function entryFlow() {
   const qElse = pageSrc.indexOf(") : (", qStart);
   const qEnd = pageSrc.indexOf("documents:", qElse);
   const yes = pageSrc.slice(qStart, qElse), no = pageSrc.slice(qElse, qEnd);
-  ok(/<QuoteStep projectId=\{projectId\} onBidChanged=\{onBidChanged\} onExportChange=\{setPriceExport\} \/>/.test(yes) && /<ProjectQuoteSection\b/.test(yes), "② 看得到金额的一支：报价区（含我方报价一行，定了以后刷新汇总）、旧版报价单");
+  ok(/<QuoteStep projectId=\{projectId\} onBidChanged=\{onBidChanged\} onExportChange=\{setPriceExport\} \/>/.test(yes) && !/<ProjectQuoteSection\b|bid-page-legacy-quote/.test(yes), "② 看得到金额的一支：报价区（含我方报价一行，定了以后刷新汇总）；旧版报价单不再挂在 ② 下面（BIDPAGE-8 挪进「更多」）");
+  // BIDPAGE-8：旧版报价单在「更多」里，只给看得到金额的人、只在项目有旧报价单时挂
+  ok(/const hasLegacyQuotes = showAmounts && view\.viewer\.hasLegacyQuotes === true;/.test(pageSrc) && /\{hasLegacyQuotes \? <LegacyQuotesDrawer projectId=\{projectId\}/.test(pageSrc) && /function LegacyQuotesDrawer[\s\S]*\{open \? <ProjectQuoteSection projectId=\{projectId\} \/> : null\}/.test(pageSrc), "旧版报价单的抽屉：看得到金额且汇总说有旧报价单时才挂，打开时才挂同一个 ProjectQuoteSection");
+  ok(/onOpenLegacyQuotes=\{hasLegacyQuotes \? \(\) => setLegacyOpen\(true\) : undefined\}/.test(pageSrc), "没有旧报价单时「更多」不给这一项");
   ok(!/<TenderOurBidCard\b|<QuoteStep\b|<ProjectQuoteSection\b/.test(no) && /QUOTE_AMOUNTS_HIDDEN_ZH/.test(no) && /id="bid-quote-area"/.test(no), "② 看不到金额的一支：只有说明和位置，没有这些组件", no);
   ok((pageSrc.match(/<QuoteStep\b/g) ?? []).length === 1 && (pageSrc.match(/<ProjectQuoteSection\b/g) ?? []).length === 1 && (pageSrc.match(/<SourcingStep\b/g) ?? []).length === 1 && (stepSrc.match(/<ProjectInquirySection\b/g) ?? []).length === 1 && (stepSrc.match(/<SourcingSuggestionsCard\b/g) ?? []).length === 1, "这几个组件在新页面里各只出现一次（没有别处绕过金额门）");
   ok(QUOTE_AMOUNTS_HIDDEN_ZH.length < 80 && /找/.test(QUOTE_AMOUNTS_HIDDEN_ZH) && !/[A-Za-z]{3,}/.test(QUOTE_AMOUNTS_HIDDEN_ZH + SOURCING_AMOUNTS_HIDDEN_ZH), "说明是中文；② 写了找谁");
@@ -253,6 +262,9 @@ async function entryFlow() {
   ok(!html.includes("data-testid=\"open-version-history\""), "顶部没有单独的「版本历史」按钮（菜单收起时也不在页面上）");
   const menu = renderToStaticMarkup(<MoreMenu onOpenVersions={() => undefined} initialOpen />);
   ok(menu.includes("role=\"menu\"") && menu.includes("data-testid=\"open-version-history\"") && menu.includes("版本历史"), "「更多」打开后有「版本历史」");
+  ok(!menu.includes("open-legacy-quotes") && !menu.includes("旧版报价单"), "没有旧报价单（不给 onOpenLegacyQuotes）时「更多」里没有「旧版报价单」");
+  const menuLegacy = renderToStaticMarkup(<MoreMenu onOpenVersions={() => undefined} onOpenLegacyQuotes={() => undefined} initialOpen />);
+  ok(menuLegacy.includes("data-testid=\"open-legacy-quotes\"") && menuLegacy.includes(">旧版报价单<") && menuLegacy.indexOf("版本历史") < menuLegacy.indexOf("旧版报价单"), "有旧报价单时「更多」里多一项「旧版报价单」（在版本历史下面）");
 }
 
 // —— 5. 页内位置照常可达（规格场景「从项目页下一步卡跳到投标价」） ——

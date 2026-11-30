@@ -14,8 +14,10 @@ import { containsSensitiveSupplierBriefText } from "@/lib/bid-workflow/china-sup
 import { db } from "@/lib/db";
 import { followUpCardView } from "@/lib/tender-rfq/followup-coverage";
 import { prepareRfqRound } from "@/lib/tender-rfq/service";
-import { rfqErrorToUserMessage, type RfqEntryErrorCode } from "@/lib/tender-rfq/web-entry-pure";
+import { RFQ_ROUNDS_ANCHOR, rfqErrorToUserMessage, type RfqEntryErrorCode } from "@/lib/tender-rfq/web-entry-pure";
 import { userMessageForOrg } from "@/lib/bid-page-v2/sourcing/copy-server";
+import { isBidPageV2EnabledForOrg } from "@/lib/bid-page-v2/flags";
+import { canViewSourcingAmounts } from "@/lib/bid-page-v2/sourcing/amounts-gate";
 import { loadRfqApprovalInfo, loadRfqSendEmails } from "@/lib/tender-rfq/web-entry-approval";
 
 type Params = { params: Promise<{ id: string }> };
@@ -105,7 +107,7 @@ export async function POST(request: NextRequest, { params }: Params) {
   });
 
   if (!result.ok) {
-    const userMessage = userMessageForOrg(
+    const message = userMessageForOrg(
       orgId,
       rfqErrorToUserMessage(result.errorCode, {
         projectId,
@@ -116,6 +118,9 @@ export async function POST(request: NextRequest, { params }: Params) {
         attachmentReason: result.attachmentReason,
       }),
     );
+    // BIDPAGE-8：新页面上看不到询价轮次（不能看金额）的人撞上轮次锁时，不给指向轮次区的链接（页面上没有那一块），那句照写；开关关着时不读库、原样
+    const userMessage =
+      message.action?.href === RFQ_ROUNDS_ANCHOR && isBidPageV2EnabledForOrg(orgId) && !(await canViewSourcingAmounts(access, orgId)) ? { ...message, action: null } : message;
     return NextResponse.json(
       { ok: false, errorCode: result.errorCode, userMessage, candidates: result.candidates ?? [] },
       { status: STATUS_OF[result.errorCode] ?? 400 },
