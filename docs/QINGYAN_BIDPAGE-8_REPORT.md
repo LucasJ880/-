@@ -4,8 +4,8 @@
 |---|---|
 | TASKFLOW | BIDPAGE-8（Phase F（续）：标书与报价页改版，八个里的最后一个） |
 | 任务书 | `docs/QINGYAN_BIDPAGE_BID_QUOTE_REDESIGN_TASKBRIEF.md` 的「BIDPAGE-8」、判断点 4、验收 1、附录 A（本 PR 在表尾补 11 行）、附录 C 决定 A；另收 BIDPAGE-2 / 5 / 6 / 7 交接里留给 BIDPAGE-8 的几处 |
-| OpenSpec change | `openspec/changes/bid-page-zh-copy/`：新能力 `tender/bid-page-chinese-ui`（10 条）；改 `tender/bid-page`（「更多」里的版本历史）、`tender/bid-page-sourcing`（询价说明里的「招标要求」，加不投提醒）、`tender/quote-line-mode`（按招标方价格表导出，收窄 BIDPAGE-6 那句）；`tender/rfq-web-entry` 新增 1 条（新页面上撞锁的出路） |
-| 合并 | 未合并（待填） |
+| OpenSpec change | `openspec/changes/bid-page-zh-copy/`（归档后在 `openspec/changes/archive/2026-11-30-bid-page-zh-copy/`）：新能力 `tender/bid-page-chinese-ui`（10 条）；改 `tender/bid-page`（「更多」里的版本历史）、`tender/bid-page-sourcing`（询价说明里的「招标要求」，加不投提醒）、`tender/quote-line-mode`（按招标方价格表导出，收窄 BIDPAGE-6 那句）；`tender/rfq-web-entry` 新增 1 条（新页面上撞锁的出路） |
+| 合并 | PR #627，2026-11-30 17:04 UTC 合并（`0dcbb457`，合并时 PR 头 `20b1959f`，CI 通过）；部署确认见交接 `docs/QINGYAN_BIDPAGE_HANDOFF.md` §1 |
 | 基线 | 开工时 origin/main 是 `be7f6ebb`（#623，BIDPAGE-7 归档合并后）。之后合入 main 四次（都用合并，不变基、不强推）：`787c8c3a` 合入 `9b7ad503`（#624 交接第五十九次，只有 `docs/QINGYAN_TENDER_FLOW_HANDOFF.md`）；`12d7ce7c` 合入 `2db5d0f4`（TREE-7 #625 研究树「起草资料申请」与归档 #626；与本 change 只共用两个测试注册脚本与 TASKFLOW，自动合并没有冲突）；`717eb728` 合入 `e3070641`（TREE-8 #628 直接问采购方；同样只共用那三处；它改了 `generate-docs.ts`，③ 的测试照过）；`85e535aa` 合入 `7739d01e`（FIX-18 #629 招标分析只留一个入口与 TREE-8 归档 #630；同样只共用两个测试注册脚本与 TASKFLOW，自动合并没有冲突，没有改 schema；合入后 `typecheck` 过、注册校验 767 个）。每次合入后都重跑全量门禁 |
 | 开关 | `TENDER_BID_PAGE_V2_ENABLED` + `TENDER_BID_PAGE_V2_ORG_ALLOWLIST`，默认关，与 BIDPAGE-1 ～ 7 同一组 |
 
@@ -51,7 +51,7 @@
 | 隔离库 `src/lib/bid-page-v2/__tests__/zh-copy-db.isolated.test.ts`（经真实路由：判定——别的组织的人 / 没登录 / 未分派项目都 false、模板说明与标题、报错、分析、「下一步」卡与询价入口——开关关时与直接调服务组装的结果逐字相同、撞锁出路、`hasLegacyQuotes`） | 34 / 0 |
 | 改过的既有测试：`bid-page-v2.test.tsx`（旧版报价单进「更多」）、`documents.test.ts`（③ 的 contract 多引 zh-copy） | 115 / 0、93 / 0 |
 | 其余读到改动文件的既有测试（next-step、sourcing、sourcing-step、documents-step、quote-line、lump-sum、margin-advice、quote-engine 的 calc / contract / ops / import / customer、web-next-step、web-progress、web-entry-pure、tracking-notify-wiring、route-gate、project-routes-guard、audit-detail-redaction、performance） | 全过 |
-| 全量门禁 `npm test`（隔离库，单独的工作区） | 审查前 `787c8c3a`：794 / 804；审查后 `1f0f9452`：794 / 804；交叉验证处理后 `49a52342`：794 / 804（注册 760）；合入 TREE-7 后 `12d7ce7c`：796 / 806（注册 762）；合入 TREE-8 后 `717eb728`：798 / 808（注册 764）；合入 FIX-18 后 `85e535aa`：重跑中（结果写回这里）。每次 10 项失败都与 main 基线逐项相同；`test:ci`（CI 同款环境变量）、`lint:baseline`、注册校验都过 |
+| 全量门禁 `npm test`（隔离库，单独的工作区） | 审查前 `787c8c3a`：794 / 804；审查后 `1f0f9452`：794 / 804；交叉验证处理后 `49a52342`：794 / 804（注册 760）；合入 TREE-7 后 `12d7ce7c`：796 / 806（注册 762）；合入 TREE-8 后 `717eb728`：798 / 808（注册 764）；合入 FIX-18 后 `85e535aa`：801 / 811（注册 767）。合并前 main 又到 `6f4d3834`（#631 FIX-18 归档、#632 / #633 交接与报告），核过只有 `docs/` 与 OpenSpec 归档 / 主规格，没有代码、脚本、测试，GitHub 判可合并，没再合入。每次 10 项失败都与 main 基线逐项相同；`test:ci`（CI 同款环境变量）、`lint:baseline`、注册校验都过 |
 | `npm run typecheck`、ESLint（改动与新增的文件）、`openspec validate bid-page-zh-copy --strict`、注册校验 | 通过（注册 760）；合入 FIX-18 后 `85e535aa`：`typecheck` 过、注册 767、在临时工作区归档预演 +11、改 3，主规格 strict 180 / 180 |
 | `next build --webpack` | 通过（`1f0f9452`、`49a52342`；警告只有既有的 Sentry / OpenTelemetry 依赖与 `html-to-pdf.ts` 的动态 require）。第一次构建与交叉验证子代理的全量门禁同时跑、没设堆上限，被容器的内存上限停掉；按 `npm run build` 同样的 `--max-old-space-size=7168` 重跑通过 |
 | 开关关：main `9b7ad503` 与分支，同一份合成数据 | 审查前 `9e841d77` 与最终 `1f0f9452` 各比一次：专业模式页三份报价（新页面新建且已批准、改版前模板且已中标、长期供货协议草稿）、改版前的标书页签、工作台「下一步」卡，HTML 与截图都逐字节相同（`docs/acceptance/bidpage-8/bp8-off-*`）。审查 ④ 自己另比了一次（开关没设、开着但组织不在名单里），也相同 |
