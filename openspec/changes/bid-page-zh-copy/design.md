@@ -33,7 +33,7 @@
 ## Decisions
 
 ### D1：专业模式页在服务端判定中文模式
-- **做法**：`page.tsx` 调 `resolveProModeZh(projectId)`（`src/lib/bid-page-v2/zh-copy/server.ts`）：环境变量 `TENDER_BID_PAGE_V2_ENABLED` 没开 → 直接 `false`，不读库；开着 → 读项目的 `orgId` 与 `workDomain`，`isBidPageV2EnabledForOrg(orgId)` 且是招投标项目才 `true`。结果作为 `zh` 传给 `PricingControlCenter`，再往下传给四个子组件。判定只决定写法，不放宽任何权限（页面里的数据照旧由各接口按权限给）。
+- **做法**：`page.tsx` 调 `resolveProModeZh(projectId)`（`src/lib/bid-page-v2/zh-copy/server.ts`）：环境变量 `TENDER_BID_PAGE_V2_ENABLED` 没开 → 直接 `false`，不读 cookie、不读库；开着 → 用看的人的会话过 `requireProjectReadAccess`（与项目接口同一条规则：超级管理员；或已分派、负责人 / 在职组织管理员 / 在职项目成员），读不了一律 `false`；读得了再看 `isBidPageV2EnabledForOrg(orgId)` 且是招投标项目才 `true`。（审查 ③：只按 projectId 判会让页面语言对别的组织的人透露项目在不在、属于哪个组织、是不是招投标。）结果作为 `zh` 传给 `PricingControlCenter`，再往下传给四个子组件。判定只决定写法，不放宽任何权限（页面里的数据照旧由各接口按权限给）。
 - **否决：新页面的链接带 `?zh=1`**：收藏的链接、通知里的链接、工作台的链接不带，同一份报价时中时英。
 - **否决：客户端再请求一次汇总接口**：多一次请求，首屏先英后中闪一下。
 
@@ -48,7 +48,7 @@
 - **否决：直接改 `CALCULATION_TYPE_LABELS` / `PRICING_METHOD_LABELS`**：改版前页面、工作台、旧接口都在用，开关关着时会变。
 
 ### D4：模板说明按调用方选
-- **做法**：`templates.ts` 的三个模板函数加可选参数 `{ zh?: boolean }`，默认原样；`zh` 时只换 `description`（中文说明表在 `zh-copy/templates.ts`，键是模板行的英文原说明），类别、计算方式、取值不变（测试逐项对照）。`createEngineQuote` 加可选 `templateZh`，只有新页面的新建（`quote-line/service.ts`）传 `true`（新页面接口本来只在开关开着时可用）；`templateZh` 时没填名称的标题写中文业务类型（「供货加安装 v1」），否则原样（`PROJECT_SUPPLY_INSTALL v1`）。
+- **做法**：`templates.ts` 的三个模板函数加可选参数 `{ zh?: boolean }`，默认原样；`zh` 时只换 `description`（中文说明表在 `zh-copy/templates.ts`，键是模板行的英文原说明），类别、计算方式、取值不变（测试逐项对照）。`createEngineQuote` 加可选 `templateZh`，只有新页面的新建（`quote-line/service.ts`）传 `true`（新页面接口本来只在开关开着时可用）。标题与中文模式下新加分级的默认名照旧（`PROJECT_SUPPLY_INSTALL v1`、`Level n`）：没有客户行时标题会进给客户的英文报价单（客户视图的兜底行、PDF 的 Project 栏），分级名会进客户报价行（审查 ② ③）。
 - **否决：按组织开关在 `createEngineQuote` 里自己判**：改版前页面（开关开着时看不到，但工作台等处可能新建）也会变，范围不清楚。
 
 ### D5：旧英文行说明以中文类别名兜底
@@ -61,7 +61,7 @@
 - 只在显示时换的几句（组件中文分支里调 `rewrite.ts`）：试算的英文提示与「缺 rate」（`computeQuote` 不改）、导入记录里的英文说明、标记中标时写的预算备注、我方报价说明里的「Approved Quote」。存储都不改。
 - **否决：改 `QuoteEngineError` 的原文**：开关关着时会变；Muse 与别处也读这些错误。
 - 项目页「下一步」卡：`tender-next-step/service.ts` 组装好卡以后，开关开着时把「问供应商要价」替换成「起草询价」（只在网页卡上，纯函数 `nextStepCopyForOrg`）。
-- 网页询价入口：`tender-rfq/entry` 接口已有的开关开分支里，把提醒（`state.warnings` 与 `decisionNoGoZh`）里的「No-Go」改写（与 BIDPAGE-7 的 `bidDraftGatesZh` 同一规则，挪到 `zh-copy/rewrite.ts` 共用）；Muse 不走这条路。
+- 网页询价入口：`tender-rfq/entry` 接口已有的开关开分支里，把提醒（`state.warnings` 与 `decisionNoGoZh`）里的「No-Go」改写、「问供应商要价」写成「起草询价」（这个接口只给网页）（与 BIDPAGE-7 的 `bidDraftGatesZh` 同一规则，挪到 `zh-copy/rewrite.ts` 共用）；Muse 不走这条路。
 - 不换的：网页与 Muse 共用的服务端说明里的「问供应商要价」（`copyForOrg`）——换了 Muse 也变（proposal 出入 6）。
 
 ### D7：撞锁出路在送审接口的出口去链接；抽屉不改
@@ -96,12 +96,12 @@
 ## 与八条硬纪律的关系
 
 1. **零 schema**：不涉及。
-2. **出站先审批**：不涉及。
+2. **出站先审批**：触碰。送审接口（建询价审批卡的那个）只改撞锁报错里的出路链接；撞锁检查在建卡之前，建卡、批准、执行器都不变。
 3. **不新增队列 / 定时任务**：不涉及。
 4. **脱敏**：触碰。只换写法，不改任何接口给谁什么；判定中文模式不放宽权限（D1）；给客户的报价单照旧只有公开字段。
 5. **不爬登录页**：不涉及。
 6. **邮箱分离**：不涉及。
-7. **确定性优先**：不涉及（不新增模型调用；检索用的英文词不变）。
+7. **确定性优先**：触碰。「下一步」卡只换写法，规则仍是查表（隔离库测试断言开与关时规则相同）；确定性分析只换句子，版本串、数字、等级、条数不变；不新增模型调用，检索用的英文词不变。
 8. **测试注册**：新增 `zh-copy.test.ts`、`zh-guard.test.ts`、`zh-copy-db.isolated.test.ts`、`pro-mode-zh.test.tsx`，在 `scripts/test-all.sh`、`scripts/test-ci-unit.sh` 的 BIDPAGE 那几行后面注册。
 
 ## 验证方式

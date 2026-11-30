@@ -31,7 +31,6 @@ import {
   type TierPayload,
 } from "./contract";
 import { defaultEngineConfig, templateStandingOfferLines, templateSupplyInstallLines, templateSupplyOnlyLines } from "./templates";
-import { QUOTE_TYPE_LABELS_ZH } from "@/lib/bid-page-v2/zh-copy/labels";
 
 export const QUOTE_AUDIT_ACTIONS = {
   QUOTE_CREATED: "quote_created",
@@ -134,7 +133,7 @@ export async function nextQuoteNumber(orgId: string, projectId: string): Promise
   return `Q-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}-${projectId.slice(-4).toUpperCase()}`;
 }
 
-/** `templateZh`（BIDPAGE-8）：只有新页面的新建传 true，模板行说明写中文；不传 = 与改动前相同 */
+/** `templateZh`（BIDPAGE-8）：只有新页面的新建传 true，模板行说明写中文（标题照旧：它会在没有客户行时进给客户的英文报价单）；不传 = 与改动前相同 */
 export async function createEngineQuote(input: { projectId: string; orgId: string; userId: string; quoteType: string; name?: string | null; currency?: string; seedTemplate?: boolean; demo?: "A" | "B" | null; templateZh?: boolean }): Promise<QuoteRecord> {
   if (!(QUOTE_TYPES as readonly string[]).includes(input.quoteType)) throw new QuoteEngineError("INVALID_QUOTE_TYPE", "无效报价类型");
   // 引擎报价版本按谱系（V1/V2/V3），新谱系恒 v1；legacy 报价（旧 POST 路由）仍按项目计数，不受影响
@@ -159,7 +158,7 @@ export async function createEngineQuote(input: { projectId: string; orgId: strin
       quoteNumber: await nextQuoteNumber(input.orgId, input.projectId),
       name: input.name ?? null,
       version: existing + 1,
-      title: input.name ?? (input.templateZh ? `${QUOTE_TYPE_LABELS_ZH[input.quoteType] ?? input.quoteType} v${existing + 1}` : `${input.quoteType} v${existing + 1}`),
+      title: input.name ?? `${input.quoteType} v${existing + 1}`,
       currency: input.currency ?? "CAD",
       status: "draft",
       pricingMethod: pricing.method,

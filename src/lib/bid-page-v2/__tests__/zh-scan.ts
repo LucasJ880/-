@@ -248,7 +248,8 @@ export const APPENDIX_A_LEFT: ReadonlyArray<string> = [
   "draft", "review", "approved", "superseded", "awarded", "cancelled",
 ];
 
-const CODE_LIKE = [/^[A-Z0-9_:./-]+$/, /^[a-z][a-zA-Z0-9]*$/];
+/** 像代码的整串：常量名、驼峰与下划线的标识符（cookie 名、取值）、站内或本机地址 */
+const CODE_LIKE = [/^[A-Z0-9_:./-]+$/, /^[a-z][a-zA-Z0-9]*$/, /^[a-z][a-z0-9_]*$/, /^https?:\/\/\S+$/];
 
 /** 这句文字去掉白名单以后还有没有英文界面词；有就返回命中的词。`codeOk`：像代码的整串（取值）不算 */
 export function englishLeftover(text: string, opts: { codeOk?: boolean } = {}): string | null {

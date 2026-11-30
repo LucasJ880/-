@@ -140,8 +140,10 @@ console.log("\n━━━ 5. 专业模式页的判定 ━━━");
 {
   const page = readFileSync("src/app/(main)/projects/[id]/quote-engine/[quoteId]/page.tsx", "utf8");
   const server = readFileSync("src/lib/bid-page-v2/zh-copy/server.ts", "utf8");
-  const fn = server.slice(server.indexOf("export async function resolveProModeZh"));
-  ok(/const zh = await resolveProModeZh\(id\);/.test(page) && fn.indexOf("if (!isBidPageV2EnvOn()) return false;") > 0 && fn.indexOf("if (!isBidPageV2EnvOn()) return false;") < fn.indexOf("db.project"), "page.tsx 调 resolveProModeZh；开关没设时先返回、不读库");
+  const fn = server.slice(server.indexOf("export async function resolveProModeZh("));
+  const fnSess = server.slice(server.indexOf("export async function resolveProModeZhForSession"), server.indexOf("export async function resolveProModeZh("));
+  ok(/const zh = await resolveProModeZh\(id\);/.test(page) && fn.indexOf("if (!isBidPageV2EnvOn()) return false;") > 0 && fn.indexOf("if (!isBidPageV2EnvOn()) return false;") < fn.indexOf("cookies()"), "page.tsx 调 resolveProModeZh；开关没设时先返回、不读 cookie 不读库");
+  ok(/const access = await requireProjectReadAccess\(/.test(fnSess) && /if \(access instanceof NextResponse\) return false;/.test(fnSess) && /return proModeZhFor\(access\.project\);/.test(fnSess) && !/db\./.test(fnSess), "判定先过项目读权限（与项目接口同一条规则），读不了一律 false；不自己查库");
   const pccSrc = read("pricing-control-center.tsx");
   ok(["CostImportPanel", "CustomerQuoteBuilder", "TenderBidPanel", "AwardProjectPanel"].every((c) => new RegExp(`<${c} [^\\n]*zh=\\{zh\\} />`).test(pccSrc)), "报价测算把中文标记往下传给四个子块");
   const bid = read("tender-our-bid.tsx");

@@ -7,11 +7,11 @@
 ## ADDED Requirements
 
 ### Requirement: 专业模式报价页按组织开关写中文
-专业模式报价页（`/projects/{id}/quote-engine/{quoteId}`）SHALL 在新页面开关对项目所属组织开着、且是招投标项目时，用中文写报价测算、导入成本、给客户的报价单、我方报价（选为我方报价那一块）、中标与建项目预算五块的界面文字，术语按任务书附录 A。开关没设时 SHALL NOT 为此读库。开关关着（含组织不在名单里、项目没有组织、不是招投标项目）时这五块的输出 SHALL 与改动前逐字节相同。
+专业模式报价页（`/projects/{id}/quote-engine/{quoteId}`）SHALL 在新页面开关对项目所属组织开着、是招投标项目、且看的人对项目有读权限（与项目接口同一条规则）时，用中文写报价测算、导入成本、给客户的报价单、我方报价（选为我方报价那一块）、中标与建项目预算五块的界面文字，术语按任务书附录 A。开关没设时 SHALL NOT 为此读库。开关关着（含组织不在名单里、项目没有组织、不是招投标项目）或看的人读不了项目时，这五块的输出 SHALL 与改动前逐字节相同。
 
 #### Scenario: 开与关
 - **WHEN** 分别在开关没设、开着但组织不在名单里、开着且组织在名单里时打开同一份报价的专业模式页
-- **THEN** 前两种页面与改动前相同，第三种是中文（「定价方式」「成本明细」「目标毛利率（按售价）」等），没有附录 A 左列的写法（`npx tsx src/components/quote-engine/__tests__/pro-mode-zh.test.tsx`；判定：`NODE_ENV=test DATABASE_ENVIRONMENT=isolated npx tsx src/lib/bid-page-v2/__tests__/zh-copy-db.isolated.test.ts`）
+- **THEN** 前两种页面与改动前相同，第三种是中文（「定价方式」「成本明细」「目标毛利率（按售价）」等），没有附录 A 左列的写法；别的组织的人、没登录的人、还没分派的项目判为不是中文模式（`npx tsx src/components/quote-engine/__tests__/pro-mode-zh.test.tsx`；判定：`NODE_ENV=test DATABASE_ENVIRONMENT=isolated npx tsx src/lib/bid-page-v2/__tests__/zh-copy-db.isolated.test.ts`）
 
 ### Requirement: 给客户的报价单保留英文
 专业模式页上「给客户的报价单」的预览里，给客户看的部分（行表头、可选 / 暂列标记、小计、税名、合计）与编辑区下面的合计一行 SHALL 保持英文，与发给加拿大客户的报价单一致；写进给客户的行里的分组名（Section A — Base Work 等）SHALL 照旧。预览外面的标题、编辑区的栏名、按钮与提示 SHALL 在中文模式下写中文。
@@ -28,11 +28,11 @@
 - **THEN** 每个取值都有中文标签且没有英文界面词；原标签表与改动前逐字相同（`npx tsx src/lib/bid-page-v2/__tests__/zh-copy.test.ts`）
 
 ### Requirement: 新页面新建专业模式报价的模板说明
-从新页面新建供货加安装或长期供货协议报价时，模板预置的成本行说明 SHALL 写中文，没填名称时标题 SHALL 写中文业务类型（如「供货加安装 v1」）；行的类别、分节、计算方式、取值与顺序 SHALL 与改版前的模板逐项相同。改版前入口的新建、已存在报价里的行说明 SHALL NOT 改变。
+从新页面新建供货加安装或长期供货协议报价时，模板预置的成本行说明 SHALL 写中文；行的类别、分节、计算方式、取值与顺序 SHALL 与改版前的模板逐项相同。报价标题 SHALL 照旧（没有客户行时它会进给客户的英文报价单）；中文模式下新加分级的默认名 SHALL 照旧写「Level n」（会进给客户的报价行）。改版前入口的新建、已存在报价里的行说明 SHALL NOT 改变。
 
 #### Scenario: 新建
 - **WHEN** 开关开着时在新页面新建一份供货加安装报价；同一项目在改版前的新建入口再建一份
-- **THEN** 前者的说明是中文（如「海运费」「报关费」）、标题「供货加安装 v1」，其余逐项与后者相同；后者的说明与标题与改动前相同（`NODE_ENV=test DATABASE_ENVIRONMENT=isolated npx tsx src/lib/bid-page-v2/__tests__/zh-copy-db.isolated.test.ts`；模板逐项对照：`npx tsx src/lib/bid-page-v2/__tests__/zh-copy.test.ts`）
+- **THEN** 前者的说明是中文（如「海运费」「报关费」），标题与其余各项与后者相同；后者的说明与标题与改动前相同（`NODE_ENV=test DATABASE_ENVIRONMENT=isolated npx tsx src/lib/bid-page-v2/__tests__/zh-copy-db.isolated.test.ts`；模板逐项对照：`npx tsx src/lib/bid-page-v2/__tests__/zh-copy.test.ts`）
 
 ### Requirement: 旧英文行说明的中文兜底
 中文模式下，专业模式页的成本明细 SHALL 在每行显示中文类别名；已存在的行说明 SHALL 原样显示与保存，SHALL NOT 被改写。

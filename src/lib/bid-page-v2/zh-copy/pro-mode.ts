@@ -68,7 +68,6 @@ export const PCC_ZH = {
     landedPerPiece: "每件到岸成本",
   },
   tiersTitle: "数量分级",
-  newTierName: (n: number) => `第 ${n} 级`,
   tierMin: "最少",
   tierMax: "最多",
   tierMarkup: "成本加成率",

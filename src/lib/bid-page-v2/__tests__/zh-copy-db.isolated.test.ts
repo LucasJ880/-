@@ -34,7 +34,7 @@ async function main() {
   const { db } = await import("@/lib/db");
   const { createSession } = await import("@/lib/auth/session");
   const { seedOrgAuthorizationProfiles } = await import("@/lib/authorization/seed-org-profiles");
-  const { resolveProModeZh } = await import("../zh-copy/server");
+  const { resolveProModeZhForSession } = await import("../zh-copy/server");
   const { englishLeftover } = await import("./zh-scan");
   const { createLineQuote } = await import("../quote-line/service");
   const { createEngineQuote, transitionQuote } = await import("@/lib/quote-engine/service");
@@ -115,19 +115,27 @@ async function main() {
     const P = await mkProject();
     const PNT = await mkProject({ workDomain: "sales" });
     const PB = await mkProject({ orgId: ORG_B, members: [] });
+    await db.project.update({ where: { id: PB }, data: { ownerId: OUTSIDER } });
+    const PPEND = await mkProject();
+    await db.project.update({ where: { id: PPEND }, data: { intakeStatus: "pending_dispatch" } });
 
     /* ======================= 1. 专业模式页的判定 ======================= */
     console.log("— 1. resolveProModeZh");
+    const tokenOf = async (u: string) => createSession({ sub: u, email: email(u), role: "user" });
+    const [tOwner, tPadmin, tOut] = [await tokenOf(OWNER), await tokenOf(PADMIN), await tokenOf(OUTSIDER)];
     v2Off();
-    ok((await resolveProModeZh(P)) === false, "开关没设：false（项目本来符合条件——说明没读库就返回了）");
+    ok((await resolveProModeZhForSession(P, tOwner)) === false, "开关没设：false（负责人看自己的招投标项目也是——说明没读库就返回了）");
     const serverSrc = readFileSync("src/lib/bid-page-v2/zh-copy/server.ts", "utf8");
-    const fnBody = serverSrc.slice(serverSrc.indexOf("export async function resolveProModeZh"));
-    ok(fnBody.indexOf("if (!isBidPageV2EnvOn()) return false;") > 0 && fnBody.indexOf("if (!isBidPageV2EnvOn()) return false;") < fnBody.indexOf("db.project"), "源码：先看总开关，没开不碰库");
+    const fnPage = serverSrc.slice(serverSrc.indexOf("export async function resolveProModeZh("));
+    const fnSess = serverSrc.slice(serverSrc.indexOf("export async function resolveProModeZhForSession"), serverSrc.indexOf("export async function resolveProModeZh("));
+    ok(fnPage.indexOf("if (!isBidPageV2EnvOn()) return false;") > 0 && fnPage.indexOf("if (!isBidPageV2EnvOn()) return false;") < fnPage.indexOf("cookies()") && fnSess.indexOf("if (!isBidPageV2EnvOn()) return false;") > 0 && fnSess.indexOf("if (!isBidPageV2EnvOn()) return false;") < fnSess.indexOf("requireProjectReadAccess"), "源码：先看总开关，没开不读 cookie、不碰库");
     v2On(ORG);
-    ok((await resolveProModeZh(P)) === true, "开关开、组织在名单里、招投标项目：true");
-    ok((await resolveProModeZh(PNT)) === false && (await resolveProModeZh(PB)) === false && (await resolveProModeZh(`nope_${stamp}`)) === false, "不是招投标项目 / 组织不在名单里 / 没有这个项目：false");
+    ok((await resolveProModeZhForSession(P, tOwner)) === true && (await resolveProModeZhForSession(P, tPadmin)) === true, "开关开、组织在名单里、招投标项目、看的人能读这个项目（负责人 / 项目管理员）：true");
+    ok((await resolveProModeZhForSession(PNT, tOwner)) === false && (await resolveProModeZhForSession(`nope_${stamp}`, tOwner)) === false, "不是招投标项目 / 没有这个项目：false");
+    ok((await resolveProModeZhForSession(P, tOut)) === false && (await resolveProModeZhForSession(P, null)) === false && (await resolveProModeZhForSession(P, "not-a-token")) === false, "别的组织的人、没登录、坏令牌：false（页面语言不透露项目在不在、属于哪个组织）");
+    ok((await resolveProModeZhForSession(PPEND, tPadmin)) === false, "还没分派的项目（项目接口对非超管当不存在）：false");
     v2On();
-    ok((await resolveProModeZh(PB)) === true, "名单为空 = 所有组织：别的组织的招投标项目也是 true");
+    ok((await resolveProModeZhForSession(PB, tOut)) === true && (await resolveProModeZhForSession(PB, tOwner)) === false, "名单为空 = 所有组织：别的组织的人看自己组织的招投标项目是 true；看不了的人照样 false");
     const pageSrc = readFileSync("src/app/(main)/projects/[id]/quote-engine/[quoteId]/page.tsx", "utf8");
     ok(/const zh = await resolveProModeZh\(id\);/.test(pageSrc) && /return zh \? <PricingControlCenter projectId=\{id\} quoteId=\{quoteId\} zh \/> : <PricingControlCenter projectId=\{id\} quoteId=\{quoteId\} \/>;/.test(pageSrc), "page.tsx：判定后传 zh；不是中文模式时渲染与改动前同一个元素（不带 zh）");
 
@@ -148,7 +156,7 @@ async function main() {
     ok(zhLines.every((l, i) => same(l, enLines[i])), "两份逐项只差说明：类别、分节、计算方式、基数、单位、币种、比例、周期、纳入、顺序都相同");
     const zhQuote = await db.projectQuote.findUnique({ where: { id: created.id }, select: { title: true } });
     const enQuote = legacyId ? await db.projectQuote.findUnique({ where: { id: legacyId }, select: { title: true } }) : null;
-    ok(zhQuote?.title === "供货加安装 v1" && enQuote?.title === "PROJECT_SUPPLY_INSTALL v1", "没填名称时：新页面新建的标题写中文业务类型；改版前的照旧", [zhQuote?.title, enQuote?.title]);
+    ok(zhQuote?.title === "PROJECT_SUPPLY_INSTALL v1" && enQuote?.title === "PROJECT_SUPPLY_INSTALL v1", "没填名称时标题两边都照旧（标题会在没有客户行时进给客户的英文报价单，不写中文）", [zhQuote?.title, enQuote?.title]);
     const so = await createLineQuote({ projectId: P, orgId: ORG, userId: OWNER, businessType: "STANDING_OFFER" });
     ok((await linesOf(so.id)).map((l) => l.description).join("|") === "资金使用（售价的百分比）|管理费（售价的百分比）", "新页面新建长期供货协议：两行说明写中文");
 
@@ -219,7 +227,7 @@ async function main() {
     const entry = async (u = OWNER) => asRes(await entryRoute.GET(await mkReq(`/api/projects/${PN}/tender-rfq/entry`, u), p1(PN)));
     const enOn = await entry();
     const stOn = enOn.body.state as { warnings: string[] };
-    ok(enOn.status === 200 && stOn.warnings.some((w) => w.startsWith("投标决定是不投（2026年11月10日定的）：")) && !enOn.text.includes("No-Go") && String(enOn.body.decisionNoGoZh).startsWith("投标决定是不投（2026年11月10日定的）："), "开关开：询价入口的提醒与 decisionNoGoZh 都写「不投」、没有「No-Go」", stOn.warnings);
+    ok(enOn.status === 200 && stOn.warnings.includes("投标决定是不投（2026年11月10日定的）：照常可以询价，请确认是否还要起草询价") && !enOn.text.includes("No-Go") && !JSON.stringify(stOn.warnings).includes("问供应商要价") && enOn.body.decisionNoGoZh === "投标决定是不投（2026年11月10日定的）：照常可以询价，请确认是否还要起草询价", "开关开：询价入口的提醒与 decisionNoGoZh 都写「不投」「起草询价」、没有「No-Go」", stOn.warnings);
     v2Off();
     const enOff = await entry();
     const directEntry = await loadRfqWebEntry({ projectId: PN, orgId: ORG, userId: OWNER });
