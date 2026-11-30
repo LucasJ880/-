@@ -172,7 +172,7 @@ export const budgetErrorZh = (message: string): string => BUDGET_ERROR_ZH[messag
 /* ------------------------------- 系统拼的默认报价标题 ------------------------------- */
 
 /** 没填名称时系统拼的标题「PROJECT_SUPPLY_INSTALL v1」（存储照旧；只在显示时认） */
-export const isAutoQuoteTitle = (title: string | null | undefined, quoteType: string): boolean => !!title && new RegExp(`^${quoteType} v\\d+$`).test(title);
+export { isAutoQuoteTitle } from "../quote-line/contract";
 
 /** 显示时把系统拼的标题（业务类型码 + 版本）写成「供货加安装 v1」；人起的名字原样 */
 export function quoteTitleZh(title: string): string {
