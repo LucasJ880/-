@@ -1,12 +1,12 @@
 # Proposal：招标一键分析失败后，从失败的这一步继续（FIX-20b）
 
-TASKFLOW：FIX-20b（FIX-20 拆出的后半，2026-11-22）。依赖 FIX-20 `tender-job-synthesis-degrade`：「关键步骤」的定义要排除已经会降级的综合汇总，执行失败码集合与失败原因也取自 FIX-20。依赖 FIX-18 `tender-analysis-single-entry`：发起权限判定（`canStart`）与项目级互斥锁沿用它的。本 change 排在 FIX-20、FIX-18 之后合并。
+TASKFLOW：FIX-20b（FIX-20 拆出的后半，2026-11-22）。依赖 FIX-20 `tender-job-synthesis-degrade`（#607 已合并）：「关键步骤」的定义要排除已经会降级的综合汇总，执行失败码集合与失败原因也取自 FIX-20。依赖 FIX-18 `tender-analysis-single-entry`（#629 已合并，主规格 `tender/analysis-single-entry`）：发起权限判定（`canStart`）、项目级互斥锁、停掉旧管线失败待重试、卡片显示纯函数都沿用它的。本 change 排在 FIX-20、FIX-18 之后合并；2026-11-30 开工复核时按 main `6696e21b` 改过写法，见 design「开工复核」。
 
 受影响的 Muse 意图：无。不改 `src/lib/muse-bridge/**`；继续后第 9 步终态化成功时，照既有规则发 `analysis.ready`，内容不变。
 
 ## Why
 
-一键分析的关键步骤失败后，现在只能点「重新分析」：新建 Job 和新的分析记录，从第 1 步重跑（`src/lib/tender-workforce/trigger-service.ts:160-168`、`analysis-run-service.ts:57-59,180-186`），已经跑完的第 3 步（生产实测 13 分钟）连同它的检查点一起作废。手动恢复的唯一入口也不接受这种停下：Job 失败算终态，需要人工处理也只放行身份失效类（`src/lib/workforce-runtime/resume.ts:112-126,163-175`）。
+一键分析的关键步骤失败后，现在只能点「重新分析」：新建 Job 和新的分析记录，从第 1 步重跑（`src/lib/tender-workforce/trigger-service.ts:182-230`、`analysis-run-service.ts:57-59,181-188`），已经跑完的第 3 步（生产实测 13 分钟）连同它的检查点一起作废。手动恢复的唯一入口也不接受这种停下：Job 失败算终态，需要人工处理也只放行身份失效类（`src/lib/workforce-runtime/resume.ts:112-127,165-176`）。
 
 ## What Changes
 
@@ -18,13 +18,13 @@ TASKFLOW：FIX-20b（FIX-20 拆出的后半，2026-11-22）。依赖 FIX-20 `ten
   - 分析记录为「AI 分析未完成」，且不是用户取消；
   - 投标文件包的指纹与这次分析开始时相同；
   - 这个 Job 已继续的次数少于 2 次（按审计记录的条数数出）；
-  - 失败步骤清零后，剩余的执行次数够每个未完成步骤跑一次。
+  - 失败步骤清零后，已用的执行次数加上未完成的步骤数仍小于上限（做完最后一步还要再开一轮才进入校验）。
 - 新增「从失败的这一步继续」动作：失败步骤改回未执行、尝试次数清零；Job 改回排队；分析记录改回「AI 数字员工分析中」；写一条用户可见的恢复事件与一条审计 `tender.workforce.continued`。几项要么全部生效，要么都不生效，已完成步骤的产出与第 3 步的检查点原样复用。
-- 让继续与「开始 / 重新分析」、旧管线发起互斥：拿同一把项目锁，锁内再确认它仍是最新一次、项目里没有别的分析在跑。
-- 新增接口 action `continue`（`POST /api/projects/[id]/tender-analysis/agent`，带 `jobId`）：要求项目写权限，并且当前用户能用卡片发起（组织开关与用户级开关都过，同 FIX-18 的 `canStart`）。
-- 给不可继续的请求返回 409 和九句固定中文原因之一；一键分析开关或用户级开关没过时返回 403，原因与「开始 AI 分析」相同。
+- 让继续与「开始 / 重新分析」、旧管线发起互斥：拿 FIX-18 的同一把项目锁（等锁 10 秒，超时回 409「正在启动」），锁内先查旧管线在不在跑，再确认它仍是最新一次、继续次数没满，然后照「开始 / 重新分析」停掉旧管线失败待重试的那一单，并无条件再查一次旧管线。
+- 新增接口 action `continue`（`POST /api/projects/[id]/tender-analysis/agent`，带 `jobId`）：要求项目写权限，并且当前用户能用卡片发起（组织开关与用户级开关都过，同 FIX-18 的 `canStart`，在读写任何作业之前判）。
+- 给不可继续的请求返回 409 和十句固定中文原因之一（其中旧管线在跑、等锁超时两句与 FIX-18 相同，带码 `ACTIVE_JOB_EXISTS`）；一键分析开关或用户级开关没过时返回 403，原因与「开始 AI 分析」相同。
 - 在项目卡片接口 `GET` 返回 `continuable`，只对能用卡片发起的人为 true。
-- 在项目卡片上可继续时显示主按钮「从失败的这一步继续」，「重新分析」降为次按钮。
+- 在项目卡片上可继续时显示主按钮「从失败的这一步继续」，「重新分析」降为次按钮；点继续之后到读到新状态之间显示「正在启动…」（走 FIX-18 的 `reduceCardStart`）。
 - 让继续之后跑完的那次分析也触发卡片的「分析结束」回调，下方审阅面板随之刷新。
 - 把收尾与失败通知改为每一轮只做一次：一轮从发起、或从一次继续开始，到停下为止；第 n 轮通知的去重键带上轮次。
 - 在停下时可继续的失败通知末句写「可在项目里点「从失败的这一步继续」，或重新发起分析。」。
@@ -39,14 +39,15 @@ TASKFLOW：FIX-20b（FIX-20 拆出的后半，2026-11-22）。依赖 FIX-20 `ten
 
 ### Modified Capabilities
 
-- `tender/analysis-failure-surfacing`：「只对招投标 Job、每个 Job 只收尾一次」改为每一轮只收尾一次；「项目卡片显示原因」加上可继续时的主按钮（在 FIX-18 改过的版本上改）。
+- `tender/analysis-failure-surfacing`：「只对招投标 Job、每个 Job 只收尾一次」改为每一轮只收尾一次；「项目卡片显示原因」加上可继续时的主按钮（以 FIX-18 归档后的主规格原文为底）。
+- `tender/analysis-single-entry`：「能用卡片发起的人只看到卡片上的发起按钮」加上可继续时的第三个按钮；「点下去到新任务出现之间显示「正在启动」」加上点继续；「卡片按钮是正常按钮」改为可继续时「重新分析」是次按钮（都以主规格原文为底，只改这几处）。
 
 ## Impact
 
 - 代码：
-  - `src/lib/workforce-runtime/resume.ts`：新增一个独立导出函数，在一个事务里做 Job 与失败步骤的条件重置、写恢复事件，并在同一事务里调用调用方给的域回调；`resumeWorkforceJob` 的状态规则与冻结测试不动。这个文件已是运行时基线登记的 Job / 步骤写入方，不改基线，见 design D2、D3。
+  - `src/lib/workforce-runtime/resume.ts`：新增一个独立导出函数，在调用方给的事务里做 Job 与失败步骤的条件重置、写恢复事件，并在同一事务里调用调用方给的域回调；`resumeWorkforceJob` 的状态规则与冻结测试不动。这个文件已是运行时基线登记的 Job / 步骤写入方，不改基线，见 design D2、D3。
   - 新增 `src/lib/tender-workforce/continue-eligibility.ts`：可继续判定的纯函数。
-  - `src/lib/tender-workforce/trigger-service.ts`：读取判定所需的数据、项目锁与锁内复查、分析记录改回分析中与审计（经域回调）、状态投影加 `continuable`。
+  - `src/lib/tender-workforce/trigger-service.ts`：读取判定所需的数据、经 FIX-18 的 `runWithTenderStartLock` 拿锁与锁内复查（`hasLegacyRunInFlight`、`supersedeLegacyRetryPending`）、分析记录改回分析中与审计（经域回调）、状态投影加 `continuable`。`src/lib/tender-workforce/single-entry.ts` 只被引用，不改。
   - `src/app/api/projects/[id]/tender-analysis/agent/route.ts`：新 action。
   - 项目卡片：`src/components/tender-analysis/agent-card.tsx` 与 FIX-18 抽出的 `src/lib/tender-workforce/agent-card-view.ts`。
   - `src/lib/tender-workforce/job-failure-surfacing.ts`、`analysis-run-service.ts`：按轮收尾，把轮次与可继续传给通知。
