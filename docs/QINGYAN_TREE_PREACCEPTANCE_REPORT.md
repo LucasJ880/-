@@ -82,6 +82,8 @@
 | `openspec validate --specs --strict` | 178/178（`e3070641` 上 TREE-8 还没归档）；归档后的 `3192bd39` 上 179/179 |
 | `prisma/`、`vercel.json`、`src/lib/workforce-runtime/`、`.claude/launch.json` | 与 main 无差异 |
 
+写完本报告时 main 又合了别的轨道的 FIX-18（#629 `7739d01e`，招标分析只留一个入口，没有开关；归档 #631 → `6696e21b`），它改了招标分析的发起路径与 `job-failure-surfacing` 的测试，没动 `src/lib/tender-research-tree/`、`src/lib/web-reader/` 与批准分析后自动起调研的接口。在 `6696e21b` 上用新库重跑了离它最近的几组：`job-failure-surfacing` 63/63、`research-tree-pure` 164/164、`research-tree-start-db` 25/25、`tree2-research-branch` 87/87、`tree2-research-tree-job-db` 40/40、FIX-18 的 `single-entry` 195/195，都过。
+
 ## 4. 预发要设的环境变量（由 Evan / Lucas 设，实现者不碰）
 
 | 变量 | 值 | 为什么 |
