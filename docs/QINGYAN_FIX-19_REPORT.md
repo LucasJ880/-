@@ -286,6 +286,39 @@
 
 全量失败的 10 项：来信观察 DB（MAIL-2）、Sunny 工艺单 DB、Phase3A-3 Approvals Smoke、Phase3A-4 Governance Smoke、Phase3A-4 Acceptance、Autopilot A2-P0 Isolated E2E、Phase3A-5 Overview Acceptance、T4 授标情报真实 Postgres 矩阵、客户报价 PDF 分页布局（Chromium）、招标询价自动起草 DB（RFQ-AUTO-2）——都在基线里；偶发的五项（Supplier Intel S1 T20、网站询盘并发认领、CAL-1 日历观察 DB、FLOW-H1「下一步」DB、sanitize-html）这次都过了。全量里本 change 相关的：`document-source` 61 / 0、`FIX-19 package source DB` 48 / 0、`enqueue-outcome` 44 / 0、`招标输入完整性门` 18 过、`Tender T1B Workforce 集成` 43 / 0。总数比第一轮（774）多 9 项，是合入 main 带进来的新测试。
 
+### 5.7 挑错复核第二轮修订（复核快照 `04c5a44b`，含 main `8566742c`）
+
+合入后（复核员在 `04c5a44b` 上跑，`fix19xc-out/`）：`document-source` 61、`enqueue-outcome` 44、`input-completeness` 18、`package-coverage` 65、`package-ready` 21、`package-source-db` 48，全 0 失败；typecheck 通过。
+
+**新用例：改前 / 改后**（改前 = `04c5a44b` + 本轮测试改动）
+
+| 测试 | 改前 | 改后 |
+|---|---|---|
+| `document-source.test.ts` | 60 过 1 失败（技能回复的新文案） | 61 / 0 |
+| `enqueue-outcome.test.ts` | 43 过 1 失败（重新分析提示的新文案） | 44 / 0 |
+| `package-source-db.isolated.test.ts` | 46 过 6 失败：只有系统文件时的两句提示（2）、120 页 / 解析失败 / jpg 三个项目的重新分析提示（3）、扫描件的技能回复（1） | 52 / 0 |
+| `input-completeness` / `t1b-integration` | 18 / 43（本轮没改） | 18 / 43 |
+
+第 2 组新加的两份夹具（存储地址为空串、指纹只有空格）在快照上不失败——SQL 本来就对；把 `prod-check.sql` 第 2 段的 `NULLIF(btrim(…))` 去掉（SQ1）后，第 6 组「第 2 条恰好列出被兜底纳入的旧行」失败 1 项，原来抓不到（在副本 `fix19impl-round3/mut/work` 里做）。
+
+**两句新提示原文**
+- 重新分析空文件包：「没有能纳入分析的招标文件：请先看分析面板文件清单里「未纳入」的原因（超过页数上限、解析失败、格式不支持等）；还没上传的，请在右上角「项目文件」上传招标文件（系统生成的文件、报价导入、外部链接不算）。」
+- agent「标书分析」技能：「未找到可分析的标书/招标文档：已上传的文件可能读不出文字（如扫描件）或不是招标文件；请在「项目文件」上传招标文件（系统生成的文件、报价导入、外部链接不算）」
+
+**门禁与全量**（`9019942d` 之后）
+
+| 门禁 | 结果 |
+|---|---|
+| 改到的测试 | `document-source` 61、`enqueue-outcome` 44、`input-completeness` 18、`package-source-db` 52、`t1b-integration` 43，全 0 失败 |
+| `npm run typecheck` | 退出码 0 |
+| `openspec validate tender-package-exclude-generated --strict` / `--specs --strict` | valid / 172 过 0 失败 |
+| 归档演练 | `+ 9`，之后 `--specs --strict` 173 过 0 失败 |
+| `check-test-registry.sh` / `test-runtime-architecture.sh` / `lint:baseline` | OK（已注册 746）/ PASS / PASS；改到的源文件 `npx eslint` 无输出 |
+| CI 子集 | `CI unit subset PASS`，0 个 ✗ |
+| `npm test`（重建的 `qy_full_fix19`，只跑一次） | **776/786 通过、10 失败**，与基线逐条相同：来信观察 DB（MAIL-2）、Sunny 工艺单 DB、Phase3A-3 Approvals Smoke、Phase3A-4 Governance Smoke、Phase3A-4 Acceptance、Autopilot A2-P0 Isolated E2E、Phase3A-5 Overview Acceptance、T4 授标情报真实 Postgres 矩阵、客户报价 PDF 分页布局（Chromium）、招标询价自动起草 DB（RFQ-AUTO-2）；偶发的五项都过了。全量里 `document-source` 61、`FIX-19 package source DB` 52、`enqueue-outcome` 44、`招标输入完整性门` 18，全 0 失败（总数比上一轮多 3 项，是合入 main 带进来的新测试） |
+
+本轮提交：`78aabccf`（先补测试）、`0e58ac09`（两句提示与 `prod-check.sql`）、`9019942d`（规格、design、proposal、报告、TASKFLOW），以及填这一节结果的最后一个提交。
+
 ## 6. 没验证到的
 
 - **生产只读核对没有跑**：本会话连不到生产库。四条都改在合并部署后跑（§9）。按代码历史第 2 条预期 0 行，但没在生产上证实。
