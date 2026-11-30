@@ -74,7 +74,8 @@
   - `bash scripts/check-test-registry.sh` OK。
   - `npx openspec validate tender-package-exclude-generated --strict` valid；`npx openspec validate --specs --strict` 168 过（合入 `a0b13e53` 后）。
   - 归档演练：仓库副本里 `openspec archive tender-package-exclude-generated --yes` 建出 `tender/analysis-package-inputs`（9 条，带 Purpose），之后 `openspec validate --specs --strict` 169 过 0 失败（合入 `a0b13e53` 后）。
-  - 合入 `a0b13e53` 后重跑相关测试、typecheck、CI 子集与门禁，全过（报告 §5.5）；全量只在第一次合入后跑了一次。
+  - 合入 `a0b13e53` 后重跑相关测试、typecheck、CI 子集与门禁，全过（报告 §5.5）。
+  - 多维审查修订（合入 `75445b29` 后，报告 §5.6 与 §12）：新测试与新用例先在改前代码上确认会失败；I01 / I02 / I04 / M01 / M02 / C04 / A05 / P15 / P06b 九个变异在副本里都被抓住；相关测试、FIX-17 / FIX-21 守卫、FIX-20 隔离库测试、`research-branches-db`、typecheck、`lint:baseline`、测试注册、runtime-architecture、`validate --strict`、归档演练、CI 子集与全量（新库 `qy_full_fix19`）重跑。
   - `git diff origin/main -- prisma/ package.json package-lock.json vercel.json openspec/config.yaml openspec/specs .claude/launch.json` 为空（`origin/main` = `a0b13e53`）。
 
 ## 7. 报告与 TASKFLOW
@@ -102,12 +103,13 @@
     4. 指纹回到旧值时旧流程自动入队撞唯一键、建不出那一轮（`enqueue-package.ts:62-84`、`prisma/schema.prisma:2328`、`:285-303`、`process-next/route.ts:51-59`），排在 FIX-18 之后。
     5. 外部链接让文件流水线反复空转（`process-next/route.ts:111-120`、`parse-content.ts:98`、`project-file-manager.tsx:169`）。
     6. 文件流水线第 2 步给有正文的非上传文件做 AI 摘要，`apply-document-metadata.ts` 拿这些摘要补项目空字段。
-    7. 项目 AI 上下文与同类读取（`project-ai-context.ts:60-76,158-175`、`ai/context.ts:268`、`start-intelligence.ts:82-86`、`supply-chain-analysis.ts:88-92`、`enterprise-readonly.ts:397,455,666`）读不分来源的文件。
+    7. 项目 AI 上下文与同类读取（`project-ai-context.ts:60-76,158-175`、`ai/context.ts:268`、`start-intelligence.ts:82-86`、`supply-chain-analysis.ts:88-92`、`enterprise-readonly.ts:400,458,676`）读不分来源的文件。
     8. 项目结构化摘要卡读 8 份不分来源的文件（`structured-summary.ts:38-50`，由 `intelligence-extractor.ts` 调用）。
   - 同时把「FIX-21 后续 1」一行引用的 `intelligence-extractor.ts:346-369` 改为本 change 之后的 `:357-380`。
   - verify：报告存在，含「没有开关，合并即在生产生效」与「合并后要人做的事」两节。
-  - verify：`grep -n "^| FIX-19 |" docs/QINGYAN_MUSE_BRIDGE_TASKFLOW.md` 有一行（合入 `a0b13e53` 后在 `:361`）。
-  - verify：`grep -c "| 待定 |" docs/QINGYAN_MUSE_BRIDGE_TASKFLOW.md` 为 48（合入 main 后写之前为 40，+8）。
+  - verify：`grep -n "^| FIX-19 |" docs/QINGYAN_MUSE_BRIDGE_TASKFLOW.md` 有一行（合入 `75445b29` 后在 `:369`）。
+  - verify：`grep -c "| 待定 |" docs/QINGYAN_MUSE_BRIDGE_TASKFLOW.md` 为 57（main `75445b29` 上为 46，本 change 登记 11 条：上面 8 条 + 多维审查后的 9–11）。
+  - 多维审查后补登记 3 条（后续 9–11）：覆盖清单列出外部链接；agent 技能清单里外部链接的原因码；「没有可分析的招标文件」几种说法统一。后续 3 写明「合并后核对第 2 条不为 0 时提前做」，后续 6、7 补上仍把报价导入交给模型的调用方。
 
 ## Workflow follow-up
 

@@ -2,7 +2,7 @@
 
 ## Context
 
-本文行号以 main `a0b13e53` 为准。开工时合入 main `6caa3a99`（含 FIX-13 / 17 / 21 及之后的 FIX-14 / 23 / 24 / 25 / 26a、CHAIN-2b–4d、BIDPAGE-1–6、TREE-1–3、RFQ-PDF-1），写完后又合入 `a0b13e53`（FIX-20、CHAIN-2e、TREE-4；改了 `tender-workforce/tools.ts`、`trigger-service.ts`、`v1/projects/route.ts` 等，相关行号已按它更正）。描述「改成什么样」时给的是本分支改动后的位置。
+本文行号以 main `75445b29` 为准（开工时合入 main `6caa3a99`，写完后合入 `a0b13e53`，多维审查修订前合入 `75445b29`，含 FIX-26 主体 #588；三次都没有冲突）。开工时合入 main `6caa3a99`（含 FIX-13 / 17 / 21 及之后的 FIX-14 / 23 / 24 / 25 / 26a、CHAIN-2b–4d、BIDPAGE-1–6、TREE-1–3、RFQ-PDF-1），写完后又合入 `a0b13e53`（FIX-20、CHAIN-2e、TREE-4；改了 `tender-workforce/tools.ts`、`trigger-service.ts`、`v1/projects/route.ts` 等，相关行号已按它更正）。描述「改成什么样」时给的是本分支改动后的位置。
 
 **生成的文件怎么进了文件包**
 - 「一键生成文档」卡片（`src/components/project-generate/project-generate-menu.tsx:10-17` 六个选项，`:94` 发请求）调用 `POST /api/projects/:id/generate-pdf`。另外 3 个入口调用同一个接口：
@@ -44,16 +44,16 @@
 依据：
 - `src` 下非测试代码只有 5 处 `create`、1 处 `createMany`，没有嵌套写入，也没有原生 SQL。新测试 `document-source.test.ts` 把这 6 个文件写成断言，新增写入方会让它失败。
 - 历史：本仓库的其它分支引用带着完整历史，能追到根提交 `dbca99b1`（2026-03-18）。`git log --all -G 'projectDocument\.(create|createMany|upsert)\(' -- src` 碰过写入行的非测试文件，恰好就是下表这 6 个，没有已删除的写入方。
-- 每个文件的全部历史版本里写的来源值见表最后一列。
+- 每个文件的全部历史版本里写的来源值见表最后一列。版本数按 `git log --all --format=%h -- <文件>` 数（截至合入 `75445b29`，不跟改名；`--follow` 会多出几个，如 `generate-docs.ts` 为 61），逐个版本取出文件内容核对来源值。
 
 | 入口 | 位置 | `source` | 存储地址 | 内容指纹 | 历史版本里写的来源 |
 |---|---|---|---|---|---|
-| 项目文件上传（文件抽屉、新建项目的文件夹导入 `project-import-banner.tsx:34`） | `src/app/api/projects/[id]/files/route.ts:164-176` | `"upload"`（`:172`） | `projects/<pid>/<时间>_<文件名>`（`:158`）的代理地址，不在系统目录下 | 上传后入队时写（`enqueue.ts:49-52`） | 50 个版本全是 `"upload"`，从建接口的 `839a57e4`（2026-04-01）起 |
-| 一键生成与其它生成入口 | `generate-docs.ts:467-479` | `"generated"` | `projects/<pid>/generated/…`（`:425`） | 不写 | 59 个版本全是 `"generated"`，存储路径一直在 `generated/` 下 |
-| 投标准备清单 | `src/app/api/projects/[id]/checklist/route.ts:58-71` | `"ai_checklist"`（常量 `:17`） | 没有；`url` 为 `internal://bid-checklist`（`:18`），`fileType "json"` | 不写 | 39 个版本全是 `"ai_checklist"` |
+| 项目文件上传（文件抽屉、新建项目的文件夹导入 `project-import-banner.tsx:34`） | `src/app/api/projects/[id]/files/route.ts:164-176` | `"upload"`（`:172`） | `projects/<pid>/<时间>_<文件名>`（`:158`）的代理地址，不在系统目录下 | 上传后入队时写（`enqueue.ts:49-52`） | 51 个版本全是 `"upload"`（含本分支改为常量的那一个），从建接口的 `839a57e4`（2026-04-01）起 |
+| 一键生成与其它生成入口 | `generate-docs.ts:467-479` | `"generated"` | `projects/<pid>/generated/…`（`:425`） | 不写 | 56 个版本全是 `"generated"`，存储路径一直在 `generated/` 下 |
+| 投标准备清单 | `src/app/api/projects/[id]/checklist/route.ts:58-71` | `"ai_checklist"`（常量 `:17`） | 没有；`url` 为 `internal://bid-checklist`（`:18`），`fileType "json"` | 不写 | 40 个版本里 39 个写 `"ai_checklist"`；最早那个（`432ffb74`，2026-03-28）还不写这张表 |
 | 客户报价 PDF | `src/lib/quote-engine/quotation-pdf.ts:84` | `"generated_customer_quotation"` | `projects/<pid>/generated/customer-quotation-…`（`:75`） | 不写 | 37 个版本全是这个值 |
 | 报价工具导入供应商报价 | `src/lib/quote-engine/import/import-service.ts:137-140` | `"quote_import"` | `projects/<pid>/quote-imports/<quoteId>/…`（`:137`） | 写（`:139`），随后做页级解析（`:166`） | 41 个版本全是 `"quote_import"` |
-| 外部系统建项（BidToGo，`POST /api/v1/projects`） | `src/app/api/v1/projects/route.ts:212-222` | 不写 → 库默认 `"external_link"`（`prisma/schema.prisma:1847`） | 不写 `blobUrl`；`url` 为外部链接 | 不写 | 从 `665bcbec`（2026-03-22）起一直不写来源、存储地址与指纹 |
+| 外部系统建项（BidToGo，`POST /api/v1/projects`） | `src/app/api/v1/projects/route.ts:212-222` | 不写 → 库默认 `"external_link"`（`prisma/schema.prisma:1847`） | 不写 `blobUrl`；`url` 为外部链接 | 不写 | 45 个版本，从 `665bcbec`（2026-03-22）起一直不写来源、存储地址与指纹 |
 
 - `source` 与 `blobUrl` 两列是同一个提交 `839a57e4`（2026-04-01）加进来的，上传接口在同一个提交里就写 `"upload"`。在那之前只有外部系统建项写这张表，那些行是 `external_link`、没有存储地址。
 - 所以按代码历史，生产上不该有「来源为 `external_link`、却有存储内容、又不在系统目录下」的行；生产只读核对第 2 条预期为 0。兜底规则是给代码之外写进来的行（手工修数、脚本）留的余地，见 D1。
@@ -103,9 +103,11 @@
   - `src/lib/files/parse-content.ts`
   - `src/lib/projects/apply-document-metadata.ts`
 - `src/components/project-files/project-file-manager.tsx`：文件抽屉的分组与图标不动，它的「上传」仍只认 `source === "upload"`（见 D4 的取舍）。
-- 项目 AI 上下文与同类读取不动：
+- 项目 AI 上下文与同类读取不动（另开任务，proposal「Out of scope」）：
   - `src/lib/projects/project-ai-context.ts`
-  - `src/lib/ai/context.ts`
+  - `src/lib/ai/context.ts`、`src/lib/ai/prompts/common.ts`（经 `getProjectDeepContext` 的两个 AI 对话接口）
+  - `src/lib/agent/skills/document-summary.ts`、`src/lib/agent/skills/project-understanding.ts`、`src/lib/agent-core/skills/flow-runner.ts`
+  - `src/app/api/projects/[id]/checklist/route.ts` 生成清单时读的项目上下文
   - `src/lib/bid-workflow/start-intelligence.ts`
   - `src/lib/agent/skills/supply-chain-analysis.ts`
   - `src/lib/agent-core/tools/enterprise-readonly.ts`
@@ -121,8 +123,10 @@
   - `worker.ts`
   - `v2-persist.ts`
   - `src/lib/tender-workforce/tools.ts`
-- `src/lib/agent/skills/tender-analysis.ts`：不改，只改它调用的 `package-input.ts` 与 `load-package.ts`。
-- `src/components/tender-analysis/analysis-panel.tsx`：不改，新标签经接口原样显示。
+- `src/lib/agent/skills/tender-analysis.ts`：只改「没有可分析文件、判定为完整」时的那句回复（D9）；文件清单与完整性改在它调用的 `package-input.ts` 与 `load-package.ts`。
+- `src/components/tender-analysis/analysis-panel.tsx`：只给新标签那一行加琥珀色（D7），覆盖清单的文字与结构不动。
+- `src/lib/tender-research-tree/deps.ts`、`clauses-run.ts`：不改。条款员取页经 `buildTenderPackage` 的纳入文件（`deps.ts:342-367` → `clauses-run.ts:111,125-146`），自动跟上 D5。
+- `src/lib/tender-auto-analysis/enqueue-package.ts`（FIX-18 要改）：重新分析空文件包的提示只在 `enqueue-outcome.ts` 的规范化里换（D9），不改它返回的原文。
 - `prisma/**`：零 schema。
 
 ## Decisions
@@ -131,7 +135,7 @@
 
 **规则**（`src/lib/files/document-source.ts` 的 `isTenderPackageDocument`，入参为来源、存储地址、文件链接、内容指纹）
 1. 来源恰好是 `"upload"` → 是招标文件包的文件，不看别的。
-2. 来源为空或为库里的默认值 `"external_link"`，且：
+2. 来源没有值（`null` / 没给）或恰好为库里的默认值 `"external_link"`（空串、大小写不同都算别的来源值，走第 3 条），且：
    - 有存储内容：`blobUrl` 或 `contentHash` 去掉首尾空白后不为空；
    - 存储地址（`blobUrl`，没有时取 `url`，即 SQL 的 `COALESCE(blobUrl, url)`）里没有 `/generated/`、`/quote-imports/`
    → 是（旧数据兜底）。
@@ -177,8 +181,9 @@
 - 新建 `src/lib/files/document-source.ts`，导出两样，没有任何数据库或网络依赖，前端组件也能引用：
   - `USER_UPLOAD_SOURCE = "upload"`
   - `isTenderPackageDocument(doc: { source; blobUrl?; url?; contentHash? }): boolean`（D1 的规则）
+  - `isContentlessExternalLink(doc)`：来源没有值或为 `external_link`、存储地址与指纹都为空——外部系统建项带来、青砚没有内容的外部链接。只给 agent 技能区分「系统文件」与「外部链接」用（D5）。
   - 旧默认值 `external_link` 与两个系统目录是模块内常量，不导出。
-- 原计划的 `isUserUploadedSource`（只看来源）不再需要，没有建：
+- 原计划的 `isUserUploadedSource`（只看来源）不再需要，没有建（导出的是上面三样）：
   - 选包、就绪、覆盖、agent 技能、项目情报、备忘录、旧分析标签都用 `isTenderPackageDocument`；
   - 业主回复匹配与上传接口只需要常量；
   - 文件抽屉不改（D4）。
@@ -191,7 +196,8 @@
 
 **选包**（`package.ts`）
 - 查询多选 `source`、`url`（`blobUrl`、`contentHash` 本来就选），循环里第一件事就判来源，不认就 `continue`。这样被过滤的文件不读存储、不补写指纹，满足规格「SHALL NOT 读取 / 补写」。
-- 强制纳入（`forceIncludeDocumentIds`）也不能越过来源判定。它只来自上传接口（`enqueue.ts:100-105`），来的总是上传文件。
+- 强制纳入（`forceIncludeDocumentIds`）也不能越过来源判定。它只来自上传接口（`enqueue.ts:100-105`），来的总是上传文件。万一指向判定不认的文件，抛 `ForcedDocumentNotInPackageError`（「不是上传的招标文件，不能强制纳入招标文件包：<编号>」），不再落到「强制纳入的文档仍无指纹」那条、误报「缺少内容指纹」。
+  - 否决：静默跳过：调用方以为强制纳入成功，其实没进包；明确抛错能在日志里看出是哪份。
 - 兜底纳入的旧行与上传文件走完全相同的后续规则（类型、解析状态、页数、补遗、指纹回填）。
 
 **就绪**（`package-ready.ts`）
@@ -212,29 +218,34 @@
   - 兜底纳入的旧行（`external_link` + 有存储内容 + 不在系统目录）从「进包却不计」变为计入，「上传 N」与新分析的文件列表一致；
   - 既有测试不用改。
 - 否决：把 `source` 改成必填。要改 FIX-13 刚加的约 200 行测试的构造方式，零收益。
+- 已知限制（多维审查 S8，不改）：纯函数调用没给来源时按上传算，只影响计数；唯一的取数方 `getPackageCoverage` 一定带来源。
 - **文件抽屉不跟着改**（`project-file-manager.tsx:374-377`）：
   - 它的「上传」分组与「外部链接」分组只是显示，不决定分析读什么；
   - 按代码历史，兜底纳入的行预期为 0（Context）；就算有，它们显示在「外部链接」下也不影响分析；
   - 抽屉按来源重新分组本来就要另开任务（proposal「Out of scope」），届时一并决定兜底行的显示。
   - 结果：同一份兜底纳入的旧上传，在分析面板计入「上传 N」，在文件抽屉显示在「外部链接」下。写进报告。
 
-### D5 另外四处读取改用同一判定，agent 技能的完整性判定不计判定不认的文件
+### D5 另外几处读取改用同一判定，agent 技能的完整性判定不计系统生成的文件
 
 | 位置 | 现在 | 改成 | 行为变化 |
 |---|---|---|---|
-| `src/lib/tender-understanding/package-input.ts:276,530-532`（agent「标书分析」技能的清单） | `SYSTEM_SOURCES = {"ai_checklist"}` | `!isTenderPackageDocument(doc)` → 排除 | 生成文件、客户报价、报价导入、没有内容的外部链接也被排除，排除原因沿用 `SYSTEM_GENERATED` |
+| `src/lib/tender-understanding/package-input.ts:276,530-532`（agent「标书分析」技能的清单） | `SYSTEM_SOURCES = {"ai_checklist"}` | 判定不认、又不是没有内容的外部链接 → 排除，原因 `SYSTEM_GENERATED`；没有内容的外部链接 → 按「没有正文」走原来的判定（`NON_TENDER` / `PARSE_PENDING` / `PARSE_FAILED` / `UNSUPPORTED_FILE_TYPE` / `EMPTY_TEXT`），一定不纳入 | 生成文件、客户报价、报价导入也被排除；外部链接的原因码与改动前相同（多维审查 C1） |
 | `src/lib/tender-understanding/load-package.ts:36-60,104-122`（技能取数） | 不选存储地址与文件链接 | 多选 `blobUrl`、`url`，带进清单行 | 兜底规则能用；`InventoryDocument` 多两个可选字段 |
-| 同文件 `package-input.ts:644-723`（完整性判定） | 相关文档 = 角色不是 NON_TENDER（`:650`）；补遗 = 补遗状态为补遗 / 修订 / 疑似补遗（`:654-659`） | 两者都先去掉排除原因为 `SYSTEM_GENERATED` 的项 | 判定不认的文件不再让结论变「不完整」，也不出现在原因里。总文件数、排除数照实计入它们，清单里照旧列出并标排除 |
+| 同文件 `package-input.ts:644-723`（完整性判定） | 相关文档 = 角色不是 NON_TENDER（`:650`）；补遗 = 补遗状态为补遗 / 修订 / 疑似补遗（`:654-659`） | 两者都先去掉排除原因为 `SYSTEM_GENERATED` 的项 | 系统生成的文件不再让结论变「不完整」，也不出现在原因里；总文件数、排除数照实计入，清单里照旧列出并标排除。没有内容的外部链接照旧计入相关文档与补遗：外部系统建项的项目仍提示「不完整 / 缺补遗」，与改动前相同 |
+| `src/lib/tender-research-tree/deps.ts:342-367`（调研树条款员取招标页，`clauses-run.ts:111,125-146`） | 取 `buildTenderPackage` 的纳入文件（改动前会纳入有正文的生成文件与报价导入） | 不改代码，跟着上一行 | 条款员不再读生成文件、客户报价与报价导入的页面；已归档的 `tender/research-branches` 规格写的「与一键分析同一口径」由此成立（多维审查 C2 / S4） |
 | `src/lib/files/intelligence-extractor.ts:171-180`（项目情报，所有项目） | `parseStatus "done"` 且 `source ≠ ai_checklist`，`take: 10` | 先取候选按判定过滤、再取前 10 份（D3） | 不再读已被解析过的生成文件与报价导入。没有正文的生成文件原来也可能占掉 10 个名额中的一个；现在 10 个名额只给招标文件 |
 | `src/lib/tender-analyst-memo/v2/pipeline.ts:37` | 读项目全部文件的页面 | 多选四列，按判定过滤后再取页面 | 备忘录语料不再含已被解析过的生成文件（包括上一版备忘录）与报价导入的页面。语料指纹（页数 + 字数，`pipeline.ts:81`）因此变了的项目，下次有人点生成备忘录时重新全文深读，不再直接返回旧的完成稿（人发起的既有调用） |
 | `src/lib/tender-auto-analysis/reply-resolution.ts:97` | 字面量 `"upload"` | 常量 `USER_UPLOAD_SOURCE` | 无。业主回复是「提问之后新上传的文件」，兜底规则针对的是旧行，这里不需要 |
 
-- 排除原因码沿用 `SYSTEM_GENERATED`。这个码只出现在 agent 技能写给模型的文件清单文本里（`package-input.ts:761-778`），没有界面显示它；改动前没有测试断言它，本次的新用例断言它。
+- 排除原因码沿用 `SYSTEM_GENERATED`，只给系统生成的文件。这个码只出现在 agent 技能写给模型的文件清单文本里（`package-input.ts:761-778`），没有界面显示它；改动前没有测试断言它，本次的新用例断言它。
+- 外部链接为什么不标 `SYSTEM_GENERATED`（多维审查 C1）：它们不是系统写的文字，而是采购方的文件、只是青砚没有内容。标成系统文件会让完整性判定不计它们，外部系统建项的项目就从「不完整 / 缺补遗」变成「完整」，这是新的误报。它们仍不进文件包（GATE 5 不变）：按「没有正文」走原来的判定，即使库里残留了正文也不交给模型。外部链接的原因码本来就不准（`NON_TENDER` 等），另起一个原因码要改类型联合与规格，登记为后续任务。
 - 完整性判定这样改之后：
   - 只有上传文件时，结果与改动前相同；
-  - 只有系统文件时，相关文档数为 0，结论为完整，技能回答「未找到可分析的标书/招标文档」（`tender-analysis.ts:88-92`），与分析入口的「没有可分析的投标文件」一致。
+  - 只有系统文件时，相关文档数为 0，结论为完整，技能回答「未找到可分析的标书/招标文档：请先在「项目文件」上传招标文件（系统生成的文件、报价导入、外部链接不算）」（`tender-analysis.ts:88-92`，D9）；
+  - 只有外部链接时，结论照旧为不完整，技能回复「不完整」那一条（与改动前相同）。
 - 否决：
   - 新增 `NOT_USER_UPLOAD` 码：要改类型联合与清单文本，读者只有模型，收益为零。
+  - 把外部链接也标 `SYSTEM_GENERATED`（四件套原写法）：外部系统建项的项目被误判「完整」（见上）。
   - 这四处保持不变、只改选包：今后生成文件虽然不进分析，却仍会进 agent 技能与备忘录语料，「系统文字当招标证据」的问题只修了一半。
   - 只改清单的排除、不改完整性判定：有正文的生成文件与报价导入从「被当证据纳入」变成「被排除却算相关文档」，技能对这些项目从判「完整」变成判「不完整」，这是新的退化；投标准备清单造成的误判也留着。
   - 把判定不认的文件的角色直接改判为 NON_TENDER，让完整性判定自动不计：角色会写进给模型的清单（`role=…`），一份报价导入表被写成「不是招标文件」的角色，与它「是报价表、但不是采购方给的」的事实不符；两种排除原因也混在一起。
@@ -265,7 +276,8 @@
      - FIX-18 按它推荐的做法 B 合并后，这类组织上传后、处理完后都不再自动发起分析。
      - 两种情况都要人点卡片的「重新分析」。
    - 生产上两个开关的实际值，仓库里查不到（`docs/QINGYAN_TENDER_FLOW_BASELINE.md:172`）。
-4. 已经被页级解析过的生成文件，页面行与正文都保留。但选包、agent 技能、项目情报、备忘录都不再读它们（D3、D5）。
+4. 已经被页级解析过的生成文件，页面行与正文都保留。但选包、agent 技能、调研树条款员、项目情报、备忘录都不再读它们（D3、D5）。
+5. **部署时还在跑的分析与数字员工任务沿用旧文件清单**（多维审查 S7）：页级解析、抽取、V2 分析器输入都按分析记录里记下的文件清单走（`worker.ts:360-379`、`extract.ts:37-60`、`v2-persist.ts:60-124` 按 `run.documents` 读），所以部署前建好清单、部署时还没跑完的那几份，会继续把清单里的生成文件交给模型。它们跑完后同样出现在第 3 条名单里，按恢复步骤重新分析。
 
 **恢复步骤**（写进报告）
 1. FIX-19 部署之后，跑 `docs/acceptance/fix-19/prod-check.sql` 的第 3 条（只读），列出受影响的项目。
@@ -280,7 +292,7 @@
 4. 提醒做恢复的人：
    - 旧分析上的要求确认、矩阵五态标注不会出现在新分析上，**经合规记忆也带不回来**。合规记忆的候选排除本项目：`bid-fit/route.ts:71`（打开矩阵时的建议）与 `:197`（「采纳全部历史建议」）都传 `excludeProjectId`，`src/lib/tender-compliance-memory/match.ts:79` 跳过来源是本项目的记录。所以「采纳全部历史建议」只带入别的项目的立场。
    - 后果：受影响项目里已经做过的要求确认与矩阵标注，重新分析之后都要人重做。矩阵只显示最新的一份分析（`bid-fit/route.ts:23-29`），新的一份出来后旧标注在矩阵里看不到。所以第 2 步点之前，先在「招标要求」页签把旧分析上已确认的要求和已标的五态记下来（截图或抄下），新的一份出来后逐条重标。旧分析里从生成文件抽出的要求，新的一份里不再有，不用重标。
-   - 12-3 与 FIX-13 的「重新解析附录 B」一起做，先重新解析，再重新分析。
+   - 12-3 与 FIX-13 的修复一起做：先在右上角「项目文件」里对附录 B 点「重新处理」，再重新分析。
 
 **否决**
 - 写一次性脚本，把旧分析清单里的非上传文件删掉或改角色：分析结果（事实、要求、章节、引用）已经引用了这些文件的页面，只删清单会让结果与清单对不上；改写记录还会破坏审计。
@@ -293,7 +305,8 @@
   - 判定不认 → 「不是上传的招标文件（重新分析后不再纳入）」
   - 判定认（上传或兜底纳入）→ 照旧的 7 种标签，未知角色仍是「主文件」
 - 响应里的 `documents`（`route.ts:182-188`）只改标签的值，不加来源、存储地址、指纹或正文字段（规格的敏感项要求）。
-- 面板原样显示接口给的标签（`analysis-panel.tsx:501,529`），不用改前端。
+- 面板原样显示接口给的标签（`analysis-panel.tsx:501,529`）；带这个标签的那一行改成与「未纳入」行相同的琥珀色（`text-amber-700`），按标签文案常量 `NOT_TENDER_PACKAGE_ROLE_LABEL` 判断（多维审查 U14）。
+  - 否决：接口多返回一个「不属于文件包」的布尔字段给前端判断：规格要求接口字段不变；标签文案本身就是这个信息。
 - 否决：
   - 不改标签，只靠过期提示：12-3 的人在面板上仍看到「China Supplier Sourcing Brief v1 · 主文件」，看不出问题在哪；而且最新一份失败时根本没有过期提示（D6 第 1 条）。
   - 前端按标题猜：标题不可靠，「主文件」本身就是按标题猜错的。
@@ -346,6 +359,14 @@
   - 旧流程用例（T1B-14，`:830-842`）新项目入队结果的文件数为 2、清单里没有它。
 - 这个测试不断言分类歧义，「RFP」加「Addendum 1」的夹具标题不用改。
 
+**多维审查后补的测试**（每条先在改动前的代码上确认会失败，见报告 §5.6）
+- `document-source.test.ts`：真值表加「文件名里带 generated（不是目录）→ 进包」「`EXTERNAL_LINK` → 不进包」与 `isContentlessExternalLink` 的真值；写入方扫描补 `createManyAndReturn`、嵌套 `documents: { create … }`、`update` / `updateMany` / `updateManyAndReturn` / `upsert` 改写来源 / 存储地址 / 链接、原生 `UPDATE`；项目情报与备忘录的源码断言改成锚定调用；分析面板琥珀色与技能回复的源码断言。
+- `input-completeness.test.ts`：外部链接的原因不是 `SYSTEM_GENERATED`；上传 RFP + 两份待解析外部链接（Tender Notice / Addendum No. 2）→ 不完整、补遗覆盖率 0；只有外部链接 → 不完整；残留正文的外部链接不纳入。
+- `enqueue-outcome.test.ts`：重新分析空文件包的提示。
+- `package-source-db.isolated.test.ts` 加：强制纳入生成文件的报错；调研树条款员取页；兜底组加「只有存储地址、没有指纹」的旧行（补写指纹、进包、上传 3）与「有指纹、存在 `/generated/` 下」的旧行（不计、不进）；只有系统文件时一键分析校验输入、重新分析的提示、agent 技能的回复；只有外部链接时技能照旧判不完整；已批准的旧分析也显示过期；项目情报（本机假模型服务，先建 10 份生成文件再建 1 份上传）与备忘录 v2（注入假的模型调用）交给模型的内容；跑 `prod-check.sql` 核对四段的口径与输出里没有文件标题；旧流程自动入队只多建一份、再触发复用。
+- 测试变异复核：I01 / I02 / I04（项目情报先取 10 份再过滤、正文查询不用过滤结果、把系统文件拼回去）、M01 / M02（备忘录不过滤、页面查询绕开过滤结果）、C04（覆盖取数丢存储地址）、A05（技能取数丢存储地址）、P15（系统目录去掉斜杠）与按新写法改写的 P06（`external_link` 比较忽略大小写）都被抓住。
+- 已知限制（多维审查 T5，不改）：分析详情接口展开 `document`（L04 变异）只有隔离库测试抓得到，CI 不跑隔离库，这是项目既有设置。
+
 **否决：只做纯函数测试**
 - 选包、就绪、指纹都是带库的取数函数，生产问题恰好出在取数那一步。
 - 只有隔离库端到端能证明真实的行进不进包。
@@ -355,10 +376,18 @@
 - `intel-bidpackage-access-db.isolated.test.ts`（FIX-21）、`research-branches-db.isolated.test.ts`（TREE-3）、`web-next-step-db.isolated.test.ts`、`corporate-memory/__tests__/t3-integration.test.ts`、`collab-wiring.test.ts` 建的文件有的没写来源，但它们不断言选包、就绪、覆盖、agent 技能的结果；本分支上全过。
 - `scripts/` 下的手工 e2e 不在门禁里；其中会走选包的几个都写了 `upload` 或经上传接口建文件。
 
+### D9 两处「没有可分析的招标文件」的说法（多维审查 U8 / U9）
+
+- 「重新分析当前投标文件包」遇到空文件包：后端 `reanalyzeTenderPackage` 回的原文是「未找到可分析的投标 PDF（需 parse 完成且有内容指纹）」，本 change 之后只有系统文件或外部链接的项目都会碰到它，看不出该做什么。改在 `enqueue-outcome.ts` 的 `normalizeReanalyzeResult`：码为 `no_package_documents` 时换成「这个项目还没有可以分析的招标文件：请先在右上角「项目文件」上传招标文件（系统生成的文件、报价导入、外部链接不算）。」（常量 `REANALYZE_NO_PACKAGE_MESSAGE`），其它码照旧优先透传后端原文。
+- agent「标书分析」技能没有可分析文件、判定为完整时：「未找到可分析的标书/招标文档，无需分析」改为「未找到可分析的标书/招标文档：请先在「项目文件」上传招标文件（系统生成的文件、报价导入、外部链接不算）」。判定为不完整的那条回复不变。
+- 否决：改 `enqueue-package.ts` 里的原文：FIX-18 要改这个文件。
+- 否决：顺手统一「分析投标文件」「一键分析」的说法：码表那句（「暂无有效的招标 PDF 文件，请先上传投标文件」）招标 / 投标混用、docx / xlsx 也能分析，改它会动到 FIX-18 的提示与各入口的测试；登记为后续任务。
+
 ## 相邻改动与合并顺序
 
 - 已合并、本 change 合入后核对过的：FIX-13（#546）、FIX-17（#548）、FIX-21，以及之后的 FIX-14 / 23 / 24 / 25 / 26a、CHAIN-2b–4d、BIDPAGE-1–6、TREE-1–3、RFQ-PDF-1。它们都不改本 change 改的判定位置；RFQ-PDF-1 改了生成入口的种类（Context）。
-- 还没合并、文件可能相邻的：FIX-18、FIX-22、FIX-16、FIX-20、FIX-15、FIX-20b。文本冲突只可能在 `scripts/test-all.sh` / `scripts/test-ci-unit.sh` 的注册行附近。FIX-15、FIX-20 的 verify 写「`t1b-integration.test.ts` 通过数不变」，本 change 先改了这个测试（40 → 43 项），它们的基线以合入 FIX-19 之后的 main 为准。
+- FIX-20（#607，`tender-job-synthesis-degrade`）已在本 change 之前合并，本分支合入后它的 `synthesis-degrade-db.isolated`、`job-failure-surfacing-db.isolated`、`job-failure-surfacing` 都跑过、全过；FIX-26 主体（#588）也已合并。
+- 还没合并、文件可能相邻的：FIX-18、FIX-22、FIX-16、FIX-15、FIX-20b。文本冲突只可能在 `scripts/test-all.sh` / `scripts/test-ci-unit.sh` 的注册行附近。FIX-15 的 verify 写「`t1b-integration.test.ts` 通过数不变」，本 change 先改了这个测试（40 → 43 项），它的基线以合入 FIX-19 之后的 main 为准。
 - FIX-19 合并之后，FIX-18、FIX-22 与并行会话 BIDPAGE 的隔离库夹具，凡建 `ProjectDocument`，都要写 `source: "upload"`。没写的落成 `external_link`：有存储地址或指纹、存储地址不在系统目录下的仍被兜底纳入；两样都没有的不进文件包、覆盖清单也不计。由协调人转告。
 
 **FIX-18**（`tender-analysis-single-entry`）
@@ -406,7 +435,7 @@
 7. **确定性优先**：遵守。
    - 来源判定是等值比较加子串判断，完整性判定的改动是查表式的过滤，不新增模型调用。
    - 项目情报、备忘录、agent 技能的模型输入只会变少。
-   - 受影响项目的重新分析是人发起的既有调用。只有 D6 第 3 条的情况（没改派、旧流程自动开关开着）会多出一轮，走的也是既有的自动路径。
+   - 不新增模型调用。三种既有调用会多跑一次（多维审查 S6）：受影响项目的重新分析（人发起；D6 第 3 条的情况——没改派、旧流程自动开关开着——会自动多起一轮，走既有的自动路径）；语料变了的项目下次生成备忘录整篇重读（人发起）；以前被可分析类型的外部链接挡住的项目，现在点分析能走下去（人发起）。反过来，报价导入、生成文件不再让备忘录语料与指纹变化，之后这类重读与过期提示都少了，总数更少。
 8. **测试注册**：
    - `document-source.test.ts` 注册进 `scripts/test-all.sh` 与 `scripts/test-ci-unit.sh`。
    - `package-source-db.isolated.test.ts` 注册进 `scripts/test-all.sh`，写法同 `requirement-batch-confirm-db.isolated.test.ts`（`test-all.sh:637`）。
@@ -420,12 +449,15 @@
   - `package-coverage.test.ts`
   - `package-fingerprint.test.ts`
   - `obs-p4-page-limit.test.ts`（它的源码探针 `:101-110` 仍要匹配 `package.ts`）
-  - `npx tsx src/lib/tender-understanding/__tests__/input-completeness.test.ts`（含 D8 的四组新用例）
+  - `npx tsx src/lib/tender-understanding/__tests__/input-completeness.test.ts`（含 D8 的新用例）
+  - `npx tsx src/lib/tender-auto-analysis/__tests__/enqueue-outcome.test.ts`
   - `npx tsx src/lib/tender-analyst-memo/v2/__tests__/memo-v2.test.ts`
   - FIX-17 `files-route-guard.test.ts`、FIX-21 `project-routes-guard.test.ts`
 - 隔离库：
   - `NODE_ENV=test DATABASE_ENVIRONMENT=isolated npx tsx src/lib/tender-auto-analysis/__tests__/package-source-db.isolated.test.ts` 全过；在只有测试的代码上失败，输出贴进报告。
   - `NODE_ENV=test DATABASE_ENVIRONMENT=isolated npx tsx src/lib/tender-workforce/__tests__/t1b-integration.test.ts` 全过。
+  - FIX-20 的 `synthesis-degrade-db.isolated`、`job-failure-surfacing-db.isolated`，TREE-3 的 `research-branches-db.isolated` 全过（条款员取页跟着 D5 变）。
+  - 测试变异复核（D8）：在副本里逐个打 I01 / I02 / I04 / M01 / M02 / C04 / A05 / P15 / P06b，跑 `document-source`、`package-source-db`、`package-coverage`、`input-completeness`，每个都有用例失败。
 - 门禁：
   - `NODE_OPTIONS=--max-old-space-size=8192 npm run typecheck`
   - `npm run lint:baseline`
@@ -435,77 +467,25 @@
   - `npm test`，与既有失败清单对照无新增
   - `npx openspec validate tender-package-exclude-generated --strict`、`npx openspec validate --specs --strict`
   - 归档演练：在仓库副本里 `openspec archive tender-package-exclude-generated --yes` 后 `openspec validate --specs --strict` 全过（新主规格带 Purpose）
-  - `git diff origin/main -- prisma/ package.json package-lock.json vercel.json` 为空
+  - `git diff origin/main -- prisma/ package.json package-lock.json vercel.json openspec/config.yaml openspec/specs .claude/launch.json` 为空
 - 本机手工复现（上传两份 PDF → 一键生成 → 发起分析）由隔离库测试第 1 组覆盖：它走的是同一个选包、入队、指纹与覆盖函数，并经真实路由处理函数读分析详情。本机没有可登录的前端会话与 PDF 渲染环境，不另截图（报告「没做的」）。
 
 ## 生产只读核对（由有生产只读权限的人执行；只有 SELECT）
 
-可直接执行的版本：`docs/acceptance/fix-19/prod-check.sql`，四条包在 `BEGIN READ ONLY; … ROLLBACK;` 里，`psql -f` 即可。2026-11-22 23:30 UTC 交给 Lucas，一直没有结果。
+可直接执行的版本：`docs/acceptance/fix-19/prod-check.sql`，四条包在 `BEGIN READ ONLY; … ROLLBACK;` 里，`psql -f` 即可，每行第一列是段号。2026-11-22 23:30 UTC 交给 Lucas 的是旧版，一直没有结果；多维审查后改了第 2、3 条（下面），没有再交。
 
-**不再是合并前提**（协调会话 2026-11-29 按推荐定，Lucas 授权）：判定已经把第 2 条查的那类行写成兜底规则（D1），结果是什么都不影响合并。四条都在**合并部署后跑一次**：
-- 第 1 条（来源值分布）：看有没有 `upload`、`external_link` 与四种系统来源以外的值。有就说明还有判定不认的写入方（仓库历史里没有），另开任务。
-- 第 2 条（来源不是 upload、却有存储内容、又不在生成 / 报价导入目录下的行）：**其中来源为 `external_link` 的行就是被兜底规则纳入的旧行**，预期为 0（Context 的历史核对）。不为 0 时交项目负责人逐行核对：是真上传就不用管（已经照常进包）；不是就另开任务处理那几行。来源是别的值的行不进包（系统文件却不在系统目录下，按代码历史不该出现），出现也另开任务。
-- 第 3 条：受影响项目名单，按 D6 恢复步骤逐个重新分析。
+**不再是合并前提**（协调会话 2026-11-29 按推荐定，Lucas 授权）：判定已经把第 2 条查的那类行写成兜底规则（D1），结果是什么都不影响合并。四条都在**合并部署后跑一次**，结果贴到 PR #610 的评论里或发给协调会话：
+- 第 1 条（来源值分布，含有存储地址 / 有指纹的行数）：看有没有 `upload`、`external_link` 与四种系统来源以外的值。有就说明还有判定不认的写入方（仓库历史里没有），另开任务。
+- 第 2 条：**被兜底规则纳入的旧行**，条件与判定函数的兜底逐条相同（来源为空或 `external_link`；`NULLIF(btrim(…), '')` 处理空串与只有空白；存储地址没有时取链接）。预期为 0（Context 的历史核对）。不为 0 时交项目负责人逐行核对（这些行在文件抽屉的「外部链接」分组下）：是真上传就不用管（已经照常进包）；不是就另开任务处理那几行，并把「文件抽屉按来源分组」的后续任务提前。
+- 第 3 条：最新一份分析纳入了招标文件包以外的文件的项目，按 D6 恢复步骤逐个重新分析。「招标文件包以外」用同一判定写：兜底纳入的旧行算上传，不进名单。
 - 第 4 条：现在被可分析类型的外部链接挡住分析的项目，上线后这些项目有上传文件就能手动分析。
+- 输出里**没有文件标题、正文、存储地址或链接原文**（多维审查 S2；参照 FIX-26 去掉报价单标题的做法）：第 2 条只出文件编号与项目编号，第 3 条出「来源/角色」汇总、计数与文件编号。项目名仍出，用来找项目。
+- 隔离库测试 `package-source-db.isolated.test.ts` 第 6 组在本机跑这个文件，断言四段的口径与「输出里没有任何夹具文件的标题、存储地址或链接」。
 
-```sql
--- 1. 来源值分布：看有没有 upload / external_link / 四种系统来源以外的值
-SELECT source, "fileType", count(*) AS n,
-       count(*) FILTER (WHERE "blobUrl" IS NOT NULL)     AS with_blob,
-       count(*) FILTER (WHERE "contentHash" IS NOT NULL) AS with_hash,
-       min("createdAt") AS first_at, max("createdAt") AS last_at
-FROM "ProjectDocument"
-GROUP BY source, "fileType"
-ORDER BY source, "fileType";
+SQL 原文以 `docs/acceptance/fix-19/prod-check.sql` 为准（不在这里复制一份，免得两处不一致）。
 
--- 2. 来源不是 upload、却有存储内容、又不在生成 / 报价导入目录下的行
---    预期 0 行；其中 source = 'external_link' 的就是被兜底规则纳入的旧行，交项目负责人逐行核对是不是真上传
-SELECT id, "projectId", title, "fileType", source, "createdAt",
-       "blobUrl" IS NOT NULL AS has_blob, "contentHash" IS NOT NULL AS has_hash
-FROM "ProjectDocument"
-WHERE source <> 'upload'
-  AND ("blobUrl" IS NOT NULL OR "contentHash" IS NOT NULL)
-  AND COALESCE("blobUrl", url) NOT LIKE '%/generated/%'
-  AND COALESCE("blobUrl", url) NOT LIKE '%/quote-imports/%'
-ORDER BY "createdAt";
-
--- 3. 最新一份分析里纳入了非上传文件的项目（上线后逐个重新分析的名单）
-WITH latest AS (
-  SELECT DISTINCT ON ("projectId") id, "projectId", status, "createdAt"
-  FROM "TenderAnalysisRun"
-  WHERE status <> 'SUPERSEDED'
-  ORDER BY "projectId", "createdAt" DESC
-)
-SELECT p.name, l."projectId", l.id AS run_id, l.status, l."createdAt",
-       count(*) AS non_upload_docs,
-       string_agg(d.title || ' [' || d.source || ' / ' || rd.role || ']', '; ') AS docs
-FROM latest l
-JOIN "TenderAnalysisRunDocument" rd ON rd."runId" = l.id
-JOIN "ProjectDocument" d ON d.id = rd."documentId"
-JOIN "Project" p ON p.id = l."projectId"
-WHERE d.source <> 'upload'
-GROUP BY p.name, l."projectId", l.id, l.status, l."createdAt"
-ORDER BY l."createdAt" DESC;
-
--- 4. 现在被可分析类型的外部链接挡住分析的项目（上线后这些项目有上传文件就能手动分析）
---    类型列表与 enqueue-helpers.ts:45-58 一致，并去掉前导的点
-SELECT d."projectId", p.name, count(*) AS n
-FROM "ProjectDocument" d
-JOIN "Project" p ON p.id = d."projectId"
-WHERE d.source = 'external_link'
-  AND lower(ltrim(trim(d."fileType"), '.')) IN (
-    'pdf','application/pdf',
-    'docx','application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    'xlsx','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    'xls','application/vnd.ms-excel',
-    'csv','text/csv','txt','text/plain')
-  AND d."contentHash" IS NULL AND d."blobUrl" IS NULL
-GROUP BY d."projectId", p.name
-ORDER BY n DESC;
-```
-
-- 第 3 条的名单按「来源不是 upload」列，会把兜底纳入的旧行也列进来；这些行在新分析里照样进包。第 2 条为 0 时两者没有差别；不为 0 时，第 3 条名单上只因兜底行入列的项目不用重新分析。
-- 第 2 条与判定的细微差别：SQL 把空串的 `blobUrl` 当作有存储地址，判定把只有空白的当作没有。写入方从不写空串，实际没有差别。
+- 否决：第 2 条保留「来源不是 upload」的写法（把系统来源也列进来）：那样列出的不全是兜底纳入的行，负责人要再按来源筛；系统来源里的异常值第 1 条的分布就能看到。
+- 否决：第 3 条保留文件标题：标题可能带客户名、报价单号；有文件编号就能在项目里找到那份文件。
 
 ## Risks / Trade-offs
 
