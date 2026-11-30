@@ -55,17 +55,38 @@ export function cleanJsxText(raw: string): string {
   return out;
 }
 
-const isZhPlumbing = (n: ts.Node): boolean => {
+/** 文件顶层组件函数的第一个参数（`export function X({ …, zh = false }: { …; zh?: boolean })`） */
+const isTopLevelFirstParam = (p: ts.Node | undefined): p is ts.ParameterDeclaration =>
+  !!p && ts.isParameter(p) && ts.isFunctionDeclaration(p.parent) && ts.isSourceFile(p.parent.parent) && p.parent.parameters[0] === p;
+
+/**
+ * 中文标记的接线，关投影时去掉。只认这几种严格的写法（审查 ④：任意取值的属性、嵌套作用域里的同名绑定都不算接线，照常序列化，指纹就会变）：
+ * - zh-copy 的 import；
+ * - 顶层组件函数第一个参数解构里的 `zh = false`，与它类型里的 `zh?: boolean`；
+ * - 往子组件传的 `zh={zh}`（取值恰好是这个参数）。
+ */
+export const isZhPlumbing = (n: ts.Node): boolean => {
   if (ts.isImportDeclaration(n) && ts.isStringLiteral(n.moduleSpecifier) && n.moduleSpecifier.text.startsWith(ZH_COPY_PREFIX)) return true;
-  if (ts.isBindingElement(n) && ts.isIdentifier(n.name) && n.name.text === "zh") return true;
-  if (ts.isPropertySignature(n) && ts.isIdentifier(n.name) && n.name.text === "zh") return true;
-  if (ts.isJsxAttribute(n) && ts.isIdentifier(n.name) && n.name.text === "zh") return true;
+  if (ts.isBindingElement(n) && ts.isIdentifier(n.name) && n.name.text === "zh" && !n.propertyName && n.initializer?.kind === ts.SyntaxKind.FalseKeyword && ts.isObjectBindingPattern(n.parent) && isTopLevelFirstParam(n.parent.parent)) return true;
+  if (ts.isPropertySignature(n) && ts.isIdentifier(n.name) && n.name.text === "zh" && !!n.questionToken && n.type?.kind === ts.SyntaxKind.BooleanKeyword && ts.isTypeLiteralNode(n.parent) && isTopLevelFirstParam(n.parent.parent)) return true;
+  if (ts.isJsxAttribute(n) && ts.isIdentifier(n.name) && n.name.text === "zh" && !!n.initializer && ts.isJsxExpression(n.initializer) && !!n.initializer.expression && ts.isIdentifier(n.initializer.expression) && n.initializer.expression.text === "zh") return true;
   return false;
 };
 
-/** 属性值投影后是 `undefined`（`title={zh ? "…" : undefined}`）：React 不输出这个属性，等于没写 */
+/** 原生标签（小写）：规整（片段摊平、去掉 `{null}`、去掉投影成 undefined 的属性）只对它们等价；option / select / textarea / title 的子节点另有语义，不规整 */
+const NO_NORMALIZE_TAGS = new Set(["option", "select", "textarea", "title"]);
+const intrinsicTag = (tag: ts.JsxTagNameExpression): string | null => (ts.isIdentifier(tag) && /^[a-z]/.test(tag.text) ? tag.text : null);
+const normalizableParent = (tag: string | null): boolean => !!tag && !NO_NORMALIZE_TAGS.has(tag);
+
+/** JSX 文字与 JSX 属性字符串会解码 `&amp;` 这类实体，`{"…"}` 不会：带实体的写成另一种前缀，两种写法就对不上 */
+const hasEntity = (t: string) => /&(?:[a-zA-Z]+|#\d+|#x[0-9a-fA-F]+);/.test(t);
+const jsxTextKey = (t: string) => `${hasEntity(t) ? "E" : "S"}${JSON.stringify(t)}`;
+
+/** 属性值投影后是 `undefined`（`title={zh ? "…" : undefined}`）：原生标签上 React 不输出这个属性，等于没写 */
 const attrProjectsToUndefined = (n: ts.Node, mode: ZhMode): boolean => {
   if (!ts.isJsxAttribute(n) || !n.initializer || !ts.isJsxExpression(n.initializer) || !n.initializer.expression) return false;
+  const opening = n.parent?.parent;
+  if (!opening || !(ts.isJsxOpeningElement(opening) || ts.isJsxSelfClosingElement(opening)) || !normalizableParent(intrinsicTag(opening.tagName))) return false;
   if (!isZhCond(strip(n.initializer.expression))) return false;
   const r = strip(resolveZh(n.initializer.expression, mode));
   return ts.isIdentifier(r) && r.text === "undefined";
@@ -75,28 +96,29 @@ const attrProjectsToUndefined = (n: ts.Node, mode: ZhMode): boolean => {
  * 一个 JSX 子节点规整后的样子（可能是 0 个、1 个或多个）：投影后是片段 `<>…</>` 的，把片段里的子节点摊进父节点
  * （`<p>{<>甲{x}乙</>}</p>` 与 `<p>甲{x}乙</p>` 渲染出来相同）。
  */
-function serJsxChildren(children: ts.NodeArray<ts.JsxChild>, mode: ZhMode): string[] {
+function serJsxChildren(children: ts.NodeArray<ts.JsxChild>, mode: ZhMode, parentTag: string | null): string[] {
   const out: string[] = [];
+  const norm = normalizableParent(parentTag);
   for (const c of children) {
-    if (ts.isJsxExpression(c) && c.expression) {
+    if (norm && ts.isJsxExpression(c) && c.expression) {
       const e = strip(resolveZh(c.expression, mode));
-      if (ts.isJsxFragment(e)) { out.push(...serJsxChildren(e.children, mode)); continue; }
+      if (ts.isJsxFragment(e)) { out.push(...serJsxChildren(e.children, mode, parentTag)); continue; }
     }
-    const one = serJsxChild(c, mode);
+    const one = serJsxChild(c, mode, norm);
     if (one !== null) out.push(one);
   }
   return out;
 }
 
-function serJsxChild(c: ts.JsxChild, mode: ZhMode): string | null {
+function serJsxChild(c: ts.JsxChild, mode: ZhMode, norm: boolean): string | null {
   if (ts.isJsxText(c)) {
     const t = cleanJsxText(c.text);
-    return t ? `S${JSON.stringify(t)}` : null;
+    return t ? jsxTextKey(t) : null;
   }
   if (ts.isJsxExpression(c)) {
     if (!c.expression) return null; // {/* 注释 */}
     const e = strip(resolveZh(c.expression, mode));
-    if (e.kind === ts.SyntaxKind.NullKeyword) return null; // {zh ? <x/> : null} 关时 = 没写
+    if (norm && e.kind === ts.SyntaxKind.NullKeyword) return null; // 原生标签里 {zh ? <x/> : null} 关时 = 没写
     if (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) return e.text ? `S${JSON.stringify(e.text)}` : null;
     if (ts.isJsxElement(e) || ts.isJsxSelfClosingElement(e) || ts.isJsxFragment(e)) return ser(e, mode);
     return `JsxExpression(${ser(e, mode)})`;
@@ -116,16 +138,18 @@ export function ser(node: ts.Node, mode: ZhMode): string {
   if (ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) return `${ts.SyntaxKind[node.kind]}${JSON.stringify(node.text)}`;
   if (ts.isJsxText(node)) {
     const t = cleanJsxText(node.text);
-    return t ? `S${JSON.stringify(t)}` : "";
+    return t ? jsxTextKey(t) : "";
   }
-  // title={"甲"} 与 title="甲" 相同（属性值投影后是字符串时按字符串写）
+  // title="甲"（JSX 属性字符串，会解码实体）
+  if (ts.isJsxAttribute(node) && node.initializer && ts.isStringLiteral(node.initializer)) return `JsxAttribute(${ser(node.name, mode)},${jsxTextKey(node.initializer.text)})`;
+  // title={"甲"} 与 title="甲" 相同（属性值投影后是字符串时按字符串写；不解码实体，所以带实体时前缀不同）
   if (ts.isJsxAttribute(node) && node.initializer && ts.isJsxExpression(node.initializer) && node.initializer.expression) {
     const e = strip(resolveZh(node.initializer.expression, mode));
     if (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) return `JsxAttribute(${ser(node.name, mode)},S${JSON.stringify(e.text)})`;
   }
   if (ts.isJsxElement(node) || ts.isJsxFragment(node)) {
     const open = ts.isJsxElement(node) ? ser(node.openingElement, mode) : "<>";
-    const kids = serJsxChildren(node.children, mode);
+    const kids = serJsxChildren(node.children, mode, ts.isJsxElement(node) ? intrinsicTag(node.openingElement.tagName) : null);
     return `${ts.SyntaxKind[node.kind]}(${open}|${kids.join(",")})`;
   }
   const parts: string[] = [];

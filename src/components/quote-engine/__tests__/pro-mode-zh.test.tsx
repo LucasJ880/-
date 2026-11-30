@@ -6,7 +6,7 @@
  *
  * 开关关（不传 zh）怎么证（design D10）：五块都在挂载后才取数，静态渲染只看得到第一屏，所以
  *  1) 源码关投影：把 `zh ? 甲 : 乙` 换成「乙」、去掉中文标记的接线，按 React 语义规整后与 main 源码逐个结构相同
- *     （指纹在 main be7f6ebb 上用 `zh-scan.ts` 的 offFingerprint 录下）；
+ *     （指纹在 main `9b7ad503` 上用 `zh-scan.ts` 的 offFingerprint 录下）；
  *  2) 第一屏静态渲染与 main 上录下的 sha256 相同；
  *  3) 浏览器对比见报告 §3。
  */
@@ -18,7 +18,7 @@ import ts from "typescript";
 import { CostImportPanel } from "../cost-import-panel";
 import { CustomerQuoteBuilder } from "../customer-quote-builder";
 import { PricingControlCenter } from "../pricing-control-center";
-import { APPENDIX_A_LEFT, collectUiStrings, englishLeftover, offFingerprint, parseTsx } from "@/lib/bid-page-v2/__tests__/zh-scan";
+import { APPENDIX_A_LEFT, collectUiStrings, englishLeftover, isZhPlumbing, offFingerprint, parseTsx } from "@/lib/bid-page-v2/__tests__/zh-scan";
 import { PCC_ZH } from "@/lib/bid-page-v2/zh-copy/pro-mode";
 
 void React;
@@ -32,11 +32,11 @@ const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 const DIR = "src/components/quote-engine";
 const read = (f: string) => readFileSync(`${DIR}/${f}`, "utf8");
 
-/** main be7f6ebb 上录下的关投影指纹（五个文件改动前） */
+/** main 上录下的关投影指纹（五个文件改动前；`9b7ad503` 上用现在的 zh-scan.ts 录，be7f6ebb 到 9b7ad503 这几个文件没变。工具收紧过一次（审查 ④：实体、原生标签才规整、接线只认严格写法），带 `&amp;` 的 builder 因此重录） */
 const MAIN_OFF: Record<string, string> = {
   "pricing-control-center.tsx": "6b4f7cbfe5c75ea20dfbea1cc937e75ce45338136c538073b083e806d50ffc78",
   "cost-import-panel.tsx": "2133ab89b9bc2d1aaa4f0d14abc1134e76cfbc0314abff61e3b980c708c3b48b",
-  "customer-quote-builder.tsx": "5e26d0cdd208b82b442e2fa1bcb6c533c67c3e7b4c21ea90114c937287d78cae",
+  "customer-quote-builder.tsx": "8f4c823cdd89f3c8579ac63ff7da925ac39344b6b7b1b409b486d624c44c55f9",
   "tender-our-bid.tsx": "2e550505ef419c7cdbdc73030338f53ecb5c73981ef9234c573bbb9aba9241d4",
   "award-project-panel.tsx": "9b9c9a6585f3c9118bcff971b7dd067d83f84bf4bc2c7efbd5d92db783c53d20",
 };
@@ -73,7 +73,15 @@ for (const [f, main] of Object.entries(MAIN_OFF_SHARED)) {
   ok(mutOff !== src && offFingerprint("x.tsx", mutOff) !== MAIN_OFF["pricing-control-center.tsx"], "（自检）原文改一个字：指纹变了");
   ok(mutOn !== src && offFingerprint("x.tsx", mutOn) === MAIN_OFF["pricing-control-center.tsx"], "（自检）只改中文那一边：指纹不变");
   const mutAttr = src.replace(' zh={zh} />\n\n          <div className="rounded-xl border border-border bg-card-bg p-4" data-testid="cost-builder">', ' zh />\n\n          <div className="rounded-xl border border-border bg-card-bg p-4" data-testid="cost-builder">');
-  ok(mutAttr !== src && offFingerprint("x.tsx", mutAttr) === MAIN_OFF["pricing-control-center.tsx"], "（自检）给子组件的中文标记在关投影里去掉");
+  ok(mutAttr !== src && offFingerprint("x.tsx", mutAttr) !== MAIN_OFF["pricing-control-center.tsx"], "（自检）往子组件传的不是 zh={zh}（写成 zh 简写 = 恒为真）：关投影对不上");
+  const mutTrue = src.replace("<AwardProjectPanel projectId={projectId} quoteId={quoteId} quoteStatus={q.status} zh={zh} />", "<AwardProjectPanel projectId={projectId} quoteId={quoteId} quoteStatus={q.status} zh={true} />");
+  ok(mutTrue !== src && offFingerprint("x.tsx", mutTrue) !== MAIN_OFF["pricing-control-center.tsx"], "（自检）写成 zh={true}：关投影对不上");
+  const mutNested = src.replace("{calc.breakdown.map((b) => <tr", "{calc.breakdown.map(({ zh = false, ...b }) => <tr");
+  ok(mutNested !== src && offFingerprint("x.tsx", mutNested) !== MAIN_OFF["pricing-control-center.tsx"], "（自检）嵌套作用域里另起一个 zh = false：不算接线，关投影对不上");
+  const ent = (body: string) => `export function A() { return <p>${body}</p>; }`;
+  ok(offFingerprint("e.tsx", ent("A &amp; B")) !== offFingerprint("e.tsx", ent('{zh ? "甲" : "A &amp; B"}')) && offFingerprint("e.tsx", ent("A B")) === offFingerprint("e.tsx", ent('{zh ? "甲" : "A B"}')), "（自检）带实体的 JSX 文字与 {\"…\"} 渲染不同：对不上；不带实体的相同");
+  const opt = (body: string) => `export function A() { return <select><option>${body}</option></select>; }`;
+  ok(offFingerprint("o.tsx", opt("x{1}")) !== offFingerprint("o.tsx", opt("{zh ? <>甲</> : <>x{1}</>}")), "（自检）option 里的片段不摊平（option 的子节点另有语义）");
   const mutExtra = src.replace("{msg ? <p className=\"text-[11px] text-muted\">{msg}</p> : null}", "{msg ? <p className=\"text-[11px] text-muted\">{msg}</p> : null}{\"多出来的\"}");
   ok(mutExtra !== src && offFingerprint("x.tsx", mutExtra) !== MAIN_OFF["pricing-control-center.tsx"], "（自检）多写一句不在 zh 分支里的字：指纹变了");
 }
@@ -87,16 +95,16 @@ for (const [f, main] of Object.entries(MAIN_OFF_SHARED)) {
         const p = n.parent;
         const okUse =
           (ts.isConditionalExpression(p) && p.condition === n) ||
-          (ts.isBindingElement(p) && p.name === n && !!p.initializer && p.initializer.kind === ts.SyntaxKind.FalseKeyword) ||
-          (ts.isPropertySignature(p) && p.name === n && !!p.questionToken) ||
-          (ts.isJsxAttribute(p) && p.name === n) ||
-          (ts.isJsxExpression(p) && ts.isJsxAttribute(p.parent) && ts.isIdentifier(p.parent.name) && p.parent.name.text === "zh");
+          (ts.isBindingElement(p) && p.name === n && isZhPlumbing(p)) ||
+          (ts.isPropertySignature(p) && p.name === n && isZhPlumbing(p)) ||
+          (ts.isJsxAttribute(p) && p.name === n && isZhPlumbing(p)) ||
+          (ts.isJsxExpression(p) && ts.isJsxAttribute(p.parent) && isZhPlumbing(p.parent));
         if (!okUse) bad.push(`${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}`);
       }
       ts.forEachChild(n, visit);
     };
     visit(sf);
-    ok(bad.length === 0, `${f}：zh 只用作条件判断、默认 false 的参数、可选属性、往下传`, bad);
+    ok(bad.length === 0, `${f}：zh 只用作条件判断、顶层组件第一个参数里默认 false 的解构与可选属性、往下传 zh={zh}`, bad);
   }
 }
 
