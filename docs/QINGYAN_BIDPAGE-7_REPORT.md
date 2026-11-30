@@ -50,7 +50,7 @@
 | 全量门禁 `npm test`（隔离库，单独的工作区，提交 `5d69bf17`） | **786 / 796，10 项失败与 main 基线逐项相同**；`test:ci` 通过；`lint:baseline` 通过；注册校验 753（历史欠账 66） |
 | 第一次全量门禁（`6ba92057`） | 作废：跑的时候在同一目录改文件，测到改到一半的状态；它顺带暴露了 `quote-actions.test.tsx` 里一条没跟上的源码断言（已改） |
 | `npm run typecheck`、ESLint（改动与新增的文件）、`openspec validate bid-page-documents-step --strict` | 通过 |
-| `next build --webpack` | （待填） |
+| `next build --webpack` | 通过（在 `5d69bf17` 上；新接口 `ƒ /api/projects/[id]/bid-page/documents` 在路由表里；警告只有既有的 Sentry / OpenTelemetry 依赖告警）。第一次构建与审查 ④ 的开发服务器同时跑，被容器的内存上限停掉，单独重跑通过 |
 | 开关关：分支 `5d69bf17` 与 main `cb5f912b` 的标书页签（两个合成项目） | 页签 HTML 逐字节相同、截图逐字节相同（`bpshot_proj` 有逐行报价与生成记录、页面里有「一键生成文档」与记录；`bpshot_proj2s` 没有报价）；`docs/acceptance/bidpage-7/bp7-main-off.png`、`bp7-branch-off.png` |
 | 开关开：本机合成数据浏览器抽检（`5d69bf17`，截图 `docs/acceptance/bidpage-7/`） | 负责人：三组七行（`bp7-owner-documents.png`）；以前生成的文件（`bp7-owner-history.png`）；生成同事任务单两次——生成中按钮「正在生成…」、别的行不可点，每次成功汇总只多请求一次，第 2 次后上一版进折叠块标「旧版」（`bp7-owner-generated.png`）；打开 200 `application/pdf`，下载名「同事任务单 第1版.pdf」；③ 里导出价格表，下载 `price-schedule-Q-2026-0002-PROJ-v1.csv`（`bp7-owner-price.png`）。没有财务查看权的项目管理员：内部项目分析与价格表两句说明、以前做法的技术确认表标「只给负责人和财务查看」没有链接、页面上没有那两类文件与导出的地址、标题「已生成 3 种文件」（`bp7-op2-documents.png`）；没发过询价的项目上「下一步」是「起草询价」、没有顺带那句（`bp7-op2-next-step.png`）。第一次跑时本机没开本地文件存储，生成回 500 英文报错，页面那一行写的是兜底句、没有请求汇总（出错路径实测） |
 | 变异检验 | 审查 ② 做了 20 多处（同时间取版本小、轮次上限、金额门不过滤、失败也刷新、去掉 403、下载名、停用记录不进历史、请求体多字段、`notices` 不校验、只禁自己那行、内部项目分析不锁、看不到金额也给导出、列表出错仍显示七行、等批准不看编辑权、起草询价回到看金额、`canDraftRfq` 改成 `canManage` / `true`、导出状态报错、③ 金额判断取反），都被抓；没被抓的几处（时区、`onChangedRef`、开始生成清消息、重试重读）已补测 |

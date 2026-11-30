@@ -58,7 +58,7 @@
   - `npx tsx src/lib/bid-page-v2/__tests__/next-step.test.ts`：spec `tender/bid-page`「「下一步」是确定性的查表」的「看不到金额的人要做的事」「不能在 ① 编辑的人要做的事」；
   - `NODE_ENV=test DATABASE_ENVIRONMENT=isolated npx tsx src/lib/bid-page-v2/__tests__/bid-page-summary-db.isolated.test.ts`：「没有财务查看权的项目管理员起草询价」三种身份，spec `tender/bid-page-documents`「③ 标题那句只数看得到的种类」。
 
-- [ ] 5. 门禁与开关关：
+- [x] 5. 门禁与开关关：
   - `npm test`：失败名单与 main 基线逐项相同；
   - `npm run test:ci`、`npm run typecheck`、`npm run lint:baseline`、`scripts/check-test-registry.sh`；
   - `openspec validate bid-page-documents-step --strict`，并预演归档：主规格 strict 全过；
@@ -67,7 +67,7 @@
 
   verify：上面的命令输出与截图对比结果写进报告 §3。
 
-- [ ] 6. 浏览器抽检（开关开，本机合成数据，不点「批准并发送」），截图进 `docs/acceptance/bidpage-7/`：
+- [x] 6. 浏览器抽检（开关开，本机合成数据，不点「批准并发送」），截图进 `docs/acceptance/bidpage-7/`：
   - 三组七行；
   - 生成一份同事任务单后有时间、版本、打开 / 下载，「以前生成的文件」出现上一版；
   - 没有财务查看权的项目管理员：内部项目分析那句、价格表那句、「下一步」起草询价没有顺带那句；
