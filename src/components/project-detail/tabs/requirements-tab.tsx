@@ -2,8 +2,9 @@
 
 /**
  * Tab 2「招标要求」— Requirement + Evidence + Compliance 同一工作空间（T1A）。
- * 复用 TenderAnalysisPanel（要求/风险/澄清/解读/来源，逐条确认 + 行内证据），
- * 顶部为分析运行状态条；正式澄清（RFI）入口从旧报价 tab 移入。
+ * FIX-22：要求只在投标合规矩阵一处列出。从上到下：分析运行状态条 → 分析面板的进度部分 →
+ * 投标合规矩阵（经面板的插槽挂载，与面板读同一次分析）→ 收起的风险 / 澄清问题 / 中文分析 / 来源 →
+ * 「标书条款（调研树）」卡片（TREE-3，仍在矩阵之后）→ 正式澄清（RFI）。
  */
 
 import { useState } from "react";
@@ -28,19 +29,17 @@ export function RequirementsTab({ projectId, canManage, projectStatus }: Require
     <div className="space-y-6">
       <AnalysisProgressBanner projectId={projectId} showDetailLink={false} />
 
-      {/* 批次一：投标合规矩阵（已有/可开发/需Partner/需RFI/No-Go 一眼观） */}
-      <BidFitMatrixCard projectId={projectId} canManage={canManage} />
+      {/* 进度部分 → 投标合规矩阵（已有/可开发/需Partner/需RFI/No-Go；面板拿到最新一条就交给插槽）→ 收起的其余分区 */}
+      <TenderAnalysisPanel
+        projectId={projectId}
+        sections={["risks", "clarifications", "report", "sources"]}
+        initialTab="risks"
+        collapseSections
+        renderMatrixSlot={(slot) => <BidFitMatrixCard projectId={projectId} canManage={canManage} {...slot} />}
+      />
 
-      {/* TREE-3：调研树条款员的结论（只读；开关关或还没有调研树时不显示） */}
+      {/* TREE-3：调研树条款员的结论（只读；开关关或还没有调研树时不显示）。在投标合规矩阵之后 */}
       <ResearchClausesCard projectId={projectId} />
-
-      <div className="rounded-xl border border-border bg-card-bg p-4 sm:p-5">
-        <TenderAnalysisPanel
-          projectId={projectId}
-          sections={["requirements", "risks", "clarifications", "report", "sources"]}
-          initialTab="requirements"
-        />
-      </div>
 
       {/* 正式澄清（RFI） */}
       {canManage && projectStatus !== "abandoned" && (

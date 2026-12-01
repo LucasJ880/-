@@ -12,7 +12,7 @@
 
 ## 1. 测试先行（不改业务代码）
 
-- [ ] 1.1 记基线，再写两个新测试，在改动前的代码上各跑一遍。
+- [x] 1.1 记基线，再写两个新测试，在改动前的代码上各跑一遍。
   - 基线：跑 design「验证方式」表里五个既有测试与「不改、要照旧过」那一组，记下各自的通过数。
   - 写 `src/lib/tender-auto-analysis/__tests__/requirements-tab-converge.test.ts`（design D20 第 1 层），注册进 `scripts/test-all.sh` 与 `scripts/test-ci-unit.sh`。
   - 写 `src/lib/tender-auto-analysis/__tests__/requirements-tab-converge-db.isolated.test.ts`（D20 第 2 层，没有隔离库时跳过；文件夹具写 `source: "upload"`；「响应发出后执行」换成测试收集的执行），同样注册进两处。
@@ -74,7 +74,7 @@
 
 ## 4. 矩阵卡片
 
-- [ ] 4.1 改 `src/components/tender-analysis/bid-fit-matrix-card.tsx`。
+- [x] 4.1 改 `src/components/tender-analysis/bid-fit-matrix-card.tsx`。
   - 改成用父级插槽给的对象（分析 id、状态、重新加载）读接口，根元素加 `id="bid-fit-matrix"`；收到「已有更新」的 409 或读到「不是最新一条」时调用重新加载。
   - 显示：
     - 未完成时两句与只读，没有要求时第三句（D3）；
@@ -94,7 +94,7 @@
 
 ## 5. 面板与页签
 
-- [ ] 5.1 改 `src/components/tender-analysis/analysis-panel.tsx`、`src/components/project-detail/tabs/requirements-tab.tsx` 与 `src/components/tender-analysis/analyst-synthesis-view.tsx`（D2、D13）。
+- [x] 5.1 改 `src/components/tender-analysis/analysis-panel.tsx`、`src/components/project-detail/tabs/requirements-tab.tsx` 与 `src/components/tender-analysis/analyst-synthesis-view.tsx`（D2、D13）。
   - 面板：
     - 删要求列表、批量确认的状态与函数、「批准分析」与提示、自动起草结果那一块（位置见 design D13）；
     - `runs?latest=1` 一返回就渲染矩阵插槽，交出对象（分析 id、状态、重新加载）；详情加载中或失败时照样挂一键分析卡片、显示出错提示与矩阵；

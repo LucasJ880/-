@@ -29,6 +29,7 @@ import type {
   AnalystKeyItem,
   TenderAnalystSynthesisV1,
 } from "@/lib/tender-analyst/contract";
+import { MATRIX_TEXT } from "@/lib/tender-auto-analysis/requirement-matrix";
 
 export type AnalystSection =
   | "analyst_overview"
@@ -198,13 +199,19 @@ export function AnalystSynthesisView({
   section,
   runStatus,
   onOpenTab,
+  onGoToMatrix,
   currentParseErrors,
 }: {
   synthesis: TenderAnalystSynthesisV1;
   section: AnalystSection;
   runStatus: string;
-  /** 切换到面板内其它 tab（如 关键要求 / 全部条款） */
+  /** 切换到面板内其它 tab（如 关键要求） */
   onOpenTab: (key: string) => void;
+  /**
+   * FIX-22（G3）：「关键要求」页签不在这个挂载点时（招标要求页签，要求只在投标合规矩阵一处），
+   * 原来跳「关键要求」的两个按钮改为「去投标合规矩阵逐条看」，点后滚到矩阵。
+   */
+  onGoToMatrix?: () => void;
   /**
    * 「文件名 → 解析失败原文」，取自现算的覆盖清单（FIX-13）。
    * 综合解读的快照不存原文；这里按文件名补上当前的记录。
@@ -310,10 +317,10 @@ export function AnalystSynthesisView({
         ) : (
           <button
             type="button"
-            onClick={() => onOpenTab("analyst_key")}
+            onClick={onGoToMatrix ?? (() => onOpenTab("analyst_key"))}
             className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs text-white"
           >
-            查看 {criticalCount} 个关键事项
+            {onGoToMatrix ? MATRIX_TEXT.goMatrix : `查看 ${criticalCount} 个关键事项`}
           </button>
         )}
       </div>
@@ -485,9 +492,9 @@ export function AnalystSynthesisView({
             <button
               type="button"
               className="text-xs text-[var(--accent)] underline"
-              onClick={() => onOpenTab("analyst_key")}
+              onClick={onGoToMatrix ?? (() => onOpenTab("analyst_key"))}
             >
-              查看全部 {allItems.length} 项
+              {onGoToMatrix ? MATRIX_TEXT.goMatrix : `查看全部 ${allItems.length} 项`}
             </button>
           </div>
           <div className="mt-2 space-y-2">

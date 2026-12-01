@@ -437,7 +437,8 @@ async function main() {
 
   console.log("\n[接口与补翻]");
   ok(/export const maxDuration = 120;/.test(route), "矩阵读接口 maxDuration 120 秒（与手动补翻接口相同）");
-  const getBody = block(route, route.indexOf("export async function GET("));
+  // 处理函数正文：参数列表里也有「{」，从参数列表收尾的「) {」起取
+  const getBody = block(route, route.indexOf(") {", route.indexOf("export async function GET(")));
   ok(
     /const access = await requireProjectReadAccess\(request, projectId\); if \(access instanceof NextResponse\) return access; const requestStartedAt = Date\.now\(\);/.test(getBody),
     "读接口：守卫第一步、紧接着检查结果，检查通过后才记请求开始时刻",

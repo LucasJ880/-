@@ -1,19 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { apiFetch } from "@/lib/api-fetch";
-import type { RfqAutoDraftResult } from "@/lib/tender-rfq/auto-draft-pure";
 import {
-  approveHintZh,
-  batchConfirmResultZh,
-  canBatchConfirm,
-  countRequirementReview,
-  pendingRequirementIds,
-  pruneSelection,
-  reviewCountsLineZh,
-  submitBatchConfirm,
-  toggleSelection,
-} from "@/lib/tender-auto-analysis/requirement-batch-confirm";
+  BID_FIT_MATRIX_ANCHOR,
+  analystTabAllowed,
+  foldedSectionsTitle,
+  legacyFailureLine,
+  type MatrixSlotProps,
+} from "@/lib/tender-auto-analysis/requirement-matrix";
 import { TenderAnalysisAgentCard } from "@/components/tender-analysis/agent-card";
 import { buildPanelEntryView } from "@/lib/tender-workforce/agent-card-view";
 import { StatementKindBadge } from "./statement-kind-badge";
@@ -32,12 +28,8 @@ import {
 } from "@/lib/tender-auto-analysis/exclusion-text";
 import { NOT_TENDER_PACKAGE_ROLE_LABEL } from "@/lib/tender-auto-analysis/display-labels";
 
-/** RFQ-AUTO-2：审核接口响应里的自动起草结果（只取界面用到的类型） */
-type RfqAutoDraftView = RfqAutoDraftResult;
-
 type TabKey =
   | "report"
-  | "requirements"
   | "risks"
   | "clarifications"
   | "deliverables"
@@ -47,7 +39,6 @@ type TabKey =
 
 const TABS: Array<{ key: TabKey; label: string }> = [
   { key: "report", label: "中文分析" },
-  { key: "requirements", label: "Requirement" },
   { key: "risks", label: "风险" },
   { key: "clarifications", label: "澄清问题" },
   { key: "deliverables", label: "交付物" },
@@ -57,15 +48,15 @@ const TABS: Array<{ key: TabKey; label: string }> = [
 
 /**
  * Analyst 模式（EXPERIENCE ON + run 带 analystSynthesis）的信息架构（§14）：
- * 默认进入「项目解读」；全部条款 = legacy Requirement 视图；来源 = legacy 来源。
- * 旧 run / flag OFF 自动 fallback 上方 legacy TABS，不改 flags-off 行为。
+ * 默认进入「项目解读」；来源 = legacy 来源。旧 run / flag OFF 自动 fallback 上方 legacy TABS，不改 flags-off 行为。
+ * FIX-22：要求只在投标合规矩阵一处列出——原来的「全部条款」（要求列表）去掉；页签按挂载点给的分区过滤
+ * （analystTabAllowed：「关键要求」只在分区里有 requirements 时出现，招标要求页签上没有）。
  */
 const ANALYST_TABS: Array<{ key: TabKey; label: string }> = [
   { key: "analyst_overview", label: "项目解读" },
   { key: "analyst_key", label: "关键要求" },
   { key: "analyst_risks", label: "风险与缺口" },
   { key: "analyst_clar", label: "澄清 / RFI" },
-  { key: "requirements", label: "全部条款" },
   { key: "sources", label: "来源" },
 ];
 
@@ -143,6 +134,8 @@ type ReportPayload = {
     runKindLabel: string;
     pendingChangeCount: number;
     approvedAt: string | null;
+    /** FIX-22：旧管线「分析失败」后系统是否还会自动重试 */
+    willAutoRetry: boolean;
   };
   experienceEnabled?: boolean;
   analystSynthesis?: TenderAnalystSynthesisV1 | null;
@@ -169,16 +162,6 @@ type ReportPayload = {
     statementKind: string;
     contentZh: string;
     manuallyConfirmed: boolean;
-    sources: Source[];
-  }>;
-  requirements: Array<{
-    id: string;
-    requirementCode: string;
-    chineseTranslation: string;
-    originalRequirement: string;
-    mandatory: boolean;
-    reviewStatus: string;
-    reviewStatusLabel: string;
     sources: Source[];
   }>;
   clarifications: Array<{
@@ -213,17 +196,27 @@ type Props = {
   projectId: string;
   /**
    * T1A 5-tab 拆分：只显示指定的内部分区（顺序即渲染顺序）。
-   * 招标要求 tab 用 requirements/risks/clarifications/report/sources，
+   * 招标要求 tab 用 risks/clarifications/report/sources（FIX-22：要求只在投标合规矩阵一处列出），
    * 提交 tab 用 deliverables/tasks。缺省 = 全部（旧行为）。
    */
   sections?: TabKey[];
-  /** 是否显示运行头部（状态/来源文件/批准/重新分析）与变更确认横幅；缺省 true */
+  /** 是否显示运行头部（状态/来源文件/重新分析）与变更确认横幅；缺省 true */
   showRunControls?: boolean;
   /** 初始选中的分区；必须包含在 sections 内，否则取第一个可见分区 */
   initialTab?: TabKey;
   /** 无分析记录时安静降级（不渲染发起分析 CTA），用于提交 tab 等次要挂载点 */
   quietEmpty?: boolean;
+  /**
+   * FIX-22（design D2）：投标合规矩阵的插槽。列表接口一返回最新一条就渲染（不等分析详情），
+   * 交出这次分析的 id、状态与「重新加载」；位置在进度部分之后、其余分区之前。
+   */
+  renderMatrixSlot?: (slot: MatrixSlotProps) => ReactNode;
+  /** FIX-22（design D13）：其余分区收在矩阵下方，默认收起，只有一行标题 */
+  collapseSections?: boolean;
 };
+
+/** FIX-22：招标要求页签上进度部分与收起的分区各自一块卡片（矩阵是插在两块之间的第三块） */
+const PANEL_FRAME = "rounded-xl border border-border bg-card-bg p-4 sm:p-5";
 
 export function TenderAnalysisPanel({
   projectId,
@@ -231,6 +224,8 @@ export function TenderAnalysisPanel({
   showRunControls = true,
   initialTab,
   quietEmpty = false,
+  renderMatrixSlot,
+  collapseSections = false,
 }: Props) {
   const legacyTabs =
     sections && sections.length > 0
@@ -247,11 +242,11 @@ export function TenderAnalysisPanel({
   const [data, setData] = useState<ReportPayload | null>(null);
   // Analyst 模式：EXPERIENCE ON + run 带 synthesis → 新信息架构，默认「项目解读」
   const analyst = data?.analystSynthesis ?? null;
-  const visibleTabs = analyst && showRunControls ? ANALYST_TABS : legacyTabs;
+  const analystMode = Boolean(analyst && showRunControls);
+  const visibleTabs = analystMode ? ANALYST_TABS.filter((t) => analystTabAllowed(t.key, sections)) : legacyTabs;
 
   // 进入 analyst 模式的首次挂载：无条件落在「项目解读」（UI-SEM-01）。
-  // 注意初始 tab 可能是 "requirements"（legacy 初始值），它同时也是 analyst IA 的
-  // 「全部条款」，因此不能用 “tab 是否合法” 判断，必须用一次性初始化标记。
+  // 初始 tab 是 legacy 的取值，不能用「tab 是否合法」判断，必须用一次性初始化标记。
   const analystInitRef = useRef(false);
   useEffect(() => {
     if (analyst && showRunControls && !analystInitRef.current) {
@@ -262,11 +257,9 @@ export function TenderAnalysisPanel({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [rfqAutoDraft, setRfqAutoDraft] = useState<RfqAutoDraftView | null>(null);
-  // RFQ-AUTO-4：批量确认——勾选由人做，默认一条都不选
-  const [selectedReqIds, setSelectedReqIds] = useState<string[]>([]);
-  // 结果消息记着它属于哪一份分析：换了一份分析（重新分析）或这份分析已不在审核中，就不再显示
-  const [batchMessage, setBatchMessage] = useState<{ runId: string; text: string } | null>(null);
+  // FIX-22（design D2）：列表接口带回的最新一条；拿到就交给矩阵插槽，不等详情
+  const [latestRun, setLatestRun] = useState<{ id: string; status: string } | null>(null);
+  const [sectionsOpen, setSectionsOpen] = useState(!collapseSections);
   const [source, setSource] = useState<Source | null>(null);
   const [editingSectionId, setEditingSectionId] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
@@ -295,10 +288,12 @@ export function TenderAnalysisPanel({
         setListState("failed");
       }
       if (!list.run) {
+        setLatestRun(null);
         setData(null);
         setError(null);
         return;
       }
+      setLatestRun({ id: list.run.id, status: list.run.status });
       const res = await apiFetch(
         `/api/projects/${projectId}/tender-analysis/runs/${list.run.id}`,
       );
@@ -326,41 +321,12 @@ export function TenderAnalysisPanel({
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "操作失败");
-      // RFQ-AUTO-2：审核动作成功后，接口可能带回「是否已自动起草第 1 轮询价」。
-      // 不必提示的（quiet）不显示，并且清掉上一次的提示——免得旧的一行留在那里说着已经不成立的话
-      const auto = (json as { rfqAutoDraft?: RfqAutoDraftView }).rfqAutoDraft;
-      if (auto) setRfqAutoDraft(auto.quiet ? null : auto);
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
-  };
-
-  // RFQ-AUTO-4：确认选中的要求。接口一次最多处理 200 条（多出的会被静默丢弃），所以按批依次提交；
-  // 显示的是各批接口返回的实际确认数之和。某一批失败就停，说明此前已确认了几条。
-  // 每一批都带 onlyWhileInReview：面板开着的时候别人把分析批准了，服务端会拒绝（一条都不确认）。
-  const confirmSelected = async () => {
-    if (!data || !canBatchConfirm(data.run.status)) return;
-    const run = data.run;
-    const ids = pruneSelection(selectedReqIds, data.requirements);
-    if (ids.length === 0) return;
-    setBusy(true);
-    setBatchMessage(null);
-    const outcome = await submitBatchConfirm<RfqAutoDraftView>(ids, async (chunk) => {
-      const res = await apiFetch(`/api/projects/${projectId}/tender-analysis/runs/${run.id}/requirements/batch-confirm`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ requirementIds: chunk, onlyWhileInReview: true }),
-      });
-      return { ok: res.ok, json: await res.json().catch(() => null) };
-    });
-    if (outcome.sawAutoDraft) setRfqAutoDraft(outcome.autoDraft);
-    setBatchMessage({ runId: run.id, text: batchConfirmResultZh({ selected: outcome.selected, confirmed: outcome.confirmed, error: outcome.error }) });
-    setSelectedReqIds([]);
-    await load();
-    setBusy(false);
   };
 
   const saveSection = async (sectionId: string) => {
@@ -426,6 +392,9 @@ export function TenderAnalysisPanel({
     }
   };
 
+  // FIX-22（design D2）：详情加载完后，状态改用详情里的那一个
+  const matrixSlot = latestRun && renderMatrixSlot ? renderMatrixSlot({ runId: latestRun.id, status: data && data.run.id === latestRun.id ? data.run.status : latestRun.status, reload: load }) : null;
+
   if (!data) {
     if (quietEmpty) {
       return (
@@ -435,6 +404,7 @@ export function TenderAnalysisPanel({
       );
     }
     return (
+      <div className="space-y-4">
       <section
         id="tender-analysis"
         className="rounded-xl border border-[var(--border)] p-4 space-y-3"
@@ -457,7 +427,9 @@ export function TenderAnalysisPanel({
             ? error
             : notice
               ? notice
-              : entry.emptyText}
+              : latestRun
+                ? "正在加载这次分析…"
+                : entry.emptyText}
         </p>
         {/* FIX-18：能用卡片发起的人只看到卡片上的发起按钮（design D2） */}
         {entry.showLegacyEntry ? (
@@ -471,6 +443,9 @@ export function TenderAnalysisPanel({
           </button>
         ) : null}
       </section>
+      {/* FIX-22：详情没加载到（加载中或失败）时矩阵照常显示 */}
+      {matrixSlot}
+      </div>
     );
   }
 
@@ -484,15 +459,12 @@ export function TenderAnalysisPanel({
       f.statementKind === "AI_INFERENCE" ||
       /风险|risk/i.test(f.contentZh),
   );
-  // RFQ-AUTO-4：要求审核的计数与批量确认
-  const reviewCounts = countRequirementReview(data.requirements);
-  const batchEnabled = canBatchConfirm(data.run.status);
-  const selectedCount = pruneSelection(selectedReqIds, data.requirements).length;
-  const batchNotice = batchMessage && batchMessage.runId === data.run.id && batchEnabled ? batchMessage.text : null;
   const riskChapter = data.chapters.find((c) => c.key === "performance_risks" || c.key === "pricing_risks");
 
   return (
     <section id="tender-analysis" className="space-y-4">
+      {/* FIX-22：进度部分（一键分析卡片、分析状态与文件纳入情况、增量变更待确认、出错提示） */}
+      <div className={collapseSections ? `${PANEL_FRAME} space-y-4` : "space-y-4"}>
       {/* T1B：一键 AI 分析（Workforce）。仅主挂载点（showRunControls）渲染，
           避免 T1A 5-Tab 的次要挂载点（如提交 tab）重复出现；flag 关闭时组件自渲染 null */}
       {showRunControls ? (
@@ -512,6 +484,12 @@ export function TenderAnalysisPanel({
               ? ` · 建议倾向：${data.summary.recommendation}`
               : ""}
           </p>
+          {/* FIX-22（design D13）：旧管线「分析失败」说一句固定白话，不显示内部错误文本 */}
+          {legacyFailureLine({ status: data.run.status, willAutoRetry: data.run.willAutoRetry }) ? (
+            <p className="mt-1 text-sm text-amber-800" data-testid="legacy-failure-line">
+              {legacyFailureLine({ status: data.run.status, willAutoRetry: data.run.willAutoRetry })}
+            </p>
+          ) : null}
           {data.experienceEnabled && data.coverage ? (
             // §3/UI-SEM-08：真实覆盖（上传/纳入/排除+原因），禁止让「来源文件：N」
             // 误导用户以为 AI 读完了整个文件夹
@@ -565,27 +543,6 @@ export function TenderAnalysisPanel({
           ) : null}
         </div>
         <div className="flex flex-wrap gap-2">
-          {data.run.status === "REVIEW_REQUIRED" ? (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() =>
-                void post(
-                  `/api/projects/${projectId}/tender-analysis/runs/${data.run.id}/approve`,
-                  { confirmAllRequirements: false },
-                )
-              }
-              className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs text-white disabled:opacity-50"
-            >
-              批准分析
-            </button>
-          ) : null}
-          {/* RFQ-AUTO-4：还有待确认的要求时，在批准按钮旁说清后果（不拦、不多一次点击） */}
-          {data.run.status === "REVIEW_REQUIRED" && approveHintZh(reviewCounts.pending) ? (
-            <p className="basis-full text-xs text-amber-800" data-testid="requirement-approve-hint">
-              {approveHintZh(reviewCounts.pending)}
-            </p>
-          ) : null}
           {/* FIX-18：只看纯函数（不再按最新记录已被替代隐藏：…/package 的重新分析不看记录号，最新一条被替代时它是唯一入口） */}
           {entry.showLegacyEntry ? (
             <button
@@ -649,38 +606,32 @@ export function TenderAnalysisPanel({
         </div>
       ) : null}
 
-      {rfqAutoDraft ? (
-        <div
-          className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm ${
-            rfqAutoDraft.drafted ? "border-emerald-200 bg-emerald-50 text-emerald-950" : "border-[var(--border)] bg-[var(--card)]"
-          }`}
-          role="status"
-          data-testid="rfq-auto-draft-result"
-        >
-          <span>{rfqAutoDraft.messageZh}</span>
-          <span className="flex items-center gap-3">
-            {rfqAutoDraft.drafted ? (
-              <a href={rfqAutoDraft.href} className="text-xs font-medium underline" data-testid="rfq-auto-draft-link">
-                去批准
-              </a>
-            ) : rfqAutoDraft.action ? (
-              <a href={rfqAutoDraft.action.href} className="text-xs font-medium underline" data-testid="rfq-auto-draft-link">
-                {rfqAutoDraft.action.label}
-              </a>
-            ) : null}
-            <button type="button" className="text-xs text-[var(--muted)]" onClick={() => setRfqAutoDraft(null)}>
-              知道了
-            </button>
-          </span>
-        </div>
-      ) : null}
-
       {error ? (
         <p className="text-sm text-amber-800 bg-amber-50 rounded-lg px-3 py-2">
           {error}
         </p>
       ) : null}
+      </div>
 
+      {/* FIX-22（design D2）：投标合规矩阵插在进度部分之后、其余分区之前 */}
+      {matrixSlot}
+
+      {/* FIX-22（design D13）：其余分区收在矩阵下方，默认收起 */}
+      <div className={collapseSections ? `${PANEL_FRAME} space-y-4` : "space-y-4"}>
+      {collapseSections ? (
+        <button
+          type="button"
+          onClick={() => setSectionsOpen((v) => !v)}
+          aria-expanded={sectionsOpen}
+          className="flex w-full items-center gap-1.5 text-left text-sm font-medium text-foreground/90"
+          data-testid="analysis-folded-sections"
+        >
+          {sectionsOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+          {foldedSectionsTitle(analystMode)}
+        </button>
+      ) : null}
+      {!collapseSections || sectionsOpen ? (
+      <>
       {visibleTabs.length > 1 ? (
         <nav className="flex flex-wrap gap-2">
           {visibleTabs.map((t) => (
@@ -706,6 +657,11 @@ export function TenderAnalysisPanel({
           section={tab as AnalystSection}
           runStatus={data.run.status}
           onOpenTab={(key) => setTab(key as TabKey)}
+          onGoToMatrix={
+            visibleTabs.some((t) => t.key === "analyst_key")
+              ? undefined
+              : () => document.getElementById(BID_FIT_MATRIX_ANCHOR)?.scrollIntoView({ behavior: "smooth", block: "start" })
+          }
           currentParseErrors={
             data.coverage ? parseErrorsByFilename(data.coverage.excludedFiles) : undefined
           }
@@ -862,129 +818,6 @@ export function TenderAnalysisPanel({
         </div>
       )}
 
-      {tab === "requirements" && (
-        <div className="space-y-2">
-          {data.requirements.length === 0 ? (
-            <p className="text-sm text-[var(--muted)]">
-              暂无要求。抽取完成后将显示于此。
-            </p>
-          ) : (
-            <>
-            {/* RFQ-AUTO-4：计数 + 批量确认（只在分析等待审核时出现；勾选由人做） */}
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-[var(--border)] px-3 py-2 text-xs" data-testid="requirement-review-bar">
-              <span data-testid="requirement-review-counts">{reviewCountsLineZh(reviewCounts)}</span>
-              {batchEnabled && reviewCounts.pending > 0 ? (
-                <>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    className="underline disabled:opacity-50"
-                    onClick={() => setSelectedReqIds(pendingRequirementIds(data.requirements))}
-                    data-testid="requirement-select-all"
-                  >
-                    全选待确认的
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy || selectedCount === 0}
-                    className="underline text-[var(--muted)] disabled:opacity-50"
-                    onClick={() => setSelectedReqIds([])}
-                    data-testid="requirement-select-none"
-                  >
-                    取消全选
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy || selectedCount === 0}
-                    className="ml-auto rounded-lg bg-[var(--accent)] px-3 py-1.5 text-white disabled:opacity-50"
-                    onClick={() => void confirmSelected()}
-                    data-testid="requirement-confirm-selected"
-                  >
-                    确认选中的 {selectedCount} 条
-                  </button>
-                </>
-              ) : null}
-              {batchNotice ? (
-                <p className="basis-full text-[var(--muted)]" role="status" data-testid="requirement-batch-message">
-                  {batchNotice}
-                </p>
-              ) : null}
-            </div>
-            {data.requirements.map((r) => (
-              <div
-                key={r.id}
-                className="rounded-xl border border-[var(--border)] p-3 space-y-1"
-              >
-                <div className="flex flex-wrap gap-2 items-center text-xs">
-                  {batchEnabled && r.reviewStatus === "AI_EXTRACTED" ? (
-                    <input
-                      type="checkbox"
-                      aria-label={`选中 ${r.requirementCode}`}
-                      disabled={busy}
-                      checked={selectedReqIds.includes(r.id)}
-                      onChange={() => setSelectedReqIds((prev) => toggleSelection(prev, r.id, data.requirements))}
-                      data-testid="requirement-checkbox"
-                    />
-                  ) : null}
-                  <span className="font-semibold">{r.requirementCode}</span>
-                  <span className="rounded border px-1.5 py-0.5">
-                    {r.reviewStatusLabel}
-                  </span>
-                  {r.mandatory ? (
-                    <span className="text-amber-800">强制</span>
-                  ) : null}
-                </div>
-                <p className="text-sm">{r.chineseTranslation}</p>
-                <p className="text-xs text-[var(--muted)] whitespace-pre-wrap">
-                  {r.originalRequirement}
-                </p>
-                <div className="flex gap-2 text-xs">
-                  {r.sources[0] ? (
-                    <button
-                      type="button"
-                      className="underline"
-                      onClick={() => setSource(r.sources[0])}
-                    >
-                      来源
-                    </button>
-                  ) : null}
-                  {r.reviewStatus === "AI_EXTRACTED" &&
-                  data.run.status !== "APPROVED" ? (
-                    <>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        className="underline"
-                        onClick={() =>
-                          void post(
-                            `/api/projects/${projectId}/tender-analysis/runs/${data.run.id}/requirements/${r.id}/confirm`,
-                          )
-                        }
-                      >
-                        确认
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        className="underline text-[var(--muted)]"
-                        onClick={() =>
-                          void post(
-                            `/api/projects/${projectId}/tender-analysis/runs/${data.run.id}/requirements/${r.id}/reject`,
-                          )
-                        }
-                      >
-                        驳回
-                      </button>
-                    </>
-                  ) : null}
-                </div>
-              </div>
-            ))}
-            </>
-          )}
-        </div>
-      )}
-
       {tab === "risks" && (
         <div className="space-y-3">
           {riskChapter?.section ? (
@@ -1138,6 +971,10 @@ export function TenderAnalysisPanel({
           )}
         </div>
       )}
+
+      </>
+      ) : null}
+      </div>
 
       <SourceSnippetDialog
         open={!!source}

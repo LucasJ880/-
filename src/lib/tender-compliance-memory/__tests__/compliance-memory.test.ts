@@ -84,7 +84,16 @@ ok((MEMORY_CLAIM_TYPES as readonly string[]).includes("COMPLIANCE_POSITION"), "C
     rec.includes('actorType: "user"') && rec.includes('verificationStatus: "HUMAN_CONFIRMED"') && rec.includes("supersedeMemoryClaim(") && rec.includes("console.warn"),
     "CM-09b: 记忆写入 actor=user、HUMAN_CONFIRMED、立场变化 supersede、失败不阻塞",
   );
-  ok(card.includes('data-testid="bid-fit-memory"') && card.includes('data-testid="bid-fit-apply-memory"') && card.includes('applyMemory("exact")') && card.includes("历史确认"), "CM-09c: 矩阵卡 exact 自动带入 + 相似一键采纳 + 历史确认标签");
+  // FIX-22（design D9、G2）：标注即确认之后，逐字一致的不再在打开页面时自动带入，与相似的一起由人点「采纳全部历史建议」，点后先弹确认框
+  ok(
+    card.includes('data-testid="bid-fit-memory"') &&
+      card.includes('data-testid="bid-fit-apply-memory"') &&
+      !card.includes('applyMemory("exact")') &&
+      !card.includes('mode: "exact"') &&
+      /confirmThen\(batchConfirmZh\(\{ kind: "memory"[\s\S]{0,200}postMark\(\{ action: "apply-memory", mode: "all" \}/.test(card) &&
+      card.includes("历史确认"),
+    "CM-09c: 矩阵卡不再自动带入；逐字一致与相似的一起经确认框「采纳全部历史建议」带入；有历史确认标签",
+  );
 }
 console.log(`\n结果：${pass} 通过，${fail} 失败`);
 if (fail > 0) process.exit(1);

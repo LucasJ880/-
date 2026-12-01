@@ -78,11 +78,12 @@ ok("「项目 AI 记忆」读时聚合卡退出主 UX", !page.includes("ProjectA
 ok("文件管理器只经资料抽屉挂载", !page.includes("ProjectFileManager") && page.includes("ProjectFilesDrawer"));
 
 // ── A4 Requirement→Evidence + 分析面板拆分 ──
-const analysisPanel = read("src/components/tender-analysis/analysis-panel.tsx");
-ok("Requirement 行内可查看来源证据", analysisPanel.includes("r.sources[0]"));
+// FIX-22：要求只在投标合规矩阵一处列出——来源证据随之挪到矩阵每一行，面板在招标要求 tab 只留进度与收起的其余分区
+const matrixCard = read("src/components/tender-analysis/bid-fit-matrix-card.tsx");
+ok("投标合规矩阵每行可查看来源证据", matrixCard.includes("setSource(r.source)") && matrixCard.includes("SourceSnippetDialog"));
 ok(
-  "招标要求 tab 挂载 requirements/risks/clarifications/report/sources 分区",
-  requirements.includes('sections={["requirements", "risks", "clarifications", "report", "sources"]}'),
+  "招标要求 tab 挂载 risks/clarifications/report/sources 分区（要求列表只在矩阵里）",
+  requirements.includes('sections={["risks", "clarifications", "report", "sources"]}'),
 );
 ok(
   "提交 tab 挂载 deliverables/tasks 分区（安静空态，不带运行控制）",
