@@ -20,7 +20,9 @@ import {
   isBidFitValue,
   isRunCompleted,
   matrixCounts,
+  publicMatrix,
   runWillAutoRetry,
+  zhAfterHandoffFailure,
   zhBackfillOf,
   zhStateFor,
 } from "@/lib/tender-auto-analysis/requirement-matrix";
@@ -39,7 +41,8 @@ import { runZhBackfill, scheduleZhBackfillAfterResponse } from "@/lib/tender-aut
  * FIX-22（「招标要求」页签收口）：
  * - 读：与分析面板同一口径，取该项目最新创建的一条分析（不分状态），或带 runId 的那一条（必须属于本项目本组织）；
  *   返回这次分析的全部要求（不设条数上限）、每条的审阅状态、来源、译文全文与原文、是否完成 / 是否最新 / 是否还会自动重试、
- *   中文化状态；该补时把自动补翻交给「响应发出后执行」（design D14）。
+ *   中文化状态；该补时把自动补翻交给「响应发出后执行」（design D14），交不出去时转为兜底。
+ *   标注里的来源按白名单输出（publicMatrix：不带别的项目的记忆记录号）。
  * - 写：五态标注即确认、「这不是要求」即驳回、批准后只填五态（requirement-matrix-write.ts）；请求体必须带 matrixVersion: 2。
  */
 
@@ -147,10 +150,12 @@ export async function GET(
         scheduleZhBackfillAfterResponse(() => runZhBackfill({ runId: run.id, kind: "auto", requestStartedAt }));
         handedOff = true;
       } catch {
-        // 交出去失败：按没有补翻处理，什么都没占用
+        // 交出去失败：什么都没占用；要求有英文时转为兜底，让有写权限的人能点「翻译成中文」
+        zh = zhAfterHandoffFailure(zh);
       }
     }
-    if (!handedOff) zh = { ...zh, state: "none", attempt: 0, kind: null };
+    // 预览中：不交出，也不说「自动补翻中」
+    if (!handedOff && zh.state === "auto") zh = { ...zh, state: "none", attempt: 0, kind: null };
   }
 
   const documentTitleById = new Map(run.documents.map((d) => [d.documentId, d.document.title] as const));
@@ -178,7 +183,7 @@ export async function GET(
       reviewStatus: r.reviewStatus,
       source: r.sourceRefs[0] ? serializeSourceRef(r.sourceRefs[0], { documentTitleById }) : null,
     })),
-    matrix,
+    matrix: publicMatrix(matrix),
     suggestions,
     zh: { state: zh.state, englishCount: zh.englishCount, attempt: zh.attempt, kind: zh.kind },
   });
@@ -252,5 +257,5 @@ export async function POST(
   if (!result.ok) {
     return NextResponse.json({ error: result.error, code: result.code }, { status: result.status });
   }
-  return NextResponse.json({ ok: true, matrix: result.matrix, counts: result.counts, applied: result.applied });
+  return NextResponse.json({ ok: true, matrix: publicMatrix(result.matrix), counts: result.counts, applied: result.applied });
 }

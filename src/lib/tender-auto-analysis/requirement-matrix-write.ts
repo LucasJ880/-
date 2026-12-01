@@ -148,7 +148,8 @@ export async function writeRequirementMatrix(input: {
       else if (d.fit !== "keep") {
         matrix[r.id] =
           mode === "memory" && sg
-            ? { fit: d.fit, noteZh: sg.noteZh, by: userId, at, provenance: { via: "memory", kind: sg.kind, score: sg.score, claimId: sg.claimId, sourceProjectName: sg.sourceProjectName, sourceRequirementCode: sg.sourceRequirementCode } }
+            ? // 来源只记项目名称与要求号等，不记别的项目的记忆记录号（读写接口另按白名单输出，旧数据也滤掉）
+              { fit: d.fit, noteZh: sg.noteZh, by: userId, at, provenance: { via: "memory", kind: sg.kind, score: sg.score, sourceProjectName: sg.sourceProjectName, sourceRequirementCode: sg.sourceRequirementCode } }
             : { fit: d.fit, noteZh, by: userId, at };
       }
       if (d.review === "CONFIRMED" && r.reviewStatus !== "CONFIRMED") toConfirm.push(r.id);

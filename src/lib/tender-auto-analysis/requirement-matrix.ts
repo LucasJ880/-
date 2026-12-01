@@ -29,7 +29,15 @@ export const MATRIX_TEXT = {
   afterContinueOrRedo: "继续或重新分析完成后才能标注",
   afterRedo: "重新分析完成后才能标注",
   noRequirements: "这次分析还没有摘出要求",
-  notLatest: "这次分析已不是最新的一份，正在重新加载",
+  notLatest: "这次分析已不是最新的一次，正在重新加载",
+  /** 面板拿到最新一条、详情还没加载到时 */
+  loadingRun: "正在加载这次分析…",
+  /** 计数下方：选一项就算确认（等待审核、可写、有要求时） */
+  howToConfirm: "每条右边选一项（已有 / 可开发 / 需 Partner / 需 RFI / No-Go）就算确认；不是要求的选「这不是要求」。",
+  /** 「批准分析」旁那句提示的末尾 */
+  approveHintTail: "（选一项就算确认）",
+  /** 默认只列强制条款时，切换链接旁 */
+  mandatoryOnly: "当前只显示强制条款",
   sourceMissing: "来源未记录",
   goMatrix: "去投标合规矩阵逐条看",
   markedPendingLine: (n: number) => `已标的 ${n} 条还没算确认`,
@@ -55,6 +63,41 @@ export function matrixIncompleteLines(input: { status: string; willAutoRetry: bo
 export function legacyFailureLine(run: { status: string; willAutoRetry: boolean }): string | null {
   if (run.status !== "FAILED") return null;
   return run.willAutoRetry ? "这次分析出错了，系统会自动重试。" : "这次分析出错停下了，不会再自动重试，请重新分析。";
+}
+
+/**
+ * 矩阵顶部的计数行：等待审核 / 已批准时开头写分析状态；其余状态（未完成）由黄框说明，开头不写。
+ * 「已驳回」写成「已驳回（这不是要求）」，与行上的「这不是要求」对得上。
+ */
+export function matrixReviewLineZh(input: { runStatus: string; counts: { confirmed: number; pending: number; rejected: number } }): string {
+  const c = input.counts;
+  const head = input.runStatus === "REVIEW_REQUIRED" ? "等待审核 · " : input.runStatus === "APPROVED" ? "已批准 · " : "";
+  return `${head}已确认 ${c.confirmed} 条 · 待确认 ${c.pending} 条 · 已驳回（这不是要求）${c.rejected} 条`;
+}
+
+/** 在矩阵上批准成功后的一句；n = 批准时还没确认的条数 */
+export function approvedNoteZh(n: number): string {
+  return n > 0 ? `已批准。没确认的 ${n} 条不会进询价单。` : "已批准。";
+}
+
+/** 默认只列强制条款、待确认的要求里有非强制的（被隐藏了）时，计数后补的一句 */
+export function hiddenPendingLineZh(hidden: number, total: number): string {
+  return `其中 ${hidden} 条是非强制的，点「全部 ${total} 条」查看`;
+}
+
+/** 例外区没有例外时的那句：只在看页面的人能写时给；按钮名与「未标 N 条全部设为已有」对齐 */
+export function noExceptionsLineZh(input: { canWrite: boolean; unmarked: number }): string | null {
+  if (!input.canWrite) return null;
+  if (input.unmarked <= 0) return "暂无例外——其余均为常规合规条款。";
+  return `暂无例外——其余均为常规合规条款，可用「${batchHaveLabel(input.unmarked)}」一键处理，或展开某组逐条核对。`;
+}
+
+/** 可编辑时选择框旁的小标签：「待确认」指向顶部的一并确认；「批准前没确认，不进询价单」照旧；其余没有 */
+export function rowChipZh(label: string, markedPendingCount: number): string | null {
+  const i = label.indexOf(" · ");
+  if (i < 0) return null;
+  const suffix = label.slice(i + 3);
+  return suffix === "待确认" ? `待确认（点顶部「${MATRIX_TEXT.confirmMarkedButton(markedPendingCount)}」）` : suffix;
 }
 
 /* ══════════ 五态与确认状态 ══════════ */
@@ -193,22 +236,60 @@ export function firstBatch<T>(ids: ReadonlyArray<T>): T[] {
   return ids.slice(0, MATRIX_BATCH_LIMIT);
 }
 
-/** 批量动作的确认框（design D9：写明条数；等待审核时写明会算作已确认，批准后写明不改确认状态） */
-export function batchConfirmZh(input: { kind: "all" | "group" | "memory" | "confirm_marked"; count: number; runStatus: string }): string {
+/**
+ * 批量动作的确认框（design D9：写明条数；等待审核时写明会算作已确认，批准后写明不改确认状态）。
+ * 「全部设为已有」照实说范围：只列强制条款时是「强制条款里」，列全部时是「当前列出的」。
+ */
+export function batchConfirmZh(input: {
+  kind: "all" | "group" | "memory" | "confirm_marked";
+  count: number;
+  runStatus: string;
+  scope?: "mandatory" | "all";
+}): string {
   const n = input.count;
   const head =
     input.kind === "all"
-      ? `把当前可见的 ${n} 条未标要求全部标为「已有」？已标的与「这不是要求」的不受影响。`
+      ? `把${input.scope === "all" ? "当前列出的" : "强制条款里"} ${n} 条未标要求全部标为「已有」？已标的与「这不是要求」的不受影响。`
       : input.kind === "group"
         ? `把本组 ${n} 条未标要求全部标为「已有」？已标的与「这不是要求」的不受影响。`
         : input.kind === "memory"
           ? `采纳 ${n} 条历史建议，按别的项目里相同或相似条款的标注带入？`
-          : `把已标五态、还没确认的 ${n} 条一并确认？五态不变。`;
+          : `把已经选了标注、还没算确认的 ${n} 条一并确认？标注不变。`;
   const tail =
     input.runStatus === "APPROVED"
       ? "批准后的标注不改确认状态，没确认的不会进询价单。"
       : "这些要求会算作已确认，属于供应商侧的会进询价单。";
   return `${head}\n${tail}`;
+}
+
+/** 标注里的来源（采纳历史建议时写）对外只给这几个键；别的项目的记忆记录号等不输出（旧数据也滤掉） */
+const PUBLIC_PROVENANCE_KEYS = ["via", "kind", "score", "sourceProjectName", "sourceRequirementCode"] as const;
+
+/** 读写接口输出标注前调用：每一条的来源按白名单只留五个键，其余字段原样 */
+export function publicMatrix(matrix: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [id, entry] of Object.entries(matrix)) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      out[id] = entry;
+      continue;
+    }
+    const e = entry as Record<string, unknown>;
+    if (!("provenance" in e)) {
+      out[id] = e;
+      continue;
+    }
+    const p = e.provenance && typeof e.provenance === "object" && !Array.isArray(e.provenance) ? (e.provenance as Record<string, unknown>) : null;
+    out[id] = { ...e, provenance: p ? Object.fromEntries(PUBLIC_PROVENANCE_KEYS.filter((k) => k in p).map((k) => [k, p[k]])) : null };
+  }
+  return out;
+}
+
+/** 写日志用：只记错误名、code 与第一条非空行（Prisma 的错误首行常是空串），过长截断；不记整段原文 */
+export function errorLogSummary(e: unknown): string {
+  if (!(e instanceof Error)) return String(e).slice(0, 200);
+  const code = (e as { code?: unknown }).code;
+  const first = (e.message ?? "").split("\n").map((l) => l.trim()).find((l) => l.length > 0) ?? "";
+  return [e.name, typeof code === "string" || typeof code === "number" ? String(code) : "", first.slice(0, 200)].filter((x) => x.length > 0).join(" ");
 }
 
 /* ══════════ 中文化（自动补翻） ══════════ */
@@ -228,6 +309,7 @@ export const ZH_TEXT = {
   fallbackNoWrite: (n: number) => `有 ${n} 条要求还是英文，自动翻译没有译完，请项目负责人点「翻译成中文」`,
   manualIncomplete: "这次分析未完成，完成后再翻译",
   inProgress: "正在自动翻译，请稍候",
+  notLatest: "这次分析已不是最新的一次，请刷新页面后再翻译",
 } as const;
 
 export type ZhBackfillKind = "auto" | "manual";
@@ -328,6 +410,11 @@ export function zhStateFor(input: {
   }
   if (input.englishRequirementCount > 0) return { state: "fallback", englishCount, attempt: 0, kind: null, shouldStart: false };
   return none;
+}
+
+/** 读接口没能把补翻交给「响应发出后执行」时（什么都没占用）：要求有英文就转为兜底，给「翻译成中文」；否则什么都不显示 */
+export function zhAfterHandoffFailure(zh: ZhState): ZhState {
+  return { ...zh, state: zh.englishCount > 0 ? "fallback" : "none", attempt: 0, kind: null, shouldStart: false };
 }
 
 /** 卡片上怎么显示中文化状态 */

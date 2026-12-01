@@ -9,7 +9,7 @@ import { ZH_MANUAL_RATE_KEY, runZhBackfill } from "@/lib/tender-auto-analysis/zh
  * 要求 chineseTranslation + 事实 contentZh + run.summaryJson.criticalFacts[*].text。
  * - 写权限门 + 60s 频控（防连点重复模型花费）
  * - 翻矩阵这时显示的那次分析（该项目最新的一条）；它未完成时 409，不改去翻更早的一份
- * - 与自动补翻走同一个函数（zh-backfill.ts）：同一个中文化服务、同一个预算算法、补翻进行中时 409、写回只改自己的键
+ * - 与自动补翻走同一个函数（zh-backfill.ts）：同一个中文化服务、同一个预算算法、补翻进行中时 409（按进行中的那一次是自动还是手动选文案）、写回只改自己的键
  * - 只更新翻译成功的条目；originalRequirement / contentOriginal 不动；纯格式转换：不触碰 mandatory/complianceStatus/status 等语义字段
  */
 
@@ -48,7 +48,10 @@ export async function POST(
 
   const result = await runZhBackfill({ runId: run.id, kind: "manual", requestStartedAt });
   if (!result.started) {
-    if (result.reason === "in_progress") return NextResponse.json({ error: ZH_TEXT.inProgress }, { status: 409 });
+    if (result.reason === "in_progress") {
+      return NextResponse.json({ error: result.startedKind === "manual" ? ZH_TEXT.manualRunning : ZH_TEXT.inProgress }, { status: 409 });
+    }
+    if (result.reason === "not_latest") return NextResponse.json({ error: ZH_TEXT.notLatest }, { status: 409 });
     if (result.reason === "not_completed") return NextResponse.json({ error: ZH_TEXT.manualIncomplete }, { status: 409 });
     return NextResponse.json({ error: "该项目尚无已完成的分析" }, { status: 404 });
   }
