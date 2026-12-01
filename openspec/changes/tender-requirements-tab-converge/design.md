@@ -624,14 +624,16 @@
 
 - **不改、要照旧过**：`requirement-batch-confirm-db.isolated.test.ts`、`src/lib/tender-rfq/__tests__/auto-draft-pure.test.ts`、`auto-draft-db.isolated.test.ts`、`build.test.ts`、`src/lib/tender-next-step/__tests__/web-next-step.test.ts`、`src/lib/tender-submission-checklist/__tests__/checklist.test.ts`、`src/lib/tender-bid-draft/__tests__/bid-draft.test.ts`、`src/lib/tender-decision-gates/__tests__/decision-gates.test.tsx`、`src/lib/tender-profile/__tests__/tender-profile.test.ts`、`src/lib/tender-auto-analysis/__tests__/v2-slice-deadline.test.ts`、`src/lib/tender-workforce/__tests__/job-failure-surfacing.test.ts`，以及 FIX-13 的 `package-coverage.test.ts`、FIX-18 的 `single-entry.test.ts` 与 `single-entry-db.isolated.test.ts`（第 12 组读面板源码）、FIX-19 的 `src/lib/files/__tests__/document-source.test.ts`（第 5 组读面板源码）、FIX-20b 的 `continue-eligibility.test.ts`、FIX-21 的 `src/lib/projects/__tests__/project-routes-guard.test.ts`、TREE-3 的 `src/components/tender-analysis/__tests__/research-clauses-card.test.tsx`。`auto-draft-db.isolated.test.ts` 在 main 上就有 1 条既有失败（「关闭之前已批准的那一轮：间隔到了照常自动发第 2 次催单」，本机全量基线 10 项之一「招标询价 自动起草第 1 轮 DB 端到端」），本次之后通过数与失败那一条都不变。
 - **门禁**：`npm test`（对照既有失败清单无新增）、`npm run test:ci`、`NODE_OPTIONS=--max-old-space-size=8192 npm run typecheck`、`npm run lint:baseline`、`bash scripts/check-test-registry.sh`、`bash scripts/test-runtime-architecture.sh`、`OPENSPEC_TELEMETRY=0 openspec validate tender-requirements-tab-converge --strict`。
-- **截图**：本地夹具组织截 7 张，存 `docs/acceptance/fix-22/`：
-  1. `01-incomplete-banner.png`：最新一条为「AI 分析未完成」，矩阵顶部两句、只读、行上有来源；
+- **截图**：本地夹具组织（本机生产构建 `next build --webpack` + `next start`，隔离库演示数据），存 `docs/acceptance/fix-22/`（实施时按实际拍的文件名更新，内容覆盖原定 7 张，另加手机宽度 390 与只读成员）：
+  1. `01-incomplete-banner.png`：最新一条为「AI 分析未完成」，矩阵顶部两句、只读、行上有来源 / 来源未记录；
   2. `02-matrix-approve.png`：等待审核，矩阵顶部有「批准分析」、提示与三项计数；
-  3. `03-folded-tabs.png`：收起与展开的四个页签，两种模式各一张；
+  3. `03a-folded-collapsed.png`、`03b-folded-expanded.png`、`03c-folded-analyst.png`：收起与展开的其余分区，不带与带「项目解读」两种（后者两个按钮写「去投标合规矩阵逐条看」）；
   4. `04-matrix-auto-draft.png`：批准后矩阵顶部的自动起草结果；
-  5. `05-zh-auto.png`：「正在自动翻译成中文…」与补完后的中文；
+  5. `05a-zh-auto.png`、`05b-zh-done.png`：「正在自动翻译成中文…」与补完后的中文（卡片 15 秒重读后自动换成中文）；
   6. `06-legacy-marks.png`：上线前数据的四种显示与「把这 N 条一并确认」；
-  7. `07-row-expanded.png`：一行展开后的译文全文与原文，以及已批准分析上待确认行的「批准前没确认，不进询价单」。
+  7. `07-row-expanded.png`：一行展开后的译文全文与原文，以及已批准分析上待确认行的「批准前没确认，不进询价单」；
+  8. `08-mobile-390-matrix.png`、`09-mobile-390-incomplete.png`：手机宽度 390；
+  9. `10-viewer-readonly.png`：只读成员看到的矩阵（没有标注控件与「批准分析」）。
 - **生产核对**：附录的只读 SQL，由有生产只读权限的人在合并前后各跑一次，结果写进报告。
 
 ## Risks / Trade-offs

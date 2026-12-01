@@ -307,7 +307,7 @@ export function BidFitMatrixCard({
     const m = matrix[r.id];
     const label = rowStatusLabel({ reviewStatus: r.reviewStatus, fit: m?.fit, runStatus: run.status });
     const editable = canManage && writable && !(run.status === "APPROVED" && r.reviewStatus === "REJECTED");
-    if (!editable) return <span className="shrink-0 text-[11px] text-muted">{label}</span>;
+    if (!editable) return <span className="shrink-0 self-start text-[11px] text-muted">{label}</span>;
     if (busy === r.id) return <Loader2 size={14} className="mt-1 shrink-0 animate-spin text-muted" />;
     const value = r.reviewStatus === "REJECTED" ? NOT_A_REQUIREMENT : isBidFitValue(m?.fit) ? m!.fit : "";
     return (
@@ -315,7 +315,7 @@ export function BidFitMatrixCard({
         value={value}
         disabled={busy != null}
         onChange={(e) => e.target.value && void postMark({ requirementId: r.id, fit: e.target.value }, r.id)}
-        className={`shrink-0 rounded border px-1.5 py-1 text-[11px] ${
+        className={`shrink-0 self-start rounded border px-1.5 py-1 text-[11px] ${
           m?.fit === "NO_GO" || value === NOT_A_REQUIREMENT
             ? "border-danger text-danger"
             : m
@@ -344,7 +344,7 @@ export function BidFitMatrixCard({
     return (
       <div
         key={r.id}
-        className="flex items-start justify-between gap-3 rounded-lg border border-border/60 px-3 py-2 text-xs"
+        className="flex flex-col gap-2 rounded-lg border border-border/60 px-3 py-2 text-xs sm:flex-row sm:items-start sm:justify-between sm:gap-3"
       >
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1">
@@ -380,7 +380,7 @@ export function BidFitMatrixCard({
               {isOpen ? "收起" : "展开原文"}
             </button>
             {r.source ? (
-              <button type="button" className="text-accent underline" onClick={() => setSource(r.source)}>
+              <button type="button" className="break-all text-left text-accent underline" onClick={() => setSource(r.source)}>
                 来源{r.source.locationLabel ? `（${r.source.locationLabel}）` : ""}
               </button>
             ) : (
