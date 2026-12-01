@@ -124,7 +124,7 @@
     - `bash scripts/test-runtime-architecture.sh` 通过；
     - `OPENSPEC_TELEMETRY=0 openspec validate tender-requirements-tab-converge --strict` valid；
     - 1.1 记下的通过数不减（被改写的断言按报告里的对照表计）；
-    - 本地夹具组织截图存 `docs/acceptance/fix-22/`，内容按 design「验证方式」（实际 13 张，第一轮修订后 16 张）。
+    - 本地夹具组织截图存 `docs/acceptance/fix-22/`，内容按 design「验证方式」（实际 13 张，第一轮修订后 17 张）。
 
 ## 7. 报告与 TASKFLOW
 

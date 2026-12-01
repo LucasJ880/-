@@ -43,7 +43,7 @@
 
 #### Scenario: 界面显示
 - **WHEN** 在投标合规矩阵顶部批准分析并自动起草成功
-- **THEN** 矩阵顶部显示「已为你起草第 1 轮询价：N 家常用供应商……还没有发出，批准后才发」，点「去批准」到项目页的这一轮；轮次上有「自动起草」标记，审批卡上方有那句说明（截图 `docs/acceptance/fix-22/04-matrix-auto-draft.png`、`docs/acceptance/rfq-auto-2/round-auto-drafted.png`）
+- **THEN** 矩阵顶部显示「已为你起草第 1 轮询价：N 家常用供应商……还没有发出，批准后才发」，点「去批准」到项目页的这一轮；轮次上有「自动起草」标记，审批卡上方有那句说明（截图 `docs/acceptance/fix-22/04-matrix-auto-draft.png` 是起草成功的情形、`docs/acceptance/rfq-auto-2/round-auto-drafted.png`；矩阵渲染的是批准响应里 `rfqAutoDraft` 的说明原文，见 `npx tsx src/lib/tender-auto-analysis/__tests__/requirements-tab-converge.test.ts` 的接线断言）
 
 ### Requirement: 按分组起草时写明分组与依据
 自动起草用了供应商分组时，审批卡的摘要、投标合规矩阵上的结果、轮次上的那句说明 SHALL 写明用的是谁的哪一个分组、凭项目名称里的哪个关键词。没起草的原因是分组确定不了时，结果 SHALL 说明是没有一组对上还是对上了哪几组，并给出去询价入口的链接；这类结果 SHALL NOT 标为 `quiet`。分组的名字与关键词 SHALL 只出现在这些给内部人看的地方。

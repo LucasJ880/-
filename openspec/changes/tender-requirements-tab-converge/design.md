@@ -662,13 +662,13 @@
   1. `01-incomplete-banner.png`：最新一条为「AI 分析未完成」，矩阵顶部两句、只读、行上有来源 / 来源未记录；
   2. `02-matrix-approve.png`：等待审核，矩阵顶部有「批准分析」、提示与三项计数；
   3. `03a-folded-collapsed.png`、`03b-folded-expanded.png`、`03c-folded-analyst.png`：收起与展开的其余分区，不带与带「项目解读」两种（后者两个按钮写「去投标合规矩阵逐条看」）；
-  4. `04-matrix-auto-draft.png`：批准后矩阵顶部的自动起草结果（第一轮修订重拍为「起草成功」的情形；原来那张是没连邮箱、没起草的情形，改名 `04b-matrix-auto-draft-not-drafted.png` 留着）；
+  4. `04-matrix-auto-draft.png`：批准后矩阵顶部的自动起草结果（第一轮修订重拍为「起草成功」的情形；原来那张拍的是没连邮箱、没起草的情形，没起草的各种原因由 `auto-draft-pure.test.ts` 逐条覆盖）；
   5. `05a-zh-auto.png`、`05b-zh-done.png`：「正在自动翻译成中文…」与补完后的中文（卡片 15 秒重读后自动换成中文）；
   6. `06-legacy-marks.png`：上线前数据的四种显示与「把这 N 条一并确认」；
   7. `07-row-expanded.png`：一行展开后的译文全文与原文，以及已批准分析上待确认行的「批准前没确认，不进询价单」；
   8. `08-mobile-390-matrix.png`、`09-mobile-390-incomplete.png`：手机宽度 390；
   9. `10-viewer-readonly.png`：只读成员看到的矩阵（没有标注控件与「批准分析」）。
-  10. 第一轮修订重拍受 A8–A17 影响的几张（同名覆盖），另加 `11-dark-glass-matrix.png`（暗色主题）与 `12-approved-note.png`（在矩阵上批准成功后的那句）。
+  10. 第一轮修订重拍受 A8–A17 影响的几张（同名覆盖），另加 `11-dark-glass-matrix.png`（暗色主题）、`12-approved-note.png`（在矩阵上批准成功后的那句）、`13-incomplete-no-requirements.png`（分析中、还没有要求：只有标题与黄框）、`14-write-rejected.png`（写入被拒时矩阵上与那一行下方的原因）。
 - **生产核对**：附录的只读 SQL，由有生产只读权限的人在合并前后各跑一次，结果写进报告。
 
 ## Risks / Trade-offs

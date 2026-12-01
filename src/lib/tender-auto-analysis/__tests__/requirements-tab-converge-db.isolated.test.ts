@@ -168,10 +168,17 @@ async function main() {
   };
   let collected: Array<Promise<unknown>> = [];
   let scheduleThrows = false;
+  // deferTasks：交出的补翻先不跑，等 drain 时才跑（「交出之后、开始之前」要插一步的用例用，免得补翻抢在那一步之前开始）
+  let deferTasks = false;
+  let deferred: Array<() => Promise<unknown>> = [];
   if (backfillMod) {
     backfillMod.setZhBackfillDepsForTests({
       schedule: (task) => {
         if (scheduleThrows) throw new Error("after() 不可用（测试）");
+        if (deferTasks) {
+          deferred.push(task);
+          return;
+        }
         collected.push(Promise.resolve().then(task));
       },
       invoker: fakeInvoker as never,
@@ -180,7 +187,9 @@ async function main() {
   const drain = async () => {
     const list = collected;
     collected = [];
-    return Promise.all(list);
+    const later = deferred;
+    deferred = [];
+    return Promise.all([...list, ...later.map((t) => t())]);
   };
   const reset = () => {
     invokerCalls = 0;
@@ -188,6 +197,7 @@ async function main() {
     duringTranslate = null;
     invokerDelayMs = 0;
     scheduleThrows = false;
+    deferTasks = false;
   };
 
   // 每一组单独兜住：一组抛错（改动前接口还没有新字段时常见）记一条失败，后面的组照跑
@@ -716,6 +726,7 @@ async function main() {
       const pa = await mkProject();
       const ra = await mkRun(pa, "REVIEW_REQUIRED", { minutesAgo: 5 });
       const idsA = await mkReqs(pa, ra, 3, english2);
+      deferTasks = true;
       const ga = await getMatrix(pa);
       await mkRun(pa, "PENDING");
       const resA = (await drain()) as Array<{ started: boolean; reason?: string }>;
@@ -892,7 +903,9 @@ async function main() {
       const claimsWith = (t: string) => db.memoryClaim.count({ where: { orgId: ORG, statement: { contains: t.slice(0, 40) } } });
       await postMatrix(p4, { runId: run4, requirementId: ids4[0], fit: "NOT_A_REQUIREMENT", ...V });
       await postMatrix(p4, { runId: run4, requirementId: ids4[1], fit: "HAVE", ...V });
-      await sleep(800);
+      // 合规记忆在事务外、不等待地写：等对照那条写进去（最多 8 秒），再看「这不是要求」那条
+      for (let i = 0; i < 40 && (await claimsWith(uniqB)) === 0; i++) await sleep(200);
+      await sleep(300);
       ok((await claimsWith(uniqA)) === 0 && (await claimsWith(uniqB)) === 1, "B6 W24「这不是要求」不写进合规记忆；同时选「已有」的那条写进去了（对照）");
 
       // B9 E03 / E05：已驳回的要求不进候选；采纳时不带入本项目自己的历史立场
