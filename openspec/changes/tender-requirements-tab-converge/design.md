@@ -401,7 +401,7 @@
 ### D14 自动补翻的触发点：矩阵读接口，交给「响应发出后执行」
 
 - 触发点在矩阵读接口 `GET …/bid-fit` 里，按以下顺序：
-  1. 算出这次分析的中文化状态（D16）。只有这一份是该项目最新的一条时才可能是「该补」。
+  1. 算出这次分析的中文化状态（D16）。只有这一份是该项目最新的一条时才可能是「该补」。看页面的人处在岗位预览中（只读）时不交出（主规格 `authorization/position-preview`：预览期间的 GET 不写业务数据；`src/lib/preview/__tests__/preview.test.ts` 的写库 GET 登记表要求登记，登记为「预览中不自动补翻」。开工复核时漏了这条主规格，CI 子集跑出来后补上）。
   2. 是「该补」时，把一件事交给「响应发出后执行」：开始频控（D15）→ 翻译 → 合并写回（D17）。
   3. 交出去成功，响应里的中文化状态写「自动补翻中」；交出去失败（抛错），按没有补翻处理，什么都没占用。
 - 「响应发出后执行」是读接口的一个依赖：生产上是 Next.js 的 `after()`；隔离库测试换成测试自己收集、自己等待的执行（Context 7：`after()` 在请求作用域外会抛错）。
@@ -443,7 +443,7 @@
 
 - **开始**（自动与手动共用）：在事务里锁住这次分析的记录行，重读摘要，然后判定：
   - 「有补翻在进行」=`startedAt` 不早于 150 秒前，且 `last` 为空或 `last.at` 早于 `startedAt` → 不开始（自动：这次不补；手动：409「正在自动翻译，请稍候」）；
-  - 自动开始时，还要满足「还有次数」：`autoAttempts = 0`，或 `autoAttempts = 1` 且 `autoLastTranslated ≥ 1`；
+  - 自动开始时，还要满足「还有次数」：`autoAttempts = 0`，或 `autoAttempts = 1` 且 `autoLastTranslated ≥ 1`；并在锁里再确认一次这次分析仍有英文（两个读请求先后交出的两件事里，后一件看到前一件已经译完就不开始、不占次数；实施时补的，与规格「读到英文就自动补翻」的条件一致）；
   - 否则写 `startedAt = now`、`startedKind`；自动的 `autoAttempts + 1`，`autoLastTranslated` 置空；提交。
 - **结束**：在写回那个事务里写 `last = { at: now, kind, translated, failed }`；自动的写 `autoLastTranslated = translated`；手动的照旧写 `bidFitTranslateAt`。
 - **中断**：`startedAt` 早于 150 秒前、而 `last.at` 早于它（或 `last` 为空）的，是中断的那一次。它已计入次数，`autoLastTranslated` 为空，按「没有进展」算：中断的第 1 次之后不发第 2 次，直接到兜底按钮。
@@ -620,6 +620,7 @@
 | `src/lib/tender-compliance-memory/__tests__/compliance-memory.test.ts` | 11 | CM-09a 改读实际位置，意思不变；CM-09c 改为「不自动带入、采纳按钮带确认框」 |
 | `src/lib/tender-intel/__tests__/bid-strategy-memo.test.ts` | 12 | FIT-01、FIT-02 改读实际位置，意思不变 |
 | `src/components/project-detail/__tests__/tender-detail-ia.test.ts` | 36 | 分区字符串与「来源」改到矩阵卡片 |
+| `src/lib/preview/__tests__/preview.test.ts` | 128 | 写库 GET 登记表加矩阵读接口「预览中不自动补翻」，「GET 写库守卫」加一条（实施时补，见 D14） |
 
 - **不改、要照旧过**：`requirement-batch-confirm-db.isolated.test.ts`、`src/lib/tender-rfq/__tests__/auto-draft-pure.test.ts`、`auto-draft-db.isolated.test.ts`、`build.test.ts`、`src/lib/tender-next-step/__tests__/web-next-step.test.ts`、`src/lib/tender-submission-checklist/__tests__/checklist.test.ts`、`src/lib/tender-bid-draft/__tests__/bid-draft.test.ts`、`src/lib/tender-decision-gates/__tests__/decision-gates.test.tsx`、`src/lib/tender-profile/__tests__/tender-profile.test.ts`、`src/lib/tender-auto-analysis/__tests__/v2-slice-deadline.test.ts`、`src/lib/tender-workforce/__tests__/job-failure-surfacing.test.ts`，以及 FIX-13 的 `package-coverage.test.ts`、FIX-18 的 `single-entry.test.ts` 与 `single-entry-db.isolated.test.ts`（第 12 组读面板源码）、FIX-19 的 `src/lib/files/__tests__/document-source.test.ts`（第 5 组读面板源码）、FIX-20b 的 `continue-eligibility.test.ts`、FIX-21 的 `src/lib/projects/__tests__/project-routes-guard.test.ts`、TREE-3 的 `src/components/tender-analysis/__tests__/research-clauses-card.test.tsx`。`auto-draft-db.isolated.test.ts` 在 main 上就有 1 条既有失败（「关闭之前已批准的那一轮：间隔到了照常自动发第 2 次催单」，本机全量基线 10 项之一「招标询价 自动起草第 1 轮 DB 端到端」），本次之后通过数与失败那一条都不变。
 - **门禁**：`npm test`（对照既有失败清单无新增）、`npm run test:ci`、`NODE_OPTIONS=--max-old-space-size=8192 npm run typecheck`、`npm run lint:baseline`、`bash scripts/check-test-registry.sh`、`bash scripts/test-runtime-architecture.sh`、`OPENSPEC_TELEMETRY=0 openspec validate tender-requirements-tab-converge --strict`。

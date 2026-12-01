@@ -8,6 +8,7 @@ import {
   requireProjectReadAccess,
   requireProjectWriteAccess,
 } from "@/lib/projects/access";
+import { isPreviewReadonly } from "@/lib/preview/server";
 import { serializeSourceRef } from "@/lib/tender-auto-analysis/serializers";
 import { runStatusLabel } from "@/lib/tender-auto-analysis/display-labels";
 import { needsChineseTranslation } from "@/lib/tender-auto-analysis/requirement-lang";
@@ -138,13 +139,18 @@ export async function GET(
   }
   let zh = zhStateFor({ completed, isLatest, englishRequirementCount, englishOtherCount, record: zhBackfillOf(sj), now: Date.now() });
   if (zh.shouldStart) {
-    try {
-      // 交给「响应发出后执行」（生产是 Next.js 的 after()）；开始频控在交出去的那件事里做（design D14、D15）
-      scheduleZhBackfillAfterResponse(() => runZhBackfill({ runId: run.id, kind: "auto", requestStartedAt }));
-    } catch {
-      // 交出去失败：按没有补翻处理，什么都没占用
-      zh = { ...zh, state: "none", attempt: 0, kind: null };
+    let handedOff = false;
+    // 岗位预览中（只读）GET 不写业务数据（主规格 authorization/position-preview）：不交出补翻
+    if (!(await isPreviewReadonly(access.user.id))) {
+      try {
+        // 交给「响应发出后执行」（生产是 Next.js 的 after()）；开始频控在交出去的那件事里做（design D14、D15）
+        scheduleZhBackfillAfterResponse(() => runZhBackfill({ runId: run.id, kind: "auto", requestStartedAt }));
+        handedOff = true;
+      } catch {
+        // 交出去失败：按没有补翻处理，什么都没占用
+      }
     }
+    if (!handedOff) zh = { ...zh, state: "none", attempt: 0, kind: null };
   }
 
   const documentTitleById = new Map(run.documents.map((d) => [d.documentId, d.document.title] as const));

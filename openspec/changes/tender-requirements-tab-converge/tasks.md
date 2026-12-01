@@ -64,12 +64,12 @@
     - 补翻在进行时返回 409；
     - 改走同一个函数，预算按同一算法；
     - 写权限、60 秒频控、返回字段不变。
-  - 同步改 `bid-fit-usability.test.ts` 的 BF-14b：写回断言改读 `zh-backfill.ts`。
+  - 同步改 `bid-fit-usability.test.ts` 的 BF-14b：写回断言改读 `zh-backfill.ts`；`src/lib/preview/__tests__/preview.test.ts` 的写库 GET 登记表加矩阵读接口（岗位预览中不自动补翻，design D14；实施时补）。
   - verify：
     - 隔离库测试的补翻各组通过（两次读只开始一次、不是最新一条不补、零进展不发第 2 次、中断不发第 2 次、有进展发第 2 次后停、补翻期间的标注保留、手动接口两种 409、交出抛错时次数不变、语义字段不动）；
     - `bid-fit-usability.test.ts` 全过；
     - `npx tsx src/lib/tender-auto-analysis/__tests__/v2-slice-deadline.test.ts` 不改断言即通过；
-    - `npx tsx src/lib/projects/__tests__/project-routes-guard.test.ts` 不改断言即通过；
+    - `npx tsx src/lib/projects/__tests__/project-routes-guard.test.ts` 不改断言即通过；`npx tsx src/lib/preview/__tests__/preview.test.ts` 通过；
     - `git diff origin/main -- vercel.json src/lib/tender-auto-analysis/requirement-translate.ts src/lib/tender-auto-analysis/v2-resumable.ts` 为空。
 
 ## 4. 矩阵卡片
