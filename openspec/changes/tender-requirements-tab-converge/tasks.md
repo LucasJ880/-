@@ -114,7 +114,7 @@
 
 ## 6. 验收
 
-- [ ] 6.1 跑全部门禁并截图。
+- [x] 6.1 跑全部门禁并截图。
   - verify：
     - `npm test` 对照既有失败清单没有新增；
     - `npm run test:ci` PASS；
@@ -128,7 +128,7 @@
 
 ## 7. 报告与 TASKFLOW
 
-- [ ] 7.1 写 `docs/QINGYAN_FIX-22_REPORT.md`，并在 `docs/QINGYAN_MUSE_BRIDGE_TASKFLOW.md` 的 FIX 序列里加 FIX-22 一行，状态 `[~]`。
+- [x] 7.1 写 `docs/QINGYAN_FIX-22_REPORT.md`，并在 `docs/QINGYAN_MUSE_BRIDGE_TASKFLOW.md` 的 FIX 序列里加 FIX-22 一行，状态 `[~]`。
   - 报告写：
     - 「没有开关，合并即在生产生效」；
     - 「合并后要人做的事」（design Migration Plan）：附录 A–I 合并前全部跑一次作基线、合并后一周内再跑 C、D、F、H，由 Lucas 指定的有生产只读权限的人跑；合并当天通知招投标同事刷新开着的项目页；「把这 N 条一并确认」由各项目有写权限的人自己点，按附录 F 的名单逐个通知负责人；请 Evan 在 `openspec/config.yaml` 第 7 条加这句例外，原文照 design G8；
