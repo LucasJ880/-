@@ -346,6 +346,14 @@ async function main() {
       st = await reqState(ids4);
       mx = await matrixOf(run4);
       ok(am.status === 200 && mx[ids4[0]]?.fit === "PARTNER" && mx[ids4[0]]?.provenance?.via === "memory" && mx[ids4[1]]?.fit === "BUILD" && st[ids4[0]].reviewStatus === "CONFIRMED" && st[ids4[1]].reviewStatus === "CONFIRMED" && st[ids4[2]].reviewStatus === "AI_EXTRACTED", "「采纳全部历史建议」：带入候选那项（带来源）并算作已确认", { mx, am: am.body });
+      const KEYS7 = "fit,kind,noteZh,requirementId,score,sourceProjectName,sourceRequirementCode";
+      ok(sugg.every((s) => Object.keys(s).sort().join() === KEYS7), "B6 E02 候选只带 7 个字段（不带别的项目的要求原文与记录号）", sugg);
+      const g4b = await getMatrix(p4);
+      ok(
+        !JSON.stringify(am.body).includes("claimId") && !JSON.stringify(g4b.body).includes("claimId") && !("claimId" in ((mx[ids4[0]]?.provenance ?? {}) as Json)) && am.body.applied === 2,
+        "A3 采纳后：写接口与读接口的响应、库里的来源都没有记忆记录号；响应带实际写了几条（2）",
+        { prov: mx[ids4[0]]?.provenance, applied: am.body.applied },
+      );
     });
 
     /* ── 4. 批准之后 ── */
@@ -366,6 +374,11 @@ async function main() {
       ok(b.status === 200 && mx[ids[1]]?.fit === "HAVE" && st[ids[1]].reviewStatus === "AI_EXTRACTED", "已批准：待确认的要求标「已有」，审阅状态仍是待确认");
       ok(c.status === 409 && c.body.error === "批准后已驳回的要求不能再标注" && !(ids[2] in mx) && st[ids[2]].reviewStatus === "REJECTED", "已批准：已驳回的要求 409「批准后已驳回的要求不能再标注」，都不变", c.body);
       ok(d.status === 409 && e.status === 409 && st[ids[3]].reviewStatus === "AI_EXTRACTED" && !(ids[3] in mx), "已批准：不提供「这不是要求」与「一并确认」（409）");
+      ok(
+        d.body.code === "approved_locked" && e.body.code === "approved_locked" && d.body.error === "分析已批准，确认状态不能再改" && e.body.error === "分析已批准，确认状态不能再改",
+        "B9 W20 已批准时「这不是要求」与「一并确认」整次拒绝：code 为 approved_locked、白话为「分析已批准，确认状态不能再改」",
+        { d: d.body, e: e.body },
+      );
       ok((await audits(run)).length === 0, "批准后的标注不改审阅状态，不写审计");
       const bb = await postMatrix(p, { runId: run, requirementIds: [ids[3], ids[2]], fit: "BUILD", ...V });
       const st2 = await reqState(ids);
@@ -638,7 +651,7 @@ async function main() {
       const rt = await mkRun(pt, "REVIEW_REQUIRED");
       await mkReqs(pt, rt, 3, english);
       const gt = await getMatrix(pt);
-      ok(gt.status === 200 && zhOf(gt.body).state !== "auto" && (await zhRec(rt)) === null, "补翻没能交给「响应发出后执行」：不计次数，响应不说「自动补翻中」", gt.body.zh);
+      ok(gt.status === 200 && zhOf(gt.body).state === "fallback" && zhOf(gt.body).englishCount === 3 && (await zhRec(rt)) === null, "A7 补翻没能交给「响应发出后执行」：不计次数，状态转为兜底（有写权限的人看到「翻译成中文」）", gt.body.zh);
       scheduleThrows = false;
 
       // k. 语义字段不动
@@ -678,6 +691,240 @@ async function main() {
         (g2.body.zh as Json)?.state === "auto" && !/zhBackfill|startedAt|autoAttempts|autoLastTranslated|fixture-model-RAWOUT|RAW-MODEL-ERROR/.test(s2) && !/margin|winningBidPrice|estimatedValue|grossMargin/i.test(s2),
         "正在补翻的分析：响应里没有补翻记录原文、模型原文，也没有价格与毛利字段",
       );
+    });
+
+    /* ── 12. 第一轮修订：补翻与写入 ── */
+    console.log("\n[第一轮修订]");
+    const english2 = (i: number) => ({ zh: `Requirement ${i + 1} must be submitted in English only [T].`, en: `Requirement ${i + 1} must be submitted in English only [T].` });
+    const zhOf2 = (b: Json) => (b.zh ?? {}) as { state?: string; englishCount?: number; attempt?: number };
+    const zhRec2 = async (runId: string) => ((await summaryOf(runId)).zhBackfill ?? null) as { autoAttempts?: number; autoLastTranslated?: number | null } | null;
+    if (!backfillMod || !writeMod) ok(false, "补翻模块与写入模块都存在");
+    else await group("第一轮修订：补翻", async () => {
+      // A1（探针 P3e）：450 条，前 400 条是强制的中文，后 50 条是非强制的英文
+      reset();
+      const p = await mkProject();
+      const run = await mkRun(p, "REVIEW_REQUIRED");
+      const ids = await mkReqs(p, run, 450, (i) => (i < 400 ? { mandatory: true } : { ...english2(i), mandatory: false }));
+      const g = await getMatrix(p);
+      await drain();
+      const st = await reqState(ids.slice(400));
+      const g2 = await getMatrix(p);
+      ok(zhOf2(g.body).state === "auto" && zhOf2(g.body).englishCount === 50 && ids.slice(400).every((id) => st[id].chineseTranslation.startsWith("中文译文：")) && zhOf2(g2.body).state === "none", "A1 450 条、后 50 条是非强制英文：补翻后这 50 条被译到，之后没有英文、没有兜底按钮", { zh: g.body.zh, after: g2.body.zh });
+
+      // A2（探针 P3f）：交出之后项目新建了分析，旧那份不开始、不占次数
+      reset();
+      const pa = await mkProject();
+      const ra = await mkRun(pa, "REVIEW_REQUIRED", { minutesAgo: 5 });
+      const idsA = await mkReqs(pa, ra, 3, english2);
+      const ga = await getMatrix(pa);
+      await mkRun(pa, "PENDING");
+      const resA = (await drain()) as Array<{ started: boolean; reason?: string }>;
+      const stA = await reqState(idsA);
+      ok(zhOf2(ga.body).state === "auto" && resA[0]?.started === false && resA[0]?.reason === "not_latest" && (await zhRec2(ra)) === null && invokerCalls === 0 && idsA.every((id) => !stA[id].chineseTranslation.startsWith("中文译文：")), "A2 交出补翻之后项目新建了分析：旧那份不开始补翻、不占次数、没有模型调用", resA);
+
+      // A6：手动补翻进行中再点，说「正在翻译成中文…」
+      reset();
+      const pm6 = await mkProject();
+      const r6 = await mkRun(pm6, "REVIEW_REQUIRED", { summaryJson: { zhBackfill: { startedAt: new Date(Date.now() - 10_000).toISOString(), startedKind: "manual", autoAttempts: 2, autoLastTranslated: 0, last: null } } });
+      await mkReqs(pm6, r6, 2, english2);
+      const t6 = await postTranslate(pm6);
+      ok(t6.status === 409 && t6.body.error === "正在翻译成中文…" && invokerCalls === 0, "A6 手动补翻进行中再点「翻译成中文」：409「正在翻译成中文…」", t6.body);
+
+      // B1：事实与关键事实的补翻（并入 probe-facts）；翻译途中有人改了一条事实与一个关键事实槽
+      reset();
+      const pf = await mkProject();
+      const rf = await mkRun(pf, "REVIEW_REQUIRED", { summaryJson: { criticalFacts: { buyer: { status: "KNOWN", text: "The buyer is the City of Example." }, closing: { status: "KNOWN", text: "Bids close on March 3 at noon." }, scope: { status: "UNKNOWN", text: null } } } });
+      await mkReqs(pf, rf, 1);
+      const f1 = await db.tenderAnalysisFact.create({ data: { runId: rf, statementKind: "CONFIRMED_FACT", contentZh: "Delivery must be within thirty days." } });
+      const f2 = await db.tenderAnalysisFact.create({ data: { runId: rf, statementKind: "CONFIRMED_FACT", contentZh: "Warranty is five years for all items." } });
+      duringTranslate = async () => {
+        await db.tenderAnalysisFact.update({ where: { id: f2.id }, data: { contentZh: "人工改过的事实" } });
+        const sj0 = await summaryOf(rf);
+        await db.tenderAnalysisRun.update({ where: { id: rf }, data: { summaryJson: { ...sj0, criticalFacts: { ...(sj0.criticalFacts as Json), closing: { status: "KNOWN", text: "人工改过的截止时间" } } } as object } });
+      };
+      const gf = await getMatrix(pf);
+      const scheduledF = collected.length;
+      await drain();
+      const facts = Object.fromEntries((await db.tenderAnalysisFact.findMany({ where: { runId: rf }, select: { id: true, contentZh: true } })).map((f) => [f.id, f.contentZh]));
+      const cf = ((await summaryOf(rf)).criticalFacts ?? {}) as Record<string, { status?: string; text?: string | null }>;
+      ok(zhOf2(gf.body).state === "auto" && zhOf2(gf.body).englishCount === 0 && scheduledF === 1, "B1 只有事实与关键事实是英文：读接口照样交出补翻（中文化状态「自动补翻中」，要求英文条数为 0）", gf.body.zh);
+      ok((facts[f1.id] ?? "").startsWith("中文译文：") && cf.buyer?.text?.startsWith("中文译文：") === true, "B1 事实与关键事实被译成中文并写回", { f1: facts[f1.id], buyer: cf.buyer });
+      ok(facts[f2.id] === "人工改过的事实" && cf.closing?.text === "人工改过的截止时间" && cf.scope?.status === "UNKNOWN" && cf.scope?.text === null, "B1 翻译途中有人改过的事实与关键事实槽：写回不覆盖（按行 / 按槽有条件写回）", { f2: facts[f2.id], closing: cf.closing });
+      const gf2 = await getMatrix(pf);
+      ok(zhOf2(gf2.body).state === "none", "B1 只剩事实里有中文改过的那条：不显示兜底按钮与说明", gf2.body.zh);
+
+      // B1：只有事实是英文、关键事实是中文
+      reset();
+      const pg = await mkProject();
+      const rg = await mkRun(pg, "REVIEW_REQUIRED", { summaryJson: { criticalFacts: { buyer: { status: "KNOWN", text: "买方是示例市政府。" } } } });
+      await mkReqs(pg, rg, 1);
+      const g1 = await db.tenderAnalysisFact.create({ data: { runId: rg, statementKind: "CONFIRMED_FACT", contentZh: "All flags shall be packed individually." } });
+      await getMatrix(pg);
+      await drain();
+      const g1after = await db.tenderAnalysisFact.findUnique({ where: { id: g1.id }, select: { contentZh: true } });
+      const cfG = ((await summaryOf(rg)).criticalFacts ?? {}) as Record<string, { text?: string }>;
+      ok((g1after?.contentZh ?? "").startsWith("中文译文：") && cfG.buyer?.text === "买方是示例市政府。" && invokerCalls === 1, "B1 只有事实是英文、关键事实是中文：事实被译，关键事实原样", { fact: g1after?.contentZh, cf: cfG });
+
+      // B2：要求按行条件写回（翻译途中有人改了一条译文）
+      reset();
+      const pr = await mkProject();
+      const rr = await mkRun(pr, "REVIEW_REQUIRED");
+      const idsR = await mkReqs(pr, rr, 3, english2);
+      duringTranslate = async () => {
+        await db.tenderExtractedRequirement.update({ where: { id: idsR[1] }, data: { chineseTranslation: "人工改过的译文" } });
+      };
+      await getMatrix(pr);
+      await drain();
+      const stR = await reqState(idsR);
+      ok(stR[idsR[1]].chineseTranslation === "人工改过的译文" && stR[idsR[0]].chineseTranslation.startsWith("中文译文：") && stR[idsR[2]].chineseTranslation.startsWith("中文译文："), "B2 翻译途中有人改了一条要求的译文：写回后保持人改的值，其余两条是中文", stR);
+
+      // B4(b)：补翻途中发起一条不等待的标注，标注在锁里停 300ms；写回后标注仍在
+      reset();
+      const pb = await mkProject();
+      const rb = await mkRun(pb, "REVIEW_REQUIRED");
+      const idsB = await mkReqs(pb, rb, 3, english2);
+      let lockedResolve: () => void = () => undefined;
+      const locked = new Promise<void>((resolve) => {
+        lockedResolve = resolve;
+      });
+      let markP: Promise<{ status: number; body: Json }> | null = null;
+      writeMod.setRequirementMatrixWriteHooksForTests({
+        inLock: async () => {
+          lockedResolve();
+          await sleep(300);
+        },
+      });
+      duringTranslate = async () => {
+        markP = postMatrix(pb, { runId: rb, requirementId: idsB[0], fit: "BUILD", ...V });
+        await locked;
+      };
+      await getMatrix(pb);
+      await drain();
+      const markRes = markP ? await markP : null;
+      writeMod.setRequirementMatrixWriteHooksForTests(null);
+      const mxB = await matrixOf(rb);
+      const stB = await reqState(idsB);
+      ok(markRes?.status === 200 && mxB[idsB[0]]?.fit === "BUILD" && stB[idsB[0]].reviewStatus === "CONFIRMED" && idsB.every((id) => stB[id].chineseTranslation.startsWith("中文译文：")) && ((await summaryOf(rb)).zhBackfill as Json)?.last != null, "B4(b) 补翻写回时有一条标注正拿着锁：写回等它提交后重读，标注与译文都在", { mxB, markRes });
+
+      // B5：手动补翻接口要写权限（只读成员 403，不调模型）
+      reset();
+      const pw = await mkProject();
+      const rw = await mkRun(pw, "REVIEW_REQUIRED", { summaryJson: { zhBackfill: { startedAt: new Date(Date.now() - 400_000).toISOString(), startedKind: "auto", autoAttempts: 2, autoLastTranslated: 0, last: { at: new Date(Date.now() - 300_000).toISOString(), kind: "auto", translated: 0, failed: 2 } } } });
+      await mkReqs(pw, rw, 2, english2);
+      const tw = await postTranslate(pw, MEMBER);
+      ok(tw.status === 403 && invokerCalls === 0, "B5 只有读权限的成员点「翻译成中文」：403，没有模型调用", tw.body);
+
+      // B6 Z18：自动补翻开始时已经没有英文 → no_english，不占次数
+      reset();
+      const pz = await mkProject();
+      const rz = await mkRun(pz, "REVIEW_REQUIRED");
+      await mkReqs(pz, rz, 2);
+      const z18 = await backfillMod.runZhBackfill({ runId: rz, kind: "auto", requestStartedAt: Date.now() });
+      ok(z18.started === false && (z18 as { reason?: string }).reason === "no_english" && (await zhRec2(rz)) === null && invokerCalls === 0, "B6 Z18 自动补翻开始时已经没有英文：不开始、不占次数", z18);
+
+      // B9 Z12：预算从请求开始算（请求开始 104 秒后才开始，只剩 1 秒，不调模型）
+      reset();
+      const pq = await mkProject();
+      const rq = await mkRun(pq, "REVIEW_REQUIRED", { summaryJson: { zhBackfill: { startedAt: null, startedKind: null, autoAttempts: 2, autoLastTranslated: 0, last: null } } });
+      await mkReqs(pq, rq, 2, english2);
+      const z12 = await backfillMod.runZhBackfill({ runId: rq, kind: "manual", requestStartedAt: Date.now() - 104_000 });
+      ok(z12.started === true && (z12 as { outcome?: { failed: number; llmCalls: number } }).outcome?.failed === 2 && invokerCalls === 0, "B9 Z12 预算按请求开始算：请求开始 104 秒后才开始补翻，只剩约 1 秒，不调模型、2 条记为没译", z12);
+
+      // B9 Z14：手动频控是 60 秒（10 秒前刚翻过 → 429）
+      reset();
+      const pk = await mkProject();
+      const rk = await mkRun(pk, "REVIEW_REQUIRED", { summaryJson: { bidFitTranslateAt: new Date(Date.now() - 10_000).toISOString(), zhBackfill: { startedAt: new Date(Date.now() - 400_000).toISOString(), startedKind: "manual", autoAttempts: 2, autoLastTranslated: 0, last: { at: new Date(Date.now() - 300_000).toISOString(), kind: "manual", translated: 0, failed: 2 } } } });
+      await mkReqs(pk, rk, 2, english2);
+      const tk = await postTranslate(pk);
+      ok(tk.status === 429 && invokerCalls === 0, "B9 Z14 手动补翻 10 秒前刚执行过：429（频控 60 秒）", tk.body);
+    });
+
+    await group("第一轮修订：写入", async () => {
+      // B3：标注一次，摘要里除 bidFitMatrix 外的键原样保留
+      const p = await mkProject();
+      const keep = {
+        criticalFacts: { buyer: { status: "KNOWN", text: "买方是示例市政府。" } },
+        zhBackfill: { startedAt: new Date(Date.now() - 900_000).toISOString(), startedKind: "auto", autoAttempts: 1, autoLastTranslated: 3, last: { at: new Date(Date.now() - 890_000).toISOString(), kind: "auto", translated: 3, failed: 0 } },
+        anyOtherKey: { nested: [1, 2, { deep: "值" }] },
+      };
+      const run = await mkRun(p, "REVIEW_REQUIRED", { summaryJson: keep });
+      const ids = await mkReqs(p, run, 2);
+      const r = await postMatrix(p, { runId: run, requirementId: ids[0], fit: "HAVE", ...V });
+      const after = await summaryOf(run);
+      const { bidFitMatrix: _m, ...rest } = after;
+      void _m;
+      // jsonb 不保留键的顺序：按键排序后再比
+      const canon = (v: unknown): string =>
+        JSON.stringify(v, (_k, val: unknown) =>
+          val && typeof val === "object" && !Array.isArray(val) ? Object.fromEntries(Object.entries(val as Json).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))) : val,
+        );
+      ok(r.status === 200 && canon(rest) === canon(keep), "B3 标注一次：摘要里除 bidFitMatrix 外的键（关键事实、补翻记录、任意键）深度相等", rest);
+
+      // B4(a)：同一次分析的不同行并发单条标注，标注在锁里停 200ms，两条都在
+      const p2 = await mkProject();
+      const run2 = await mkRun(p2, "REVIEW_REQUIRED");
+      const ids2 = await mkReqs(p2, run2, 2);
+      writeMod?.setRequirementMatrixWriteHooksForTests({ inLock: () => sleep(200) });
+      const [a, b] = await Promise.all([
+        postMatrix(p2, { runId: run2, requirementId: ids2[0], fit: "HAVE", ...V }),
+        postMatrix(p2, { runId: run2, requirementId: ids2[1], fit: "PARTNER", ...V }),
+      ]);
+      writeMod?.setRequirementMatrixWriteHooksForTests(null);
+      const mx2 = await matrixOf(run2);
+      const st2 = await reqState(ids2);
+      ok(a.status === 200 && b.status === 200 && mx2[ids2[0]]?.fit === "HAVE" && mx2[ids2[1]]?.fit === "PARTNER" && st2[ids2[0]].reviewStatus === "CONFIRMED" && st2[ids2[1]].reviewStatus === "CONFIRMED", "B4(a) 同一次分析两行并发标注（锁里各停 200ms）：两条标注都在、都已确认", { mx2 });
+
+      // B9 W13 / F04 / F08：版本号 1 → 409 stale_page；批量 2 条 → applied 2
+      const p3 = await mkProject();
+      const run3 = await mkRun(p3, "REVIEW_REQUIRED");
+      const ids3 = await mkReqs(p3, run3, 3);
+      const v1 = await postMatrix(p3, { runId: run3, requirementId: ids3[0], fit: "HAVE", matrixVersion: 1 });
+      ok(v1.status === 409 && v1.body.code === "stale_page" && v1.body.error === "页面版本过旧，请刷新页面后再标注" && Object.keys(await matrixOf(run3)).length === 0, "B9 W13 / F04 带 matrixVersion: 1：409，code 为 stale_page，什么都没写", v1.body);
+      const two = await postMatrix(p3, { runId: run3, requirementIds: [ids3[0], ids3[1]], fit: "HAVE", ...V });
+      ok(two.status === 200 && two.body.applied === 2, "B9 F08 批量 2 条：响应 applied 为 2", two.body);
+
+      // B6 W24：「这不是要求」不写进合规记忆（对照：选五态的会写）
+      const p4 = await mkProject();
+      const run4 = await mkRun(p4, "REVIEW_REQUIRED");
+      const uniqA = `Unique clause ALPHA ${stamp} about flagpole finials.`;
+      const uniqB = `Unique clause BRAVO ${stamp} about storage sleeves.`;
+      const ids4 = await mkReqs(p4, run4, 2, (i) => ({ en: i === 0 ? uniqA : uniqB }));
+      const claimsWith = (t: string) => db.memoryClaim.count({ where: { orgId: ORG, statement: { contains: t.slice(0, 40) } } });
+      await postMatrix(p4, { runId: run4, requirementId: ids4[0], fit: "NOT_A_REQUIREMENT", ...V });
+      await postMatrix(p4, { runId: run4, requirementId: ids4[1], fit: "HAVE", ...V });
+      await sleep(800);
+      ok((await claimsWith(uniqA)) === 0 && (await claimsWith(uniqB)) === 1, "B6 W24「这不是要求」不写进合规记忆；同时选「已有」的那条写进去了（对照）");
+
+      // B9 E03 / E05：已驳回的要求不进候选；采纳时不带入本项目自己的历史立场
+      const pOther = await mkProject("Other Tender E");
+      const textE3 = `Rejected-candidate clause ${stamp}: banners shall be hemmed.`;
+      const textE5 = `Own-project clause ${stamp}: poles shall be anodized.`;
+      await recordCompliancePosition({ orgId: ORG, userId: OWNER, requirement: { text: textE3, code: "E-3", category: "product" }, fit: "BUILD", noteZh: null, project: { id: pOther, name: "Other Tender E" } });
+      const p5 = await mkProject();
+      await recordCompliancePosition({ orgId: ORG, userId: OWNER, requirement: { text: textE5, code: "E-5", category: "product" }, fit: "NO_GO", noteZh: null, project: { id: p5, name: "Own Tender" } });
+      const run5 = await mkRun(p5, "REVIEW_REQUIRED");
+      const ids5 = await mkReqs(p5, run5, 2, (i) => (i === 0 ? { en: textE3, reviewStatus: "REJECTED" } : { en: textE5 }));
+      const g5 = await getMatrix(p5);
+      const sugg5 = (g5.body.suggestions as Array<{ requirementId: string }>) ?? [];
+      const am5 = await postMatrix(p5, { runId: run5, action: "apply-memory", mode: "all", ...V });
+      const mx5 = await matrixOf(run5);
+      ok(sugg5.length === 0 && !(ids5[0] in mx5) && !(ids5[1] in mx5) && am5.status === 200 && am5.body.applied === 0, "B9 E03 / E05 已驳回的要求不进候选；本项目自己的历史立场不进候选、采纳时也不带入", { sugg5, am5: am5.body, mx5 });
+
+      // B6 A11：分析失败且有下次重试时间 → 列表接口 willAutoRetry 为 true
+      const p6 = await mkProject();
+      await mkRun(p6, "FAILED", { nextAttemptAt: new Date(Date.now() + 600_000) });
+      const listRes = await runsRoute.GET(new NextRequest(`http://localhost/api/projects/${p6}/tender-analysis/runs?latest=1`, { headers: { cookie: await cookieOf(OWNER) } }), params(p6));
+      const list = (await listRes.json()) as { run?: { willAutoRetry?: boolean } };
+      ok(list.run?.willAutoRetry === true, "B6 A11 分析失败、带下次重试时间：列表接口 willAutoRetry 为 true", list.run);
+
+      // A3：上线前的数据里来源带着记忆记录号，读接口滤掉
+      const p7 = await mkProject();
+      const run7 = await mkRun(p7, "REVIEW_REQUIRED");
+      const ids7 = await mkReqs(p7, run7, 1);
+      await db.tenderAnalysisRun.update({ where: { id: run7 }, data: { summaryJson: { bidFitMatrix: { [ids7[0]]: { fit: "HAVE", noteZh: null, by: OWNER, at: new Date().toISOString(), provenance: { via: "memory", kind: "exact", score: 1, claimId: "claim-of-other-project-XYZ", sourceProjectName: "Other", sourceRequirementCode: "X-9" } } } } } });
+      const g7 = await getMatrix(p7);
+      const prov7 = (((g7.body.matrix as Json)?.[ids7[0]] as Json)?.provenance ?? {}) as Json;
+      ok(!JSON.stringify(g7.body).includes("claim-of-other-project-XYZ") && prov7.via === "memory" && prov7.sourceRequirementCode === "X-9", "A3 上线前的标注来源里带着记忆记录号：读接口只输出白名单里的键", prov7);
     });
   } finally {
     if (backfillMod) backfillMod.setZhBackfillDepsForTests({ schedule: null, invoker: null });

@@ -353,7 +353,7 @@ async function main() {
       m.foldedSectionsTitle(false) === "风险 · 澄清问题 · 中文分析 · 来源" && m.foldedSectionsTitle(true) === "项目解读 · 风险与缺口 · 澄清 / RFI · 来源",
       "收起时只有一行标题，两种模式各一种",
     );
-    ok(m.MATRIX_TEXT.sourceMissing === "来源未记录" && m.MATRIX_TEXT.notLatest === "这次分析已不是最新的一份，正在重新加载" && m.MATRIX_TEXT.goMatrix === "去投标合规矩阵逐条看" && m.BID_FIT_MATRIX_ANCHOR === "bid-fit-matrix", "来源未记录、已不是最新、去矩阵的按钮文字与锚点");
+    ok(m.MATRIX_TEXT.sourceMissing === "来源未记录" && m.MATRIX_TEXT.notLatest === "这次分析已不是最新的一次，正在重新加载" && m.MATRIX_TEXT.goMatrix === "去投标合规矩阵逐条看" && m.BID_FIT_MATRIX_ANCHOR === "bid-fit-matrix", "来源未记录、已不是最新、去矩阵的按钮文字与锚点");
     ok(!/@\/lib\/db|prisma|next\/server|fetch\(/.test(code(MATRIX)), "纯函数模块不读库、不发请求（客户端可用）");
   }
 
@@ -364,7 +364,7 @@ async function main() {
   ok(!/rfqAutoDraft/.test(panel), "自动起草的结果不在面板里显示（搬到矩阵）");
   const loadBody = block(panel, panel.indexOf("const load = useCallback("));
   ok(
-    loadBody.indexOf("setLatestRun(") > -1 && loadBody.indexOf("setLatestRun(") < loadBody.indexOf("tender-analysis/runs/${list.run.id}"),
+    loadBody.indexOf("setLatestRun({ id: list.run.id") > -1 && loadBody.indexOf("setLatestRun({ id: list.run.id") < loadBody.indexOf("tender-analysis/runs/${list.run.id}"),
     "面板拿到列表的最新一条就记下（在取详情之前）",
     loadBody.slice(0, 600),
   );
@@ -378,7 +378,11 @@ async function main() {
     /legacyFailureLine\(\{ status: data\.run\.status, willAutoRetry: data\.run\.willAutoRetry \}\)/.test(panel) && !/errorMessage/.test(panel),
     "面板的分析状态那一栏显示旧管线失败的白话，不显示内部错误文本",
   );
-  ok(/collapseSections/.test(panel) && /foldedSectionsTitle\(/.test(panel) && /analystTabAllowed\(/.test(panel), "面板：其余分区可收起；分析者模式的页签按分区过滤");
+  ok(
+    /const \[sectionsOpen, setSectionsOpen\] = useState\(!collapseSections\);/.test(panel) && /foldedSectionsTitle\(analystMode\)/.test(panel) &&
+      /const visibleTabs = analystMode \? ANALYST_TABS\.filter\(\(t\) => analystTabAllowed\(t\.key, sections\)\) : legacyTabs;/.test(panel),
+    "面板：其余分区默认收起（collapseSections 时初始为收起）；分析者模式的页签按分区过滤",
+  );
   ok(/onGoToMatrix=\{/.test(panel) && /BID_FIT_MATRIX_ANCHOR/.test(panel), "「关键要求」不可见时，项目解读里的按钮滚到矩阵");
   const synth = code(SYNTH);
   ok(count(synth, /onGoToMatrix \? MATRIX_TEXT\.goMatrix :/g) === 2 && count(synth, /onGoToMatrix \?\? \(\(\) => onOpenTab\("analyst_key"\)\)/g) === 2, "项目解读里原来指向关键要求的两个按钮在矩阵模式下改为「去投标合规矩阵逐条看」");
@@ -401,7 +405,10 @@ async function main() {
   ok(/\/bid-fit\?runId=\$\{encodeURIComponent\(runId\)\}/.test(card), "卡片带 runId 读接口");
   ok(/id=\{BID_FIT_MATRIX_ANCHOR\}/.test(card) && /data-testid="bid-fit-matrix"/.test(card), "矩阵根元素带锚点");
   ok(/code === MATRIX_ERRORS\.staleRun\.code\) reload\(\)/.test(card) || /MATRIX_ERRORS\.staleRun\.code[^;]*reload\(\)/.test(card), "卡片收到「已有更新」的 409 时调用面板的重新加载");
-  ok(/!res\.run\.isLatest/.test(card) && /reload\(\)/.test(card), "卡片读到这一份已不是最新一条时调用面板的重新加载");
+  ok(
+    /if \(res\.run && !res\.run\.isLatest\) \{ setNotLatest\(true\); if \(reloadedForRef\.current !== runId\) \{ reloadedForRef\.current = runId; reload\(\); \} return; \}/.test(card),
+    "卡片读到这一份已不是最新一条时调用面板的重新加载（同一份只调一次）",
+  );
   const effects = (() => {
     const out: string[] = [];
     let i = card.indexOf("useEffect(");
@@ -427,11 +434,18 @@ async function main() {
     /tender-analysis\/runs\/\$\{runId\}\/approve`/.test(card) && /\{ confirmAllRequirements: false \}/.test(card) && !/confirmAllRequirements: true/.test(card),
     "「批准分析」走既有的批准接口，请求体仍是 { confirmAllRequirements: false }",
   );
-  ok(/canApprove = canManage && writable && status === "REVIEW_REQUIRED"/.test(card) || /canManage && writable && run\.status === "REVIEW_REQUIRED"/.test(card), "「批准分析」只给有写权限的人、只在最新一条等待审核时");
-  ok(/approveHintZh\(/.test(card) && /reviewCountsLineZh\(/.test(card), "矩阵顶部有三项审阅计数与批准前的提示");
+  ok(
+    /const canApprove = canManage && writable && run\.status === "REVIEW_REQUIRED";/.test(card) && /\{canApprove \? \( <button[^]{0,400}?data-testid="bid-fit-approve"/.test(card) && count(card, /data-testid="bid-fit-approve"/g) === 1,
+    "「批准分析」按钮只在 canApprove（有写权限、可写、等待审核）时渲染",
+  );
+  ok(/approveHintZh\(counts\.review\.pending\)/.test(card) && /matrixReviewLineZh\(\{ runStatus: run\.status, counts: counts\.review \}\)/.test(card), "矩阵顶部有分析状态与三项审阅计数、批准前的提示");
   ok(/\{rfqAutoDraft\.messageZh\}/.test(card) && /data-testid="rfq-auto-draft-result"/.test(card), "批准后矩阵顶部渲染批准响应里 rfqAutoDraft 的说明原文");
   ok(/r\.reviewStatus !== "REJECTED" && \(r\.evidenceRequired \|\| \(m != null && m\.fit !== "HAVE"\)\)/.test(card), "需要拍板的例外不算已驳回的行");
-  ok(/zhDisplay\(/.test(card) && /nextZhPoll\(/.test(card) && /ZH_POLL_INTERVAL_MS/.test(card), "中文化状态按纯函数显示，按 15 秒重读、同一次最多 12 次");
+  ok(
+    /const zhView = zhDisplay\(data\.zh, canManage && writable\);/.test(card) && /const p = nextZhPoll\(pollRef\.current, res\.zh\);/.test(card) &&
+      /if \(p\.poll\) pollTimer\.current = setTimeout\(\(\) => void loadRef\.current\(\), ZH_POLL_INTERVAL_MS\);/.test(card),
+    "中文化状态按纯函数显示（兜底按钮只给可写的有写权限的人），补翻进行中按 15 秒重读、同一次最多 12 次",
+  );
   ok(/zhView\.showButton \?/.test(card) && /data-testid="bid-fit-translate"/.test(card), "「翻译成中文」只在兜底时出现");
   ok(!/needsChineseTranslation/.test(card), "卡片不再自己数可见行里的英文（服务端按全部要求算）");
 
@@ -455,11 +469,14 @@ async function main() {
   const translateSvc = await import("../requirement-translate").catch(() => null);
   ok(!!translateSvc && translateSvc.REQUIREMENT_TRANSLATE_PROMPT.name === "tender-requirement-translate" && translateSvc.REQUIREMENT_TRANSLATE_PROMPT.version === "1" && translateSvc.TRANSLATE_BATCH_SIZE === 50 && translateSvc.TRANSLATE_MAX_ITEMS === 400, "补翻调用不变：同一提示词与版本、50 条一批、一次最多 400 条");
   const write = code(WRITE);
-  ok(/FOR UPDATE/.test(write) && /FOR UPDATE/.test(backfill), "标注写入与补翻都先锁这次分析的记录行再重读");
+  ok(count(write, /FOR UPDATE/g) === 1 && count(backfill, /FOR UPDATE/g) === 2, "标注写入锁这次分析的记录行再重读；补翻的开始与摘要写回两处都先锁行再重读");
   ok(!/maybeAutoDraftRfq|maybeAutoSupplierRun/.test(write) && !/maybeAutoDraftRfq|maybeAutoSupplierRun/.test(route), "矩阵写入不调用自动起草与供应商情报");
   ok(write.indexOf("logAudit(") > -1 && /REQUIREMENT_MATRIX_AUDIT_ACTION/.test(write), "改了审阅状态的写入留审计");
   ok(/nextAttemptAt: true/.test(code(RUNS)), "列表接口查询多取 nextAttemptAt");
-  ok(/willAutoRetry/.test(code("src/lib/tender-auto-analysis/serializers.ts")), "分析记录的序列化多一项「分析失败后是否还会自动重试」");
+  ok(
+    /willAutoRetry: runWillAutoRetry\(\{ status: run\.status, nextAttemptAt: run\.nextAttemptAt \?\? null \}\)/.test(code("src/lib/tender-auto-analysis/serializers.ts")),
+    "分析记录的序列化多一项「分析失败后是否还会自动重试」（按状态与下次重试时间现算）",
+  );
 
   console.log("\n[投标草稿与其它]");
   const gather = code("src/lib/tender-bid-draft/gather.ts");
@@ -474,6 +491,143 @@ async function main() {
   const { basenameHasToken } = await import("@/lib/runtime-architecture/scan");
   const newBases = ["requirement-matrix", "requirement-matrix-write", "zh-backfill", "requirements-tab-converge", "requirements-tab-converge-db.isolated"];
   ok(banned.length >= 10 && newBases.every((b) => banned.every((t) => !basenameHasToken(b, t))), "新文件名不含架构守卫的禁用词", banned);
+
+
+  /* ══════════ D. 第一轮修订（FIX-22 多维审查后）══════════ */
+  console.log("\n[第一轮修订：文案与纯函数]");
+  const safe = async (name: string, fn: () => void | Promise<void>) => {
+    try {
+      await fn();
+    } catch (e) {
+      ok(false, `${name}（运行出错）`, e instanceof Error ? e.message.split("\n")[0] : String(e));
+    }
+  };
+  // 改动前这些函数还不存在：调用即抛错，由 safe 记一条失败
+  const mm = m as NonNullable<typeof m>;
+  await safe("A8 怎么确认的那句", () => {
+    ok(mm.MATRIX_TEXT?.howToConfirm === "每条右边选一项（已有 / 可开发 / 需 Partner / 需 RFI / No-Go）就算确认；不是要求的选「这不是要求」。", "A8 计数下方那句：选一项就算确认、不是要求的选「这不是要求」");
+    ok(mm.MATRIX_TEXT?.approveHintTail === "（选一项就算确认）", "A8 批准提示末尾补「（选一项就算确认）」");
+  });
+  await safe("A11 / F15 计数行", () => {
+    const rc = { confirmed: 3, pending: 6, rejected: 1 };
+    ok(
+      mm.matrixReviewLineZh({ runStatus: "REVIEW_REQUIRED", counts: rc }) === "等待审核 · 已确认 3 条 · 待确认 6 条 · 已驳回（这不是要求）1 条" &&
+        mm.matrixReviewLineZh({ runStatus: "APPROVED", counts: rc }) === "已批准 · 已确认 3 条 · 待确认 6 条 · 已驳回（这不是要求）1 条" &&
+        mm.matrixReviewLineZh({ runStatus: "AGENT_FAILED", counts: rc }) === "已确认 3 条 · 待确认 6 条 · 已驳回（这不是要求）1 条",
+      "A11 计数前写分析状态（等待审核 · / 已批准 ·）；F15「已驳回（这不是要求）」",
+    );
+    ok(mm.approvedNoteZh(4) === "已批准。没确认的 4 条不会进询价单。" && mm.approvedNoteZh(0) === "已批准。", "A11 批准成功后那句：N 为 0 时只写「已批准。」");
+  });
+  await safe("A12 只看强制", () => {
+    ok(mm.MATRIX_TEXT?.mandatoryOnly === "当前只显示强制条款" && mm.hiddenPendingLineZh(5, 40) === "其中 5 条是非强制的，点「全部 40 条」查看", "A12 切换链接旁写明只显示强制条款；隐藏的待确认行有提示");
+    const allM = mm.batchConfirmZh({ kind: "all", count: 9, runStatus: "REVIEW_REQUIRED", scope: "mandatory" }) as string;
+    const allA = mm.batchConfirmZh({ kind: "all", count: 9, runStatus: "REVIEW_REQUIRED", scope: "all" }) as string;
+    ok(allM.startsWith("把强制条款里 9 条未标要求全部标为「已有」？") && allA.startsWith("把当前列出的 9 条未标要求全部标为「已有」？") && !allM.includes("当前可见") && !allA.includes("当前可见"), "A12「全部设为已有」确认框照实说「强制条款里」或「当前列出的」", { allM, allA });
+  });
+  await safe("A13 一并确认的确认框", () => {
+    ok(
+      mm.batchConfirmZh({ kind: "confirm_marked", count: 3, runStatus: "REVIEW_REQUIRED" }) === "把已经选了标注、还没算确认的 3 条一并确认？标注不变。\n这些要求会算作已确认，属于供应商侧的会进询价单。",
+      "A13 一并确认的确认框不说「五态」",
+    );
+  });
+  ok(
+    [CARD, PANEL, MATRIX, ROUTE, TRANSLATE, WRITE, SYNTH, "src/components/tender-analysis/analysis-progress-banner.tsx", "src/lib/tender-auto-analysis/requirement-batch-confirm.ts"].every((f) => !/五态/.test(code(f))),
+    "A13 面向用户的文案（去掉注释后）里不再有「五态」",
+  );
+  await safe("A9 没有例外时那句", () => {
+    ok(
+      mm.noExceptionsLineZh({ canWrite: true, unmarked: 7 }) === "暂无例外——其余均为常规合规条款，可用「未标 7 条全部设为已有」一键处理，或展开某组逐条核对。" &&
+        mm.noExceptionsLineZh({ canWrite: true, unmarked: 320 }) === "暂无例外——其余均为常规合规条款，可用「未标 320 条，先把前 300 条设为已有」一键处理，或展开某组逐条核对。" &&
+        mm.noExceptionsLineZh({ canWrite: true, unmarked: 0 }) === "暂无例外——其余均为常规合规条款。" &&
+        mm.noExceptionsLineZh({ canWrite: false, unmarked: 7 }) === null,
+      "A9「暂无例外…」只在能写时出现，按钮名与「未标 N 条全部设为已有」对齐",
+    );
+  });
+  await safe("A14 待确认小标签", () => {
+    ok(
+      mm.rowChipZh("需 RFI · 待确认", 3) === "待确认（点顶部「把这 3 条一并确认」）" && mm.rowChipZh("已有 · 批准前没确认，不进询价单", 3) === "批准前没确认，不进询价单" && mm.rowChipZh("已有", 3) === null,
+      "A14「待确认」小标签指向顶部的一并确认；其它情形照旧",
+    );
+  });
+  await safe("A3 输出的来源只留五个键", () => {
+    const pm = mm.publicMatrix({
+      a: { fit: "HAVE", noteZh: null, by: "u", at: "t", provenance: { via: "memory", kind: "exact", score: 1, claimId: "c1", sourceProjectName: "P", sourceRequirementCode: "X-1", extra: 1 } },
+      b: { fit: "BUILD", noteZh: null },
+    }) as Record<string, Record<string, unknown>>;
+    ok(
+      JSON.stringify(Object.keys(pm.a.provenance as Record<string, unknown>).sort()) === JSON.stringify(["kind", "score", "sourceProjectName", "sourceRequirementCode", "via"]) && pm.a.fit === "HAVE" && pm.b.fit === "BUILD" && !("provenance" in pm.b),
+      "A3 读写接口输出的标注里，来源只留 via / kind / score / sourceProjectName / sourceRequirementCode（旧数据里的记忆记录号也被滤掉）",
+      pm,
+    );
+  });
+  await safe("A7 交出失败按兜底", () => {
+    const hf = mm.zhAfterHandoffFailure({ state: "auto", englishCount: 3, attempt: 1, kind: "auto", shouldStart: true });
+    ok(hf.state === "fallback" && hf.englishCount === 3 && hf.attempt === 0 && hf.kind === null && hf.shouldStart === false && mm.zhAfterHandoffFailure({ state: "auto", englishCount: 0, attempt: 1, kind: "auto", shouldStart: true }).state === "none", "A7 补翻没能交出：要求有英文时转为兜底（给「翻译成中文」），只有事实英文时什么都不显示", hf);
+    ok(mm.ZH_TEXT?.manualRunning === "正在翻译成中文…" && mm.ZH_TEXT?.inProgress === "正在自动翻译，请稍候", "A6 手动 / 自动补翻进行中的两句");
+  });
+  await safe("A4 出错日志", () => {
+    const e1 = Object.assign(new Error("\n\nInvalid `prisma.tenderAnalysisRun.update()` invocation:\n\nsecret row data here"), { code: "P2028" });
+    const s1 = mm.errorLogSummary(e1) as string;
+    ok(s1 === "Error P2028 Invalid `prisma.tenderAnalysisRun.update()` invocation:" && !s1.includes("secret"), "A4 补翻出错只记错误名、code 与第一条非空行", s1);
+    ok(mm.errorLogSummary("plain") === "plain" && (mm.errorLogSummary(new Error("x".repeat(500))) as string).length <= 220, "A4 不是 Error 的也能记；过长的截断");
+  });
+
+  console.log("\n[第一轮修订：接线]");
+  const card2 = code(CARD);
+  const panel2 = code(PANEL);
+  ok(/canManage && writable && run\.status === "REVIEW_REQUIRED" && !empty \? \( <p[^>]*data-testid="bid-fit-how-to-confirm"[^>]*>\{MATRIX_TEXT\.howToConfirm\}<\/p>/.test(card2), "A8 卡片：等待审核、可写、有要求时计数下方写「选一项就算确认」");
+  ok(/\{approveHintZh\(counts\.review\.pending\)\}\{MATRIX_TEXT\.approveHintTail\}/.test(card2), "A8 卡片：批准提示末尾补「（选一项就算确认）」");
+  ok(/<\/select> <ChevronDown [^>]*pointer-events-none[^>]*\/>/.test(card2) && /appearance-none/.test(card2), "A8 卡片：下拉框带箭头图标");
+  ok(/const empty = reqs\.length === 0;/.test(card2) && /\{!empty \? \( <div data-testid="bid-fit-exceptions"/.test(card2) && /noExceptionsLineZh\(\{ canWrite: canManage && writable, unmarked: unmarkedVisible\.length \}\)/.test(card2), "A9 卡片：没有要求时不显示例外区与分组；「暂无例外」那句按能不能写给出");
+  ok(/run\.status === "FAILED" && showDetailLink \?/.test(code("src/components/tender-analysis/analysis-progress-banner.tsx")), "A10 招标要求页签上（不带「查看分析」链接时）横幅不再说另一句失败文案");
+  ok(/const approve = async \(\) => \{ const pendingAtApprove = counts\.review\.pending;/.test(card2) && /setApprovedNote\(approvedNoteZh\(pendingAtApprove\)\);/.test(card2) && /data-testid="bid-fit-approved-note"/.test(card2), "A11 卡片：批准成功后显示「已批准。没确认的 N 条不会进询价单。」");
+  ok(/\{!showAll \? <span[^>]*data-testid="bid-fit-mandatory-only"[^>]*>\{MATRIX_TEXT\.mandatoryOnly\}<\/span> : null\}/.test(card2) && /hiddenPendingLineZh\(hiddenPending, reqs\.length\)/.test(card2) && /scope: showAll \? "all" : "mandatory"/.test(card2), "A12 卡片：写明只显示强制条款、隐藏的待确认行有提示、确认框按可见范围说");
+  ok(/rowChipZh\(label, markedPending\.length\)/.test(card2) && !/text-\[9px\]/.test(card2), "A14 卡片：待确认小标签指向一并确认；徽章最小 11px");
+  const postMarkBody = block(card2, card2.indexOf("const postMark = async"));
+  ok(
+    /if \(!res\.ok\) \{ const text = json\.error \?\? "标注失败，请稍后重试"; setNote\(text\); if \(typeof body\.requirementId === "string"\) setRowError\(\{ id: body\.requirementId, text \}\);/.test(postMarkBody) &&
+      /rowError\?\.id === r\.id \? <p[^>]*data-testid="bid-fit-row-error"/.test(card2) && /\{note \? \( <p[^>]*data-testid="bid-fit-note"[^>]*>\{note\}<\/p>/.test(card2),
+    "A15 卡片：写入被拒时把接口给的那句显示在矩阵上，单行被拒时那一行下方也显示",
+  );
+  ok(
+    /data-testid="bid-fit-incomplete"/.test(card2) && /border-warning\/30 bg-warning-bg[^"]*" data-testid="bid-fit-incomplete"/.test(card2) && !/text-amber-800|text-amber-900/.test(card2) && /text-warning" data-testid="legacy-failure-line"/.test(panel2),
+    "A16 新加的提示用主题语义色（text-warning / bg-warning-bg border-warning/30），不用 amber-800 / amber-900",
+  );
+  ok(/className="mt-3 space-y-2 sm:max-h-\[32rem\] sm:overflow-auto sm:pr-1"/.test(card2) && !/ max-h-\[32rem\]/.test(card2), "A17 卡片：手机宽度下分组随整页滚动，桌面保留内层滚动");
+  const loadBody2 = block(panel2, panel2.indexOf("const load = useCallback("));
+  ok(
+    loadBody2.indexOf("setData((d) => (d && d.run.id !== list.run.id ? null : d));") > -1 && loadBody2.indexOf("setData((d) => (d && d.run.id !== list.run.id ? null : d));") < loadBody2.indexOf("tender-analysis/runs/${list.run.id}"),
+    "A18 面板重新加载换了一条分析时，先清掉旧那条的详情（详情加载失败时不再显示旧的进度）",
+  );
+  ok(count(panel2, /<div className=\{`\$\{PANEL_FRAME\} space-y-3`\}>/g) === 1, "A19 F13 面板「没有分析」「加载中」时的卡片与有数据时同样底色与内边距");
+  ok(/className="inline-flex min-h-\[44px\] min-w-\[44px\] items-center text-accent underline" onClick=\{\(\) => setExpanded/.test(card2), "A19 F21「展开原文 / 收起」点击区不小于 44px");
+  // B8 / B10 界面接线
+  ok(/\{incompleteLines\.length > 0 \? \( <div/.test(card2), "B8 A08 未完成时显示黄框");
+  ok(/const writable = run\.completed && run\.isLatest && !notLatest;/.test(card2), "B8 G09 只有已完成、是最新一条的分析可写");
+  ok(/postMark\(\{ requirementIds: firstBatch\(unmarkedVisible\)\.map\(\(r\) => r\.id\), fit: "HAVE" \}, "__all__"\)/.test(card2) && /batchConfirmZh\(\{ kind: "all", count: firstBatch\(unmarkedVisible\)\.length,/.test(card2), "B8 W14「全部设为已有」只作用于当前列出的未标行（前 300 条）");
+  ok(/onGoToMatrix=\{ visibleTabs\.some\(\(t\) => t\.key === "analyst_key"\) \? undefined : \(\) => document\.getElementById\(BID_FIT_MATRIX_ANCHOR\)/.test(panel2), "B8 G18「关键要求」不可见时才把项目解读的按钮改为滚到矩阵");
+  const approveBody = block(card2, card2.indexOf("const approve = async"));
+  ok(approveBody.indexOf("reload();") > approveBody.indexOf("setRfqAutoDraft(") && approveBody.indexOf("setRfqAutoDraft(") > approveBody.indexOf("if (!res.ok)"), "B8 批准成功后调用面板的重新加载（矩阵与面板都刷新为已批准）");
+  ok(/\{run\.status === "REVIEW_REQUIRED" \? <option value=\{NOT_A_REQUIREMENT\}>这不是要求<\/option> : null\}/.test(card2), "B10 G10「这不是要求」只在等待审核时出现");
+  ok(/\{canManage && writable && run\.status === "REVIEW_REQUIRED" && markedPending\.length > 0 \? \( <div/.test(card2), "B10 G11「把这 N 条一并确认」只在等待审核、可写、有写权限时出现");
+  ok(/\{canManage && writable \? \( <button type="button" data-testid="bid-fit-apply-memory"/.test(card2), "B10 G12「采纳全部历史建议」只给可写的有写权限的人");
+  ok(/const editable = canManage && writable && !\(run\.status === "APPROVED" && r\.reviewStatus === "REJECTED"\);/.test(card2), "B10 G13 批准后已驳回的行只读");
+  ok(/\{zhStalled \? \( <span[^>]*data-testid="bid-fit-zh-stalled"[^>]*>\{ZH_STALLED_TEXT\}<\/span>/.test(card2), "B10 G16 重读停下后显示那句");
+  // 接口与补翻
+  const route2 = code(ROUTE);
+  const getBody2 = block(route2, route2.indexOf(") {", route2.indexOf("export async function GET(")));
+  ok(/matrix: publicMatrix\(matrix\)/.test(getBody2) && /matrix: publicMatrix\(result\.matrix\)/.test(route2), "A3 读写接口都按白名单输出标注里的来源");
+  ok(!/claimId/.test(code(WRITE)), "A3 采纳历史建议写入的来源里不再写记忆记录号");
+  ok(/\} catch \{ zh = zhAfterHandoffFailure\(zh\); \}/.test(getBody2), "A7 读接口：交出补翻失败时转为兜底");
+  const backfill2 = code(BACKFILL);
+  const startBody = block(backfill2, backfill2.indexOf("const start = await db.$transaction("));
+  ok(/const latest = await tx\.tenderAnalysisRun\.findFirst\(\{ where: \{ projectId: run\.projectId, orgId: run\.orgId \}, orderBy: \{ createdAt: "desc" \}, select: \{ id: true \} \}\); if \(latest\?\.id !== run\.id\) return \{ ok: false as const, reason: "not_latest" as const/.test(startBody), "A2 补翻开始事务里再核对一次仍是该项目最新的一条");
+  ok(/\.filter\(\(r\) => needsChineseTranslation\(r\.chineseTranslation\)\)\s*\.slice\(0, TRANSLATE_MAX_ITEMS\)/.test(backfill2) && /\.filter\(\(f\) => needsChineseTranslation\(f\.contentZh \?\? ""\)\)\s*\.slice\(0, TRANSLATE_MAX_ITEMS\)/.test(backfill2) && !/take: TRANSLATE_MAX_ITEMS/.test(backfill2), "A1 先筛出英文再取前 400 条（要求与事实）");
+  const writeBackIdx = backfill2.lastIndexOf("FOR UPDATE");
+  ok(backfill2.indexOf("tenderExtractedRequirement.updateMany(") > -1 && backfill2.indexOf("tenderExtractedRequirement.updateMany(") < writeBackIdx && backfill2.indexOf("tenderAnalysisFact.updateMany(") < writeBackIdx, "A5 要求与事实的按行条件更新在锁分析记录行之前，锁只覆盖摘要写回");
+  ok(/console\.warn\("\[zh-backfill\] 自动补翻出错（不影响页面）：", errorLogSummary\(e\)\)/.test(backfill2), "A4 补翻出错日志只记错误名、code 与第一条非空行");
+  ok(/result\.startedKind === "manual" \? ZH_TEXT\.manualRunning : ZH_TEXT\.inProgress/.test(code(TRANSLATE)), "A6 手动补翻进行中再点：按开始方式选文案");
+  ok(/const RATE_WINDOW_MS = 60_000;/.test(code(TRANSLATE)) && /zhBackfillBudgetMs\(input\.requestStartedAt, Date\.now\(\)\)/.test(backfill2), "B9 Z14 手动频控 60 秒；Z12 预算从请求开始算");
 
   console.log(`\n结果：${pass} 通过，${fail} 失败`);
   if (fail > 0) process.exit(1);
