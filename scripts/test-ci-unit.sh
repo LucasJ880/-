@@ -132,6 +132,9 @@ npx tsx src/lib/tender-auto-analysis/__tests__/package-fingerprint.test.ts
 npx tsx src/lib/tender-auto-analysis/__tests__/extract-core.test.ts
 npx tsx src/lib/tender-auto-analysis/__tests__/requirement-batch-confirm.test.ts
 NODE_ENV=test npx tsx src/lib/tender-auto-analysis/__tests__/requirement-batch-confirm-db.isolated.test.ts
+# FIX-22（openspec change tender-requirements-tab-converge）：「招标要求」页签收口；纯函数与接线，隔离库那份在 CI 里跳过
+npx tsx src/lib/tender-auto-analysis/__tests__/requirements-tab-converge.test.ts
+NODE_ENV=test npx tsx src/lib/tender-auto-analysis/__tests__/requirements-tab-converge-db.isolated.test.ts
 npx tsx src/lib/tender-eval/__tests__/eval-harness.test.ts
 npx tsx src/lib/tender-understanding/__tests__/addendum-disposition.test.ts
 npx tsx src/lib/tender-understanding/__tests__/input-completeness.test.ts

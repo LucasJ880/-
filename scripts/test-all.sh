@@ -646,6 +646,8 @@ run_test "招标自动分析 Ready Gate" "npx tsx src/lib/tender-auto-analysis/_
 run_test "招标自动分析补遗对比" "npx tsx src/lib/tender-auto-analysis/__tests__/addendum-diff.test.ts"
 run_test "招标要求审核 批量确认：计数/全选/分批/提示与面板接线（RFQ-AUTO-4）" "npx tsx src/lib/tender-auto-analysis/__tests__/requirement-batch-confirm.test.ts"
 run_test "招标要求审核 批量确认 DB（隔离库执行，否则跳过，RFQ-AUTO-4）" "NODE_ENV=test npx tsx src/lib/tender-auto-analysis/__tests__/requirement-batch-confirm-db.isolated.test.ts"
+run_test "FIX-22「招标要求」页签收口：完成判定与第二句 / 五态推出确认状态 / 行上显示与计数 / 批量确认框 / 中文化状态、补翻次数与预算 / 面板只留进度、插槽、卡片读写与 409、补翻接线（纯函数与源码断言，无 DB）" "npx tsx src/lib/tender-auto-analysis/__tests__/requirements-tab-converge.test.ts"
+run_test "FIX-22「招标要求」页签收口 DB+HTTP（12-3 形状、409、五态推出确认状态、审计、批准并发、询价单与投标草稿、全部要求与来源、跨项目、自动补翻（假模型）、不输出的字段；隔离库执行，否则跳过）" "NODE_ENV=test npx tsx src/lib/tender-auto-analysis/__tests__/requirements-tab-converge-db.isolated.test.ts"
 run_test "Tender T2-M1 账本档案 schema 契约" "npx tsx --test src/lib/tender/__tests__/t2-m1-schema-contract.test.ts"
 run_test "招标真实评估评分引擎自测" "npx tsx src/lib/tender-eval/__tests__/eval-harness.test.ts"
 run_test "招标理解V2 Addendum 对照" "npx tsx src/lib/tender-understanding/__tests__/addendum-disposition.test.ts"
