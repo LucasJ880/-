@@ -9,6 +9,7 @@ import {
   tenderAnalysisProgressLabel,
 } from "./display-labels";
 import { CHINESE_REPORT_CHAPTERS } from "./constants";
+import { runWillAutoRetry } from "./requirement-matrix";
 
 export function serializeRunListItem(run: {
   id: string;
@@ -21,6 +22,8 @@ export function serializeRunListItem(run: {
   approvedAt: Date | null;
   parentRunId: string | null;
   errorMessageSanitized: string | null;
+  /** FIX-22：旧管线「分析失败」后还会不会自动重试（只用来现算 willAutoRetry，不进响应） */
+  nextAttemptAt?: Date | null;
   pagesDone?: number | null;
   pagesTotal?: number | null;
   pendingChangeCount?: number;
@@ -44,6 +47,8 @@ export function serializeRunListItem(run: {
     approvedAt: run.approvedAt?.toISOString() ?? null,
     parentRunId: run.parentRunId,
     errorMessage: run.errorMessageSanitized,
+    /** FIX-22：分析失败后系统是否还会自动重试（面板据此说那句固定白话） */
+    willAutoRetry: runWillAutoRetry({ status: run.status, nextAttemptAt: run.nextAttemptAt ?? null }),
     pendingChangeCount: run.pendingChangeCount ?? 0,
   };
 }

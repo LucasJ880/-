@@ -200,9 +200,12 @@ async function main() {
 
   // BF-09 路由结构守卫：批量校验 fail-closed + 挂点在事务外
   {
+    // FIX-22：归属校验挪进写入模块（锁行之后校验），300 上限的常量在纯函数模块，接口按它挡
     const route = code("src/app/api/projects/[id]/bid-fit/route.ts");
+    const write = code("src/lib/tender-auto-analysis/requirement-matrix-write.ts");
+    const matrixRules = code("src/lib/tender-auto-analysis/requirement-matrix.ts");
     ok(
-      /owned !== new Set\(ids\)\.size/.test(route) && /ids\.length > 300/.test(route),
+      /owned !== new Set\(ids\)\.size/.test(write) && /ids\.length > MATRIX_BATCH_LIMIT/.test(route) && /export const MATRIX_BATCH_LIMIT = 300;/.test(matrixRules),
       "BF-09a: 批量标注全量归属校验（任一无效整体拒绝）+ 300 上限",
     );
     const translateRoute = code("src/app/api/projects/[id]/bid-fit/translate/route.ts");
@@ -293,9 +296,11 @@ async function main() {
         /criticalFacts:\s*inference\.mapped\.summaryJson\.criticalFacts/.test(resumable),
       "BF-14a: 管线挂点覆盖要求 + 事实 + 关键事实槽",
     );
-    const route = code("src/app/api/projects/[id]/bid-fit/translate/route.ts");
+    // FIX-22：补翻的取目标、翻译与写回挪进 zh-backfill.ts（自动补翻与补翻端点共用），补翻端点只调它
+    const route = code("src/lib/tender-auto-analysis/zh-backfill.ts");
+    const endpoint = code("src/app/api/projects/[id]/bid-fit/translate/route.ts");
     ok(
-      route.includes("tenderAnalysisFact.update") && route.includes("criticalFacts") && route.includes("translateAnalysisZh("),
+      route.includes("tenderAnalysisFact.update") && route.includes("criticalFacts") && route.includes("translateAnalysisZh(") && endpoint.includes("runZhBackfill("),
       "BF-14b: 补翻端点写回事实表 contentZh 与 summaryJson.criticalFacts",
     );
   }

@@ -72,11 +72,12 @@ ok(
 );
 ok((MEMORY_CLAIM_TYPES as readonly string[]).includes("COMPLIANCE_POSITION"), "CM-08: T3 词表含 COMPLIANCE_POSITION");
 {
-  const route = code("src/app/api/projects/[id]/bid-fit/route.ts");
+  // FIX-22：写入（含合规记忆的记录与带入）挪进 requirement-matrix-write.ts，读接口与写入模块一起看
+  const route = code("src/app/api/projects/[id]/bid-fit/route.ts") + code("src/lib/tender-auto-analysis/requirement-matrix-write.ts");
   const rec = code("src/lib/tender-compliance-memory/record.ts");
   const card = readFileSync(join(process.cwd(), "src/components/tender-analysis/bid-fit-matrix-card.tsx"), "utf-8");
   ok(
-    route.includes("recordCompliancePosition(") && route.includes('action === "apply-memory"') && route.includes('via: "memory"') && route.includes("excludeProjectId: projectId") && /if \(!matrix\[r\.id\]\)|filter\(\(r\) => !matrix\[r\.id\]\)/.test(route),
+    route.includes("recordCompliancePosition(") && route.includes('action === "apply-memory"') && route.includes('via: "memory"') && route.includes("excludeProjectId: projectId") && /if \(!matrix\[r\.id\]\)|filter\(\(r\) => !matrix\[r\.id\]/.test(route),
     "CM-09a: 标注写记忆；apply-memory 只填未标、带 provenance、排除本项目",
   );
   ok(

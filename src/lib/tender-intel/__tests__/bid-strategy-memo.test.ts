@@ -65,11 +65,15 @@ ok(
 );
 
 // ── 合规矩阵 ──
+// FIX-22：五态白名单在纯函数模块，跨项目写入防护（锁行后按这次分析与项目取要求）在写入模块
 const route = read("src/app/api/projects/[id]/bid-fit/route.ts");
+const fitRules = read("src/lib/tender-auto-analysis/requirement-matrix.ts");
+const fitWrite = read("src/lib/tender-auto-analysis/requirement-matrix-write.ts");
 ok(
   route.includes("requireProjectWriteAccess") &&
-    route.includes('"HAVE", "BUILD", "PARTNER", "RFI", "NO_GO"') &&
-    route.includes("analysisRunId: body.runId, projectId"),
+    fitRules.includes('["HAVE", "BUILD", "PARTNER", "RFI", "NO_GO"]') &&
+    route.includes("isBidFitValue(fit)") &&
+    fitWrite.includes("analysisRunId: run.id, projectId"),
   "FIT-01: 端点=写权限门 + 五态白名单 + 跨项目写入防护",
 );
 ok(

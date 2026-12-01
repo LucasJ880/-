@@ -41,6 +41,8 @@ export async function GET(
       approvedAt: true,
       parentRunId: true,
       errorMessageSanitized: true,
+      // FIX-22：现算「分析失败后是否还会自动重试」
+      nextAttemptAt: true,
       documents: {
         select: {
           document: {

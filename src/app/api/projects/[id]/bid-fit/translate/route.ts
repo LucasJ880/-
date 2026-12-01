@@ -1,22 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requireProjectWriteAccess } from "@/lib/projects/access";
-import {
-  translateAnalysisZh,
-  TRANSLATE_MAX_ITEMS,
-} from "@/lib/tender-auto-analysis/requirement-translate";
+import { ZH_TEXT, isRunCompleted } from "@/lib/tender-auto-analysis/requirement-matrix";
+import { ZH_MANUAL_RATE_KEY, runZhBackfill } from "@/lib/tender-auto-analysis/zh-backfill";
 
 /**
- * 存量 run 的分析中文化补翻（新分析已在管线内自动翻译）：
+ * 「翻译成中文」兜底按钮（FIX-22 之后自动补翻用完才出现）：
  * 要求 chineseTranslation + 事实 contentZh + run.summaryJson.criticalFacts[*].text。
  * - 写权限门 + 60s 频控（防连点重复模型花费）
- * - 只更新翻译成功的条目；originalRequirement / contentOriginal 不动
- * - 纯格式转换：不触碰 mandatory/complianceStatus/status 等语义字段
+ * - 翻矩阵这时显示的那次分析（该项目最新的一条）；它未完成时 409，不改去翻更早的一份
+ * - 与自动补翻走同一个函数（zh-backfill.ts）：同一个中文化服务、同一个预算算法、补翻进行中时 409、写回只改自己的键
+ * - 只更新翻译成功的条目；originalRequirement / contentOriginal 不动；纯格式转换：不触碰 mandatory/complianceStatus/status 等语义字段
  */
 
 export const maxDuration = 120;
 
-const RATE_KEY = "bidFitTranslateAt";
 const RATE_WINDOW_MS = 60_000;
 
 export async function POST(
@@ -26,78 +24,33 @@ export async function POST(
   const { id: projectId } = await params;
   const access = await requireProjectWriteAccess(request, projectId);
   if (access instanceof NextResponse) return access;
+  const requestStartedAt = Date.now();
 
-  const run = await db.tenderAnalysisRun.findFirst({
-    where: { projectId, status: { in: ["REVIEW_REQUIRED", "APPROVED"] } },
-    orderBy: { createdAt: "desc" },
-    select: { id: true, summaryJson: true },
-  });
+  const orgId = access.project.orgId;
+  const run = orgId
+    ? await db.tenderAnalysisRun.findFirst({
+        where: { projectId, orgId },
+        orderBy: { createdAt: "desc" },
+        select: { id: true, status: true, summaryJson: true },
+      })
+    : null;
   if (!run) {
     return NextResponse.json({ error: "该项目尚无已完成的分析" }, { status: 404 });
   }
+  if (!isRunCompleted(run.status)) {
+    return NextResponse.json({ error: ZH_TEXT.manualIncomplete }, { status: 409 });
+  }
   const sj = ((run.summaryJson as Record<string, unknown>) ?? {}) as Record<string, unknown>;
-  const lastAt = Date.parse(String(sj[RATE_KEY] ?? "")) || 0;
+  const lastAt = Date.parse(String(sj[ZH_MANUAL_RATE_KEY] ?? "")) || 0;
   if (Date.now() - lastAt < RATE_WINDOW_MS) {
     return NextResponse.json({ error: "翻译刚执行过，请稍候再试" }, { status: 429 });
   }
 
-  const reqRows = await db.tenderExtractedRequirement.findMany({
-    where: { analysisRunId: run.id },
-    orderBy: [{ mandatory: "desc" }, { requirementCode: "asc" }],
-    take: TRANSLATE_MAX_ITEMS,
-    select: { id: true, chineseTranslation: true },
-  });
-  const factRows = await db.tenderAnalysisFact.findMany({
-    where: { runId: run.id },
-    orderBy: { createdAt: "asc" },
-    take: TRANSLATE_MAX_ITEMS,
-    select: { id: true, contentZh: true },
-  });
-  const reqTargets = reqRows.map((r) => ({ id: r.id, chineseTranslation: r.chineseTranslation }));
-  const factTargets = factRows.map((f) => ({ id: f.id, contentZh: f.contentZh ?? "" }));
-  const before = {
-    req: new Map(reqTargets.map((r) => [r.id, r.chineseTranslation])),
-    fact: new Map(factTargets.map((f) => [f.id, f.contentZh])),
-  };
-  // criticalFacts 深拷贝后原地翻译，再整体写回 summaryJson
-  const criticalFacts = JSON.parse(JSON.stringify(sj.criticalFacts ?? null)) as
-    | Record<string, { status?: string; text?: string | null }>
-    | null;
-
-  const outcome = await translateAnalysisZh(
-    { requirements: reqTargets, facts: factTargets, criticalFacts },
-    { timeoutMs: 100_000 },
-  );
-
-  const reqUpdates = reqTargets.filter((r) => before.req.get(r.id) !== r.chineseTranslation);
-  const factUpdates = factTargets.filter((f) => before.fact.get(f.id) !== f.contentZh);
-
-  // 频控戳先落（即便零更新也占窗）；criticalFacts 一并写回
-  await db.tenderAnalysisRun.update({
-    where: { id: run.id },
-    data: {
-      summaryJson: JSON.parse(
-        JSON.stringify({
-          ...sj,
-          ...(criticalFacts && outcome.byKind.criticalFacts > 0 ? { criticalFacts } : {}),
-          [RATE_KEY]: new Date().toISOString(),
-        }),
-      ),
-    },
-  });
-  if (reqUpdates.length > 0 || factUpdates.length > 0) {
-    await db.$transaction([
-      ...reqUpdates.map((u) =>
-        db.tenderExtractedRequirement.update({
-          where: { id: u.id },
-          data: { chineseTranslation: u.chineseTranslation },
-        }),
-      ),
-      ...factUpdates.map((u) =>
-        db.tenderAnalysisFact.update({ where: { id: u.id }, data: { contentZh: u.contentZh } }),
-      ),
-    ]);
+  const result = await runZhBackfill({ runId: run.id, kind: "manual", requestStartedAt });
+  if (!result.started) {
+    if (result.reason === "in_progress") return NextResponse.json({ error: ZH_TEXT.inProgress }, { status: 409 });
+    if (result.reason === "not_completed") return NextResponse.json({ error: ZH_TEXT.manualIncomplete }, { status: 409 });
+    return NextResponse.json({ error: "该项目尚无已完成的分析" }, { status: 404 });
   }
-
-  return NextResponse.json({ ok: true, ...outcome });
+  return NextResponse.json({ ok: true, ...result.outcome });
 }

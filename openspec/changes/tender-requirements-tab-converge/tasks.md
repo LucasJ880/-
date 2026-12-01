@@ -24,7 +24,7 @@
 
 ## 2. 服务端：哪次分析、标注即确认、投标草稿
 
-- [ ] 2.1 新增纯函数 `src/lib/tender-auto-analysis/requirement-matrix.ts` 与写入模块 `requirement-matrix-write.ts`，改 `src/app/api/projects/[id]/bid-fit/route.ts`、`src/lib/tender-bid-draft/gather.ts`、`src/app/api/projects/[id]/bid-draft/route.ts`、`src/lib/tender-auto-analysis/serializers.ts`、`src/app/api/projects/[id]/tender-analysis/runs/route.ts`。
+- [x] 2.1 新增纯函数 `src/lib/tender-auto-analysis/requirement-matrix.ts` 与写入模块 `requirement-matrix-write.ts`，改 `src/app/api/projects/[id]/bid-fit/route.ts`、`src/lib/tender-bid-draft/gather.ts`、`src/app/api/projects/[id]/bid-draft/route.ts`、`src/lib/tender-auto-analysis/serializers.ts`、`src/app/api/projects/[id]/tender-analysis/runs/route.ts`。
   - 纯函数（客户端可用）：
     - 完成判定与 D3 第二句（含「分析失败」会不会重试）、旧管线失败的两句白话（D13）；
     - 标注后的审阅状态，即 D4 的表（含已批准几行）；
@@ -52,7 +52,7 @@
 
 ## 3. 自动补翻
 
-- [ ] 3.1 新增 `src/lib/tender-auto-analysis/zh-backfill.ts`，在矩阵读接口上挂触发点，改手动补翻接口。
+- [x] 3.1 新增 `src/lib/tender-auto-analysis/zh-backfill.ts`，在矩阵读接口上挂触发点，改手动补翻接口。
   - `zh-backfill.ts`：
     - 开始与计次（D15：锁行重读、150 秒、只记开始时间与方式、自动最多 2 次、第 2 次要第 1 次有进展、中断按没有进展）；
     - 预算（D18：min(100 秒, 请求开始 + 105 秒 − 现在)）；

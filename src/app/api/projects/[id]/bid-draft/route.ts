@@ -35,9 +35,15 @@ export async function GET(
   const room = await db.bidIntelligenceRoom.findUnique({ where: { projectId }, select: { summaryJson: true, orgId: true, goDecision: true, goDecidedAt: true } });
   const rsj = ((room?.summaryJson as Record<string, unknown>) ?? {}) as Record<string, unknown>;
   const matrix = (((run?.summaryJson as Record<string, unknown>) ?? {}).bidFitMatrix ?? {}) as Record<string, unknown>;
+  // FIX-22：要求条数与已标条数都不算已驳回的（「这不是要求」与上线前驳回、仍带旧标注的）
   const reqCount = run
-    ? await db.tenderExtractedRequirement.count({ where: { analysisRunId: run.id } })
+    ? await db.tenderExtractedRequirement.count({ where: { analysisRunId: run.id, reviewStatus: { not: "REJECTED" } } })
     : 0;
+  const rejectedIds = new Set(
+    run
+      ? (await db.tenderExtractedRequirement.findMany({ where: { analysisRunId: run.id, reviewStatus: "REJECTED" }, select: { id: true } })).map((r) => r.id)
+      : [],
+  );
   const latestDoc = await db.projectGeneratedDocument.findFirst({
     where: { projectId, docType: "bid_draft" },
     orderBy: { createdAt: "desc" },
@@ -46,7 +52,7 @@ export async function GET(
   return NextResponse.json({
     runId: run?.id ?? null,
     requirementCount: reqCount,
-    markedCount: Object.keys(matrix).length,
+    markedCount: Object.keys(matrix).filter((id) => !rejectedIds.has(id)).length,
     draft: rsj.bidDraft ?? null,
     latestDoc,
     // FLOW-H5：开关开着时才有——No-Go 的提醒、当前分析是否已批准（起草前的提示）

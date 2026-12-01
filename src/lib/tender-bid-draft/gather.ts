@@ -88,7 +88,8 @@ async function gatherInto(
   const sj = ((run.summaryJson as Record<string, unknown>) ?? {}) as Record<string, unknown>;
   const matrix = ((sj.bidFitMatrix as Record<string, { fit?: string; noteZh?: string | null }>) ?? {});
   const reqRows = await db.tenderExtractedRequirement.findMany({
-    where: { analysisRunId: run.id },
+    // FIX-22：「这不是要求」（审阅状态为已驳回）的不进草稿
+    where: { analysisRunId: run.id, reviewStatus: { not: "REJECTED" } },
     orderBy: [{ mandatory: "desc" }, { requirementCode: "asc" }],
     take: 120,
     select: {
