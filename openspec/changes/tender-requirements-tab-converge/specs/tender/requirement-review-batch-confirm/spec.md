@@ -12,11 +12,11 @@
 - **THEN** 行为与本变更之前相同（`requirement-batch-confirm-db.isolated.test.ts`）
 
 ### Requirement: 计数与批准前的提示
-投标合规矩阵顶部 SHALL 显示已确认、待确认、已驳回各几条，按这次分析的全部要求算。分析等待审核且还有待确认的要求时，矩阵上的「批准分析」旁 SHALL 显示提示：还剩几条没有确认、批准后不能再确认、没确认的不会进询价单。待确认为 0 时 SHALL NOT 显示这句提示。这句提示 SHALL NOT 增加批准所需的点击。
+投标合规矩阵顶部 SHALL 显示已确认、待确认、已驳回各几条，按这次分析的全部要求算（写法见能力 `tender/requirements-tab`「矩阵顶部写明分析状态与怎么确认」）。分析等待审核且还有待确认的要求时，矩阵上的「批准分析」旁 SHALL 显示提示：还剩几条没有确认、批准后不能再确认、没确认的不会进询价单，末尾加「（选一项就算确认）」。待确认为 0 时 SHALL NOT 显示这句提示。这句提示 SHALL NOT 增加批准所需的点击。
 
 #### Scenario: 还有待确认的要求
 - **WHEN** 等待审核的分析还有 4 条待确认的要求
-- **THEN** 矩阵上「批准分析」旁显示「还有 4 条要求没有确认……」；全部确认后这句话消失（`npx tsx src/lib/tender-auto-analysis/__tests__/requirement-batch-confirm.test.ts` 的提示文案；`npx tsx src/lib/tender-auto-analysis/__tests__/requirements-tab-converge.test.ts` 的矩阵接线）
+- **THEN** 矩阵上「批准分析」旁显示「还有 4 条要求没有确认……（选一项就算确认）」；全部确认后这句话消失（`npx tsx src/lib/tender-auto-analysis/__tests__/requirement-batch-confirm.test.ts` 的提示文案与矩阵接线；`npx tsx src/lib/tender-auto-analysis/__tests__/requirements-tab-converge.test.ts` 的矩阵接线）
 
 ## REMOVED Requirements
 

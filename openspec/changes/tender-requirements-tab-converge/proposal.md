@@ -81,7 +81,13 @@ TASKFLOW：FIX-22（Phase F（续）— 生产实测修复）
   - `tender-detail-ia.test.ts` 的分区与来源两条；
   - `bid-fit-usability.test.ts` 的 BF-09a、BF-14b（BF-09b 照旧：频控与 429 留在手动补翻接口里）；
   - `compliance-memory.test.ts` 的 CM-09a、CM-09c；
-  - `bid-strategy-memo.test.ts` 的 FIT-01、FIT-02。
+  - `bid-strategy-memo.test.ts` 的 FIT-01。
+
+**第一轮修订（多维审查后，范围不变）**
+
+- 补翻：先筛出英文再取 400 条（第 400 条以后的英文也轮得到）；开始时再核对仍是最新一条；交出失败时转为兜底按钮；手动补翻进行中再点说「正在翻译成中文…」；按行条件写回挪到锁之前，锁只覆盖摘要写回；出错日志只记错误名、code 与第一条非空行（design D14–D18）。
+- 矩阵：采纳历史建议的来源不再记别的项目的记忆记录号，读写接口按白名单输出；计数前写分析状态，计数下方写「选一项就算确认」，批准成功后说一句结果，写明只显示强制条款，写入被拒时显示原因，没有要求时只留标题与黄框，手机上整页滚动；「招标要求」页签上的进度横幅不再说另一句失败文案（design D8–D10、D13、D19、D22）。
+- 规格：补写两条 MODIFIED——`tender/rfq-auto-draft`「只起草，不批准、不发信」（「面板上的结果」改为「投标合规矩阵上的结果」），`tender/analysis-single-entry`「分析记录列表接口带组织开关」（`run` 只多带 `willAutoRetry`）。
 
 ## Capabilities
 
@@ -93,7 +99,8 @@ TASKFLOW：FIX-22（Phase F（续）— 生产实测修复）
 ### Modified Capabilities
 
 - `tender/requirement-review-batch-confirm`：要求列表上的「勾选后批量确认」与面板「提交与结果」两条移除。「分析不再等待审核时不能批量确认」只讲接口。「计数与批准前的提示」改到矩阵上；批量确认接口与「批量确认留审计」不变。
-- `tender/rfq-auto-draft`：「结果写进响应并显示在界面上」与「按分组起草时写明分组与依据」里显示结果的地方从分析面板改为投标合规矩阵。「只在人的审核动作成功之后判定」补一句：矩阵上的标注不触发判定。
+- `tender/rfq-auto-draft`（改 4 条）：「结果写进响应并显示在界面上」「按分组起草时写明分组与依据」「只起草，不批准、不发信」里显示结果的地方从分析面板改为投标合规矩阵。「只在人的审核动作成功之后判定」补一句：矩阵上的标注不触发判定。
+- `tender/analysis-single-entry`（改 1 条）：「分析记录列表接口带组织开关」里「原有的 `run` SHALL 保持原样」改为原有字段与取值不变、只多带一个 `willAutoRetry`（列表与面板读同一个序列化，面板据此写旧管线失败的白话）。
 
 ## Impact
 

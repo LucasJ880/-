@@ -42,7 +42,7 @@
     - 不调用自动起草与供应商情报。
   - 投标草稿：`gather.ts` 取要求的条件加「审阅状态不是已驳回」；`bid-draft/route.ts` 的要求条数与已标条数不算已驳回的。
   - 序列化：分析记录多一项「分析失败后是否还会自动重试」；列表接口查询多取 `nextAttemptAt`。
-  - 同步改读源码的断言（意思不变，只改读哪个文件）：`bid-strategy-memo.test.ts` 的 FIT-01、FIT-02，`compliance-memory.test.ts` 的 CM-09a，`bid-fit-usability.test.ts` 的 BF-09a。
+  - 同步改读源码的断言（意思不变，只改读哪个文件）：`bid-strategy-memo.test.ts` 的 FIT-01，`compliance-memory.test.ts` 的 CM-09a，`bid-fit-usability.test.ts` 的 BF-09a。
   - verify：
     - 隔离库测试的「哪次分析」「409」「D4 每一行」「审计（含写不进去）」「批准并发」「已批准待确认行」「询价单按矩阵确认取行」「投标草稿不收已驳回」「不设 300 条上限」「矩阵标注不触发起草」「跨项目 404」「旧页面 409」「响应字段」各组通过；
     - `npx tsx src/lib/tender-intel/__tests__/bid-strategy-memo.test.ts`、`npx tsx src/lib/tender-compliance-memory/__tests__/compliance-memory.test.ts` 的 CM-09a、`npx tsx src/lib/tender-auto-analysis/__tests__/bid-fit-usability.test.ts` 的 BF-09a 通过；
@@ -124,7 +124,7 @@
     - `bash scripts/test-runtime-architecture.sh` 通过；
     - `OPENSPEC_TELEMETRY=0 openspec validate tender-requirements-tab-converge --strict` valid；
     - 1.1 记下的通过数不减（被改写的断言按报告里的对照表计）；
-    - 本地夹具组织截图 7 张，存 `docs/acceptance/fix-22/`，内容按 design「验证方式」。
+    - 本地夹具组织截图存 `docs/acceptance/fix-22/`，内容按 design「验证方式」（实际 13 张，第一轮修订后 16 张）。
 
 ## 7. 报告与 TASKFLOW
 
@@ -158,4 +158,13 @@
 - 合并后通知招投标同事：要求只在矩阵里确认；合规记忆要点一下才带入；开着的项目页刷新一次。
 - PR 合并后 `/opsx:archive tender-requirements-tab-converge --yes`：
   - 独立小 PR，TASKFLOW 里 FIX-22 改成 `[x]`；
-  - 至少派一个子 agent 核对主规格与 delta 一致：`tender/requirement-review-batch-confirm` 移除两条、改两条，`tender/rfq-auto-draft` 改三条，新增两个能力。
+  - 至少派一个子 agent 核对主规格与 delta 一致：`tender/requirement-review-batch-confirm` 移除两条、改两条，`tender/rfq-auto-draft` 改四条，`tender/analysis-single-entry` 改一条，新增两个能力；归档后按报告「合并后要人做的事」请 Evan 手改 `tender/requirement-review-batch-confirm` 的 Purpose。
+
+## 8. 第一轮修订（多维审查后）
+
+- [x] 8.1 按修订清单（A1–A19、B1–B10、C1–C10）改代码、四件套、测试与报告；范围与五态推出确认状态的规则不变。
+  - verify：
+    - 先补测试：改动前纯函数与接线 119 通过 / 36 失败，隔离库 82 通过 / 6 失败；改动后全过；
+    - B 组每条补的测试，用审查员的变异定义在副本里复跑，能抓住对应变异；A1、A2、A3、A15、A18 各补一个变异，也能抓住；
+    - `openspec validate tender-requirements-tab-converge --strict` valid，归档演练后 `openspec validate --specs --strict` 全过；
+    - 门禁照 6.1 全部重跑；重拍受影响的截图并加一张暗色主题。

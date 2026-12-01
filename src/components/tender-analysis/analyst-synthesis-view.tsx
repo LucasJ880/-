@@ -6,6 +6,8 @@
  * EXPERIENCE ON 且 run 带 analystSynthesis 时的主分析体验：
  *   项目解读（默认）/ 关键要求 / 风险与缺口 / 澄清·RFI —— 本组件；
  *   全部条款 / 来源 —— 由 TenderAnalysisPanel 继续用 legacy 渲染。
+ *   FIX-22：「招标要求」页签上（面板的分区不含 requirements）没有「关键要求」「全部条款」，要求只在投标合规矩阵列出；
+ *   项目解读里原来跳「关键要求」的两个按钮这时改为「去投标合规矩阵逐条看」（onGoToMatrix，滚到矩阵）。
  * 所有关键结论提供「查看证据」→ evidenceIndex（server hydrate 的 canonical 证据）。
  * 本组件绝不自行生成事实；只投影 analystSynthesis。
  */
