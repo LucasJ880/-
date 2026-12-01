@@ -9,7 +9,9 @@
  * - 每行有「来源」、能展开看译文全文与原文（design D11）；
  * - 「未标…设为已有」「本组全部已有」「采纳全部历史建议」「把这 N 条一并确认」都先弹确认框（design D9）；合规记忆不再自动带入；
  * - 「批准分析」在顶部，只给有写权限的人（design D10）；
- * - 中文自动补翻进行中时每 15 秒重读，「翻译成中文」只在自动补翻用完后兜底（design D16）。
+ * - 中文自动补翻进行中时每 15 秒重读，「翻译成中文」只在自动补翻用完（或没能交出）后兜底（design D16）。
+ * - 第一轮修订：计数前写分析状态、计数下方写「选一项就算确认」、批准后说一句结果、写明只显示强制条款、
+ *   写入被拒时把接口给的那句显示出来（单行被拒时那一行下方也显示）、没有要求时只留标题与黄框、手机上分组随整页滚动。
  * 五态语义不变：已有/可开发/需 Partner/需 RFI/No-Go。
  */
 
@@ -21,7 +23,7 @@ import {
   bidFitGroupOf,
   type BidFitGroupKey,
 } from "@/lib/tender-auto-analysis/bid-fit-groups";
-import { approveHintZh, reviewCountsLineZh } from "@/lib/tender-auto-analysis/requirement-batch-confirm";
+import { approveHintZh } from "@/lib/tender-auto-analysis/requirement-batch-confirm";
 import {
   BID_FIT_LABELS,
   BID_FIT_MATRIX_ANCHOR,
@@ -33,14 +35,19 @@ import {
   ZH_POLL_INTERVAL_MS,
   ZH_POLL_START,
   ZH_STALLED_TEXT,
+  approvedNoteZh,
   batchConfirmZh,
   batchHaveLabel,
   firstBatch,
+  hiddenPendingLineZh,
   isBidFitValue,
   markedPendingIds,
   matrixCounts,
   matrixIncompleteLines,
+  matrixReviewLineZh,
   nextZhPoll,
+  noExceptionsLineZh,
+  rowChipZh,
   rowStatusLabel,
   zhDisplay,
   type MatrixSlotProps,
@@ -117,6 +124,9 @@ export function BidFitMatrixCard({
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [source, setSource] = useState<Source | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  // 单行选择被拒时，在那一行下方也显示接口给的那句（选择框会回到原来的值）
+  const [rowError, setRowError] = useState<{ id: string; text: string } | null>(null);
+  const [approvedNote, setApprovedNote] = useState<string | null>(null);
   const [translateNote, setTranslateNote] = useState<string | null>(null);
   const [rfqAutoDraft, setRfqAutoDraft] = useState<RfqAutoDraftResult | null>(null);
   const [notLatest, setNotLatest] = useState(false);
@@ -211,6 +221,10 @@ export function BidFitMatrixCard({
   const canApprove = canManage && writable && run.status === "REVIEW_REQUIRED";
   const counts = matrixCounts(reqs, matrix);
   const markedPending = markedPendingIds(reqs, matrix);
+  // 这次分析还没有要求（多半是分析还没跑完）：只留标题与黄框，不显示计数、例外区与分组
+  const empty = reqs.length === 0;
+  // 默认只列强制条款时，待确认的要求里被隐藏的（非强制）条数
+  const hiddenPending = showAll ? 0 : reqs.filter((r) => !r.mandatory && r.reviewStatus === "AI_EXTRACTED").length;
   const incompleteLines = matrixIncompleteLines({ status: run.status, willAutoRetry: run.willAutoRetry, requirementCount: reqs.length });
   const eligible = (list: Req[]) => list.filter((r) => r.reviewStatus !== "REJECTED" && !isBidFitValue(matrix[r.id]?.fit));
   const unmarkedVisible = eligible(visible);
@@ -222,10 +236,12 @@ export function BidFitMatrixCard({
     if (window.confirm(message)) void action();
   };
 
-  /** 所有写入都经这里：带这次分析的 id 与页面版本号；409「已有更新」时让面板重新加载 */
+  /** 所有写入都经这里：带这次分析的 id 与页面版本号；被拒时把接口给的那句显示在矩阵上；409「已有更新」时让面板重新加载 */
   const postMark = async (body: Record<string, unknown>, busyKey: string) => {
     setBusy(busyKey);
     setNote(null);
+    setRowError(null);
+    setApprovedNote(null);
     try {
       const res = await apiFetch(`/api/projects/${projectId}/bid-fit`, {
         method: "POST",
@@ -234,7 +250,9 @@ export function BidFitMatrixCard({
       });
       const json = (await res.json().catch(() => ({}))) as { error?: string; code?: string; applied?: number };
       if (!res.ok) {
-        setNote(json.error ?? "标注失败，请稍后重试");
+        const text = json.error ?? "标注失败，请稍后重试";
+        setNote(text);
+        if (typeof body.requirementId === "string") setRowError({ id: body.requirementId, text });
         if (json.code === MATRIX_ERRORS.staleRun.code) reload();
         return;
       }
@@ -242,14 +260,17 @@ export function BidFitMatrixCard({
       await load();
     } catch {
       setNote("标注失败，请稍后重试");
+      if (typeof body.requirementId === "string") setRowError({ id: body.requirementId, text: "标注失败，请稍后重试" });
     } finally {
       setBusy(null);
     }
   };
 
   const approve = async () => {
+    const pendingAtApprove = counts.review.pending;
     setBusy("__approve__");
     setNote(null);
+    setApprovedNote(null);
     try {
       const res = await apiFetch(`/api/projects/${projectId}/tender-analysis/runs/${runId}/approve`, {
         method: "POST",
@@ -263,6 +284,7 @@ export function BidFitMatrixCard({
       }
       // RFQ-AUTO-2：批准成功后接口可能带回「是否已自动起草第 1 轮询价」；不必提示的（quiet）不显示
       const auto = json.rfqAutoDraft;
+      setApprovedNote(approvedNoteZh(pendingAtApprove));
       setRfqAutoDraft(auto && !auto.quiet ? auto : null);
       reload();
     } catch {
@@ -311,26 +333,30 @@ export function BidFitMatrixCard({
     if (busy === r.id) return <Loader2 size={14} className="mt-1 shrink-0 animate-spin text-muted" />;
     const value = r.reviewStatus === "REJECTED" ? NOT_A_REQUIREMENT : isBidFitValue(m?.fit) ? m!.fit : "";
     return (
-      <select
-        value={value}
-        disabled={busy != null}
-        onChange={(e) => e.target.value && void postMark({ requirementId: r.id, fit: e.target.value }, r.id)}
-        className={`shrink-0 self-start rounded border px-1.5 py-1 text-[11px] ${
-          m?.fit === "NO_GO" || value === NOT_A_REQUIREMENT
-            ? "border-danger text-danger"
-            : m
-              ? "border-border text-foreground"
-              : "border-dashed border-border text-muted"
-        }`}
-      >
-        <option value="" disabled>
-          {r.reviewStatus === "CONFIRMED" ? "已确认（未标）" : "未标"}
-        </option>
-        {BID_FIT_VALUES.map((v) => (
-          <option key={v} value={v}>{BID_FIT_LABELS[v]}</option>
-        ))}
-        {run.status === "REVIEW_REQUIRED" ? <option value={NOT_A_REQUIREMENT}>这不是要求</option> : null}
-      </select>
+      <span className="relative shrink-0 self-start">
+        <select
+          value={value}
+          disabled={busy != null}
+          aria-label={`${r.code} 的标注`}
+          onChange={(e) => e.target.value && void postMark({ requirementId: r.id, fit: e.target.value }, r.id)}
+          className={`appearance-none rounded border py-1 pl-1.5 pr-6 text-[11px] ${
+            m?.fit === "NO_GO" || value === NOT_A_REQUIREMENT
+              ? "border-danger text-danger"
+              : m
+                ? "border-border text-foreground"
+                : "border-dashed border-border text-muted"
+          }`}
+        >
+          <option value="" disabled>
+            {r.reviewStatus === "CONFIRMED" ? "已确认（未标）" : "未标"}
+          </option>
+          {BID_FIT_VALUES.map((v) => (
+            <option key={v} value={v}>{BID_FIT_LABELS[v]}</option>
+          ))}
+          {run.status === "REVIEW_REQUIRED" ? <option value={NOT_A_REQUIREMENT}>这不是要求</option> : null}
+        </select>
+        <ChevronDown size={12} aria-hidden className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-muted" />
+      </span>
     );
   };
 
@@ -340,7 +366,7 @@ export function BidFitMatrixCard({
     const isOpen = !!expanded[r.id];
     const sg = !isBidFitValue(m?.fit) && r.reviewStatus !== "REJECTED" ? suggestionFor(r.id) : null;
     // 可编辑时选择框只显示五态那一项，旁边写清「待确认」「批准前没确认，不进询价单」（只读时整句就在右侧）
-    const chip = canManage && writable && label.includes(" · ") ? label.slice(label.indexOf(" · ") + 3) : null;
+    const chip = canManage && writable ? rowChipZh(label, markedPending.length) : null;
     return (
       <div
         key={r.id}
@@ -348,19 +374,19 @@ export function BidFitMatrixCard({
       >
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1">
-            <span className="font-mono text-[10px] text-muted">{r.code}</span>
+            <span className="font-mono text-[11px] text-muted">{r.code}</span>
             {r.mandatory ? (
-              <span className="rounded-full border border-amber-300 bg-amber-50 px-1.5 text-[9px] text-amber-700">强制</span>
+              <span className="rounded-full border border-amber-300 bg-amber-50 px-1.5 text-[11px] text-amber-700">强制</span>
             ) : null}
             {r.evidenceRequired ? (
-              <span className="rounded-full border border-sky-300 bg-sky-50 px-1.5 text-[9px] text-sky-700">需证据</span>
+              <span className="rounded-full border border-sky-300 bg-sky-50 px-1.5 text-[11px] text-sky-700">需证据</span>
             ) : null}
             {m?.provenance?.via === "memory" ? (
-              <span className="rounded-full border border-violet-300 bg-violet-50 px-1.5 text-[9px] text-violet-700" title={`来源：${m.provenance?.sourceProjectName ?? "历史项目"} ${m.provenance?.sourceRequirementCode ?? ""}`}>
+              <span className="rounded-full border border-violet-300 bg-violet-50 px-1.5 text-[11px] text-violet-700" title={`来源：${m.provenance?.sourceProjectName ?? "历史项目"} ${m.provenance?.sourceRequirementCode ?? ""}`}>
                 历史确认{m.provenance?.kind === "fuzzy" ? `（相似 ${m.provenance?.score ?? ""}）` : ""}
               </span>
             ) : null}
-            {chip ? <span className="rounded-full border border-border px-1.5 text-[9px] text-muted" data-testid="bid-fit-row-status">{chip}</span> : null}
+            {chip ? <span className="rounded-full border border-border px-1.5 text-[11px] text-muted" data-testid="bid-fit-row-status">{chip}</span> : null}
           </div>
           <p className="mt-0.5 break-words leading-5 text-foreground/85 [overflow-wrap:anywhere]">
             {isOpen ? r.textZh : r.textZh.slice(0, 200)}
@@ -371,24 +397,25 @@ export function BidFitMatrixCard({
               {r.textOriginal}
             </p>
           ) : null}
-          <div className="mt-1 flex flex-wrap items-center gap-3 text-[10px]">
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 text-[11px]">
             <button
               type="button"
-              className="text-accent underline"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center text-accent underline"
               onClick={() => setExpanded((e) => ({ ...e, [r.id]: !e[r.id] }))}
             >
               {isOpen ? "收起" : "展开原文"}
             </button>
             {r.source ? (
-              <button type="button" className="break-all text-left text-accent underline" onClick={() => setSource(r.source)}>
+              <button type="button" className="inline-flex min-h-[44px] items-center break-all text-left text-accent underline" onClick={() => setSource(r.source)}>
                 来源{r.source.locationLabel ? `（${r.source.locationLabel}）` : ""}
               </button>
             ) : (
               <span className="text-muted">{MATRIX_TEXT.sourceMissing}</span>
             )}
           </div>
+          {rowError?.id === r.id ? <p className="mt-0.5 text-[11px] text-warning" role="status" data-testid="bid-fit-row-error">{rowError.text}</p> : null}
           {sg ? (
-            <p className="mt-0.5 text-[10px] text-violet-700">
+            <p className="mt-0.5 text-[11px] text-violet-700">
               建议：{isBidFitValue(sg.fit) ? BID_FIT_LABELS[sg.fit] : sg.fit}
               （来自 {sg.sourceProjectName ?? "历史项目"}，相似 {sg.score}）
             </p>
@@ -405,16 +432,18 @@ export function BidFitMatrixCard({
         <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground">
           <ClipboardCheck size={16} className="text-accent/60" />
           投标合规矩阵
-          <span className="text-[10px] font-normal text-muted">
-            人工判定为准 · 未标 {unmarkedVisible.length} 条
+          <span className="text-[11px] font-normal text-muted">
+            人工判定为准{empty ? "" : ` · 未标 ${unmarkedVisible.length} 条`}
           </span>
         </h3>
-        <div className="flex flex-wrap items-center gap-2 text-[10px] text-muted">
+        {!empty ? (
+        <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
           {BID_FIT_VALUES.map((v) => (
             <span key={v} className={v === "NO_GO" && counts.fit[v] > 0 ? "text-danger" : ""}>
               {BID_FIT_LABELS[v]} {counts.fit[v]}
             </span>
           ))}
+          {!showAll ? <span className="text-foreground/80" data-testid="bid-fit-mandatory-only">{MATRIX_TEXT.mandatoryOnly}</span> : null}
           <button
             type="button"
             onClick={() => setShowAll((v) => !v)}
@@ -437,10 +466,11 @@ export function BidFitMatrixCard({
             {allCollapsed ? "展开全部组" : "收起全部组"}
           </button>
         </div>
+        ) : null}
       </div>
 
       {incompleteLines.length > 0 ? (
-        <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900" data-testid="bid-fit-incomplete" role="status">
+        <div className="mt-2 rounded-lg border border-warning/30 bg-warning-bg px-3 py-2 text-xs text-foreground" data-testid="bid-fit-incomplete" role="status">
           {incompleteLines.map((line, i) => (
             <p key={line} className={i === 0 ? "font-medium" : "mt-0.5"}>{line}</p>
           ))}
@@ -450,8 +480,10 @@ export function BidFitMatrixCard({
         <p className="mt-2 text-xs text-muted" role="status">{MATRIX_TEXT.notLatest}</p>
       ) : null}
 
+      {!empty || run.completed ? (
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]" data-testid="bid-fit-review-bar">
-        <span data-testid="bid-fit-review-counts">{reviewCountsLineZh(counts.review)}</span>
+        <span data-testid="bid-fit-review-counts">{matrixReviewLineZh({ runStatus: run.status, counts: counts.review })}</span>
+        {hiddenPending > 0 ? <span className="text-muted" data-testid="bid-fit-hidden-pending">{hiddenPendingLineZh(hiddenPending, reqs.length)}</span> : null}
         {canApprove ? (
           <button
             type="button"
@@ -463,13 +495,20 @@ export function BidFitMatrixCard({
             {busy === "__approve__" ? "正在批准…" : "批准分析"}
           </button>
         ) : null}
+        {canManage && writable && run.status === "REVIEW_REQUIRED" && !empty ? (
+          <p className="basis-full text-foreground/80" data-testid="bid-fit-how-to-confirm">{MATRIX_TEXT.howToConfirm}</p>
+        ) : null}
         {/* RFQ-AUTO-4：还有待确认的要求时，在批准按钮旁说清后果（不拦、不多一次点击） */}
         {canApprove && approveHintZh(counts.review.pending) ? (
-          <p className="basis-full text-amber-800" data-testid="requirement-approve-hint">
-            {approveHintZh(counts.review.pending)}
+          <p className="basis-full text-warning" data-testid="requirement-approve-hint">
+            {approveHintZh(counts.review.pending)}{MATRIX_TEXT.approveHintTail}
           </p>
         ) : null}
       </div>
+      ) : null}
+      {approvedNote ? (
+        <p className="mt-2 text-[11px] text-success" role="status" data-testid="bid-fit-approved-note">{approvedNote}</p>
+      ) : null}
 
       {rfqAutoDraft ? (
         <div
@@ -498,7 +537,7 @@ export function BidFitMatrixCard({
       ) : null}
 
       {canManage && writable && run.status === "REVIEW_REQUIRED" && markedPending.length > 0 ? (
-        <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-amber-200/70 bg-amber-50/40 px-3 py-2 text-[11px]" data-testid="bid-fit-marked-pending">
+        <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-warning/30 bg-warning-bg px-3 py-2 text-[11px]" data-testid="bid-fit-marked-pending">
           <span>{MATRIX_TEXT.markedPendingLine(markedPending.length)}</span>
           <button
             type="button"
@@ -508,7 +547,7 @@ export function BidFitMatrixCard({
                 postMark({ action: "confirm-marked" }, "__confirm_marked__"),
               )
             }
-            className="rounded border border-amber-300 px-1.5 py-0.5 text-[10px] text-amber-900 hover:bg-amber-100"
+            className="rounded border border-warning/40 px-1.5 py-0.5 text-[11px] text-warning hover:bg-warning/10"
             data-testid="bid-fit-confirm-marked"
           >
             {busy === "__confirm_marked__" ? "确认中…" : MATRIX_TEXT.confirmMarkedButton(markedPending.length)}
@@ -529,7 +568,7 @@ export function BidFitMatrixCard({
                   postMark({ action: "apply-memory", mode: "all" }, "__memory__"),
                 )
               }
-              className="ml-2 rounded border border-violet-300 px-1.5 py-0.5 text-[10px] text-violet-800 hover:bg-violet-100"
+              className="ml-2 rounded border border-violet-300 px-1.5 py-0.5 text-[11px] text-violet-800 hover:bg-violet-100"
             >
               {busy === "__memory__" ? "带入中…" : `采纳全部历史建议（${suggestions.length}）`}
             </button>
@@ -545,7 +584,7 @@ export function BidFitMatrixCard({
               data-testid="bid-fit-mark-all-have"
               disabled={busy != null}
               onClick={() =>
-                confirmThen(batchConfirmZh({ kind: "all", count: firstBatch(unmarkedVisible).length, runStatus: run.status }), () =>
+                confirmThen(batchConfirmZh({ kind: "all", count: firstBatch(unmarkedVisible).length, runStatus: run.status, scope: showAll ? "all" : "mandatory" }), () =>
                   postMark({ requirementIds: firstBatch(unmarkedVisible).map((r) => r.id), fit: "HAVE" }, "__all__"),
                 )
               }
@@ -574,34 +613,35 @@ export function BidFitMatrixCard({
               {zhView.text}
             </span>
           ) : null}
-          {translateNote ? <span className="text-[10px] text-muted">{translateNote}</span> : null}
+          {translateNote ? <span className="text-[11px] text-muted">{translateNote}</span> : null}
         </div>
       ) : null}
 
       {note ? (
-        <p className="mt-2 text-[11px] text-amber-800" role="status" data-testid="bid-fit-note">{note}</p>
+        <p className="mt-2 text-[11px] text-warning" role="status" data-testid="bid-fit-note">{note}</p>
       ) : null}
 
-      <div
-        data-testid="bid-fit-exceptions"
-        className="mt-3 rounded-lg border border-amber-200/70 bg-amber-50/40 px-3 py-2"
-      >
+      {!empty ? (
+      <div data-testid="bid-fit-exceptions" className="mt-3 rounded-lg border border-amber-200/70 bg-amber-50/40 px-3 py-2">
         <p className="text-xs font-medium text-foreground/90">
           需要拍板的例外 {exceptions.length} 条
-          <span className="ml-2 font-normal text-[10px] text-muted">
+          <span className="ml-2 font-normal text-[11px] text-muted">
             需证据 · 或已标为可开发/需 Partner/需 RFI/No-Go
           </span>
         </p>
         {exceptions.length === 0 ? (
-          <p className="mt-1 text-[11px] text-muted">
-            暂无例外——其余均为常规合规条款，可用「全部设为已有」一键处理，或展开某组逐条核对。
-          </p>
+          noExceptionsLineZh({ canWrite: canManage && writable, unmarked: unmarkedVisible.length }) ? (
+            <p className="mt-1 text-[11px] text-muted">{noExceptionsLineZh({ canWrite: canManage && writable, unmarked: unmarkedVisible.length })}</p>
+          ) : null
         ) : (
           <div className="mt-2 space-y-1.5">{exceptions.map(row)}</div>
         )}
       </div>
+      ) : null}
 
-      <div className="mt-3 max-h-[32rem] space-y-2 overflow-auto pr-1">
+      {/* 手机宽度下分组随整页滚动；桌面保留内层滚动框 */}
+      {!empty ? (
+      <div className="mt-3 space-y-2 sm:max-h-[32rem] sm:overflow-auto sm:pr-1">
         {groups.map((g) => {
           const isCollapsed = collapsed[g.key];
           const unmarkedInGroup = eligible(g.items);
@@ -617,7 +657,7 @@ export function BidFitMatrixCard({
                 >
                   {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
                   {g.labelZh}
-                  <span className="font-normal text-[10px] text-muted">
+                  <span className="font-normal text-[11px] text-muted">
                     {g.items.length} 条{unmarkedInGroup.length > 0 ? ` · 未标 ${unmarkedInGroup.length}` : " · 已全标"}
                     {g.defaultCollapsed ? " · 常规条款" : ""}
                   </span>
@@ -631,7 +671,7 @@ export function BidFitMatrixCard({
                         postMark({ requirementIds: firstBatch(unmarkedInGroup).map((r) => r.id), fit: "HAVE" }, `__group_${g.key}__`),
                       )
                     }
-                    className="shrink-0 rounded border border-border px-1.5 py-0.5 text-[10px] text-muted hover:bg-accent/5"
+                    className="shrink-0 rounded border border-border px-1.5 py-0.5 text-[11px] text-muted hover:bg-accent/5"
                   >
                     {busy === `__group_${g.key}__` ? "…" : "本组全部已有"}
                   </button>
@@ -646,6 +686,7 @@ export function BidFitMatrixCard({
           );
         })}
       </div>
+      ) : null}
 
       <SourceSnippetDialog open={!!source} source={source} onClose={() => setSource(null)} />
     </div>

@@ -5,6 +5,7 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { apiFetch } from "@/lib/api-fetch";
 import {
   BID_FIT_MATRIX_ANCHOR,
+  MATRIX_TEXT,
   analystTabAllowed,
   foldedSectionsTitle,
   legacyFailureLine,
@@ -293,6 +294,8 @@ export function TenderAnalysisPanel({
         setError(null);
         return;
       }
+      // 换了一条分析：先清掉旧那条的详情（详情接口失败时不再显示旧那条的进度；空态与有数据两支结构相同，矩阵不重新挂载）
+      setData((d) => (d && d.run.id !== list.run.id ? null : d));
       setLatestRun({ id: list.run.id, status: list.run.status });
       const res = await apiFetch(
         `/api/projects/${projectId}/tender-analysis/runs/${list.run.id}`,
@@ -406,7 +409,7 @@ export function TenderAnalysisPanel({
     // FIX-22：根元素与有数据时同为 section、矩阵插槽同在第二个位置——详情加载完换到有数据的那一支时，矩阵卡片不重新挂载、不重读
     return (
       <section id="tender-analysis" className="space-y-4">
-      <div className="rounded-xl border border-[var(--border)] p-4 space-y-3">
+      <div className={`${PANEL_FRAME} space-y-3`}>
         {/* T1B：一键 AI 分析（Workforce）。仅主挂载点渲染；flag 关闭时组件自渲染 null */}
         {showRunControls ? (
           <TenderAnalysisAgentCard
@@ -426,7 +429,7 @@ export function TenderAnalysisPanel({
             : notice
               ? notice
               : latestRun
-                ? "正在加载这次分析…"
+                ? MATRIX_TEXT.loadingRun
                 : entry.emptyText}
         </p>
         {/* FIX-18：能用卡片发起的人只看到卡片上的发起按钮（design D2） */}
@@ -484,7 +487,7 @@ export function TenderAnalysisPanel({
           </p>
           {/* FIX-22（design D13）：旧管线「分析失败」说一句固定白话，不显示内部错误文本 */}
           {legacyFailureLine({ status: data.run.status, willAutoRetry: data.run.willAutoRetry }) ? (
-            <p className="mt-1 text-sm text-amber-800" data-testid="legacy-failure-line">
+            <p className="mt-1 text-sm text-warning" data-testid="legacy-failure-line">
               {legacyFailureLine({ status: data.run.status, willAutoRetry: data.run.willAutoRetry })}
             </p>
           ) : null}

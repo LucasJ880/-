@@ -111,7 +111,8 @@ export function AnalysisProgressBanner({
           </Link>
         ) : null}
       </div>
-      {run.status === "FAILED" ? (
+      {/* FIX-22：「招标要求」页签上（不带「查看分析」链接）面板已有一句按会不会重试说的白话，横幅不再说另一句 */}
+      {run.status === "FAILED" && showDetailLink ? (
         // 原始 errorMessage 属内部诊断信息，不向业务用户透出（T0 审计 §7-3）
         <p className="text-xs opacity-80">
           分析未能完成，可在「招标要求」重新发起分析；若持续失败请联系管理员。
