@@ -403,12 +403,10 @@ export function TenderAnalysisPanel({
         </p>
       );
     }
+    // FIX-22：根元素与有数据时同为 section、矩阵插槽同在第二个位置——详情加载完换到有数据的那一支时，矩阵卡片不重新挂载、不重读
     return (
-      <div className="space-y-4">
-      <section
-        id="tender-analysis"
-        className="rounded-xl border border-[var(--border)] p-4 space-y-3"
-      >
+      <section id="tender-analysis" className="space-y-4">
+      <div className="rounded-xl border border-[var(--border)] p-4 space-y-3">
         {/* T1B：一键 AI 分析（Workforce）。仅主挂载点渲染；flag 关闭时组件自渲染 null */}
         {showRunControls ? (
           <TenderAnalysisAgentCard
@@ -442,10 +440,10 @@ export function TenderAnalysisPanel({
             {busy ? "正在发起…" : "分析投标文件"}
           </button>
         ) : null}
-      </section>
+      </div>
       {/* FIX-22：详情没加载到（加载中或失败）时矩阵照常显示 */}
       {matrixSlot}
-      </div>
+      </section>
     );
   }
 

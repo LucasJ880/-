@@ -339,9 +339,8 @@ export function BidFitMatrixCard({
     const label = rowStatusLabel({ reviewStatus: r.reviewStatus, fit: m?.fit, runStatus: run.status });
     const isOpen = !!expanded[r.id];
     const sg = !isBidFitValue(m?.fit) && r.reviewStatus !== "REJECTED" ? suggestionFor(r.id) : null;
-    // 可编辑时选择框旁写清行上的状态：待确认 / 批准前没确认 / 已确认（未标）/ 这不是要求
-    const plain = isBidFitValue(m?.fit) ? BID_FIT_LABELS[m!.fit as keyof typeof BID_FIT_LABELS] : "未标";
-    const chip = canManage && writable && label !== plain ? label : null;
+    // 可编辑时选择框只显示五态那一项，旁边写清「待确认」「批准前没确认，不进询价单」（只读时整句就在右侧）
+    const chip = canManage && writable && label.includes(" · ") ? label.slice(label.indexOf(" · ") + 3) : null;
     return (
       <div
         key={r.id}
